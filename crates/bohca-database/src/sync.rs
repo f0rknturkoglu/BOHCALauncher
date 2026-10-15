@@ -197,6 +197,12 @@ impl Database {
                             )?;
                         }
                         tx.execute("INSERT INTO entitlements VALUES(?1,?2,1,?3) ON CONFLICT(catalog_id,kind) DO UPDATE SET active=1,observed_at=excluded.observed_at",params![catalog,kind,now()])?;
+                        let origin = if snapshot.scope == SnapshotScope::CachedAccount {
+                            "cached"
+                        } else {
+                            "provider"
+                        };
+                        tx.execute("INSERT INTO entitlement_observations VALUES(?1,?2,'unknown',?3,?4,?4) ON CONFLICT(catalog_id,kind,account_key,origin) DO UPDATE SET last_observed=excluded.last_observed",params![catalog,kind,origin,now()])?;
                     }
                 }
             }
@@ -301,7 +307,11 @@ impl Database {
                 .iter()
                 .filter(|(_, catalog, path)| !seen.contains(&(catalog.clone(), path.clone())))
                 .count();
-            if !allow_large_removals && proposals >= 10 && proposals * 2 >= existing.len() {
+            // A completely vanished source is suspicious even in a one-game library.
+            let entire_source = proposals > 0 && proposals == existing.len();
+            if !allow_large_removals
+                && (entire_source || (proposals >= 10 && proposals * 2 >= existing.len()))
+            {
                 removal_warning = Some(format!(
                     "Large removal proposal: {proposals} of {} installation copies missing. No removals applied. Verify drives and source state, then explicitly confirm a new local scan in Sources.",
                     existing.len()

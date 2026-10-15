@@ -1,5 +1,5 @@
 use super::*;
-fn ago(value: Option<i64>) -> String {
+pub(super) fn ago(value: Option<i64>) -> String {
     value.map_or_else(
         || "Never".into(),
         |t| format!("{} minutes ago", (now() - t).max(0) / 60),

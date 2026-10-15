@@ -145,6 +145,31 @@ pub struct CatalogRecord {
     pub subscription: bool,
     #[serde(default)]
     pub imported_playtime_seconds: Option<i64>,
+    #[serde(default)]
+    pub observations: Vec<EntitlementObservation>,
+    #[serde(default)]
+    pub installations: Vec<PathBuf>,
+    #[serde(default)]
+    pub identities: BTreeMap<String, String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct EntitlementObservation {
+    pub kind: String,
+    pub origin: String,
+    pub account_key: String,
+    pub first_observed: i64,
+    pub last_observed: i64,
+}
+impl EntitlementObservation {
+    pub fn label(&self) -> &'static str {
+        match self.origin.as_str() {
+            "provider" => "Provider observation (not account login)",
+            "cached" => "Cached positive; unverified, may be stale",
+            "manual" => "Imported snapshot; unverified, may be stale",
+            _ => "Historical observation; origin unverified",
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -380,6 +405,7 @@ pub struct Settings {
     pub frame_rate: FrameRate,
     pub jobs_paused: bool,
     pub cache_limit_mib: u64,
+    pub offline: bool,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -393,6 +419,7 @@ impl Default for Settings {
             frame_rate: FrameRate::default(),
             jobs_paused: false,
             cache_limit_mib: 1024,
+            offline: false,
         }
     }
 }

@@ -48,7 +48,7 @@ impl Providers {
         tokio::time::sleep_until(*next).await;
         *next = tokio::time::Instant::now() + Duration::from_millis(500);
     }
-    async fn receive_json<T: DeserializeOwned>(&self, response: Response) -> Result<T> {
+    async fn receive_bytes(&self, response: Response, limit: usize) -> Result<Vec<u8>> {
         if matches!(response.status().as_u16(), 429 | 503) {
             let seconds = response
                 .headers()
@@ -60,7 +60,11 @@ impl Providers {
             let mut gate = self.gate.lock().await;
             *gate = (*gate).max(tokio::time::Instant::now() + Duration::from_secs(seconds));
         }
-        json_response(response).await
+        bounded_response(response, limit).await
+    }
+    async fn receive_json<T: DeserializeOwned>(&self, response: Response) -> Result<T> {
+        let bytes = self.receive_bytes(response, 8 * 1024 * 1024).await?;
+        serde_json::from_slice(&bytes).context("Provider returned an invalid response")
     }
     pub async fn search_sgdb(&self, key: &str, title: &str) -> Result<Vec<ProviderMatch>> {
         ensure!(title.len() <= 512, "Search title is too long");
@@ -260,15 +264,16 @@ impl Providers {
         Uuid::parse_str(game_id).context("Invalid canonical game ID")?;
         let url = asset_url(url)?;
         self.throttle().await;
-        let bytes = bounded_response(
-            self.client
-                .get(url.clone())
-                .send()
-                .await
-                .map_err(safe_http)?,
-            20 * 1024 * 1024,
-        )
-        .await?;
+        let bytes = self
+            .receive_bytes(
+                self.client
+                    .get(url.clone())
+                    .send()
+                    .await
+                    .map_err(safe_http)?,
+                20 * 1024 * 1024,
+            )
+            .await?;
         let root = root.to_owned();
         let game = game_id.to_owned();
         let (path, thumb) =
@@ -287,11 +292,12 @@ impl Providers {
     pub async fn preview(&self, url: &str) -> Result<(usize, usize, Vec<u8>)> {
         let url = asset_url(url)?;
         self.throttle().await;
-        let bytes = bounded_response(
-            self.client.get(url).send().await.map_err(safe_http)?,
-            4 * 1024 * 1024,
-        )
-        .await?;
+        let bytes = self
+            .receive_bytes(
+                self.client.get(url).send().await.map_err(safe_http)?,
+                4 * 1024 * 1024,
+            )
+            .await?;
         tokio::task::spawn_blocking(move || {
             let image = decode(&bytes)?.thumbnail(320, 480).to_rgba8();
             Ok((
@@ -355,10 +361,6 @@ fn safe_http(error: reqwest::Error) -> anyhow::Error {
     // Reqwest URLs may carry a Steam Web API key. Never return the original URL.
     anyhow::anyhow!("Provider request failed: {}", error.without_url())
 }
-async fn json_response<T: DeserializeOwned>(response: Response) -> Result<T> {
-    let bytes = bounded_response(response, 8 * 1024 * 1024).await?;
-    serde_json::from_slice(&bytes).context("Provider returned an invalid response")
-}
 async fn bounded_response(mut response: Response, limit: usize) -> Result<Vec<u8>> {
     let status = response.status();
     if !status.is_success() {
@@ -403,6 +405,9 @@ pub fn asset_url(input: &str) -> Result<Url> {
     Ok(url)
 }
 pub fn decode_thumbnail(path: &Path) -> Result<(usize, usize, Vec<u8>)> {
+    if !path.exists() {
+        repair_thumbnail(path)?;
+    }
     let mut bytes = vec![];
     std::fs::File::open(path)
         .context("Read cached thumbnail")?
@@ -418,6 +423,40 @@ pub fn decode_thumbnail(path: &Path) -> Result<(usize, usize, Vec<u8>)> {
         image.height() as usize,
         image.into_raw(),
     ))
+}
+// Repair only BOHCA's paired local cache files; never fetch a missing thumbnail.
+pub fn repair_thumbnail(path: &Path) -> Result<()> {
+    let original = path.with_extension("original");
+    let stem = path
+        .file_stem()
+        .and_then(|v| v.to_str())
+        .context("Invalid thumbnail path")?;
+    ensure!(
+        path.extension().is_some_and(|e| e == "png")
+            && stem.len() >= 36
+            && stem.get(..36).is_some_and(|id| Uuid::parse_str(id).is_ok()),
+        "Not a managed thumbnail"
+    );
+    let mut bytes = Vec::new();
+    std::fs::File::open(original)?
+        .take(20 * 1024 * 1024 + 1)
+        .read_to_end(&mut bytes)?;
+    ensure!(
+        bytes.len() <= 20 * 1024 * 1024,
+        "Original artwork exceeds disk limit"
+    );
+    let image = decode(&bytes)?;
+    let parent = path.parent().context("Missing artwork directory")?;
+    let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
+    image
+        .thumbnail(320, 480)
+        .write_to(&mut temporary, image::ImageFormat::Png)?;
+    temporary.as_file().sync_all()?;
+    match temporary.persist_noclobber(path) {
+        Ok(_) => Ok(()),
+        Err(_) if path.is_file() => Ok(()),
+        Err(e) => Err(e).context("Commit repaired thumbnail"),
+    }
 }
 fn decode(bytes: &[u8]) -> Result<image::DynamicImage> {
     let mut reader = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
@@ -564,7 +603,64 @@ mod tests {
         assert!(original.is_file());
         let (w, h, rgba) = decode_thumbnail(&thumb)?;
         assert_eq!((w, h, rgba.len()), (320, 480, 320 * 480 * 4));
+        let before = std::fs::read(&original)?;
+        std::fs::remove_file(&thumb)?;
+        assert_eq!(decode_thumbnail(&thumb)?.0, 320);
+        assert_eq!(std::fs::read(&original)?, before);
+        let count = std::fs::read_dir(temp.path())?.count();
+        assert!(
+            store_artwork(b"incomplete PNG", temp.path(), &Uuid::new_v4().to_string()).is_err()
+        );
+        assert_eq!(std::fs::read_dir(temp.path())?.count(), count);
         assert!(decode(b"not an image").is_err());
+        Ok(())
+    }
+    #[tokio::test]
+    async fn status_backoff_authorization_and_interrupted_bodies_are_safe() -> Result<()> {
+        for (status, length, body) in [
+            (401, 6, "secret"),
+            (403, 6, "secret"),
+            (429, 0, ""),
+            (503, 0, ""),
+            (200, 100, "partial"),
+        ] {
+            let server = std::net::TcpListener::bind("127.0.0.1:0")?;
+            let address = server.local_addr()?;
+            let thread = std::thread::spawn(move || -> std::io::Result<()> {
+                let (mut stream, _) = server.accept()?;
+                let mut request = [0; 4096];
+                let _ = stream.read(&mut request)?;
+                write!(
+                    stream,
+                    "HTTP/1.1 {status} Fixture\r\nContent-Length: {length}\r\nRetry-After: 10\r\nConnection: close\r\n\r\n{body}"
+                )?;
+                Ok(())
+            });
+            let response = Client::new()
+                .get(format!("http://{address}/?token=sensitive-fixture-value"))
+                .send()
+                .await?;
+            let provider = Providers::new()?;
+            let error = provider
+                .receive_bytes(response, 1024)
+                .await
+                .err()
+                .context("Expected failure")?;
+            assert!(!format!("{error:#}").contains("sensitive-fixture-value"));
+            assert!(!format!("{error:#}").contains("secret"));
+            if matches!(status, 401 | 403) {
+                assert!(error.downcast_ref::<AuthorizationError>().is_some());
+            }
+            if matches!(status, 429 | 503) {
+                assert!(
+                    *provider.gate.lock().await
+                        > tokio::time::Instant::now() + Duration::from_secs(8)
+                );
+            }
+            thread
+                .join()
+                .map_err(|_| anyhow::anyhow!("Fixture server stopped"))??;
+        }
         Ok(())
     }
 }

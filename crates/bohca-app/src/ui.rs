@@ -269,6 +269,9 @@ impl App {
                             self.textures.insert(path, (texture, self.clock));
                         }
                         Err(_) => {
+                            if self.failed_images.len() >= 1024 {
+                                self.failed_images.clear();
+                            }
                             self.failed_images.insert(path);
                         }
                     }
@@ -773,12 +776,13 @@ impl App {
             ui.heading(&game.title);
             ui.label(badges(&game));
             ui.add_space(10.);
-            if ui
-                .add_sized(
-                    [ui.available_width(), 38.],
-                    egui::Button::new(RichText::new("Launch").color(GOLD)),
-                )
-                .clicked()
+            if !game.profiles.is_empty()
+                && ui
+                    .add_sized(
+                        [ui.available_width(), 38.],
+                        egui::Button::new(RichText::new("Launch").color(GOLD)),
+                    )
+                    .clicked()
             {
                 self.launch_game(&game);
             }
@@ -966,18 +970,32 @@ impl App {
                         if record.owned && record.source == Source::Amazon {
                             "cached positive (may be stale)"
                         } else if record.owned {
-                            "verified owned"
+                            "Positive historical observation"
                         } else {
                             "unknown"
                         },
                         if record.subscription {
-                            "verified access"
+                            "Positive subscription observation"
                         } else {
                             "unknown"
                         }
                     ))
                     .small(),
                 );
+                for observation in &record.observations {
+                    ui.label(
+                        RichText::new(format!(
+                            "{} · {} · {}",
+                            observation.kind,
+                            observation.label(),
+                            sources::ago(Some(observation.last_observed))
+                        ))
+                        .small(),
+                    );
+                }
+                for path in &record.installations {
+                    ui.label(RichText::new(path.display().to_string()).small());
+                }
                 if game.records.len() > 1
                     && ui
                         .small_button(format!("Split {} copy", record.source.name()))
@@ -1163,6 +1181,7 @@ impl App {
             if previous_rate!=self.settings.frame_rate{self.send(Command::Settings(self.settings.clone()));}
             ui.label(RichText::new("VSync stays enabled. Actual display rate depends on the active monitor and GPU; idle windows do not redraw continuously.").small().weak());
             ui.label("Additional Steam roots, one absolute path per line");ui.add(egui::TextEdit::multiline(&mut self.steam_roots_edit).desired_rows(3).desired_width(600.));
+            ui.checkbox(&mut self.settings.offline,"Offline mode (pause provider requests)");
             ui.label("SteamID64 (for optional owned-library synchronization)");ui.text_edit_singleline(&mut self.settings.steam_id);
             if ui.button("Save settings").clicked(){self.settings.steam_roots=self.steam_roots_edit.lines().map(str::trim).filter(|s|!s.is_empty()).map(PathBuf::from).collect();if self.settings.steam_roots.iter().all(|p|p.is_absolute()){self.send(Command::Settings(self.settings.clone()));}else{self.error=Some("Steam roots must be absolute paths".into());}}
             ui.add_space(16.);ui.separator();ui.heading("Metadata providers & credentials");ui.label("Priority: locked user fields → IGDB metadata → store title. Artwork is selected separately.");ui.label("Keys are stored in Windows Credential Manager, never in SQLite or logs.");

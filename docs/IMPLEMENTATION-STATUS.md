@@ -1,6 +1,8 @@
 # Implementation status — 2026-10-16
 
-Current version: **0.3.0-alpha. Full v1.0 acceptance is incomplete.**
+Current local milestone: **0.3.1. Full v1.0 acceptance is incomplete.**
+
+Stability closure and measured isolated-library results: [0.3.1 notes](RELEASE-0.3.1.md). The consecutive 0.4 account milestone follows locally; no push/publication is authorized for this operation. The sections below retain the 0.3 baseline.
 Work continues from GitHub main 84b907c with the existing native six-crate
 workspace. Source publication was explicitly authorized after milestone delivery.
 No GitHub release is part of this update. Existing 0.1/0.2 packages and user data
@@ -139,3 +141,4 @@ cargo run --locked -p bohca-app -- --data-dir C:\absolute\isolated-library
 See RELEASE-0.3.0.md, DATABASE.md and CONNECTORS.md for migration/source limits;
 PERFORMANCE-0.3.0-alpha.md records this milestone; PERFORMANCE-0.2.0.md remains
 the previous historical baseline.
+

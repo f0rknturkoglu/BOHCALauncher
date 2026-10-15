@@ -12,13 +12,16 @@ use std::{
 
 mod identity;
 mod sync;
-const VERSION: i64 = 3;
+const VERSION: i64 = 4;
 const APP_ID: i64 = 0x424F4843;
 const ENQUEUE_SQL: &str = "INSERT INTO jobs(game_id,provider,state,available_at,asset_kind,selected_url) VALUES(?1,?2,'pending',?3,?4,?5) ON CONFLICT(game_id,provider,asset_kind) DO UPDATE SET state='pending',attempts=0,error=NULL,available_at=excluded.available_at,generation=jobs.generation+1,selected_url=excluded.selected_url WHERE jobs.state<>'running'";
 const EXPORT_TABLES: &[&str] = &[
     "games",
     "catalog_entries",
     "entitlements",
+    "entitlement_observations",
+    "store_accounts",
+    "catalog_identity",
     "installations",
     "launch_profiles",
     "external_ids",
@@ -72,6 +75,7 @@ impl Database {
             );
             let tx = conn.transaction()?;
             tx.execute_batch(include_str!("schema.sql"))?;
+            tx.execute_batch(include_str!("migrate_v4.sql"))?;
             tx.pragma_update(None, "user_version", VERSION)?;
             tx.pragma_update(None, "application_id", APP_ID)?;
             tx.commit()?;
@@ -89,6 +93,12 @@ impl Database {
                 path.with_file_name(format!("before-schema-3-{}.sqlite3", Uuid::new_v4()));
             conn.backup(rusqlite::MAIN_DB, &recovery, None)?;
             migrate_v3(&mut conn)?;
+        }
+        if (1..4).contains(&version) {
+            let recovery =
+                path.with_file_name(format!("before-schema-4-{}.sqlite3", Uuid::new_v4()));
+            conn.backup(rusqlite::MAIN_DB, &recovery, None)?;
+            migrate_v4(&mut conn)?;
         }
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
@@ -236,7 +246,62 @@ impl Database {
                     owned,
                     subscription,
                     imported_playtime_seconds,
+                    observations: vec![],
+                    installations: vec![],
+                    identities: BTreeMap::new(),
                 });
+            }
+        }
+        let catalog_indices: HashMap<String, (usize, usize)> = games
+            .iter()
+            .enumerate()
+            .flat_map(|(gi, g)| {
+                g.records
+                    .iter()
+                    .enumerate()
+                    .map(move |(ri, r)| (r.id.clone(), (gi, ri)))
+            })
+            .collect();
+        let mut q=self.conn.prepare("SELECT catalog_id,kind,origin,account_key,first_observed,last_observed FROM entitlement_observations")?;
+        for row in q.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                EntitlementObservation {
+                    kind: r.get(1)?,
+                    origin: r.get(2)?,
+                    account_key: r.get(3)?,
+                    first_observed: r.get(4)?,
+                    last_observed: r.get(5)?,
+                },
+            ))
+        })? {
+            let (id, obs) = row?;
+            if let Some(&(gi, ri)) = catalog_indices.get(&id) {
+                games[gi].records[ri].observations.push(obs);
+            }
+        }
+        let mut q = self
+            .conn
+            .prepare("SELECT catalog_id,path FROM installations WHERE present=1")?;
+        for row in q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
+            let (id, path) = row?;
+            if let Some(&(gi, ri)) = catalog_indices.get(&id) {
+                games[gi].records[ri].installations.push(path.into());
+            }
+        }
+        let mut q = self
+            .conn
+            .prepare("SELECT catalog_id,field,value FROM catalog_identity")?;
+        for row in q.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })? {
+            let (id, key, value) = row?;
+            if let Some(&(gi, ri)) = catalog_indices.get(&id) {
+                games[gi].records[ri].identities.insert(key, value);
             }
         }
         let mut q=self.conn.prepare("SELECT game_id,id,label,target_json,preferred FROM launch_profiles WHERE source_available=1 ORDER BY preferred DESC,label")?;
@@ -834,6 +899,9 @@ impl Database {
             if conn.pragma_query_value::<i64, _>(None, "user_version", |r| r.get(0))? == 2 {
                 migrate_v3(&mut conn)?;
             }
+            if conn.pragma_query_value::<i64, _>(None, "user_version", |r| r.get(0))? == 3 {
+                migrate_v4(&mut conn)?;
+            }
         }
         self.conn
             .restore(
@@ -1033,6 +1101,8 @@ impl Database {
                 inserted += statement.execute(rusqlite::params_from_iter(values))?;
             }
         }
+        // Older JSON exports have no provenance table. Preserve evidence without inventing verification.
+        tx.execute("INSERT OR IGNORE INTO entitlement_observations SELECT e.catalog_id,e.kind,'unknown',CASE WHEN c.source='amazon' THEN 'cached' ELSE 'legacy' END,e.observed_at,e.observed_at FROM entitlements e JOIN catalog_entries c ON c.id=e.catalog_id WHERE e.active=1 AND NOT EXISTS(SELECT 1 FROM entitlement_observations o WHERE o.catalog_id=e.catalog_id AND o.kind=e.kind)",[])?;
         validate_domain_rows(&tx)?;
         tx.execute(
             "UPDATE play_sessions SET state='interrupted' WHERE state='running'",
@@ -1209,4 +1279,11 @@ pub fn health(games: &[Game], sources: &[SourceState], jobs: &[Job]) -> Vec<Find
         });
     }
     findings
+}
+
+fn migrate_v4(conn: &mut Connection) -> Result<()> {
+    let tx = conn.transaction()?;
+    tx.execute_batch(include_str!("migrate_v4.sql"))?;
+    tx.commit()?;
+    Ok(())
 }

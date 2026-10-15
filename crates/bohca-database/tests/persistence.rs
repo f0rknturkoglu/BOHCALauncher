@@ -58,6 +58,9 @@ fn failed_and_partial_scans_preserve_installations_and_overrides() -> Result<()>
     assert_eq!(current.tags, ["co-op"]);
     partial.complete = true;
     apply(&mut db, &partial)?;
+    assert!(db.library()?[0].installed());
+    let run = db.begin_sync(partial.source, partial.scope)?;
+    db.apply_snapshot_reviewed(run, &partial, true)?;
     let current = db.library()?.remove(0);
     assert!(!current.installed());
     assert_eq!(current.title, "My title");

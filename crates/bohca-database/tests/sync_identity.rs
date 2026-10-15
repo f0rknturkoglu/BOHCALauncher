@@ -125,7 +125,8 @@ fn noop_title_launch_executable_and_entitlements_have_real_field_diffs() -> Resu
     apply(&mut db, &s)?;
     assert!(db.library()?[0].installed());
     s.complete = true;
-    let run = apply(&mut db, &s)?;
+    let run = db.begin_sync(s.source, s.scope)?;
+    db.apply_snapshot_reviewed(run, &s, true)?;
     assert!(!db.library()?[0].installed());
     assert_eq!(db.sync_history()?[0].unavailable, 1);
     assert!(!db.sync_fields(run, 0)?.is_empty());

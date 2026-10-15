@@ -389,6 +389,7 @@ async fn run(
                     command=commands.recv()=>{
                         let Some(command)=command else {break};
                         let result=(||->Result<bool>{
+                            if settings.offline && matches!(&command, Command::SteamOwned | Command::Search{..} | Command::ApproveMatch{..} | Command::Preview{..}) { anyhow::bail!("Offline mode: disable it in Settings to contact providers"); }
                             match command {
                                 Command::SyncFields{run,after}=>{emit(&events,&ctx,Event::SyncFields{run,after,fields:db.sync_fields(run,after)?});return Ok(false);},
                                 Command::IdentityDecision{left,right,decision}=>db.decide_identity(&left,&right,decision.as_deref())?,
@@ -441,7 +442,7 @@ async fn run(
                                     ensure!(jobs.is_empty(),"Wait for metadata work or cancel it before merging");db.merge(&into,&other)?;
                                 },
                                 Command::Split(catalog)=>{ensure!(jobs.is_empty(),"Wait for metadata work or cancel it before splitting");db.split(&catalog)?;},
-                                Command::Settings(value)=>{db.save_settings(&value)?;if value.jobs_paused && !settings.jobs_paused{abort_jobs(&mut jobs,None);db.pause_jobs()?;}settings=value;emit(&events,&ctx,Event::Notice("Settings saved".into()));},
+                                Command::Settings(value)=>{db.save_settings(&value)?;if (value.jobs_paused && !settings.jobs_paused) || (value.offline && !settings.offline){abort_jobs(&mut jobs,None);db.pause_jobs()?;}settings=value;emit(&events,&ctx,Event::Notice("Settings saved".into()));},
                                 Command::Secret{slot,value}=>{platform::save_secret(&slot,&value)?;credentials(&events,&ctx);emit(&events,&ctx,Event::Notice("Credential saved in Windows Credential Manager".into()));return Ok(false);},
                                 Command::RemoveSecret(slot)=>{platform::remove_secret(&slot)?;credentials(&events,&ctx);return Ok(false);},
                                 Command::Search{game,provider,kind}=>{
@@ -513,7 +514,7 @@ async fn run(
                         if last_cache.elapsed()>=Duration::from_secs(60) && !cache_running {
                             start_cache(&paths,&db,settings.cache_limit_mib,false,&mut tasks)?;cache_running=true;last_cache=Instant::now();
                         }
-                        if !settings.jobs_paused && jobs.len()<2 && let Some(job)=db.claim_job()? {
+                        if !settings.offline && !settings.jobs_paused && jobs.len()<2 && let Some(job)=db.claim_job()? {
                             if job.provider=="steamgriddb" && job.selected_url.is_none() && db.artwork_locked(&job.game_id,job.asset_kind)? {db.finish_job(&job,None)?;refresh(&db,&events,&ctx)?;continue;}
                             let client=providers.clone();let root=paths.artwork.clone();let permit=network.clone();
                             let current=match find_game(&db,&job.game_id){Ok(game)=>game,Err(_)=>{db.cancel_jobs(Some(&job.game_id))?;continue;}};
@@ -580,6 +581,24 @@ async fn process_job(
     client_id: Result<String>,
     root: &std::path::Path,
 ) -> Result<MetadataResult> {
+    if job.provider == "steamgriddb"
+        && let Some(asset) = game
+            .assets
+            .iter()
+            .find(|a| a.kind == job.asset_kind && a.path.is_file() && job.selected_url.is_none())
+    {
+        if !asset.thumbnail.is_file() {
+            bohca_metadata::repair_thumbnail(&asset.thumbnail)?;
+        }
+        return Ok(MetadataResult {
+            provider: "steamgriddb".into(),
+            title: None,
+            description: None,
+            external_id: None,
+            artwork: None,
+            fields: Default::default(),
+        });
+    }
     let key = key?;
     if job.provider == "igdb" {
         return client
