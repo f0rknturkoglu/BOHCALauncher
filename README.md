@@ -1,0 +1,191 @@
+# BOHCA Launcher
+
+**All your games. One bundle.**
+
+A native Windows game library that brings locally installed games and your Steam
+account library into one place. Built with **Rust 2024, egui/eframe, wgpu and
+SQLite**, with an offline-first library and optional online metadata.
+
+> **0.2.0 · Engineering alpha**
+> The launcher runs and the workflows below are implemented. This is an early,
+> unsigned build; v1.0 acceptance is still in progress. See the
+> [implementation status](docs/IMPLEMENTATION-STATUS.md) for delivery details.
+
+[Getting started](#getting-started) · [Store support](#store-support) ·
+[Development](#development) · [Roadmap](#roadmap) · [Documentation](#documentation)
+
+## What you can do
+
+- **Build one collection:** add EXEs, discover Steam/Epic/GOG installations,
+  select installed Windows applications, and sync Steam-owned games.
+- **Find and launch games:** search titles and tags, switch between virtualized
+  grid/list views, use favorites and saved views, and choose a launch profile.
+- **Keep control of identity:** review source copies, explicitly merge or split
+  records, repair launch targets, and hide games without deleting their files.
+- **Choose the artwork:** pick covers, heroes, logos and icons from SteamGridDB.
+  Batch missing artwork for the current filtered view.
+- **Enrich the details:** confirm an IGDB match for descriptions, genres,
+  platforms, developers, publishers, release dates and ratings. Lock edits so
+  later refreshes preserve your choices.
+- **Manage background work:** pause, resume, cancel and retry persistent metadata
+  jobs. Completed artwork survives an application restart.
+- **Take your library with you:** export/import JSON or create and restore
+  consistent SQLite backups. Artwork files need a separate copy when moving PCs.
+- **Set the UI frame limit:** choose **60, 120, 144 or 240 FPS**. VSync remains
+  enabled and idle windows remain event-driven.
+
+BOHCA has no telemetry, embedded web server, browser frontend or always-running
+daemon. Opening an existing library does not require an account or a connection.
+Online providers are used for requested work and previously queued metadata jobs.
+
+## Store support
+
+Local discovery and account access are separate capabilities. Finding a game on
+disk does not establish account ownership.
+
+| Source | Local discovery | Account library | Launching |
+| --- | --- | --- | --- |
+| Manual | User-selected EXE | Not applicable | EXE, arguments and working directory |
+| Steam | Registry, manifests and multiple library folders | Owned games via your Web API key and SteamID64 | Steam protocol |
+| Epic Games | Installed-game manifests | Not implemented; no account login | Epic launcher protocol |
+| GOG | Windows registry, including 32/64-bit views | Not implemented; no account login | Registered EXE |
+| Xbox / Microsoft Store | Installed applications selected by the user | Ownership and Game Pass sync not implemented | Windows application activation |
+| Amazon Games | Not implemented | Not implemented | Manual EXE fallback |
+
+Store clients, DRM and license checks still apply. BOHCA tracks the directly
+launched process when possible; store-protocol launches have unknown session
+duration. Imported Steam playtime is shown separately from BOHCA-tracked time.
+
+## Getting started
+
+### Build and run on Windows
+
+Use Windows x64, Git, the pinned **Rust 1.99.0 MSVC** toolchain, and Visual Studio
+Build Tools with the C++ build tools and Windows SDK. Windows 10 x64 build 19045
+is the current validation environment.
+
+```powershell
+git clone https://github.com/f0rknturkoglu/BOHCALauncher.git
+Set-Location BOHCALauncher
+cargo run --locked -p bohca-app
+```
+
+For guided environment setup, inspect the bootstrap script first. Check-only
+mode reports missing tools without installing them:
+
+```powershell
+.\scripts\bootstrap-windows.ps1 -CheckOnly
+```
+
+Follow [development setup](docs/DEVELOPMENT.md) for installation instructions.
+Node and Bun are optional agent-harness tools; they are not application or build
+dependencies.
+
+### Build your library
+
+1. Use **Add game** for an EXE or **Scan Steam** for local Steam installations.
+2. Open **Sources** to scan Epic/GOG or choose installed Windows applications.
+3. Configure optional providers in **Settings** and confirm metadata matches.
+4. Select a game to choose artwork, edit details or repair its launch profile.
+
+Importing a game never executes it. Failed or partial scans preserve the
+previous collection. See the [user guide](docs/USER-GUIDE.md) for the full flow.
+
+### Optional provider credentials
+
+| Provider | Required credentials | Enables |
+| --- | --- | --- |
+| Steam Web API | Your API key and 17-digit SteamID64 | Owned-library sync and source-reported playtime |
+| SteamGridDB | Your API key | Artwork search, previews and downloads |
+| IGDB | Twitch Client ID and a valid app access token | Game matching and structured metadata |
+
+Secrets are stored in the current user's **Windows Credential Manager**. Supply
+your own credentials through Settings; no shared keys ship with BOHCA. IGDB
+tokens currently require manual replacement when they expire. Steam privacy
+settings can limit account-library access.
+
+The database, artwork cache and logs live under the current user's Windows local
+app-data directory. Settings shows their exact locations. Back up your library
+before experimenting with an alpha build.
+
+## Development
+
+The workspace separates domain rules, persistence, Windows integration, discovery,
+metadata and UI work:
+
+| Crate | Responsibility |
+| --- | --- |
+| `bohca-core` | Domain models, IDs, settings and job contracts |
+| `bohca-database` | SQLite storage, migrations, backups and persistent queues |
+| `bohca-platform-windows` | Registry, credentials, native launch and Windows APIs |
+| `bohca-connectors` | Local store discovery and source snapshots |
+| `bohca-metadata` | Provider clients, artwork validation and cache maintenance |
+| `bohca-app` | Native UI, frame pacing and background workers |
+
+Filesystem, database and network work run outside the UI thread. See
+[architecture](docs/ARCHITECTURE.md) and [AGENTS.md](AGENTS.md) before contributing.
+
+### Checks
+
+```powershell
+cargo fmt --all -- --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo nextest run --locked --workspace
+cargo deny check licenses sources
+cargo audit
+```
+
+The 0.2.0 validation passed **22 offline tests**, plus one explicitly enabled live
+metadata-worker test. Live tests are ignored by default and require your own
+provider credentials. If nextest is unavailable, use `cargo test --locked --workspace`.
+
+### Windows packaging
+
+```powershell
+cargo build --release --locked -p bohca-app
+# PowerShell 7 and Inno Setup 6 are required for packaging:
+.\scripts\package-windows.ps1 -SkipBuild
+```
+
+Outputs are written to `dist/`: a versioned portable folder, ZIP, Windows
+installer and SHA-256 manifest. Packaging includes dependency/font license
+notices. The executable requires Microsoft's Visual C++ x64 runtime; the
+installer checks for it. Packaging does not publish a GitHub release.
+
+## Roadmap
+
+| Area | Current state | Remaining work |
+| --- | --- | --- |
+| Native shell and local library | Implemented | Continued usability and regression testing |
+| Unified sources | Partial | Field-level sync diffs, Amazon discovery, richer identity review |
+| Metadata and artwork | Partial | Broader interactive/offline validation, HTTP range resume, provider priorities |
+| Accounts and migration | Partial | Epic/GOG and other account connections, subscriptions, Playnite import |
+| Windows release | Partial | Performance gates, clean-machine installation checks, final security review and signing |
+
+The frame-limit settings are implemented; actual 120/144/240 FPS presentation
+has not been validated. The measured test-window display mode was 60 Hz.
+The 150 MB memory and sub-second startup targets are also still open. Current
+measurements and their limits are recorded in the
+[0.2.0 performance report](docs/PERFORMANCE-0.2.0.md).
+
+See the [full roadmap](docs/ROADMAP.md) and
+[product contract](docs/PRODUCT-CONTRACT.md) for the v1.0 acceptance criteria.
+
+## Documentation
+
+| Guide | Contents |
+| --- | --- |
+| [User guide](docs/USER-GUIDE.md) | Library, launch profiles, metadata, backups and diagnostics |
+| [Implementation status](docs/IMPLEMENTATION-STATUS.md) | Implemented, partial and outstanding work |
+| [Source capabilities](docs/CONNECTORS.md) | Discovery rules and account limitations |
+| [Metadata](docs/METADATA.md) | Providers, field locks, artwork and job recovery |
+| [Database](docs/DATABASE.md) | Schema, migrations and recovery |
+| [Development setup](docs/DEVELOPMENT.md) | Windows tools, bootstrap and build workflow |
+| [Agent harness](docs/AGENT-HARNESS.md) | Optional coding-agent setup |
+| [Performance](docs/PERFORMANCE-0.2.0.md) | Current measurements and unverified targets |
+
+## License
+
+BOHCA source is dual-licensed under [MIT](LICENSE-MIT) or
+[Apache-2.0](LICENSE-APACHE), at your option. Dependencies and fonts retain their
+own terms; see [license and distribution notes](docs/LICENSES.md).
