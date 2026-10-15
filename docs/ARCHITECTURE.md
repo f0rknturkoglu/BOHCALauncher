@@ -5,8 +5,8 @@
 | Crate | Responsibility / direct dependencies |
 |---|---|
 | bohca-core | Serde domain DTOs, stable UUIDs, source/capability models, typed launch targets and input validation. No GUI/SQLite/HTTP. |
-| bohca-database | rusqlite (bundled SQLite), schema v1, transactions, reconciliation, overrides, sessions, durable jobs, consistent backups/exports. |
-| bohca-connectors | Bounded Valve KeyValues parser, Steam/Epic local discovery, GOG adapter. Depends on core/platform, not GUI. |
+| bohca-database | rusqlite (bundled SQLite), schema v3, transactions, reconciliation, overrides, sessions, durable jobs, consistent backups/exports. |
+| bohca-connectors | Bounded Valve KeyValues parser, Steam/Epic local discovery, GOG and Amazon adapters; bounded indexed identity candidate generation lives in core. Depends on core/platform, not GUI. |
 | bohca-platform-windows | Windows registry, WinRT package enumeration/activation, URI handoff, Windows Credential Manager, direct process launch, user data paths. |
 | bohca-metadata | reqwest/rustls, SteamGridDB/IGDB/Steam Web API clients, throttling, URL/body/image limits, atomic artwork/thumbnail writes. |
 | bohca-app | Thin entry point, native UI, bounded command/event channels and the database-owner worker. |
@@ -56,10 +56,28 @@ operations. No Electron/Tauri/Node/Python runtime enters the app.
 eframe's explicit `clipboard` feature enables native Ctrl+C/Ctrl+V in text fields.
 Credentials use current-user WinCred generic records; the first alpha's
 PasswordVault remains a legacy read fallback. Small documented unsafe blocks
-are confined to the WinCred buffer ownership boundary. WinRT PasswordVault.Add
+are confined to WinCred and DPAPI allocation/ownership boundaries.
+Amazon cached entitlement data uses CryptUnprotectData with UI forbidden; native
+buffers are cleared and freed. Only game entitlement metadata is decoded; the
+Amazon secure/authentication database is never opened. WinRT PasswordVault.Add
 hung during live setup on this machine, so new writes no longer use it.
 The WinCred buffers follow Microsoft's [CredWriteW](https://learn.microsoft.com/en-us/windows/win32/api/wincred/nf-wincred-credwritew)
 and [CREDENTIALW](https://learn.microsoft.com/en-us/windows/win32/api/wincred/ns-wincred-credentialw) contracts.
+
+Synchronization and identity persistence are extracted into database/sync.rs
+and database/identity.rs. Sources and identity review UI use focused child
+modules under app/src/ui/. Local, live-account and cached-account operations
+remain distinct. Field changes and reconciliation commit in one transaction;
+large removals require explicit confirmation of a fresh complete local scan.
+Identity suggestions use title/token/external-ID buckets, bounded comparisons
+and stable catalog-pair rejections. Their generation runs on the owner worker,
+never the egui thread; no fuzzy match changes canonical identity.
+
+Amazon database observation opens source files read-only, double-reads bounded
+main/WAL bytes for stability, then recovers/queries a private temporary replica.
+Only the replica may create/checkpoint sidecars. An active rollback journal,
+unstable copy or unsupported schema fails safely. Unknown/malformed rows make
+the installed scan partial. No whole-disk or recursive executable discovery occurs.
 
 The current view snapshot loads the whole indexed domain set, while drawing
 is virtualized. Large-library measurements are in PERFORMANCE.md. The UI and

@@ -1,21 +1,25 @@
-# v1 roadmap
+# v1 roadmap — 0.3.0-alpha
 
-| Milestone | Status | Gate |
+| Milestone | Status | Delivery / remaining gate |
 |---|---|---|
-| M0 repository/native shell | Implemented | Native wgpu window, four destinations, settings, SQLite initialization, logging |
-| M1 local library | Implemented | Persistent manual/Steam library, direct/Steam launch profiles, search/grid/list, details and installed status |
-| M2 unified sources | Partial | Epic/GOG local and Store picker work; Amazon, richer mappings and field-level sync diffs remain |
-| M3 metadata/repair | Partial | All four asset kinds, richer IGDB, scoped batches, pause/retry/cancel/resume, claim generations and safe cache cleanup implemented; full interactive/offline stress acceptance remains |
-| M4 user workflow/accounts | Partial | Steam owned-library API live verified (1,014 games), separate imported playtime, favorites/tags/saved views, process sessions and portability; other accounts and Playnite import remain |
-| M5 Windows release | Partial | Native release/portable/installer tooling, resources and dependency checks; complete measurements, signing and full v1 acceptance remain |
+| M0 native shell | Implemented | Native wgpu window, four destinations, SQLite, settings, logging |
+| M1 local library | Implemented | Manual/Steam library, launch profiles, virtualized search/grid/list |
+| M2 unified sources | Implemented for supported formats | Accurate transactional diffs, safe Amazon discovery, reviewed cross-store identity, Sources/Health integration |
+| M3 metadata/repair | Partial | Four artwork kinds, IGDB locks, persistent queues/cache implemented; broader interactive/offline stress and byte-range resume remain |
+| M4 accounts/workflow | Partial | Steam API and Amazon cached observations, favorites/tags/views/sessions/backups; live non-Steam accounts, subscriptions and Playnite import remain |
+| M5 Windows release | Partial | Versioned alpha packaging; performance gates, clean-machine checks, final review/signing remain |
 
-Next: complete real-library interactive/offline stress validation, then complete
-field-level source diffs, Amazon discovery where feasible and supported identity mappings. Broaden
-account access only after verifying sustainable authorization/protocol support.
-Measure real cold/warm artwork and active queues before setting v1 performance gates.
-60/120/144/240 FPS native caps are implemented. Current test-window display mode
-is 60 Hz; higher-refresh presentation has not yet been validated on matching hardware.
+M2 scope is bounded and explicit: no automatic fuzzy merges, Amazon login/live
+API or guessed launch protocol. Unsupported source formats fail safely and
+candidate reports disclose limits. Broader regional/edition mappings can add
+evidence later without changing human confirmation requirements.
 
-The repository can track alpha development independently of a finished release.
-A v1.0 release label and publication require the complete product acceptance
-contract and explicit user authorization.
+Next: M3 interactive/offline stress using the expanded real library, followed
+by measured artwork-heavy/cold/warm/active-queue performance. Keep 60/120/144/240
+controls and graphics defaults stable; higher-refresh presentation and the
+150 MB/sub-second startup targets remain unverified/unmet.
+
+Source development and local alpha packages are separate from v1 publication.
+Source publication was authorized separately; no GitHub binary release is part
+of this milestone. A finished v1.0 label needs
+the complete acceptance contract and explicit publication authorization.

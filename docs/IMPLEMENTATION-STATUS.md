@@ -1,117 +1,141 @@
 # Implementation status — 2026-10-16
 
-Current product version: **0.2.0 engineering alpha. v1.0 acceptance is incomplete.**
-Source and documentation are versioned together. Release artifacts are built
-locally; no signed public v1.0 release is available. Original bootstrap
-configuration and user files are preserved.
+Current version: **0.3.0-alpha. Full v1.0 acceptance is incomplete.**
+Work continues from GitHub main 84b907c with the existing native six-crate
+workspace. Source publication was explicitly authorized after milestone delivery.
+No GitHub release is part of this update. Existing 0.1/0.2 packages and user data
+are retained.
 
 ## Implemented
 
-- **M0:** six-crate Rust 2024 workspace; native eframe/egui 0.37/wgpu window
-  genuinely launched on Windows, four surfaces, visual system, schema migration,
-  background DB owner, rolling local logs, settings and native file dialogs.
-- **M1:** persistent manual EXEs/argv/working directory, direct process launch,
-  Steam multi-library VDF/appmanifest scanner, Steam URI profiles, installed
-  status, virtualized grid/list, cached search, presets, details and profile repair.
-- **Beyond M1:** Epic manifests, GOG registry, WinRT application picker/activation;
-  separate canonical/catalog/entitlement/install models; manual merge/split;
-  conservative partial/failed snapshot behavior; sync history and real findings.
-- SGDB/IGDB/Steam Web API clients; user-controlled protected credentials,
-  persistent retry queue, artwork originals/thumbnails/preview picker,
-  field/provenance/identity/artwork locking. SteamGridDB and IGDB live calls verified.
-- Fixed native Ctrl+V by enabling eframe's clipboard feature. Credential writes
-  now use current-user Windows Credential Manager; legacy PasswordVault reads remain.
-- 0.1.1 fixes missing favorite/launch glyphs: the favorite star is painted as
-  vector lines, and Launch uses text. Cards explicitly use top-down content
-  layout inside horizontal grid rows, preventing artwork/title/badges from
-  widening each card. Versioned output folders preserve a running older build.
-- Favorites/tags/saved queries, reversible hide/restore, direct-PID sessions,
-  additive JSON import/export, validated SQLite backup/restore with recovery.
-- **0.2.0:** native 60/120/144/240 FPS caps, scoped metadata batches, per-game
-  cancellation, persistent pause/resume/retry and stale-claim rejection. Grid,
-  hero, logo and icon workflows include ICO decoding and aspect-preserving previews.
-- Six structured IGDB fields, editable locks and provider-field restore; separate
-  source-reported playtime and correct Unplayed filtering. Current-user Steam
-  Web API key and SteamID64 configured; live response returned 1,014 owned games.
-  The actual library now has 1,015 canonical records including existing local data.
-- Soft cache quota and safe cleanup preserve current, recent and unmanaged files.
-  Schema 2 migration takes a recovery backup; restoring schema 1 upgrades a copy.
+- **M0/M1:** native egui/eframe/wgpu shell, persistent manual/Steam library,
+  virtualized grid/list/search, favorites/tags/views, launch profiles, Windows
+  activation and directly tracked process sessions. Store-URI duration remains
+  unknown. Existing Epic/GOG/Windows-app discovery and metadata workflows remain.
+- **M2 synchronization:** transactional added/updated/unchanged/unavailable
+  counters; actual title/playtime/installation/executable/launch/positive
+  entitlement diffs; field history with bounded pages; distinct operation status.
+  Legacy v0.2 observed counters retain their original count_version=1 meaning.
+  No-op reimports produce zero updates. Failed/partial/empty account responses
+  cannot remove installations or revoke observed ownership.
+- **M2 recovery:** schema 3 migration from 1/2 takes recovery backups; existing
+  metadata, jobs, catalog/identity IDs and profiles survive. Old-schema backup
+  restore upgrades a copy, preserving the original backup. Old JSON exports stay
+  supported; rejection decisions are additive to export/import.
+- **M2 Amazon local:** bounded read-only source observation, stable main/WAL
+  replicas, table/column validation, Installed/path checks, cancellation and
+  partial failures. No guessed EXE/protocol, game execution, updater or installer.
+- **Amazon real-data extension requested during this milestone:** separate
+  CachedAccount import from Entitlements.sqlite. Current-user DPAPI metadata
+  decoding accepts only validated LIVE/Sonic:Game product IDs/titles; no auth
+  store, login, token acquisition, network API or subscription inference.
+  Cached ownership is explicitly labeled potentially stale.
+- **M2 identity:** deterministic external-ID/title/token buckets; confidence,
+  evidence and conflict details; explicit merge via existing transaction;
+  persistent rejection/deferral and reconsideration. No automatic fuzzy merge.
+  Limits/disclosed truncation prevent quadratic all-library comparison.
+- **Sources/Health:** separate source capabilities and local/account/cache
+  timestamps, record/count/status details, paged history, candidate review,
+  source-error retry and change inspection. Missing paths group by source;
+  an outage suppresses repetitive per-profile warnings. Large-removal proposals
+  (at least 10 copies and half a source) remain partial until an explicitly
+  confirmed fresh complete scan.
+- **Existing 0.2:** four artwork kinds, SGDB/IGDB, six structured field locks,
+  persistent pause/cancel/retry/resume queues, claim generations, cache cleanup,
+  backups/JSON, native clipboard and 60/120/144/240 frame caps remain implemented.
 
-## Modules/files
+## Actual new code
 
-`crates/bohca-{core,database,connectors,platform-windows,metadata,app}`;
-workspace Cargo.toml/Cargo.lock; database schema.sql and persistence tests;
-native workflow test; isolated database benchmark example. Windows resources
-in build.rs, Inno Setup source and package/notices scripts. Product, architecture,
-source, storage, metadata, user and performance documents accompany the code.
+- core/src/identity.rs: indexed candidate generation and confidence evidence.
+- database/src/sync.rs and identity.rs: reconciliation/history/decisions;
+  migrate_v3.sql and schema.sql: additive schema/index changes.
+- connectors/src/amazon.rs and amazon/account.rs: installed/cache readers;
+  platform-windows/src/entitlement_data.rs: documented current-user DPAPI boundary.
+- app/src/ui/sources.rs and identity.rs: focused native surfaces, reusing App;
+  worker commands/events reuse the existing DB owner and background task model.
+- database/tests/sync_identity.rs, core/tests/identity.rs, connectors/tests/amazon.rs,
+  schema_v2 fixture and worker/DPAPI tests cover the new behavior.
+- connectors/examples/amazon_probe.rs validates actual data in isolation by
+  default; --apply explicitly backs up and imports Amazon observations only.
+- database/examples/m2_benchmark.rs measures 2k/10k records. Windows measurement
+  and packaging scripts accept distinct fixture/report names and alpha versions.
 
-## Validation
+## Verification
 
-The default nextest run passed **22 offline tests across 10 binaries**, covering malformed VDF,
-multi-library discovery, failed/partial sync preservation, identity decisions,
-queue restart/deduplication, backup/restore/JSON roundtrip, untrusted URLs/images
-and a persisted manual game launching an explicit Windows system test process.
-Exclusive library ownership prevents a second process from performing recovery
-over a live owner's sessions, jobs or sync runs; lock release/reopen is tested.
-`cargo clippy --workspace --all-targets -- -D warnings`, license/source checks
-and cargo-audit were run; final build/measurement details are in PERFORMANCE.md.
-Native release UI smoke opened a real HWND and exited successfully without screenshots
-or browser/E2E scaffolding. Offline tests require no provider credentials.
-The separate opt-in provider_probe used user-supplied credentials: SteamGridDB
-returned 10 Portal 2 search candidates and 40 grids, decoded a 320×479 preview,
-downloaded original/thumbnail, recovered an interrupted SQLite job and persisted
-selection/completion. IGDB authenticated search plus title/summary retrieval passed.
-The user-provided Twitch Client Secret was exchanged once for an app token;
-only the Client ID and access token are stored, never the Client Secret.
-The expanded probe passed all four asset kinds, including ICO, and six IGDB fields.
-Additional checks cover a 2,000-game/8,000-asset queue, schema 1 upgrade/restore,
-claim generation, safe cache eviction and real paused-worker batch/cancel/resume.
-An explicitly run opt-in live worker test also passed: a five-job SGDB/IGDB batch
-was paused after the first asset, the worker was restarted, remaining work finished,
-completed asset paths and user title/genre locks were preserved. This live test is
-ignored by default; CI does not require user credentials or network access.
+**36 offline tests passed; one live provider test remains ignored by default.**
+Tests cover unchanged imports, per-field changes, user/source profile preservation,
+complete/partial disappearance, large-removal confirmation, API failure/empty
+response safety, v1/v2 migration and restore, legacy history semantics, locks,
+four artwork kinds, queue restart, JSON, rejected identities and manual merge/split.
+The native worker command test exercises field-history delivery, rejection,
+reconsideration, merge and split. Native DPAPI roundtrip uses synthetic metadata.
+10,000 candidate inputs produce 5,000 indexed cross-store comparisons; huge
+ambiguous buckets stay bounded. No browser/screenshot/E2E framework was added.
 
-Release outputs were compiled locally: `bohca.exe` (~21 MiB), a portable ZIP
-and Inno Setup installer. Executable/version resources and package hashes were
-checked; installation/uninstallation on a clean Windows machine was not tested.
-The Microsoft Visual C++ x64 runtime is required and checked by the installer.
+Format, all-target Clippy (-D warnings), cargo-deny licenses/sources, cargo-audit
+(501 locked dependencies) and cargo-machete checks passed during the milestone.
+The opt-in SGDB/IGDB live test was not rerun; 0.2's successful live verification
+is historical. Existing provider code paths and their regression tests remain.
 
-## Partial / blocked / not started
+Amazon's actual installed-game database was found after the user installed the
+client: supported schema, **0 installed rows**. Its separate cache contained
+**217 validated positive game entitlements**. The Rust probe imported these into
+an isolated SQLite database, repeated with zero updates and inferred zero
+installations. Nonempty installed libraries and malformed/busy/WAL cases are
+fixture-verified. No real entitlement/credential fixtures are committed.
 
-- **M2 Partial:** Amazon local adapter and field-level sync diffs absent.
-  Source "changed" counts are explicitly labeled observed. Cross-store merging
-  is manual, not automatic fuzzy identity resolution. Store apps need user classification.
-- **M3 Partial:** implemented/live-verified core pipeline; full interactive/offline
-  stress acceptance remains. HTTP byte-range continuation is absent; interrupted
-  assets retry atomically, while completed assets are retained. Provider priority
-  ordering is fixed and richer cross-provider match review remains.
-- **M4 Partial:** Steam owned-library sync is live verified and applied;
-  other account protocols, subscription sync and Playnite migration **Not Started**.
-  Exact per-process duration is supported; URI/process-tree duration is unknown.
-- **M5 Partial:** local release packaging is provided; no signing/publishing.
-  Full offline/artwork cold/warm/active-job performance matrix, final release
-  security review and every acceptance gate are not complete.
+At the user's request, the real Amazon observations were applied after isolated
+validation and recovery/extra backups: **1,015 existing canonical games retained,
+1,232 total, 217 cached Amazon records and seven cross-store review suggestions**.
+No automatic merges or production Steam resync were performed. The existing
+1,014-account-game validation path is retained.
 
-Initial measurements are in PERFORMANCE.md; current FPS/monitor measurements are
-in PERFORMANCE-0.2.0.md. The test-window display currently reports 60 Hz, so
-120/144/240 Hz presentation is not validated by this machine's current test mode.
-Machine-specific warm startup/idle figures do not establish a complete cold/warm
-artwork benchmark or sustained 60 FPS. The full v1 performance gate remains open.
+Release 0.3.0-alpha was compiled and its native 2k/10k scrolling windows exited
+successfully. At 10k: 5k indexed candidates in 81.69 ms, initial source import
+2.90 s, no-op rescans zero updates; native working set 175.4 MiB, p95 UI CPU
+2.083 ms, 60.02 observed UI frames/s on a 60 Hz current mode. These are single
+observations, not guaranteed improvements. PERFORMANCE-0.3.0-alpha.md records
+the full method, changed fixture, prior baseline and remaining gates.
 
-## Next-agent commands and next implementation step
+Versioned 0.3.0-alpha portable EXE/ZIP and Inno Setup installer are prepared.
+PE version, ZIP executable/report payload and SHA-256 manifest were verified;
+0.2 ZIP/installer hashes remain unchanged. These are unsigned local artifacts;
+clean-machine install/upgrade/uninstall was not performed. Migration guidance is
+included in RELEASE-0.3.0.md. Binary release publication remains a separate action.
 
-```powershell
+## Partial / Blocked / Not Started
+
+- **M2 Implemented for supported formats:** source diffs, native Amazon local,
+  conservative reconciliation and reviewed identity suggestions. Broader client
+  versions, regional/edition vocabularies and richer mappings remain extensible.
+- **M3 Partial:** full real-library interactive/offline stress, HTTP byte-range
+  continuation and editable provider priority remain. Completed assets survive
+  restart; interrupted downloads retry atomically.
+- **M4 Partial:** Steam API and Amazon cached observations work. Live Epic/GOG/
+  Amazon account login, subscription sync and Playnite/shortcut import are
+  **Not Started** and were explicit non-goals.
+- **M5 Partial:** packaging tooling exists; clean-machine install/upgrade/uninstall,
+  final security review, signing and publishing remain. 150 MB/sub-second startup
+  and higher-refresh presentation gates remain open.
+- **Blocked:** no implementation blocker. A populated real Amazon installed
+  library is unavailable on this machine; its nonempty cases use fixtures.
+
+## Next milestone and reproducible commands
+
+Next: M3 real-library interactive/offline and artwork/active-queue stress, then
+performance profiling and sustained presentation checks on matching hardware.
+Do not infer live account connectivity from configured keys or cached entries.
+
+~~~powershell
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo nextest run --workspace
-cargo run -p bohca-app
-cargo run --release -p bohca-database --example benchmark
-cargo run -p bohca-app --example provider_probe
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo nextest run --locked --workspace
+cargo run --locked -p bohca-connectors --example amazon_probe
+cargo run --release --locked -p bohca-database --example m2_benchmark
+cargo run --locked -p bohca-app -- --data-dir C:\absolute\isolated-library
 .\scripts\package-windows.ps1
-```
+~~~
 
-Next concrete step: complete real-library interactive/offline stress validation,
-then implement field-level source diffs and investigate a verified local Amazon
-reader. Broaden supported account integrations and Playnite import only against
-stable, verified formats/protocols. Profile memory and validate high-refresh
-presentation on matching display modes before claiming the v1 performance gate.
+See RELEASE-0.3.0.md, DATABASE.md and CONNECTORS.md for migration/source limits;
+PERFORMANCE-0.3.0-alpha.md records this milestone; PERFORMANCE-0.2.0.md remains
+the previous historical baseline.

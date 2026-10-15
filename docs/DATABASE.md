@@ -1,80 +1,96 @@
-# Database contract (schema v2)
+# Database contract (schema v3)
 
-SQLite uses application_id `0x424F4843`, user_version 2, foreign_keys=ON,
-trusted_schema=OFF, WAL and synchronous=NORMAL. It has one background owner,
-a five-second busy timeout, explicit transactions and indexed foreign-key paths.
-An exclusive OS lock on `<database path>.lock` is held for the connection's
-lifetime, before schema access and restart recovery. A second BOHCA process
-cannot reset another process's active sessions/jobs/sync operations. The empty
-sidecar is retained; OS handle release, including crashes, releases the lock.
-Unknown/future/unrelated databases are rejected. Fresh databases use schema v2.
-Version 1 upgrades first take a consistent `before-schema-2-<uuid>.sqlite3`
-recovery backup beside the database, then transactionally rebuild the jobs table.
-IDs/state/errors/attempts survive; legacy jobs default to grid. Version 1 backups
-are validated, copied to a temporary database and upgraded before restore; the
-source backup remains unchanged. Restore also saves the current library first.
+SQLite uses application_id 0x424F4843, user_version 3, foreign keys,
+trusted_schema=OFF, WAL and synchronous=NORMAL. One background owner holds an
+exclusive OS lock on <database>.lock before opening/recovering SQLite. The
+five-second busy timeout and ownership rules from 0.2 are preserved.
 
-## Tables
+## Migration and recovery
 
-- `games`: canonical UUID and fallback title/favorite.
-- `catalog_entries`: unique (source, source_id), canonical FK, original title,
-  imported playtime. Title similarity never changes this mapping.
-- `entitlements`: independently observed owned/subscription access. Absence of
-  an entitlement is unknown, not proof of lack of ownership.
-- `installations`: source catalog + path, executable, present flag, last seen.
-- `launch_profiles`: typed JSON target, source/user origin and preferred copy.
-- `external_ids`: provider identity and user-approved flag.
-- `metadata_values`: provider, field, value and timestamp; provider provenance is retained.
-- `user_overrides`: locked title/description/artwork and reversible hidden-library state.
-- `artwork_assets`: selected original/thumbnail paths and origin URL.
-- `tags` / `game_tags`: normalized associations independent from source refresh.
-- `play_sessions`: observed process duration or untracked/interrupted state.
-- `sync_runs` / `sync_changes` / `connector_state`: durable operation history and last successful state.
-- `jobs`: unique (game, provider, asset_kind), retry/due/error/state, claim generation
-  and optional selected artwork URL. Generation guards reject stale completions.
-- `settings`: JSON preferences and saved smart filters; no credentials.
-- `identity_overrides`: explicit manual catalog → canonical decisions.
+Fresh databases create schema 3 transactionally. Schema 2 upgrades first create
+a consistent before-schema-3-<uuid>.sqlite3 recovery backup, then atomically add
+the v3 columns/tables/indexes. Schema 1 still upgrades its jobs table through v2
+(with its before-schema-2 backup), then upgrades through v3. Each step updates
+user_version in its own transaction; restarting a completed migration does not
+reapply it. Future/unrelated schemas are rejected.
 
-Only complete local snapshots can mark missing installations absent. Partial
-or failed scans preserve previous installations, entitlements and metadata.
-Account refresh currently adds/updates positive entitlements conservatively;
-it does not revoke ownership on omission/empty responses. Existing artwork
-and user overrides are independent of discovery. Local scans never create an
-owned entitlement. All incoming snapshot records validate before transaction.
+Schema 1/2/3 backups are validated before restore. Restore first backs up the
+current library, copies the selected backup to a private temporary database,
+upgrades the copy, and restores it. The source backup is never modified. The
+older 0.2 binary rejects a v3 library; return to an explicit pre-upgrade backup
+if you need to use that binary. Credentials remain outside SQLite in WinCred.
 
-Manual merges require a user-confirmed game/edition match. They move catalog,
-profile and session relationships, preserve tags and non-conflicting overrides,
-and keep old conflicting metadata as hidden historical containers. Pending work
-for the old canonical record is cancelled. Split reassigns one catalog record
-to a fresh UUID; imported playtime remains source-specific. Historical observed
-sessions stay on the original canonical record when splitting.
+## Existing data
 
-Sync `changed` currently counts existing records observed, not a field-level
-diff; the UI labels it "observed". Explicit per-field sync changes remain M2 work.
+games and catalog_entries retain their canonical/source IDs. Installations,
+owned/subscription observations, metadata_values, user_overrides, external_ids,
+all four artwork kinds, tags, favorites, sessions, launch profiles and asset jobs
+retain their relationships. Schema 2 job kinds, selected URLs, retry state and
+claim generations remain unchanged. Running work recovers as before.
 
-Bulk queue creation is transactional and deduplicated. Pause converts running
-jobs to pending without charging a retry; restart resumes only unfinished work.
-Cancellation invalidates the claim generation. Selected URLs are durable;
-manual selection locks only that artwork kind. Active-session time and source
-reported playtime stay separate. Imported positive playtime excludes a game
-from Unplayed without creating BOHCA-observed session time.
+launch_profiles gains source_available (default 1). A complete local observation
+without the previously supplied source target disables that source profile,
+preserving its ID/target/session references for history. A later positive target
+reactivates the same profile. Partial observations do not disable it. User
+profiles and preferred choices remain independent.
+
+## Accurate synchronization
+
+sync_runs gains unchanged and count_version. New runs use count_version=2;
+legacy runs retain count_version=1 and changed continues to mean observed for
+those rows. The old sync_changes rows remain intact. New summary rows distinguish
+added, updated, unchanged and unavailable. No timestamps/last-seen refreshes are
+counted as meaningful updates.
+
+sync_fields contains an indexed, append-only field history: run/catalog ID,
+change kind, field name and previous/current representations. It records title,
+source playtime, installation path/presence, executable, source launch target,
+and new positive owned/subscription observations. Launch arguments are compared
+for correctness but their values are omitted from history. Source IDs remain
+authoritative. A no-op rescan has zero updated records and no field entries.
+
+Changes and reconciliation share one transaction. A run must match the source,
+scope and running state before it accepts a snapshot. Local observations never
+grant ownership. Account/CachedAccount observations never infer installation,
+revoke ownership on omission, or clear installation records. Empty account
+responses are rejected. Subscription observations remain separate from owned.
+
+Only complete local scans can reconcile absent installations, excluding the
+incremental manual/Windows-app picker workflows. Unavailable counts distinct
+catalog records losing their last observed installation; a moved installation
+remains installed and is an update. A record can have both changed fields and
+become unavailable. Partial/failed scans never reconcile absence.
+
+At least 10 proposed missing copies comprising at least half of current source
+installations triggers a partial result with no removals. Sources allows an
+explicitly confirmed fresh scan; its complete result may reconcile these copies.
+This is separate from scan status and never removes catalog/entitlement data.
+
+History loads the newest 100 runs. Field detail uses keyset pagination, 100 rows
+per request. source/scope/run and field/run indexes bound those reads. Local,
+Account and CachedAccount timestamps are derived separately from completed runs.
+
+## Identity suggestions
+
+identity_decisions stores an ordered pair of stable catalog IDs, rejected/later,
+and decision time. Suggestions themselves are derived off the UI thread from
+source titles and approved external IDs. Same-source/same-canonical pairs are
+excluded. Rejecting a candidate persists across scans/restarts; clearing a
+decision allows reconsideration. Indexed decision reads only fetch current
+candidates. Limits are 100,000 inputs, 128 rows per bucket, 50,000 comparisons
+and 5,000 reported candidates; truncation is explicit.
+
+Confirmation reuses the existing merge transaction and identity_overrides.
+Profiles, source mappings, sessions, favorite/tags and nonconflicting locked
+metadata/artwork survive. Conflicting values remain in the old historical
+canonical container. Split preserves catalog IDs and reassociates source profiles;
+observed historical sessions remain on the original canonical record.
 
 ## Portability
 
-Backup uses SQLite's online backup API, a temporary destination and no-clobber
-commit. Restore validates application/schema/integrity/foreign keys and first
-creates a separate recovery backup. Active source/metadata jobs must be cancelled
-before restore. Recoveries are stored in the data directory's `backups/` folder.
-
-JSON export format `bohca-library`, version 1, contains `exported_at` and a `tables`
-object. Each table contains column-name → scalar-value rows. Included tables
-cover games, source mappings, entitlements, installations, profiles, metadata,
-overrides, artwork references, tags, sessions, identity overrides and settings.
-Jobs, sync history, credentials and log contents are not exported. Artwork bytes
-are on disk and must be copied separately; paths alone are not portable assets.
-
-Import is transactional/additive (`INSERT OR IGNORE`), validates known tables,
-columns, UUIDs and typed launch targets, limits input to 64 MiB / 500,000 rows,
-and never executes imported paths. Existing IDs/settings/overrides win conflicts.
-Export/backup refuse to overwrite an existing destination. Hide/restore is a
-reversible library deletion that never removes installation files.
+JSON format remains bohca-library/version 1. identity_decisions is additive;
+old exports without that table remain supported. Old launch-profile rows without
+source_available default to available. Other existing row/column validation,
+64 MiB / 500,000-row limits, no-clobber outputs and additive conflict handling
+remain unchanged. Jobs, sync history, secrets and log contents are not exported.
+Artwork files still need a separate copy. SQLite backups include all tables.

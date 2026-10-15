@@ -3,10 +3,12 @@
 **All your games. One bundle.**
 
 A native Windows game library that brings locally installed games and your Steam
-account library into one place. Built with **Rust 2024, egui/eframe, wgpu and
+account library into one place. Amazon account games can also be imported from
+the current Windows user’s local client cache, separately from installed games.
+Built with **Rust 2024, egui/eframe, wgpu and
 SQLite**, with an offline-first library and optional online metadata.
 
-> **0.2.0 · Engineering alpha**
+> **0.3.0-alpha · Engineering alpha**
 > The launcher runs and the workflows below are implemented. This is an early,
 > unsigned build; v1.0 acceptance is still in progress. See the
 > [implementation status](docs/IMPLEMENTATION-STATUS.md) for delivery details.
@@ -22,11 +24,14 @@ SQLite**, with an offline-first library and optional online metadata.
   grid/list views, use favorites and saved views, and choose a launch profile.
 - **Keep control of identity:** review source copies, explicitly merge or split
   records, repair launch targets, and hide games without deleting their files.
+  Review indexed cross-store suggestions with evidence, conflicts and persistent rejections.
 - **Choose the artwork:** pick covers, heroes, logos and icons from SteamGridDB.
   Batch missing artwork for the current filtered view.
 - **Enrich the details:** confirm an IGDB match for descriptions, genres,
   platforms, developers, publishers, release dates and ratings. Lock edits so
   later refreshes preserve your choices.
+- **Inspect actual synchronization changes:** separate added, updated, unchanged
+  and unavailable records, inspect paged field changes, and review large-removal proposals.
 - **Manage background work:** pause, resume, cancel and retry persistent metadata
   jobs. Completed artwork survives an application restart.
 - **Take your library with you:** export/import JSON or create and restore
@@ -50,7 +55,7 @@ disk does not establish account ownership.
 | Epic Games | Installed-game manifests | Not implemented; no account login | Epic launcher protocol |
 | GOG | Windows registry, including 32/64-bit views | Not implemented; no account login | Registered EXE |
 | Xbox / Microsoft Store | Installed applications selected by the user | Ownership and Game Pass sync not implemented | Windows application activation |
-| Amazon Games | Not implemented | Not implemented | Manual EXE fallback |
+| Amazon Games | Read-only installed-game database | Local cached entitlement observations; no login/live sync | Manual EXE profile |
 
 Store clients, DRM and license checks still apply. BOHCA tracks the directly
 launched process when possible; store-protocol launches have unknown session
@@ -84,7 +89,8 @@ dependencies.
 ### Build your library
 
 1. Use **Add game** for an EXE or **Scan Steam** for local Steam installations.
-2. Open **Sources** to scan Epic/GOG or choose installed Windows applications.
+2. Open **Sources** to scan Epic/GOG/Amazon or choose installed Windows applications.
+   Amazon’s separate cached-account action imports validated cached game entitlements.
 3. Configure optional providers in **Settings** and confirm metadata matches.
 4. Select a game to choose artwork, edit details or repair its launch profile.
 
@@ -98,6 +104,11 @@ previous collection. See the [user guide](docs/USER-GUIDE.md) for the full flow.
 | Steam Web API | Your API key and 17-digit SteamID64 | Owned-library sync and source-reported playtime |
 | SteamGridDB | Your API key | Artwork search, previews and downloads |
 | IGDB | Twitch Client ID and a valid app access token | Game matching and structured metadata |
+
+Amazon cached-library import reads only game entitlements already stored by the
+installed client. It requires the same Windows user, may be stale or contain prior
+account observations, and does not establish current server access. No Amazon
+authentication database or login credentials are imported.
 
 Secrets are stored in the current user's **Windows Credential Manager**. Supply
 your own credentials through Settings; no shared keys ship with BOHCA. IGDB
@@ -135,9 +146,9 @@ cargo deny check licenses sources
 cargo audit
 ```
 
-The 0.2.0 validation passed **22 offline tests**, plus one explicitly enabled live
-metadata-worker test. Live tests are ignored by default and require your own
-provider credentials. If nextest is unavailable, use `cargo test --locked --workspace`.
+The 0.3.0-alpha validation passed **36 offline tests**. The optional live
+metadata-worker test is ignored by default and was not rerun for this milestone;
+it requires your own provider credentials. If nextest is unavailable, use `cargo test --locked --workspace`.
 
 ### Windows packaging
 
@@ -157,16 +168,16 @@ installer checks for it. Packaging does not publish a GitHub release.
 | Area | Current state | Remaining work |
 | --- | --- | --- |
 | Native shell and local library | Implemented | Continued usability and regression testing |
-| Unified sources | Partial | Field-level sync diffs, Amazon discovery, richer identity review |
+| Unified sources | Implemented for supported formats | Broader client-format coverage and contextual matching evidence |
 | Metadata and artwork | Partial | Broader interactive/offline validation, HTTP range resume, provider priorities |
-| Accounts and migration | Partial | Epic/GOG and other account connections, subscriptions, Playnite import |
+| Accounts and migration | Partial | Live non-Steam account connections, subscriptions, Playnite import |
 | Windows release | Partial | Performance gates, clean-machine installation checks, final security review and signing |
 
 The frame-limit settings are implemented; actual 120/144/240 FPS presentation
 has not been validated. The measured test-window display mode was 60 Hz.
 The 150 MB memory and sub-second startup targets are also still open. Current
 measurements and their limits are recorded in the
-[0.2.0 performance report](docs/PERFORMANCE-0.2.0.md).
+[0.3.0-alpha performance report](docs/PERFORMANCE-0.3.0-alpha.md).
 
 See the [full roadmap](docs/ROADMAP.md) and
 [product contract](docs/PRODUCT-CONTRACT.md) for the v1.0 acceptance criteria.
@@ -179,10 +190,11 @@ See the [full roadmap](docs/ROADMAP.md) and
 | [Implementation status](docs/IMPLEMENTATION-STATUS.md) | Implemented, partial and outstanding work |
 | [Source capabilities](docs/CONNECTORS.md) | Discovery rules and account limitations |
 | [Metadata](docs/METADATA.md) | Providers, field locks, artwork and job recovery |
+| [0.3 migration notes](docs/RELEASE-0.3.0.md) | Alpha upgrade, backups and compatibility |
 | [Database](docs/DATABASE.md) | Schema, migrations and recovery |
 | [Development setup](docs/DEVELOPMENT.md) | Windows tools, bootstrap and build workflow |
 | [Agent harness](docs/AGENT-HARNESS.md) | Optional coding-agent setup |
-| [Performance](docs/PERFORMANCE-0.2.0.md) | Current measurements and unverified targets |
+| [Performance](docs/PERFORMANCE-0.3.0-alpha.md) | Current measurements and unverified targets |
 
 ## License
 

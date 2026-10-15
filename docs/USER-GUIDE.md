@@ -1,4 +1,4 @@
-# Using BOHCA 0.2.0 alpha
+# Using BOHCA 0.3.0-alpha
 
 Run `bohca.exe`. No provider login or internet connection is required to open
 your saved library. Library files live in the current user's Windows local app
@@ -16,7 +16,7 @@ install that exact package. BOHCA does not silently install system prerequisites
   and arguments (one argument per line), then save. Import does not execute it.
 - **Scan Steam** discovers Steam's registry installation and every libraryfolder.
   Additional Steam root paths can be entered in Settings, one per line.
-- **Sources** rescans Epic/GOG. **Choose installed applications** lists Windows
+- **Sources** rescans Epic/GOG/Amazon. **Choose installed applications** lists Windows
   packages; select actual games yourself. Installed status is separate from ownership.
 - Games are stored immediately. Close/reopen BOHCA to use them offline.
 
@@ -24,6 +24,30 @@ Search titles/tags with Ctrl+F. Switch Grid/List, select library presets, toggle
 favorites, and save current queries/presets as named views in Settings. Select a
 card for details; double-click to launch its preferred profile. Multiple copies
 have separate source badges and launch targets. Context menus offer common actions.
+
+## Synchronization and identity review
+
+Sources separates Local, Account and CachedAccount operations. Select a recent
+operation to inspect added/updated/unchanged/unavailable counts and pages of 100
+field changes. Legacy v0.2 observed counts remain labeled as legacy, not updates.
+Failed or partial scans preserve previous installation/ownership observations.
+A proposal removing at least 10 copies and half the observed source installations
+is held as partial. Check drives/source state, then explicitly confirm a fresh
+local scan using the Sources checkbox/action if the removals are expected.
+
+In Health, open cross-store identity review. Select a suggestion to inspect both
+source IDs, installation/ownership observations, evidence and edition conflicts.
+Choose the canonical record to keep and confirm the exact game/edition before
+merging. Not the same game persists a rejection; Include rejected relationships
+lets you reconsider it. Review later persists a deferred decision. Suggestions
+never merge automatically; bounded candidate reports disclose truncation.
+
+Amazon local discovery reads the installed-game database. Its separate Import
+Amazon cached account library action reads only the local game-entitlement cache
+under the same Windows user. Cached positive ownership is labeled as potentially
+stale; it is not a fresh server login/sync and may include earlier account
+observations. Nothing in this account cache implies installation or a launchable
+EXE. Add a manual executable profile for a locally installed Amazon game.
 
 ## Correct details and launch targets
 
@@ -64,7 +88,8 @@ structured locks while preserving title/description/artwork choices.
 
 Optional Steam account sync requires your own Web API key and 17-digit SteamID64.
 Steam's game-details privacy controls may prevent access. BOHCA never changes
-privacy or collects store passwords. Other account-library integrations are unsupported.
+privacy or collects store passwords. Amazon supports a separate local cached-library import; live non-Steam
+account-library integrations are unsupported.
 Source-reported playtime is displayed separately from BOHCA-tracked sessions.
 
 ## Frame rate and cache
@@ -95,14 +120,14 @@ filename: existing backups/exports are never overwritten.
 
 `bohca.exe --diagnose` opens/validates storage without a window.
 `--data-dir C:\absolute\path` isolates all state for testing/portable usage.
-`--scan-local` imports Steam/Epic/GOG local records into that selected library.
+`--scan-local` imports Steam/Epic/GOG/Amazon local records into that selected library.
 `--smoke-ui` auto-closes an idle window; `--smoke-scroll` measures a short native
 scrolling sample. These developer modes never seed production sample games.
 `--fps 60|120|144|240` overrides the frame cap for a developer run without saving it.
 `--frame-latency 1|2|3` is an optional swapchain measurement override (default 2).
 
-This is an unsigned alpha. Amazon discovery, non-Steam account libraries,
-subscription ownership, Playnite import and shortcut import are not implemented.
+This is an unsigned alpha. Live non-Steam account connections, subscription
+ownership, Playnite import and shortcut import are not implemented.
 Full v1 performance gates are still
 under measurement. See IMPLEMENTATION-STATUS.md for precise delivery state.
 
