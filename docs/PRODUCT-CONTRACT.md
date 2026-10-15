@@ -1,0 +1,17 @@
+# BOHCA v1 product contract
+
+Windows 10/11 x64, Rust 2024 stable, native eframe/egui/wgpu desktop executable
+`bohca.exe`. SQLite is authoritative and offline startup never needs a provider.
+Four surfaces: Library, Sources, Health, Settings. No browser frontend, embedded
+server, telemetry, mandatory external store CLI, downloader or emulator frontend.
+
+Source catalog IDs, installations, launch profiles and canonical games are separate.
+Local installation is not evidence of permanent ownership. Subscription access is
+not ownership. Similar titles create candidates, never silent merges. User changes
+and failed-source snapshots must survive refresh and restart.
+
+Milestones: M0 native shell/storage; M1 manual/Steam persistent library; M2 unified
+local sources; M3 metadata/repair; M4 accounts/workflow/portability; M5 releases and
+measured performance. Actual completion is tracked in IMPLEMENTATION-STATUS.md.
+v1 is not complete until the engineering prompt's full acceptance contract passes.
+Never publish or push without the user's explicit authorization.

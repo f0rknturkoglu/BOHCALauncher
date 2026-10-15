@@ -1,0 +1,3 @@
+# OMP 18.11.0: AST search is disabled by default; edits and LSP are built in.
+astGrep:
+  enabled: true

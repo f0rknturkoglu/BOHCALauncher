@@ -1,0 +1,112 @@
+# Using BOHCA 0.2.0 alpha
+
+Run `bohca.exe`. No provider login or internet connection is required to open
+your saved library. Library files live in the current user's Windows local app
+data directory; Settings shows the exact database/artwork/log paths.
+
+The alpha binary uses the Microsoft Visual C++ x64 runtime (`VCRUNTIME140.dll`).
+If it is missing on a fresh Windows installation, install Microsoft's official
+Visual C++ v14 Redistributable first. With WinGet, inspect
+`winget show --id 'Microsoft.VCRedist.2015+.x64' --exact --source winget`, then
+install that exact package. BOHCA does not silently install system prerequisites.
+
+## Build your collection
+
+- **Add game** opens a native EXE picker. Review the title, working directory
+  and arguments (one argument per line), then save. Import does not execute it.
+- **Scan Steam** discovers Steam's registry installation and every libraryfolder.
+  Additional Steam root paths can be entered in Settings, one per line.
+- **Sources** rescans Epic/GOG. **Choose installed applications** lists Windows
+  packages; select actual games yourself. Installed status is separate from ownership.
+- Games are stored immediately. Close/reopen BOHCA to use them offline.
+
+Search titles/tags with Ctrl+F. Switch Grid/List, select library presets, toggle
+favorites, and save current queries/presets as named views in Settings. Select a
+card for details; double-click to launch its preferred profile. Multiple copies
+have separate source badges and launch targets. Context menus offer common actions.
+
+## Correct details and launch targets
+
+Save & lock fields preserves your title/description/tags across source refresh.
+Unlock title to return to provider/store values. Add/repair an EXE profile with
+its own working directory and argv entries; choose a preferred copy. No command
+shell is used for ordinary EXE launching.
+
+Manual merge requires explicit confirmation of the same game and edition.
+Split separates one source copy. Similar names are never merged automatically.
+Hide from library keeps installation files and history; restore hidden games in
+Settings. This reversible operation does not uninstall anything.
+
+BOHCA records duration only for the directly launched PID. Store URIs and
+packaged-app activation have unknown playtime. A bootstrap launcher that exits
+early cannot establish the full lifetime of its child game. Interrupted sessions
+are not counted as application downtime or added to imported store playtime.
+
+## Optional metadata
+
+In Settings, save your SteamGridDB API key to Windows Credential Manager. Native
+Ctrl+V is enabled for text fields, including the masked credential field. Choose
+artwork from game details, confirm the exact title/edition, then click a preview.
+Queue artwork can use an exact Steam App ID; other games require a confirmed match.
+Select grid, hero, logo or icon in game details. Selected artwork is locked;
+Allow automatic artwork updates clears that kind's lock. Previews preserve aspect ratio.
+The Library's Metadata menu queues missing covers/all artwork or confirmed IGDB
+matches for the current filtered view. Settings shows progress and supports
+pause/resume, failed retries and cancelled-task resume. Details can cancel one
+game's tasks. Completed assets survive restart; selected URLs are also durable.
+
+For IGDB, supply your own Twitch Client ID and app access token. Choose Match
+IGDB and confirm the right entry; BOHCA does not ship or ask you to embed a client
+secret. Expired tokens are reported and must be replaced by the user.
+Genres/platforms/developers/publishers/release date/rating appear when available.
+Edit structured metadata saves user locks; Use provider fields clears those
+structured locks while preserving title/description/artwork choices.
+
+Optional Steam account sync requires your own Web API key and 17-digit SteamID64.
+Steam's game-details privacy controls may prevent access. BOHCA never changes
+privacy or collects store passwords. Other account-library integrations are unsupported.
+Source-reported playtime is displayed separately from BOHCA-tracked sessions.
+
+## Frame rate and cache
+
+Settings offers maximum UI frame rates of 60/120/144/240 FPS. The default is 120.
+VSync remains enabled: a 60 Hz display cannot show 120/144/240 distinct frames.
+Idle windows remain event-driven. Changing the frame limit does not change Windows
+display settings. Actual presentation performance still needs hardware measurement.
+
+The default soft artwork-cache limit is 1024 MiB. Cleanup only removes old,
+unused BOHCA cache files. Selected assets and recent/in-flight files are preserved,
+even when selected assets exceed the configured limit. Settings can clean unused
+files manually; automatic quota maintenance runs at most once per minute.
+
+## Repair and portability
+
+Health reports missing artwork/paths, same-title candidates, stale source errors
+and failed metadata jobs from real data. Each finding offers a relevant repair.
+Cancel scans/metadata in Settings; failed scans preserve the previous collection.
+
+JSON export/import includes source IDs, profiles, tags, overrides and artwork
+references. Artwork files need a separate copy when moving machines. JSON import
+is additive and existing records win. SQLite backup is consistent; restore
+validates the file and creates a recovery backup first. Choose a new output
+filename: existing backups/exports are never overwritten.
+
+## Diagnostics and release limitations
+
+`bohca.exe --diagnose` opens/validates storage without a window.
+`--data-dir C:\absolute\path` isolates all state for testing/portable usage.
+`--scan-local` imports Steam/Epic/GOG local records into that selected library.
+`--smoke-ui` auto-closes an idle window; `--smoke-scroll` measures a short native
+scrolling sample. These developer modes never seed production sample games.
+`--fps 60|120|144|240` overrides the frame cap for a developer run without saving it.
+`--frame-latency 1|2|3` is an optional swapchain measurement override (default 2).
+
+This is an unsigned alpha. Amazon discovery, non-Steam account libraries,
+subscription ownership, Playnite import and shortcut import are not implemented.
+Full v1 performance gates are still
+under measurement. See IMPLEMENTATION-STATUS.md for precise delivery state.
+
+If an older graphics driver cannot initialize DX12, try a supported alternate
+wgpu backend from a terminal, for example set `$env:WGPU_BACKEND='vulkan'` for
+that session and run `bohca.exe`. Keep the driver's limitations in mind; BOHCA
+does not silently modify machine-wide driver or environment settings.

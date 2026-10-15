@@ -1,0 +1,482 @@
+//! UI-independent library contracts. Source identity is never inferred from title alone.
+use anyhow::{Result, ensure};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeMap,
+    path::PathBuf,
+    time::{SystemTime, UNIX_EPOCH},
+};
+pub use uuid::Uuid;
+
+pub fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum Source {
+    Manual,
+    Steam,
+    Epic,
+    Gog,
+    Amazon,
+    Xbox,
+}
+impl Source {
+    pub const ALL: [Self; 6] = [
+        Self::Manual,
+        Self::Steam,
+        Self::Epic,
+        Self::Gog,
+        Self::Amazon,
+        Self::Xbox,
+    ];
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Manual => "manual",
+            Self::Steam => "steam",
+            Self::Epic => "epic",
+            Self::Gog => "gog",
+            Self::Amazon => "amazon",
+            Self::Xbox => "xbox",
+        }
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Manual => "Manual",
+            Self::Steam => "Steam",
+            Self::Epic => "Epic Games",
+            Self::Gog => "GOG",
+            Self::Amazon => "Amazon Games",
+            Self::Xbox => "Xbox / Microsoft Store",
+        }
+    }
+    pub fn parse(value: &str) -> Result<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|s| s.key() == value)
+            .ok_or_else(|| anyhow::anyhow!("Unknown source: {value}"))
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum LaunchTarget {
+    Executable {
+        path: PathBuf,
+        args: Vec<String>,
+        working_dir: Option<PathBuf>,
+    },
+    Steam {
+        app_id: u32,
+    },
+    Epic {
+        app_name: String,
+    },
+    WindowsApp {
+        aumid: String,
+    },
+}
+impl LaunchTarget {
+    /// Validate on import AND immediately before launch. No command shell is involved.
+    pub fn validate(&self) -> Result<()> {
+        match self {
+            Self::Executable {
+                path,
+                args,
+                working_dir,
+            } => {
+                ensure!(path.is_absolute(), "Executable path must be absolute");
+                ensure!(
+                    path.extension()
+                        .is_some_and(|e| e.eq_ignore_ascii_case("exe")),
+                    "Choose a Windows .exe file"
+                );
+                ensure!(
+                    args.len() <= 128 && args.iter().all(|a| a.len() <= 8192 && !a.contains('\0')),
+                    "Invalid launch arguments"
+                );
+                ensure!(
+                    working_dir.as_ref().is_none_or(|p| p.is_absolute()),
+                    "Working directory must be absolute"
+                );
+            }
+            Self::Steam { app_id } => ensure!(*app_id > 0, "Invalid Steam App ID"),
+            Self::Epic { app_name } => ensure!(
+                !app_name.is_empty()
+                    && app_name.len() <= 256
+                    && app_name
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || "-_:.".contains(c)),
+                "Invalid Epic application ID"
+            ),
+            Self::WindowsApp { aumid } => ensure!(
+                aumid.len() <= 512
+                    && aumid.contains('!')
+                    && aumid
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || "!._-".contains(c)),
+                "Invalid Windows AppUserModelID"
+            ),
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct LaunchProfile {
+    pub id: String,
+    pub label: String,
+    pub target: LaunchTarget,
+    pub preferred: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CatalogRecord {
+    pub id: String,
+    pub source: Source,
+    pub source_id: String,
+    pub title: String,
+    pub installed: bool,
+    pub owned: bool,
+    pub subscription: bool,
+    #[serde(default)]
+    pub imported_playtime_seconds: Option<i64>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Game {
+    pub id: String,
+    pub title: String,
+    pub sort_title: String,
+    pub favorite: bool,
+    pub tags: Vec<String>,
+    pub records: Vec<CatalogRecord>,
+    pub profiles: Vec<LaunchProfile>,
+    pub description: String,
+    pub artwork: Option<PathBuf>,
+    pub thumbnail: Option<PathBuf>,
+    pub observed_seconds: i64,
+    pub last_played: Option<i64>,
+    pub title_locked: bool,
+    #[serde(default)]
+    pub assets: Vec<ArtworkAsset>,
+    #[serde(default)]
+    pub metadata: BTreeMap<String, String>,
+    #[serde(default)]
+    pub metadata_locked: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum ArtworkKind {
+    #[default]
+    Grid,
+    Hero,
+    Logo,
+    Icon,
+}
+impl ArtworkKind {
+    pub const ALL: [Self; 4] = [Self::Grid, Self::Hero, Self::Logo, Self::Icon];
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Grid => "grid",
+            Self::Hero => "hero",
+            Self::Logo => "logo",
+            Self::Icon => "icon",
+        }
+    }
+    pub fn endpoint(self) -> &'static str {
+        match self {
+            Self::Grid => "grids",
+            Self::Hero => "heroes",
+            Self::Logo => "logos",
+            Self::Icon => "icons",
+        }
+    }
+    pub fn thumbnail_size(self) -> (u32, u32) {
+        match self {
+            Self::Grid => (320, 480),
+            Self::Hero => (960, 320),
+            Self::Logo => (512, 256),
+            Self::Icon => (256, 256),
+        }
+    }
+    pub fn parse(value: &str) -> Result<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|k| k.key() == value)
+            .ok_or_else(|| anyhow::anyhow!("Unknown artwork kind"))
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ArtworkAsset {
+    pub kind: ArtworkKind,
+    pub path: PathBuf,
+    pub thumbnail: PathBuf,
+    #[serde(default)]
+    pub locked: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub enum FrameRate {
+    Fps60,
+    #[default]
+    Fps120,
+    Fps144,
+    Fps240,
+}
+impl FrameRate {
+    pub const ALL: [Self; 4] = [Self::Fps60, Self::Fps120, Self::Fps144, Self::Fps240];
+    pub fn fps(self) -> u32 {
+        match self {
+            Self::Fps60 => 60,
+            Self::Fps120 => 120,
+            Self::Fps144 => 144,
+            Self::Fps240 => 240,
+        }
+    }
+    pub fn parse(value: &str) -> Result<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|v| v.fps().to_string() == value)
+            .ok_or_else(|| anyhow::anyhow!("Choose 60, 120, 144 or 240 FPS"))
+    }
+    pub fn interval(self) -> std::time::Duration {
+        std::time::Duration::from_secs_f64(1.0 / self.fps() as f64)
+    }
+}
+impl Game {
+    pub fn installed(&self) -> bool {
+        self.records.iter().any(|r| r.installed)
+    }
+    pub fn search_text(&self) -> String {
+        format!("{} {}", self.title, self.tags.join(" ")).to_lowercase()
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DiscoveredGame {
+    pub source_id: String,
+    pub title: String,
+    pub install_path: Option<PathBuf>,
+    pub executable: Option<PathBuf>,
+    pub launch: Option<LaunchTarget>,
+    pub owned: bool,
+    pub subscription: bool,
+    pub imported_playtime_seconds: Option<i64>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Snapshot {
+    pub source: Source,
+    pub scope: SnapshotScope,
+    pub games: Vec<DiscoveredGame>,
+    pub complete: bool,
+    pub warnings: Vec<String>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SnapshotScope {
+    Local,
+    Account,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Capabilities {
+    pub local: bool,
+    pub owned: bool,
+    pub subscription: bool,
+    pub launch: bool,
+    pub metadata: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+pub struct SourceState {
+    pub source: String,
+    pub last_success: Option<i64>,
+    pub state: String,
+    pub error: Option<String>,
+    pub records: usize,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub enum Preset {
+    #[default]
+    All,
+    Installed,
+    NotInstalled,
+    Unplayed,
+    Recent,
+    Favorites,
+    Duplicates,
+    MissingArtwork,
+}
+impl Preset {
+    pub const ALL: [Self; 8] = [
+        Self::All,
+        Self::Installed,
+        Self::NotInstalled,
+        Self::Unplayed,
+        Self::Recent,
+        Self::Favorites,
+        Self::Duplicates,
+        Self::MissingArtwork,
+    ];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::All => "All games",
+            Self::Installed => "Installed",
+            Self::NotInstalled => "Not installed",
+            Self::Unplayed => "Unplayed",
+            Self::Recent => "Recently played",
+            Self::Favorites => "Favorites",
+            Self::Duplicates => "Multiple copies",
+            Self::MissingArtwork => "Missing artwork",
+        }
+    }
+    pub fn accepts(self, g: &Game) -> bool {
+        match self {
+            Self::All => true,
+            Self::Installed => g.installed(),
+            Self::NotInstalled => !g.installed(),
+            Self::Unplayed => {
+                g.last_played.is_none()
+                    && !g
+                        .records
+                        .iter()
+                        .any(|r| r.imported_playtime_seconds.is_some_and(|v| v > 0))
+            }
+            Self::Recent => g.last_played.is_some(),
+            Self::Favorites => g.favorite,
+            Self::Duplicates => g.records.len() > 1,
+            Self::MissingArtwork => g.artwork.is_none(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+pub struct SavedFilter {
+    pub name: String,
+    pub query: String,
+    pub preset: Preset,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub dark_mode: bool,
+    pub grid: bool,
+    pub steam_roots: Vec<PathBuf>,
+    pub sync_on_start: bool,
+    pub steam_id: String,
+    pub saved_filters: Vec<SavedFilter>,
+    pub frame_rate: FrameRate,
+    pub jobs_paused: bool,
+    pub cache_limit_mib: u64,
+}
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            dark_mode: true,
+            grid: true,
+            steam_roots: vec![],
+            sync_on_start: false,
+            steam_id: String::new(),
+            saved_filters: vec![],
+            frame_rate: FrameRate::default(),
+            jobs_paused: false,
+            cache_limit_mib: 1024,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Finding {
+    pub id: String,
+    pub game_id: Option<String>,
+    pub source: Option<String>,
+    pub category: String,
+    pub severity: String,
+    pub reason: String,
+    pub repair: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Job {
+    pub id: i64,
+    pub game_id: String,
+    pub provider: String,
+    pub state: String,
+    pub attempts: i64,
+    pub error: Option<String>,
+    pub available_at: i64,
+    pub asset_kind: ArtworkKind,
+    pub generation: i64,
+    pub selected_url: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SyncRun {
+    pub id: i64,
+    pub source: String,
+    pub started: i64,
+    pub finished: Option<i64>,
+    pub state: String,
+    pub added: i64,
+    pub changed: i64,
+    pub unavailable: i64,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ArtworkCandidate {
+    pub id: i64,
+    pub url: String,
+    pub thumbnail: String,
+    pub label: String,
+    pub kind: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct MetadataResult {
+    pub provider: String,
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub external_id: Option<String>,
+    pub artwork: Option<(PathBuf, PathBuf, String)>,
+    pub fields: BTreeMap<String, String>,
+}
+
+pub const METADATA_FIELDS: [&str; 6] = [
+    "genres",
+    "platforms",
+    "developers",
+    "publishers",
+    "release_date",
+    "rating",
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn untrusted_protocol_ids_are_rejected() {
+        assert!(
+            LaunchTarget::Epic {
+                app_name: "id?exec=bad".into()
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            LaunchTarget::WindowsApp {
+                aumid: "bad !app".into()
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(LaunchTarget::Steam { app_id: 0 }.validate().is_err());
+    }
+}

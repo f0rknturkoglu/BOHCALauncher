@@ -1,0 +1,27 @@
+# BOHCA Launcher
+
+- Use Rust 2024 and the pinned stable Rust release on `x86_64-pc-windows-msvc`.
+- Build a native desktop application with egui / eframe / wgpu. No Electron,
+  Tauri, React, browser frontend, or JavaScript application runtime. Node and
+  Bun are agent-harness tools only, never application/build dependencies.
+- Prefer safe Rust and well-maintained dependencies. Do not add unnecessary
+  crates or large frameworks. Do not scaffold application architecture during
+  environment setup.
+- No `unwrap` / `expect` in recoverable runtime paths; propagate contextual
+  errors. Never block the UI thread with filesystem, database, or network work.
+- Use rust-analyzer for definitions, references, types, implementations, and
+  rename. Text matches are not semantic references.
+- Use ast-grep (`ast-grep.exe` on Windows) for structural searches and reviewed
+  transformations. Use ripgrep for narrow textual searches and fd for discovery.
+- Inspect relevant files before editing. Limit searches and output; do not dump
+  huge files or all repository matches into context.
+- Inspect Git status and preserve existing work. Keep secrets out of logs,
+  commits, and configuration. Never replace user authentication or settings.
+- Prefer targeted `cargo check`, `cargo fmt --check`, and `cargo clippy`.
+  Run appropriate tests; avoid repeated full release builds.
+- Default to ordinary Cargo incremental development builds. Use sccache only
+  as an explicit experiment with `CARGO_INCREMENTAL=0`; do not combine the two
+  and claim a cache benefit. See `docs/DEVELOPMENT.md`.
+- Do not automatically generate screenshots, browser automation, or unrelated
+  end-to-end test scaffolding.
+- Read `docs/DEVELOPMENT.md` for setup and `docs/AGENT-HARNESS.md` for agent use.

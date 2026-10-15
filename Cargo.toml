@@ -1,0 +1,40 @@
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
+[workspace.package]
+version = "0.2.0"
+edition = "2024"
+rust-version = "1.99"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/f0rknturkoglu/BOHCALauncher"
+
+[workspace.dependencies]
+bohca-core = { path = "crates/bohca-core" }
+bohca-database = { path = "crates/bohca-database" }
+bohca-connectors = { path = "crates/bohca-connectors" }
+bohca-platform-windows = { path = "crates/bohca-platform-windows" }
+bohca-metadata = { path = "crates/bohca-metadata" }
+anyhow = "1.0.104"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+uuid = { version = "1.28.0", features = ["v4", "serde"] }
+rusqlite = { version = "0.40.2", features = ["bundled", "backup"] }
+tokio = { version = "1.53.3", features = ["rt-multi-thread", "sync", "time", "macros", "fs"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json", "query", "stream"] }
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "ico"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+tracing-appender = "0.2.5"
+directories = "6.0.0"
+tempfile = "3.27.0"
+windows = { version = "0.62.2", features = ["Foundation", "Foundation_Collections", "Management_Deployment", "ApplicationModel", "ApplicationModel_Core", "Security_Credentials", "Storage", "Storage_Search", "System", "Win32_Foundation", "Win32_Security_Credentials", "Win32_System_Threading", "Win32_System_ProcessStatus"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"

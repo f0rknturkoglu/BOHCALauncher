@@ -1,0 +1,6 @@
+[toolchain]
+# Stable as verified on 2026-10-15; update deliberately, together with bootstrap.
+channel = "1.99.0"
+profile = "minimal"
+components = ["rustfmt", "clippy", "rust-analyzer", "rust-src", "llvm-tools-preview"]
+targets = ["x86_64-pc-windows-msvc"]

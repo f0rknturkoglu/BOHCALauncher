@@ -1,0 +1,43 @@
+# Native Rust outputs. Commit Cargo.lock once the application exists.
+/target/
+**/*.rs.bk
+*.pdb
+/coverage/
+/dist/
+*.profraw
+*.profdata
+
+# Local secrets and agent session state. Keep reviewed project configuration.
+.env
+.env.*
+!.env.example
+/.pi/*
+!/.pi/settings.json
+/.omp/*
+!/.omp/config.yml
+/.codex/*
+
+# Runtime libraries, credentials, backups and logs must stay local.
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3-wal
+*.sqlite3-shm
+*.sqlite3.lock
+*.db
+*.db-wal
+*.db-shm
+*.log
+*.pem
+*.pfx
+*.key
+/data/
+/backups/
+/artwork/
+
+# Machine-specific editor/OS state.
+/.idea/
+/.vs/
+Thumbs.db
+Desktop.ini

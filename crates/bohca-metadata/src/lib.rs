@@ -1,0 +1,566 @@
+//! Opt-in metadata HTTP clients. Tokens never appear in errors, logs or persisted jobs.
+use anyhow::{Context, Result, bail, ensure};
+use bohca_core::*;
+use reqwest::{Client, Response, Url};
+use serde::{Deserialize, de::DeserializeOwned};
+use std::{
+    io::{Cursor, Read, Write},
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
+use tokio::sync::Mutex;
+pub mod cache;
+
+#[derive(Clone, Debug)]
+pub struct ProviderMatch {
+    pub id: u64,
+    pub title: String,
+}
+#[derive(Debug)]
+pub struct AuthorizationError;
+impl std::fmt::Display for AuthorizationError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Provider authorization failed; reconnect credentials")
+    }
+}
+impl std::error::Error for AuthorizationError {}
+#[derive(Clone)]
+pub struct Providers {
+    client: Client,
+    gate: Arc<Mutex<tokio::time::Instant>>,
+}
+impl Providers {
+    pub fn new() -> Result<Self> {
+        Ok(Self {
+            client: Client::builder()
+                .https_only(true)
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(Duration::from_secs(30))
+                .connect_timeout(Duration::from_secs(10))
+                .user_agent(concat!("BOHCA/", env!("CARGO_PKG_VERSION")))
+                .build()?,
+            gate: Arc::new(Mutex::new(tokio::time::Instant::now())),
+        })
+    }
+    async fn throttle(&self) {
+        let mut next = self.gate.lock().await;
+        tokio::time::sleep_until(*next).await;
+        *next = tokio::time::Instant::now() + Duration::from_millis(500);
+    }
+    async fn receive_json<T: DeserializeOwned>(&self, response: Response) -> Result<T> {
+        if matches!(response.status().as_u16(), 429 | 503) {
+            let seconds = response
+                .headers()
+                .get(reqwest::header::RETRY_AFTER)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.parse::<u64>().ok())
+                .unwrap_or(60)
+                .clamp(1, 3600);
+            let mut gate = self.gate.lock().await;
+            *gate = (*gate).max(tokio::time::Instant::now() + Duration::from_secs(seconds));
+        }
+        json_response(response).await
+    }
+    pub async fn search_sgdb(&self, key: &str, title: &str) -> Result<Vec<ProviderMatch>> {
+        ensure!(title.len() <= 512, "Search title is too long");
+        self.throttle().await;
+        let mut url = Url::parse("https://www.steamgriddb.com/api/v2/search/autocomplete/")?;
+        url.path_segments_mut()
+            .map_err(|_| anyhow::anyhow!("Invalid metadata URL"))?
+            .pop_if_empty()
+            .push(title);
+        let data: Envelope<Vec<SgGame>> = self
+            .receive_json(
+                self.client
+                    .get(url)
+                    .bearer_auth(key)
+                    .send()
+                    .await
+                    .map_err(safe_http)?,
+            )
+            .await?;
+        ensure!(data.success, "SteamGridDB rejected the search");
+        Ok(data
+            .data
+            .into_iter()
+            .map(|g| ProviderMatch {
+                id: g.id,
+                title: g.name,
+            })
+            .collect())
+    }
+    pub async fn sgdb_artwork(
+        &self,
+        key: &str,
+        id: &str,
+        steam: bool,
+    ) -> Result<Vec<ArtworkCandidate>> {
+        self.sgdb_assets(key, id, steam, ArtworkKind::Grid).await
+    }
+    pub async fn sgdb_assets(
+        &self,
+        key: &str,
+        id: &str,
+        steam: bool,
+        asset: ArtworkKind,
+    ) -> Result<Vec<ArtworkCandidate>> {
+        ensure!(id.parse::<u64>().is_ok(), "Invalid provider game ID");
+        self.throttle().await;
+        let kind = if steam { "steam" } else { "game" };
+        let mut request = self.client.get(format!(
+            "https://www.steamgriddb.com/api/v2/{}/{kind}/{id}",
+            asset.endpoint()
+        ));
+        if asset == ArtworkKind::Grid {
+            request = request.query(&[("dimensions", "600x900"), ("types", "static")]);
+        } else if asset == ArtworkKind::Hero {
+            request = request.query(&[("types", "static")]);
+        }
+        let response = request.bearer_auth(key).send().await.map_err(safe_http)?;
+        let data: Envelope<Vec<Grid>> = self.receive_json(response).await?;
+        ensure!(data.success, "SteamGridDB could not resolve this game");
+        Ok(data
+            .data
+            .into_iter()
+            .take(40)
+            .filter(|g| asset_url(&g.url).is_ok())
+            .map(|g| ArtworkCandidate {
+                id: g.id,
+                url: g.url,
+                thumbnail: g.thumb,
+                label: format!("{} {} · {}×{}", asset.key(), g.id, g.width, g.height),
+                kind: asset.key().into(),
+            })
+            .collect())
+    }
+    pub async fn search_igdb(
+        &self,
+        client_id: &str,
+        token: &str,
+        title: &str,
+    ) -> Result<Vec<ProviderMatch>> {
+        ensure!(title.len() <= 512, "Search title is too long");
+        // JSON string escaping prevents quotes/control characters from changing the query.
+        let query = format!(
+            "search {}; fields name; limit 20;",
+            serde_json::to_string(title)?
+        );
+        let rows: Vec<IgGame> = self.igdb_request(client_id, token, query).await?;
+        Ok(rows
+            .into_iter()
+            .map(|g| ProviderMatch {
+                id: g.id,
+                title: g.name,
+            })
+            .collect())
+    }
+    pub async fn igdb_game(
+        &self,
+        client_id: &str,
+        token: &str,
+        id: &str,
+    ) -> Result<MetadataResult> {
+        let id: u64 = id.parse().context("Choose an IGDB identity first")?;
+        let rows: Vec<IgGame> = self
+            .igdb_request(
+                client_id,
+                token,
+                format!("fields name,summary,genres.name,platforms.name,involved_companies.company.name,involved_companies.developer,involved_companies.publisher,first_release_date,aggregated_rating; where id = {id}; limit 1;"),
+            )
+            .await?;
+        let game = rows
+            .into_iter()
+            .next()
+            .context("IGDB no longer has this game")?;
+        let mut fields = std::collections::BTreeMap::new();
+        for (field, values) in [
+            (
+                "genres",
+                game.genres.into_iter().map(|v| v.name).collect::<Vec<_>>(),
+            ),
+            (
+                "platforms",
+                game.platforms.into_iter().map(|v| v.name).collect(),
+            ),
+            (
+                "developers",
+                game.involved_companies
+                    .iter()
+                    .filter(|c| c.developer)
+                    .map(|c| c.company.name.clone())
+                    .collect(),
+            ),
+            (
+                "publishers",
+                game.involved_companies
+                    .iter()
+                    .filter(|c| c.publisher)
+                    .map(|c| c.company.name.clone())
+                    .collect(),
+            ),
+        ] {
+            if !values.is_empty() {
+                fields.insert(field.into(), values.join(", "));
+            }
+        }
+        if let Some(date) = game
+            .first_release_date
+            .and_then(|v| time::OffsetDateTime::from_unix_timestamp(v).ok())
+        {
+            fields.insert("release_date".into(), date.date().to_string());
+        }
+        if let Some(rating) = game.aggregated_rating.filter(|v| v.is_finite()) {
+            fields.insert("rating".into(), format!("{rating:.1}"));
+        }
+        Ok(MetadataResult {
+            provider: "igdb".into(),
+            title: Some(game.name),
+            description: game.summary,
+            external_id: Some(game.id.to_string()),
+            artwork: None,
+            fields,
+        })
+    }
+    async fn igdb_request<T: DeserializeOwned>(
+        &self,
+        id: &str,
+        token: &str,
+        body: String,
+    ) -> Result<T> {
+        self.throttle().await;
+        self.receive_json(
+            self.client
+                .post("https://api.igdb.com/v4/games")
+                .header("Client-ID", id)
+                .bearer_auth(token)
+                .body(body)
+                .send()
+                .await
+                .map_err(safe_http)?,
+        )
+        .await
+    }
+    pub async fn download_artwork(
+        &self,
+        url: &str,
+        root: &Path,
+        game_id: &str,
+    ) -> Result<MetadataResult> {
+        self.download_asset(url, root, game_id, ArtworkKind::Grid)
+            .await
+    }
+    pub async fn download_asset(
+        &self,
+        url: &str,
+        root: &Path,
+        game_id: &str,
+        kind: ArtworkKind,
+    ) -> Result<MetadataResult> {
+        Uuid::parse_str(game_id).context("Invalid canonical game ID")?;
+        let url = asset_url(url)?;
+        self.throttle().await;
+        let bytes = bounded_response(
+            self.client
+                .get(url.clone())
+                .send()
+                .await
+                .map_err(safe_http)?,
+            20 * 1024 * 1024,
+        )
+        .await?;
+        let root = root.to_owned();
+        let game = game_id.to_owned();
+        let (path, thumb) =
+            tokio::task::spawn_blocking(move || store_asset(&bytes, &root, &game, kind))
+                .await
+                .context("Artwork decoder stopped")??;
+        Ok(MetadataResult {
+            provider: "steamgriddb".into(),
+            title: None,
+            description: None,
+            external_id: None,
+            artwork: Some((path, thumb, url.to_string())),
+            fields: Default::default(),
+        })
+    }
+    pub async fn preview(&self, url: &str) -> Result<(usize, usize, Vec<u8>)> {
+        let url = asset_url(url)?;
+        self.throttle().await;
+        let bytes = bounded_response(
+            self.client.get(url).send().await.map_err(safe_http)?,
+            4 * 1024 * 1024,
+        )
+        .await?;
+        tokio::task::spawn_blocking(move || {
+            let image = decode(&bytes)?.thumbnail(320, 480).to_rgba8();
+            Ok((
+                image.width() as usize,
+                image.height() as usize,
+                image.into_raw(),
+            ))
+        })
+        .await
+        .context("Artwork preview decoder stopped")?
+    }
+    pub async fn steam_owned(&self, key: &str, steam_id: &str) -> Result<Snapshot> {
+        ensure!(
+            steam_id.len() == 17 && steam_id.chars().all(|c| c.is_ascii_digit()),
+            "Enter your 17-digit SteamID64"
+        );
+        self.throttle().await;
+        let input = serde_json::json!({"steamid":steam_id,"include_appinfo":true,"include_played_free_games":true});
+        let data: SteamEnvelope = self
+            .receive_json(
+                self.client
+                    .get("https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/")
+                    .query(&[("key", key), ("input_json", &input.to_string())])
+                    .send()
+                    .await
+                    .map_err(safe_http)?,
+            )
+            .await?;
+        let count=data.response.game_count.context("Steam did not return a visible library. Check API key and game-details privacy; previous records were preserved")?;
+        let games = data.response.games.unwrap_or_default();
+        ensure!(
+            count == games.len() as u64,
+            "Steam returned an incomplete owned-library response"
+        );
+        Ok(Snapshot {
+            source: Source::Steam,
+            scope: SnapshotScope::Account,
+            complete: true,
+            warnings: vec![],
+            games: games
+                .into_iter()
+                .map(|g| DiscoveredGame {
+                    source_id: g.appid.to_string(),
+                    title: g.name.unwrap_or_else(|| format!("Steam {}", g.appid)),
+                    install_path: None,
+                    executable: None,
+                    launch: Some(LaunchTarget::Steam { app_id: g.appid }),
+                    owned: true,
+                    subscription: false,
+                    imported_playtime_seconds: g.playtime_forever.map(|m| m.saturating_mul(60)),
+                })
+                .collect(),
+        })
+    }
+}
+fn safe_http(error: reqwest::Error) -> anyhow::Error {
+    // Reqwest URLs may carry a Steam Web API key. Never return the original URL.
+    anyhow::anyhow!("Provider request failed: {}", error.without_url())
+}
+async fn json_response<T: DeserializeOwned>(response: Response) -> Result<T> {
+    let bytes = bounded_response(response, 8 * 1024 * 1024).await?;
+    serde_json::from_slice(&bytes).context("Provider returned an invalid response")
+}
+async fn bounded_response(mut response: Response, limit: usize) -> Result<Vec<u8>> {
+    let status = response.status();
+    if !status.is_success() {
+        match status.as_u16() {
+            401 | 403 => return Err(AuthorizationError.into()),
+            429 => bail!("Provider rate limit reached; retry is delayed"),
+            _ => bail!("Provider returned HTTP {}", status.as_u16()),
+        }
+    }
+    ensure!(
+        response
+            .content_length()
+            .is_none_or(|len| len <= limit as u64),
+        "Provider response exceeds download limit"
+    );
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(safe_http)? {
+        ensure!(
+            bytes.len() + chunk.len() <= limit,
+            "Provider response exceeds download limit"
+        );
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
+}
+pub fn asset_url(input: &str) -> Result<Url> {
+    let url = Url::parse(input).context("Invalid artwork URL")?;
+    ensure!(
+        url.scheme() == "https"
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.port().is_none_or(|p| p == 443),
+        "Artwork must use an ordinary HTTPS URL"
+    );
+    ensure!(
+        matches!(
+            url.host_str(),
+            Some("cdn2.steamgriddb.com" | "cdn.steamgriddb.com")
+        ),
+        "Artwork host is not an approved SteamGridDB CDN"
+    );
+    Ok(url)
+}
+pub fn decode_thumbnail(path: &Path) -> Result<(usize, usize, Vec<u8>)> {
+    let mut bytes = vec![];
+    std::fs::File::open(path)
+        .context("Read cached thumbnail")?
+        .take(4 * 1024 * 1024 + 1)
+        .read_to_end(&mut bytes)?;
+    ensure!(
+        bytes.len() <= 4 * 1024 * 1024,
+        "Thumbnail exceeds disk limit"
+    );
+    let image = decode(&bytes)?.thumbnail(320, 480).to_rgba8();
+    Ok((
+        image.width() as usize,
+        image.height() as usize,
+        image.into_raw(),
+    ))
+}
+fn decode(bytes: &[u8]) -> Result<image::DynamicImage> {
+    let mut reader = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
+    ensure!(
+        matches!(
+            reader.format(),
+            Some(
+                image::ImageFormat::Png
+                    | image::ImageFormat::Jpeg
+                    | image::ImageFormat::WebP
+                    | image::ImageFormat::Ico
+            )
+        ),
+        "Unsupported artwork format; use PNG/JPEG/WebP/ICO"
+    );
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(8192);
+    limits.max_image_height = Some(8192);
+    limits.max_alloc = Some(64 * 1024 * 1024);
+    reader.limits(limits);
+    reader
+        .decode()
+        .context("Artwork is not a supported, safely sized PNG/JPEG/WebP/ICO")
+}
+#[cfg(test)]
+fn store_artwork(bytes: &[u8], root: &Path, game: &str) -> Result<(PathBuf, PathBuf)> {
+    store_asset(bytes, root, game, ArtworkKind::Grid)
+}
+fn store_asset(
+    bytes: &[u8],
+    root: &Path,
+    game: &str,
+    kind: ArtworkKind,
+) -> Result<(PathBuf, PathBuf)> {
+    let image = decode(bytes)?;
+    std::fs::create_dir_all(root)?;
+    let key = format!("{game}-{}-{}", kind.key(), Uuid::new_v4());
+    let path = root.join(format!("{key}.original"));
+    let thumb = root.join(format!("{key}.png"));
+    let mut original = tempfile::NamedTempFile::new_in(root)?;
+    original.write_all(bytes)?;
+    original.as_file().sync_all()?;
+    let mut thumbnail = tempfile::NamedTempFile::new_in(root)?;
+    let (width, height) = kind.thumbnail_size();
+    image
+        .thumbnail(width, height)
+        .write_to(&mut thumbnail, image::ImageFormat::Png)?;
+    thumbnail.as_file().sync_all()?;
+    original
+        .persist_noclobber(&path)
+        .context("Commit original artwork")?;
+    thumbnail
+        .persist_noclobber(&thumb)
+        .context("Commit artwork thumbnail")?;
+    Ok((path, thumb))
+}
+#[derive(Deserialize)]
+struct Envelope<T> {
+    success: bool,
+    data: T,
+}
+#[derive(Deserialize)]
+struct SgGame {
+    id: u64,
+    name: String,
+}
+#[derive(Deserialize)]
+struct Grid {
+    id: i64,
+    url: String,
+    #[serde(default)]
+    thumb: String,
+    #[serde(default)]
+    width: u32,
+    #[serde(default)]
+    height: u32,
+}
+#[derive(Deserialize)]
+struct IgGame {
+    id: u64,
+    name: String,
+    #[serde(default)]
+    summary: Option<String>,
+    #[serde(default)]
+    genres: Vec<NamedValue>,
+    #[serde(default)]
+    platforms: Vec<NamedValue>,
+    #[serde(default)]
+    involved_companies: Vec<InvolvedCompany>,
+    first_release_date: Option<i64>,
+    aggregated_rating: Option<f64>,
+}
+#[derive(Deserialize)]
+struct NamedValue {
+    name: String,
+}
+#[derive(Deserialize)]
+struct InvolvedCompany {
+    company: NamedValue,
+    #[serde(default)]
+    developer: bool,
+    #[serde(default)]
+    publisher: bool,
+}
+#[derive(Deserialize)]
+struct SteamEnvelope {
+    response: SteamResponse,
+}
+#[derive(Deserialize)]
+struct SteamResponse {
+    game_count: Option<u64>,
+    games: Option<Vec<SteamGame>>,
+}
+#[derive(Deserialize)]
+struct SteamGame {
+    appid: u32,
+    name: Option<String>,
+    playtime_forever: Option<i64>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn hostile_asset_urls_are_rejected() {
+        for url in [
+            "http://cdn2.steamgriddb.com/a.png",
+            "https://localhost/a",
+            "https://cdn2.steamgriddb.com.evil.example/a",
+            "https://user:secret@cdn2.steamgriddb.com/a",
+            "file:///C:/Windows/a",
+        ] {
+            assert!(asset_url(url).is_err());
+        }
+        assert!(asset_url("https://cdn2.steamgriddb.com/grid/a.png").is_ok());
+    }
+    #[test]
+    fn original_and_thumbnail_are_atomic_and_decodable() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let mut bytes = Cursor::new(vec![]);
+        image::DynamicImage::new_rgba8(600, 900).write_to(&mut bytes, image::ImageFormat::Png)?;
+        let (original, thumb) =
+            store_artwork(bytes.get_ref(), temp.path(), &Uuid::new_v4().to_string())?;
+        assert!(original.is_file());
+        let (w, h, rgba) = decode_thumbnail(&thumb)?;
+        assert_eq!((w, h, rgba.len()), (320, 480, 320 * 480 * 4));
+        assert!(decode(b"not an image").is_err());
+        Ok(())
+    }
+}

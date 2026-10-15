@@ -1,0 +1,798 @@
+//! One database owner, bounded UI channels, cancellable scans and at most two metadata jobs.
+use anyhow::{Context, Result, ensure};
+use bohca_core::*;
+use bohca_database::{Database, health};
+use bohca_metadata::{ProviderMatch, Providers};
+use bohca_platform_windows::{self as platform, DataPaths, PackagedApp};
+use eframe::egui;
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver, SyncSender},
+    },
+    time::{Duration, Instant},
+};
+use tokio::{
+    sync::{Semaphore, mpsc as async_mpsc},
+    task::{AbortHandle, JoinSet},
+};
+
+pub struct LibraryData {
+    pub games: Vec<Game>,
+    pub sources: Vec<SourceState>,
+    pub findings: Vec<Finding>,
+    pub jobs: Vec<Job>,
+    pub history: Vec<SyncRun>,
+}
+pub enum Event {
+    Library(LibraryData),
+    Settings(Settings),
+    Credentials(Vec<(String, bool)>),
+    Cache(bohca_metadata::cache::CacheReport),
+    Error(String),
+    Notice(String),
+    Executable {
+        editing: Option<String>,
+        path: PathBuf,
+    },
+    Matches {
+        game: String,
+        provider: String,
+        kind: ArtworkKind,
+        matches: Vec<ProviderMatch>,
+    },
+    Artwork {
+        game: String,
+        kind: ArtworkKind,
+        choices: Vec<ArtworkCandidate>,
+    },
+    Packages(Vec<PackagedApp>),
+    Thumbnail {
+        path: PathBuf,
+        result: Result<(usize, usize, Vec<u8>), String>,
+    },
+}
+pub enum Command {
+    UnlockArtwork {
+        game: String,
+        kind: ArtworkKind,
+    },
+    MetadataOverrides {
+        game: String,
+        values: Option<std::collections::BTreeMap<String, String>>,
+    },
+    PauseJobs(bool),
+    ResumeJobs(Option<String>),
+    CancelGame(String),
+    CleanCache,
+    Batch {
+        games: Vec<String>,
+        provider: String,
+        kinds: Vec<ArtworkKind>,
+        missing_only: bool,
+    },
+    Preview {
+        key: PathBuf,
+        url: String,
+    },
+    Hide(String),
+    RestoreHidden,
+    Reload,
+    Scan(Source),
+    Cancel,
+    PickExecutable(Option<String>),
+    AddManual {
+        title: String,
+        target: LaunchTarget,
+    },
+    SaveDetails {
+        game: String,
+        title: String,
+        description: String,
+        tags: Vec<String>,
+    },
+    UnlockTitle(String),
+    Favorite {
+        game: String,
+        value: bool,
+    },
+    Profile {
+        game: String,
+        target: LaunchTarget,
+    },
+    Prefer {
+        game: String,
+        profile: String,
+    },
+    Launch {
+        game: String,
+        profile: String,
+    },
+    Merge {
+        into: String,
+        other: String,
+    },
+    Split(String),
+    Settings(Settings),
+    Secret {
+        slot: String,
+        value: String,
+    },
+    RemoveSecret(String),
+    Search {
+        game: String,
+        provider: String,
+        kind: ArtworkKind,
+    },
+    ApproveMatch {
+        game: String,
+        provider: String,
+        id: u64,
+        kind: ArtworkKind,
+    },
+    ChooseArtwork {
+        game: String,
+        url: String,
+        kind: ArtworkKind,
+    },
+    Enqueue {
+        game: String,
+        provider: String,
+        kind: ArtworkKind,
+    },
+    RetryFailed,
+    Packages,
+    ImportPackage(PackagedApp),
+    SteamOwned,
+    ExportJson,
+    ImportJson,
+    Backup,
+    Restore,
+    Thumbnail(PathBuf),
+}
+pub struct Worker {
+    pub sender: async_mpsc::Sender<Command>,
+    pub events: Receiver<Event>,
+    shutdown: Arc<AtomicBool>,
+}
+impl Worker {
+    pub fn start(paths: DataPaths, ctx: egui::Context) -> Result<Self> {
+        let (sender, commands) = async_mpsc::channel(64);
+        let (events_tx, events) = mpsc::sync_channel(64);
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let stop = shutdown.clone();
+        std::thread::Builder::new()
+            .name("bohca-worker".into())
+            .spawn(move || {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .max_blocking_threads(6)
+                    .build();
+                match runtime {
+                    Ok(runtime) => {
+                        let result = runtime.block_on(run(
+                            paths,
+                            commands,
+                            events_tx.clone(),
+                            ctx.clone(),
+                            stop,
+                        ));
+                        if let Err(error) = result {
+                            emit(&events_tx, &ctx, Event::Error(format!("{error:#}")));
+                        }
+                        runtime.shutdown_timeout(Duration::from_secs(2));
+                    }
+                    Err(e) => emit(
+                        &events_tx,
+                        &ctx,
+                        Event::Error(format!("Cannot start background runtime: {e}")),
+                    ),
+                }
+            })
+            .context("Start BOHCA background worker")?;
+        Ok(Self {
+            sender,
+            events,
+            shutdown,
+        })
+    }
+}
+impl Drop for Worker {
+    fn drop(&mut self) {
+        self.shutdown.store(true, Ordering::Relaxed);
+    }
+}
+fn emit(events: &SyncSender<Event>, ctx: &egui::Context, event: Event) {
+    let _ = events.send(event);
+    ctx.request_repaint();
+}
+fn refresh(db: &Database, events: &SyncSender<Event>, ctx: &egui::Context) -> Result<()> {
+    let games = db.library()?;
+    let sources = db.source_states()?;
+    let jobs = db.jobs()?;
+    let findings = health(&games, &sources, &jobs);
+    emit(
+        events,
+        ctx,
+        Event::Library(LibraryData {
+            games,
+            sources,
+            jobs,
+            findings,
+            history: db.sync_history()?,
+        }),
+    );
+    Ok(())
+}
+fn credentials(events: &SyncSender<Event>, ctx: &egui::Context) {
+    emit(
+        events,
+        ctx,
+        Event::Credentials(
+            ["steamgriddb", "igdb_client_id", "igdb_token", "steam_key"]
+                .into_iter()
+                .map(|slot| {
+                    (
+                        slot.into(),
+                        platform::read_secret(slot).ok().flatten().is_some(),
+                    )
+                })
+                .collect(),
+        ),
+    );
+}
+fn secret(slot: &str) -> Result<String> {
+    platform::read_secret(slot)?.with_context(|| format!("Configure {slot} in Settings first"))
+}
+fn find_game(db: &Database, id: &str) -> Result<Game> {
+    db.library()?
+        .into_iter()
+        .find(|g| g.id == id)
+        .context("Game no longer exists")
+}
+
+enum Task {
+    Scan {
+        run: i64,
+        source: Source,
+        result: Result<Snapshot>,
+    },
+    Job {
+        job: Box<Job>,
+        result: Result<MetadataResult>,
+    },
+    Search {
+        game: String,
+        provider: String,
+        kind: ArtworkKind,
+        result: Result<Vec<ProviderMatch>>,
+    },
+    Artwork {
+        game: String,
+        kind: ArtworkKind,
+        result: Result<Vec<ArtworkCandidate>>,
+    },
+    Packages(Result<Vec<PackagedApp>>),
+    PickExecutable {
+        editing: Option<String>,
+        path: Option<PathBuf>,
+    },
+    File {
+        action: FileAction,
+        path: Option<PathBuf>,
+    },
+    Session {
+        session: String,
+        result: Result<i64>,
+    },
+    Thumbnail {
+        path: PathBuf,
+        result: Result<(usize, usize, Vec<u8>)>,
+    },
+    Cache(Result<bohca_metadata::cache::CacheReport>),
+}
+#[derive(Clone, Copy)]
+enum FileAction {
+    Export,
+    Import,
+    Backup,
+    Restore,
+}
+
+async fn run(
+    paths: DataPaths,
+    mut commands: async_mpsc::Receiver<Command>,
+    events: SyncSender<Event>,
+    ctx: egui::Context,
+    shutdown: Arc<AtomicBool>,
+) -> Result<()> {
+    paths.create()?;
+    let mut db = Database::open(&paths.database)?;
+    let mut settings = db.settings()?;
+    let providers = Providers::new()?;
+    let mut tasks = JoinSet::new();
+    let mut scans: HashMap<Source, Arc<AtomicBool>> = HashMap::new();
+    let mut jobs: HashMap<i64, (Job, AbortHandle)> = HashMap::new();
+    let mut cache_running = false;
+    let mut last_cache = Instant::now();
+    let images = Arc::new(Semaphore::new(4));
+    let network = Arc::new(Semaphore::new(2));
+    emit(&events, &ctx, Event::Settings(settings.clone()));
+    credentials(&events, &ctx);
+    refresh(&db, &events, &ctx)?;
+    if settings.sync_on_start {
+        start_scan(Source::Steam, &settings, &db, &mut scans, &mut tasks)?;
+    }
+    let mut interval = tokio::time::interval(Duration::from_millis(500));
+    loop {
+        if shutdown.load(Ordering::Relaxed) {
+            break;
+        }
+        tokio::select! {
+                    command=commands.recv()=>{
+                        let Some(command)=command else {break};
+                        let result=(||->Result<bool>{
+                            match command {
+                                Command::Preview{key,url}=>{let client=providers.clone();let permit=network.clone();tasks.spawn(async move{let _permit=permit.acquire_owned().await;Task::Thumbnail{path:key,result:client.preview(&url).await}});return Ok(false);},
+                                Command::Hide(game)=>db.hide_game(&game)?,
+                                Command::RestoreHidden=>db.restore_hidden_games()?,
+                                Command::Reload=>{},
+                                Command::Scan(source)=>start_scan(source,&settings,&db,&mut scans,&mut tasks)?,
+                                Command::Cancel=>{for cancel in scans.values(){cancel.store(true,Ordering::Relaxed);}abort_jobs(&mut jobs,None);db.cancel_jobs(None)?;emit(&events,&ctx,Event::Notice("Cancellation requested; existing library preserved".into()));},
+                                Command::CancelGame(game)=>{abort_jobs(&mut jobs,Some(&game));db.cancel_jobs(Some(&game))?;},
+                                Command::PauseJobs(paused)=>{settings.jobs_paused=paused;if paused{abort_jobs(&mut jobs,None);db.pause_jobs()?;}db.save_settings(&settings)?;emit(&events,&ctx,Event::Settings(settings.clone()));},
+                                Command::ResumeJobs(game)=>db.resume_cancelled(game.as_deref())?,
+                                Command::CleanCache=>{ensure!(!cache_running,"Cache maintenance is already running");start_cache(&paths,&db,settings.cache_limit_mib,true,&mut tasks)?;cache_running=true;last_cache=Instant::now();},
+                                Command::Batch{games,provider,kinds,missing_only}=>{
+                                    ensure!(games.len()<=100000 && kinds.len()<=4,"Batch is too large");
+                                    let existing_jobs=db.jobs()?;let existing:std::collections::HashSet<_>=existing_jobs.iter().filter(|j|matches!(j.state.as_str(),"pending"|"running")).map(|j|(j.game_id.as_str(),j.provider.as_str(),j.asset_kind)).collect();let library:HashMap<_,_>=db.library()?.into_iter().map(|g|(g.id.clone(),g)).collect();
+                                    let mut requests=vec![];let mut skipped=0;
+                                    for id in games {let Some(game)=library.get(&id) else {continue;};
+                                        if provider=="igdb" && db.external_id(&id,"igdb")?.is_none(){skipped+=1;continue;}
+                                        if provider=="steamgriddb" && db.external_id(&id,"steamgriddb")?.is_none() && !game.records.iter().any(|r|r.source==Source::Steam){skipped+=1;continue;}
+                                        for &kind in &kinds {
+                                            if provider=="igdb" && kind!=ArtworkKind::Grid {continue;}
+                                            if provider=="steamgriddb" && (db.artwork_locked(&id,kind)? || (missing_only && game.assets.iter().any(|a|a.kind==kind && a.path.is_file() && a.thumbnail.is_file()))){continue;}
+                                            if existing.contains(&(id.as_str(),provider.as_str(),kind)){continue;}
+                                            requests.push((id.clone(),kind));
+                                        }
+                                    }
+                                    let queued=db.enqueue_assets(&provider,&requests)?;emit(&events,&ctx,Event::Notice(format!("Queued {queued} tasks; {skipped} games need a confirmed provider match")));
+                                },
+                                Command::PickExecutable(editing)=>{tasks.spawn_blocking(move||Task::PickExecutable{editing,path:rfd::FileDialog::new().add_filter("Windows executable",&["exe"]).pick_file()});return Ok(false);},
+                                Command::AddManual{title,target}=>{db.add_manual(&title,target)?;emit(&events,&ctx,Event::Notice("Game added to your local library".into()));},
+                                Command::SaveDetails{game,title,description,tags}=>db.save_details(&game,&title,&description,&tags)?,
+                                Command::UnlockTitle(game)=>db.set_override(&game,"title",None)?,
+                        Command::UnlockArtwork{game,kind}=>db.unlock_artwork(&game,kind)?,
+                                Command::MetadataOverrides{game,values}=>db.set_metadata_overrides(&game,values.as_ref())?,
+                                Command::Favorite{game,value}=>db.set_favorite(&game,value)?,
+                                Command::Profile{game,target}=>db.set_profile(&game,"Custom executable",&target)?,
+                                Command::Prefer{game,profile}=>db.prefer_profile(&game,&profile)?,
+                                Command::Launch{game,profile}=>{
+                                    let game=find_game(&db,&game)?;let profile=game.profiles.iter().find(|p|p.id==profile).context("Launch profile not found")?;
+                                    let tracked=matches!(profile.target,LaunchTarget::Executable{..});let session=db.start_session(&game.id,&profile.id,tracked)?;let started=Instant::now();
+                                    match platform::launch(&profile.target) {
+                                        Ok(Some(mut child))=>{tasks.spawn(async move{let result=loop{match child.try_wait(){Ok(Some(_))=>break Ok(started.elapsed().as_secs() as i64),Ok(None)=>tokio::time::sleep(Duration::from_millis(500)).await,Err(e)=>break Err(e).context("Observe launched process")}};Task::Session{session,result}});},
+                                        Ok(None)=>{emit(&events,&ctx,Event::Notice("Launch handed to Windows/store client. URI playtime is not tracked.".into()));},
+                                        Err(error)=>{db.end_session(&session,None)?;return Err(error);}
+                                    }
+                                },
+                                Command::Merge{into,other}=>{
+                                    ensure!(jobs.is_empty(),"Wait for metadata work or cancel it before merging");db.merge(&into,&other)?;
+                                },
+                                Command::Split(catalog)=>{ensure!(jobs.is_empty(),"Wait for metadata work or cancel it before splitting");db.split(&catalog)?;},
+                                Command::Settings(value)=>{db.save_settings(&value)?;if value.jobs_paused && !settings.jobs_paused{abort_jobs(&mut jobs,None);db.pause_jobs()?;}settings=value;emit(&events,&ctx,Event::Notice("Settings saved".into()));},
+                                Command::Secret{slot,value}=>{platform::save_secret(&slot,&value)?;credentials(&events,&ctx);emit(&events,&ctx,Event::Notice("Credential saved in Windows Credential Manager".into()));return Ok(false);},
+                                Command::RemoveSecret(slot)=>{platform::remove_secret(&slot)?;credentials(&events,&ctx);return Ok(false);},
+                                Command::Search{game,provider,kind}=>{
+                                    let title=find_game(&db,&game)?.title;let client=providers.clone();let permit=network.clone();
+                                    if provider=="steamgriddb" {let key=secret("steamgriddb")?;tasks.spawn(async move {let _permit=permit.acquire_owned().await;Task::Search{game,provider,kind,result:client.search_sgdb(&key,&title).await}});}
+                                    else if provider=="igdb" {let id=secret("igdb_client_id")?;let token=secret("igdb_token")?;tasks.spawn(async move {let _permit=permit.acquire_owned().await;Task::Search{game,provider,kind,result:client.search_igdb(&id,&token,&title).await}});}
+                                    return Ok(false);
+                                },
+                                Command::ApproveMatch{game,provider,id,kind}=>{
+                                    db.approve_identity(&game,&provider,&id.to_string())?;
+                                    if provider=="steamgriddb" {let key=secret("steamgriddb")?;let client=providers.clone();let permit=network.clone();tasks.spawn(async move{let _permit=permit.acquire_owned().await;Task::Artwork{game,kind,result:client.sgdb_assets(&key,&id.to_string(),false,kind).await}});}
+                                    else {db.enqueue(&game,&provider)?;}
+                                },
+                                Command::ChooseArtwork{game,url,kind}=>{for job in db.jobs()?.into_iter().filter(|j|j.game_id==game && j.asset_kind==kind && j.provider=="steamgriddb"){if let Some((_,handle))=jobs.remove(&job.id){handle.abort();}db.cancel_job(job.id)?;}db.enqueue_asset(&game,"steamgriddb",kind,Some(&url))?;},
+                                Command::Enqueue{game,provider,kind}=>db.enqueue_asset(&game,&provider,kind,None)?,
+                                Command::RetryFailed=>{for job in db.jobs()?.into_iter().filter(|j|j.state=="failed"){db.enqueue_asset(&job.game_id,&job.provider,job.asset_kind,job.selected_url.as_deref())?;}},
+                                Command::Packages=>{tasks.spawn_blocking(||Task::Packages(platform::packaged_apps()));return Ok(false);},
+                                Command::ImportPackage(app)=>{
+                                    let run=db.begin_sync(Source::Xbox,SnapshotScope::Local)?;
+                                    db.apply_snapshot(run,&Snapshot{source:Source::Xbox,scope:SnapshotScope::Local,complete:false,warnings:vec!["User-selected installed application; ownership/subscription unknown".into()],games:vec![DiscoveredGame{source_id:app.aumid.clone(),title:app.title,install_path:Some(app.path),executable:None,launch:Some(LaunchTarget::WindowsApp{aumid:app.aumid}),owned:false,subscription:false,imported_playtime_seconds:None}]})?;
+                                },
+                                Command::SteamOwned=>{
+                                    ensure!(!scans.contains_key(&Source::Steam),"A Steam operation is already running");let key=secret("steam_key")?;let id=settings.steam_id.clone();let run=db.begin_sync(Source::Steam,SnapshotScope::Account)?;let client=providers.clone();let permit=network.clone();
+                                    scans.insert(Source::Steam,Arc::new(AtomicBool::new(false)));
+                                    tasks.spawn(async move{let _permit=permit.acquire_owned().await;Task::Scan{run,source:Source::Steam,result:client.steam_owned(&key,&id).await}});
+                                },
+                                Command::ExportJson|Command::ImportJson|Command::Backup|Command::Restore=>{
+                                    let action=match command{Command::ExportJson=>FileAction::Export,Command::ImportJson=>FileAction::Import,Command::Backup=>FileAction::Backup,_=>FileAction::Restore};
+                                    tasks.spawn_blocking(move||{
+                                        let dialog=rfd::FileDialog::new();let path=match action {FileAction::Export=>dialog.add_filter("BOHCA JSON",&["json"]).set_file_name(format!("bohca-{}.json",now())).save_file(),FileAction::Import=>dialog.add_filter("BOHCA JSON",&["json"]).pick_file(),FileAction::Backup=>dialog.add_filter("SQLite backup",&["sqlite3"]).set_file_name(format!("bohca-{}.sqlite3",now())).save_file(),FileAction::Restore=>dialog.add_filter("SQLite backup",&["sqlite3","db"]).pick_file()};Task::File{action,path}
+                                    });return Ok(false);
+                                },
+                                Command::Thumbnail(path)=>{let permit=images.clone();tasks.spawn(async move {let _permit=permit.acquire_owned().await;let path2=path.clone();let result=tokio::task::spawn_blocking(move||bohca_metadata::decode_thumbnail(&path2)).await.context("Thumbnail worker stopped").and_then(|r|r);Task::Thumbnail{path,result}});return Ok(false);},
+                            }Ok(true)
+                        })();
+                        match result{Ok(true)=>{if let Err(e)=refresh(&db,&events,&ctx){emit(&events,&ctx,Event::Error(format!("{e:#}")));}},Ok(false)=>{},Err(e)=>emit(&events,&ctx,Event::Error(format!("{e:#}")))}
+                    },
+                    task=tasks.join_next(),if !tasks.is_empty()=>{
+                        let Some(Ok(task))=task else {continue};
+                        let result=(||->Result<bool>{match task {
+                            Task::Scan{run,source,result}=>{
+                                let cancelled=scans.remove(&source).is_some_and(|c|c.load(Ordering::Relaxed));
+                                let result=if cancelled{Err(anyhow::anyhow!("Scan cancelled; previous records retained"))}else{result};
+                                match result {Ok(snapshot)=>{if let Err(e)=db.apply_snapshot(run,&snapshot){db.fail_sync(run,source,&format!("{e:#}"))?;return Err(e);}emit(&events,&ctx,Event::Notice(format!("{}: {} records, {}",source.name(),snapshot.games.len(),if snapshot.complete{"complete"}else{"partial; previous data retained"})));},Err(e)=>{db.fail_sync(run,source,&format!("{e:#}"))?;emit(&events,&ctx,Event::Error(format!("{}: {e:#}",source.name())));}}
+                            },
+                            Task::Job{job,result}=>{if jobs.get(&job.id).is_some_and(|(active,_)|active.generation==job.generation){jobs.remove(&job.id);}
+        if !db.job_current(&job)?{return Ok(false);}let result=result.and_then(|result|db.apply_metadata_kind(&job.game_id,&result,job.selected_url.is_some(),job.asset_kind));match result{Ok(())=>db.finish_job(&job,None)?,Err(e)=>{let unauthorized=e.downcast_ref::<bohca_metadata::AuthorizationError>().is_some();db.finish_job(&job,Some(&format!("{e:#}")))?;if unauthorized{settings.jobs_paused=true;abort_jobs(&mut jobs,None);db.pause_jobs()?;db.save_settings(&settings)?;emit(&events,&ctx,Event::Settings(settings.clone()));emit(&events,&ctx,Event::Error("Provider authorization expired or was rejected. Queue paused; update credentials and resume.".into()));}}}},
+                            Task::Search{game,provider,kind,result}=>{emit(&events,&ctx,Event::Matches{game,provider,kind,matches:result?});return Ok(false);},
+                            Task::Artwork{game,kind,result}=>{emit(&events,&ctx,Event::Artwork{game,kind,choices:result?});return Ok(false);},
+                            Task::Cache(result)=>{cache_running=false;let report=result?;emit(&events,&ctx,Event::Cache(report));return Ok(false);},
+                            Task::Packages(result)=>{emit(&events,&ctx,Event::Packages(result?));return Ok(false);},
+                            Task::PickExecutable{editing,path}=>{if let Some(path)=path{emit(&events,&ctx,Event::Executable{editing,path});}return Ok(false);},
+                            Task::Session{session,result}=>{match result{Ok(seconds)=>db.end_session(&session,Some(seconds))?,Err(e)=>{db.end_session(&session,None)?;return Err(e);}}},
+                            Task::Thumbnail{path,result}=>{emit(&events,&ctx,Event::Thumbnail{path,result:result.map_err(|e|format!("{e:#}"))});return Ok(false);},
+                            Task::File{action,path}=>{if let Some(path)=path {if matches!(action,FileAction::Import|FileAction::Restore){ensure!(!cache_running,"Wait for cache maintenance before importing or restoring");}match action{FileAction::Export=>db.export_json(&path)?,FileAction::Import=>{db.import_json(&path)?;},FileAction::Backup=>db.backup(&path)?,FileAction::Restore=>{ensure!(jobs.is_empty()&&scans.is_empty(),"Cancel active operations before restoring");let recovery=paths.backups.join(format!("before-restore-{}-{}.sqlite3",now(),Uuid::new_v4()));db.restore(&path,&recovery)?;settings=db.settings()?;emit(&events,&ctx,Event::Settings(settings.clone()));}}emit(&events,&ctx,Event::Notice(format!("Completed: {}",path.display())));}},
+                        }Ok(true)})();
+                        match result {Ok(true)=>{if let Err(e)=refresh(&db,&events,&ctx){emit(&events,&ctx,Event::Error(format!("{e:#}")));}},Ok(false)=>{},Err(e)=>emit(&events,&ctx,Event::Error(format!("{e:#}")))}
+                    },
+                    _=interval.tick()=>{
+                        if last_cache.elapsed()>=Duration::from_secs(60) && !cache_running {
+                            start_cache(&paths,&db,settings.cache_limit_mib,false,&mut tasks)?;cache_running=true;last_cache=Instant::now();
+                        }
+                        if !settings.jobs_paused && jobs.len()<2 && let Some(job)=db.claim_job()? {
+                            if job.provider=="steamgriddb" && job.selected_url.is_none() && db.artwork_locked(&job.game_id,job.asset_kind)? {db.finish_job(&job,None)?;refresh(&db,&events,&ctx)?;continue;}
+                            let client=providers.clone();let root=paths.artwork.clone();let permit=network.clone();
+                            let current=match find_game(&db,&job.game_id){Ok(game)=>game,Err(_)=>{db.cancel_jobs(Some(&job.game_id))?;continue;}};
+                            let external=db.external_id(&job.game_id,&job.provider)?;
+                            let key=if job.provider=="igdb"{secret("igdb_token")}else{secret("steamgriddb")};
+                            let client_id=if job.provider=="igdb"{secret("igdb_client_id")}else{Ok(String::new())};
+                    if let Some(error)=key.as_ref().err().or(client_id.as_ref().err()) {
+                        let message=format!("{error:#}; metadata queue paused");settings.jobs_paused=true;abort_jobs(&mut jobs,None);db.pause_jobs()?;db.save_settings(&settings)?;emit(&events,&ctx,Event::Settings(settings.clone()));emit(&events,&ctx,Event::Error(message));continue;
+                    }
+                            let task_job=job.clone();
+                            let handle=tasks.spawn(async move {let _permit=permit.acquire_owned().await;
+                                let result=process_job(&client,&task_job,&current,external,key,client_id,&root).await;
+                                Task::Job{job:Box::new(task_job),result}
+                            });
+                            jobs.insert(job.id,(job,handle));refresh(&db,&events,&ctx)?;
+                        }
+                    }
+                }
+    }
+    for cancel in scans.values() {
+        cancel.store(true, Ordering::Relaxed);
+    }
+    db.pause_jobs()?;
+    tasks.abort_all();
+    Ok(())
+}
+fn abort_jobs(jobs: &mut HashMap<i64, (Job, AbortHandle)>, game: Option<&str>) {
+    let ids: Vec<_> = jobs
+        .iter()
+        .filter(|(_, (j, _))| game.is_none_or(|id| j.game_id == id))
+        .map(|(&id, _)| id)
+        .collect();
+    for id in ids {
+        if let Some((_, handle)) = jobs.remove(&id) {
+            handle.abort();
+        }
+    }
+}
+fn start_cache(
+    paths: &DataPaths,
+    db: &Database,
+    limit: u64,
+    all_unused: bool,
+    tasks: &mut JoinSet<Task>,
+) -> Result<()> {
+    let references = db.artwork_references()?;
+    let root = paths.artwork.clone();
+    tasks.spawn_blocking(move || {
+        Task::Cache(bohca_metadata::cache::clean(
+            &root,
+            &references,
+            limit.saturating_mul(1024 * 1024),
+            all_unused,
+        ))
+    });
+    Ok(())
+}
+async fn process_job(
+    client: &Providers,
+    job: &Job,
+    game: &Game,
+    external: Option<String>,
+    key: Result<String>,
+    client_id: Result<String>,
+    root: &std::path::Path,
+) -> Result<MetadataResult> {
+    let key = key?;
+    if job.provider == "igdb" {
+        return client
+            .igdb_game(
+                &client_id?,
+                &key,
+                &external.context("Choose an IGDB match first")?,
+            )
+            .await;
+    }
+    if let Some(url) = &job.selected_url {
+        return client
+            .download_asset(url, root, &game.id, job.asset_kind)
+            .await;
+    }
+    let (id, steam) = if let Some(id) = external {
+        (id, false)
+    } else {
+        (
+            game.records
+                .iter()
+                .find(|r| r.source == Source::Steam)
+                .map(|r| r.source_id.clone())
+                .context("Choose a SteamGridDB match first")?,
+            true,
+        )
+    };
+    let choices = client.sgdb_assets(&key, &id, steam, job.asset_kind).await?;
+    let mut error = anyhow::anyhow!("No {} artwork found", job.asset_kind.key());
+    for choice in choices.into_iter().take(3) {
+        match client
+            .download_asset(&choice.url, root, &game.id, job.asset_kind)
+            .await
+        {
+            Ok(result) => return Ok(result),
+            Err(e) => error = e,
+        }
+    }
+    Err(error)
+}
+fn start_scan(
+    source: Source,
+    settings: &Settings,
+    db: &Database,
+    scans: &mut HashMap<Source, Arc<AtomicBool>>,
+    tasks: &mut JoinSet<Task>,
+) -> Result<()> {
+    ensure!(
+        !scans.contains_key(&source),
+        "{} is already being scanned",
+        source.name()
+    );
+    let run = db.begin_sync(source, SnapshotScope::Local)?;
+    let cancel = Arc::new(AtomicBool::new(false));
+    scans.insert(source, cancel.clone());
+    let settings = settings.clone();
+    tasks.spawn_blocking(move || Task::Scan {
+        run,
+        source,
+        result: bohca_connectors::scan(source, &settings, &cancel),
+    });
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn library_until(worker: &Worker, predicate: impl Fn(&LibraryData) -> bool) -> Result<()> {
+        library_state_until(worker, predicate).map(|_| ())
+    }
+    fn library_state_until(
+        worker: &Worker,
+        predicate: impl Fn(&LibraryData) -> bool,
+    ) -> Result<LibraryData> {
+        let deadline = Instant::now() + Duration::from_secs(90);
+        while Instant::now() < deadline {
+            match worker.events.recv_timeout(Duration::from_millis(500)) {
+                Ok(Event::Library(data)) if predicate(&data) => return Ok(data),
+                Ok(Event::Error(error)) => anyhow::bail!("Worker command failed: {error}"),
+                _ => {}
+            }
+        }
+        anyhow::bail!("Worker library update timed out")
+    }
+    fn wait_closed(path: &std::path::Path) -> Result<Database> {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            match Database::open(path) {
+                Ok(db) => return Ok(db),
+                Err(error) => {
+                    if Instant::now() >= deadline {
+                        return Err(error);
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            }
+        }
+    }
+    #[test]
+    #[ignore = "Opt-in live SGDB/IGDB test; requires user-configured credentials and network"]
+    fn live_metadata_worker_preserves_completed_assets_across_pause_and_restart() -> Result<()> {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        let igdb_id = runtime.block_on(async {
+            let client = Providers::new()?;
+            let id = secret("igdb_client_id")?;
+            let token = secret("igdb_token")?;
+            client
+                .search_igdb(&id, &token, "Portal 2")
+                .await?
+                .into_iter()
+                .find(|g| g.title == "Portal 2")
+                .map(|g| g.id)
+                .context("IGDB Portal 2 fixture identity missing")
+        })?;
+        let dir = tempfile::tempdir()?;
+        let paths = DataPaths::resolve(Some(dir.path().into()))?;
+        paths.create()?;
+        let mut db = Database::open(&paths.database)?;
+        db.save_settings(&Settings {
+            jobs_paused: true,
+            ..Default::default()
+        })?;
+        let snapshot = Snapshot {
+            source: Source::Steam,
+            scope: SnapshotScope::Account,
+            complete: true,
+            warnings: vec![],
+            games: vec![DiscoveredGame {
+                source_id: "620".into(),
+                title: "Portal 2".into(),
+                install_path: None,
+                executable: None,
+                launch: Some(LaunchTarget::Steam { app_id: 620 }),
+                owned: true,
+                subscription: false,
+                imported_playtime_seconds: Some(600),
+            }],
+        };
+        let run = db.begin_sync(snapshot.source, snapshot.scope)?;
+        db.apply_snapshot(run, &snapshot)?;
+        let game = db.library()?.remove(0);
+        db.set_override(&game.id, "title", Some("My Portal 2"))?;
+        db.set_metadata_overrides(
+            &game.id,
+            Some(&std::collections::BTreeMap::from([(
+                "genres".into(),
+                "User genre".into(),
+            )])),
+        )?;
+        db.approve_identity(&game.id, "igdb", &igdb_id.to_string())?;
+        db.enqueue_assets(
+            "steamgriddb",
+            &ArtworkKind::ALL.map(|kind| (game.id.clone(), kind)),
+        )?;
+        db.enqueue(&game.id, "igdb")?;
+        drop(db);
+        let worker = Worker::start(paths.clone(), egui::Context::default())?;
+        library_until(&worker, |d| d.jobs.len() == 5)?;
+        worker.sender.blocking_send(Command::PauseJobs(false))?;
+        let checkpoint = library_state_until(&worker, |d| {
+            d.jobs.iter().any(|j| j.state == "completed") && !d.games[0].assets.is_empty()
+        })?
+        .games
+        .remove(0)
+        .assets;
+        worker.sender.blocking_send(Command::PauseJobs(true))?;
+        library_until(&worker, |d| {
+            d.jobs.iter().all(|j| j.state != "running")
+                && d.jobs.iter().any(|j| j.state == "pending")
+        })?;
+        drop(worker);
+        let db = wait_closed(&paths.database)?;
+        assert!(db.settings()?.jobs_paused);
+        drop(db);
+        let worker = Worker::start(paths.clone(), egui::Context::default())?;
+        library_until(&worker, |d| d.jobs.len() == 5)?;
+        worker.sender.blocking_send(Command::PauseJobs(false))?;
+        let final_state = library_state_until(&worker, |d| {
+            d.jobs.len() == 5 && d.jobs.iter().all(|j| j.state == "completed")
+        })?;
+        assert_eq!(final_state.games[0].assets.len(), 4);
+        assert_eq!(final_state.games[0].metadata.len(), 6);
+        assert_eq!(final_state.games[0].title, "My Portal 2");
+        assert_eq!(final_state.games[0].metadata["genres"], "User genre");
+        for asset in checkpoint {
+            assert!(
+                final_state.games[0]
+                    .assets
+                    .iter()
+                    .any(|a| a.kind == asset.kind && a.path == asset.path)
+            );
+        }
+        drop(worker);
+        drop(wait_closed(&paths.database)?);
+        Ok(())
+    }
+    #[test]
+    fn paused_worker_batches_deduplicate_and_cancel_only_the_selected_game() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let paths = DataPaths::resolve(Some(dir.path().into()))?;
+        paths.create()?;
+        let mut db = Database::open(&paths.database)?;
+        let settings = Settings {
+            jobs_paused: true,
+            ..Default::default()
+        };
+        db.save_settings(&settings)?;
+        let snapshot = Snapshot {
+            source: Source::Steam,
+            scope: SnapshotScope::Account,
+            complete: true,
+            warnings: vec![],
+            games: (0..20)
+                .map(|i| DiscoveredGame {
+                    source_id: (10000 + i).to_string(),
+                    title: format!("Queue fixture {i}"),
+                    install_path: None,
+                    executable: None,
+                    launch: Some(LaunchTarget::Steam { app_id: 10000 + i }),
+                    owned: true,
+                    subscription: false,
+                    imported_playtime_seconds: None,
+                })
+                .collect(),
+        };
+        let run = db.begin_sync(snapshot.source, snapshot.scope)?;
+        db.apply_snapshot(run, &snapshot)?;
+        let ids: Vec<_> = db.library()?.into_iter().map(|g| g.id).collect();
+        drop(db);
+        let worker = Worker::start(paths.clone(), egui::Context::default())?;
+        library_until(&worker, |data| data.games.len() == 20)?;
+        worker.sender.blocking_send(Command::Batch {
+            games: ids.clone(),
+            provider: "steamgriddb".into(),
+            kinds: ArtworkKind::ALL.to_vec(),
+            missing_only: true,
+        })?;
+        library_until(&worker, |data| {
+            data.jobs.len() == 80 && data.jobs.iter().all(|j| j.state == "pending")
+        })?;
+        worker.sender.blocking_send(Command::Batch {
+            games: ids.clone(),
+            provider: "steamgriddb".into(),
+            kinds: ArtworkKind::ALL.to_vec(),
+            missing_only: true,
+        })?;
+        library_until(&worker, |data| data.jobs.len() == 80)?;
+        worker
+            .sender
+            .blocking_send(Command::CancelGame(ids[0].clone()))?;
+        library_until(&worker, |data| {
+            data.jobs.iter().filter(|j| j.state == "cancelled").count() == 4
+                && data.jobs.iter().filter(|j| j.state == "pending").count() == 76
+        })?;
+        worker
+            .sender
+            .blocking_send(Command::ResumeJobs(Some(ids[0].clone())))?;
+        library_until(&worker, |data| {
+            data.jobs.len() == 80 && data.jobs.iter().all(|j| j.state == "pending")
+        })?;
+        drop(worker);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            match Database::open(&paths.database) {
+                Ok(db) => {
+                    assert!(db.settings()?.jobs_paused);
+                    assert_eq!(db.jobs()?.len(), 80);
+                    break;
+                }
+                Err(error) => {
+                    if Instant::now() >= deadline {
+                        return Err(error);
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            }
+        }
+        Ok(())
+    }
+}
