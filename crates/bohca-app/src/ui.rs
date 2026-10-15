@@ -11,6 +11,8 @@ use std::{
 
 const GOLD: Color32 = Color32::from_rgb(225, 184, 95);
 const TEXTURES: usize = 48;
+mod identity;
+mod sources;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Surface {
     Library,
@@ -53,6 +55,15 @@ pub struct App {
     package_query: String,
     merge_target: String,
     merge_confirm: bool,
+    history_run: Option<i64>,
+    history_after: i64,
+    history_fields: Vec<(i64, SyncFieldChange)>,
+    identity_open: bool,
+    identity_rejected: bool,
+    identity_selected: Option<(String, String)>,
+    identity_confirm: bool,
+    identity_keep_left: bool,
+    removal_confirm: Option<Source>,
     restore_confirm: bool,
     steam_roots_edit: String,
     textures: HashMap<PathBuf, (egui::TextureHandle, u64)>,
@@ -97,6 +108,7 @@ impl App {
                 findings: vec![],
                 jobs: vec![],
                 history: vec![],
+                identity: Default::default(),
             },
             settings: Settings::default(),
             loaded: false,
@@ -129,6 +141,15 @@ impl App {
             package_query: String::new(),
             merge_target: String::new(),
             merge_confirm: false,
+            history_run: None,
+            history_after: 0,
+            history_fields: vec![],
+            identity_open: false,
+            identity_rejected: false,
+            identity_selected: None,
+            identity_confirm: false,
+            identity_keep_left: true,
+            removal_confirm: None,
             restore_confirm: false,
             steam_roots_edit: String::new(),
             textures: HashMap::new(),
@@ -153,6 +174,11 @@ impl App {
                 break;
             };
             match event {
+                Event::SyncFields { run, after, fields } => {
+                    if self.history_run == Some(run) && self.history_after == after {
+                        self.history_fields = fields;
+                    }
+                }
                 Event::Library(data) => {
                     self.search_text = data.games.iter().map(Game::search_text).collect();
                     self.data = data;
@@ -937,7 +963,9 @@ impl App {
                     RichText::new(format!(
                         "Installed: {} · Ownership: {} · Subscription: {}",
                         record.installed,
-                        if record.owned {
+                        if record.owned && record.source == Source::Amazon {
+                            "cached positive (may be stale)"
+                        } else if record.owned {
                             "verified owned"
                         } else {
                             "unknown"
@@ -999,27 +1027,6 @@ impl App {
             });
         });
     }
-    fn sources(&mut self, ui: &mut egui::Ui) {
-        egui::CentralPanel::default().show(ui,|ui|{
-        ui.heading("Sources");ui.label("Installed-game discovery and account libraries are different capabilities.");ui.add_space(16.);
-        egui::ScrollArea::vertical().show(ui,|ui|{for source in Source::ALL {
-            let caps=bohca_connectors::capabilities(source);let state=self.data.sources.iter().find(|s|s.source==source.key()).cloned();
-            egui::Frame::group(ui.style()).inner_margin(14).show(ui,|ui|{
-                ui.horizontal(|ui|{ui.heading(source.name());ui.label(RichText::new(state.as_ref().map(|s|s.state.as_str()).unwrap_or("Not scanned")).color(GOLD));});
-                ui.label(format!("Local discovery: {} · Account library: {} · Subscription: {}",if caps.local{"available"}else{"not implemented"},if caps.owned{"Steam Web API (user key)"}else{"not supported"},if caps.subscription{"available"}else{"not supported"}));
-                if let Some(state)=&state{ui.label(format!("{} imported records · Last successful operation: {}",state.records,state.last_success.map(|t|format!("{} minutes ago",(now()-t)/60)).unwrap_or_else(||"Never".into())));if let Some(error)=&state.error{ui.colored_label(Color32::from_rgb(232,143,130),error);}}
-                ui.horizontal_wrapped(|ui|{match source{
-                    Source::Manual=>{if ui.button("Add executable").clicked(){self.send(Command::PickExecutable(None));}},
-                    Source::Xbox=>{ui.label("Choose installed Windows apps; game classification and ownership are unknown.");if ui.button("Choose installed applications").clicked(){self.send(Command::Packages);}},
-                    Source::Amazon=>{ui.label("Local/account discovery not implemented. Add its installed EXE manually.");},
-                    _=>{if ui.add_enabled(state.as_ref().is_none_or(|s|s.state!="running"),egui::Button::new("Rescan installed games")).clicked(){self.send(Command::Scan(source));}},
-                }
-if source==Source::Steam{if ui.button("Sync owned account games").clicked(){self.send(Command::SteamOwned);}ui.label(if self.credentials.get("steam_key")==Some(&true){"API key configured; account access is verified only during sync"}else{"No account API key configured"});}});
-            });ui.add_space(10.);
-        }
-        egui::CollapsingHeader::new("Recent sync history").show(ui,|ui|{for run in &self.data.history{ui.label(format!("#{} {} · {} · added {} · observed {} · unavailable {}",run.id,run.source,run.state,run.added,run.changed,run.unavailable));if let Some(error)=&run.error{ui.label(RichText::new(error).small().weak());}}});});
-    });
-    }
     fn health(&mut self, ui: &mut egui::Ui) {
         egui::CentralPanel::default().show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -1037,17 +1044,27 @@ if source==Source::Steam{if ui.button("Sync owned account games").clicked(){self
                 self.data.findings.len()
             ));
             ui.add_space(12.);
+            if ui
+                .button("Review cross-store identity suggestions")
+                .clicked()
+            {
+                self.identity_open = !self.identity_open;
+            }
+            if self.identity_open {
+                self.identity_review(ui);
+                ui.separator();
+            }
             if self.data.findings.is_empty() {
                 ui.label("No current findings.");
             }
             egui::ScrollArea::vertical().show_rows(
                 ui,
-                94.,
+                116.,
                 self.data.findings.len(),
                 |ui, range| {
                     for i in range {
                         let finding = self.data.findings[i].clone();
-                        ui.allocate_ui(Vec2::new(ui.available_width(), 94.), |ui| {
+                        ui.allocate_ui(Vec2::new(ui.available_width(), 116.), |ui| {
                             egui::Frame::group(ui.style()).show(ui, |ui| {
                                 ui.horizontal(|ui| {
                                     ui.label(RichText::new(&finding.category).color(GOLD));
@@ -1067,7 +1084,25 @@ if source==Source::Steam{if ui.button("Sync owned account games").clicked(){self
                                     egui::Label::new(&finding.reason).truncate(),
                                 )
                                 .on_hover_text(&finding.reason);
+                                if let Some(source) = &finding.source
+                                    && ui.small_button("Inspect last changes").clicked()
+                                {
+                                    if let Some(id) = self
+                                        .data
+                                        .history
+                                        .iter()
+                                        .find(|r| &r.source == source)
+                                        .map(|r| r.id)
+                                    {
+                                        self.select_sync(id);
+                                    }
+                                    self.surface = Surface::Sources;
+                                }
                                 if ui.small_button(&finding.repair).clicked() {
+                                    if finding.category == "identity" {
+                                        self.identity_open = true;
+                                        return;
+                                    }
                                     if let Some(id) = finding.game_id {
                                         match finding.category.as_str() {
                                             "artwork" => self.send(Command::Search {
@@ -1101,7 +1136,15 @@ if source==Source::Steam{if ui.button("Sync owned account games").clicked(){self
                                     } else if let Some(source) = finding.source
                                         && let Ok(source) = Source::parse(&source)
                                     {
-                                        self.send(Command::Scan(source));
+                                        match (source, finding.repair.as_str()) {
+                                            (Source::Steam, "Retry account sync") => {
+                                                self.send(Command::SteamOwned)
+                                            }
+                                            (Source::Amazon, "Retry cached library import") => {
+                                                self.send(Command::AmazonCached)
+                                            }
+                                            _ => self.send(Command::Scan(source)),
+                                        }
                                     }
                                 }
                             });

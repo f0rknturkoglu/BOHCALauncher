@@ -8,7 +8,7 @@ try {
     $metadata=& cargo metadata --no-deps --format-version 1
     if($LASTEXITCODE -ne 0){throw 'Cannot read workspace package version'}
     $version=($metadata | ConvertFrom-Json).packages | Where-Object name -eq 'bohca-app' | Select-Object -ExpandProperty version -First 1
-    if($version -notmatch '^\d+\.\d+\.\d+$'){throw 'Expected a numeric release version'}
+    if($version -notmatch '^\d+\.\d+\.\d+(-alpha(\.\d+)?)?$'){throw 'Expected a numeric or alpha release version'}
     if (!$SkipBuild) {& cargo build --release --locked -p bohca-app; if($LASTEXITCODE -ne 0){throw 'Release build failed'}}
     $exe=Join-Path $repo 'target\release\bohca.exe'
     if(!(Test-Path -LiteralPath $exe)){throw 'Build bohca.exe first'}
@@ -34,7 +34,8 @@ try {
     $iscc=Get-Command ISCC.exe -ErrorAction SilentlyContinue
     $compiler=if($iscc){$iscc.Source}else{@("$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe","${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe") | Where-Object {Test-Path -LiteralPath $_} | Select-Object -First 1}
     if(!$compiler){throw 'Installer compiler missing. Verify winget show --id JRSoftware.InnoSetup --exact --source winget, then install that official package and rerun ISCC (portable ZIP is already preserved).'}
-    & $compiler "/DSourceDir=$portable" "/DBohcaVersion=$version" (Join-Path $repo 'packaging\windows\bohca.iss')
+    $numericVersion=$version.Split('-')[0]
+    & $compiler "/DSourceDir=$portable" "/DBohcaVersion=$version" "/DBohcaNumericVersion=$numericVersion" (Join-Path $repo 'packaging\windows\bohca.iss')
     if($LASTEXITCODE -ne 0){throw 'Inno Setup compilation failed'}
     Get-ChildItem -LiteralPath $dist -File | Where-Object Extension -in '.exe','.zip' | ForEach-Object {
         [pscustomobject]@{File=$_.Name;Bytes=$_.Length;SHA256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash}

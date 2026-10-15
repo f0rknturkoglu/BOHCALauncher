@@ -7,6 +7,14 @@ use std::{
 };
 #[cfg(windows)]
 mod credentials;
+#[cfg(windows)]
+mod entitlement_data;
+#[cfg(windows)]
+pub use entitlement_data::unprotect_amazon_entitlement;
+#[cfg(not(windows))]
+pub fn unprotect_amazon_entitlement(_: &[u8]) -> Result<Vec<u8>> {
+    anyhow::bail!("Amazon cached entitlement observations require the current Windows user")
+}
 
 #[derive(Clone, Debug)]
 pub struct DataPaths {
@@ -82,6 +90,13 @@ pub fn launch(target: &LaunchTarget) -> Result<Option<Child>> {
             Ok(None)
         }
     }
+}
+
+pub fn amazon_database_path() -> Result<PathBuf> {
+    Ok(directories::BaseDirs::new()
+        .context("Cannot resolve current-user local app data")?
+        .data_local_dir()
+        .join("Amazon Games/Data/Games/Sql/GameInstallInfo.sqlite"))
 }
 
 #[derive(Clone, Debug)]

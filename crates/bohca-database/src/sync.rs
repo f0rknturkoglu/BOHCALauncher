@@ -1,0 +1,432 @@
+use super::*;
+
+fn field(
+    tx: &Connection,
+    run: i64,
+    catalog: &str,
+    name: &str,
+    old: Option<String>,
+    new: Option<String>,
+) -> Result<bool> {
+    if old == new {
+        return Ok(false);
+    }
+    tx.execute("INSERT INTO sync_fields(run_id,catalog_id,change_kind,field,previous_value,current_value) VALUES(?1,?2,'updated',?3,?4,?5)",params![run,catalog,name,old,new])?;
+    Ok(true)
+}
+fn safe_target(value: Option<&LaunchTarget>) -> Option<String> {
+    value.map(|target| match target {
+        LaunchTarget::Executable {
+            path,
+            args,
+            working_dir,
+        } => format!(
+            "EXE {} · {} arguments (values omitted) · working directory {}",
+            path.display(),
+            args.len(),
+            working_dir
+                .as_ref()
+                .map_or_else(|| "default".into(), |p| p.display().to_string())
+        ),
+        LaunchTarget::Steam { app_id } => format!("Steam {app_id}"),
+        LaunchTarget::Epic { app_name } => format!("Epic {app_name}"),
+        LaunchTarget::WindowsApp { aumid } => format!("Windows app {aumid}"),
+    })
+}
+
+impl Database {
+    pub fn installation_findings(&self, sources: &[SourceState]) -> Result<Vec<Finding>> {
+        let outages: HashSet<_> = sources
+            .iter()
+            .filter(|s| {
+                s.error.is_some() || matches!(s.state.as_str(), "partial" | "stale" | "failed")
+            })
+            .map(|s| s.source.as_str())
+            .collect();
+        let mut missing: HashMap<String, (usize, Vec<String>)> = HashMap::new();
+        let mut q=self.conn.prepare("SELECT c.source,i.path FROM installations i JOIN catalog_entries c ON c.id=i.catalog_id WHERE i.present=1 LIMIT 100000")?;
+        for row in q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
+            let (source, path) = row?;
+            if !outages.contains(source.as_str()) && !Path::new(&path).is_dir() {
+                let value = missing.entry(source).or_default();
+                value.0 += 1;
+                if value.1.len() < 3 {
+                    value.1.push(path);
+                }
+            }
+        }
+        let mut findings:Vec<_>=missing.into_iter().map(|(source,(count,paths))|Finding{id:format!("installations:{source}"),game_id:None,source:Some(source),category:"source".into(),severity:"warning".into(),reason:format!("{count} observed installation paths are currently unavailable. No uninstall inferred: {}",paths.join("; ")),repair:"Rescan source".into()}).collect();
+        findings.sort_by(|a, b| a.id.cmp(&b.id));
+        Ok(findings)
+    }
+    pub fn begin_sync(&self, source: Source, scope: SnapshotScope) -> Result<i64> {
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute("INSERT INTO sync_runs(source,scope,started_at,state,count_version) VALUES(?1,?2,?3,'running',2)",params![source.key(),format!("{scope:?}"),now()])?;
+        let id = tx.last_insert_rowid();
+        tx.execute("INSERT INTO connector_state(source,state) VALUES(?1,'running') ON CONFLICT(source) DO UPDATE SET state='running',error=NULL",[source.key()])?;
+        tx.commit()?;
+        Ok(id)
+    }
+    pub fn fail_sync(&self, id: i64, source: Source, error: &str) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        ensure!(tx.execute("UPDATE sync_runs SET state='failed',finished_at=?2,error=?3 WHERE id=?1 AND source=?4 AND state='running'",params![id,now(),error,source.key()])?==1,"Sync is no longer running");
+        tx.execute("INSERT INTO connector_state(source,state,error) VALUES(?1,'stale',?2) ON CONFLICT(source) DO UPDATE SET state='stale',error=excluded.error",params![source.key(),error])?;
+        tx.commit()?;
+        Ok(())
+    }
+    pub fn apply_snapshot(&mut self, run: i64, snapshot: &Snapshot) -> Result<()> {
+        self.apply_snapshot_reviewed(run, snapshot, false)
+    }
+    pub fn apply_snapshot_reviewed(
+        &mut self,
+        run: i64,
+        snapshot: &Snapshot,
+        allow_large_removals: bool,
+    ) -> Result<()> {
+        ensure!(
+            snapshot.games.len() <= 100_000,
+            "Snapshot exceeds 100,000 records"
+        );
+        if matches!(
+            snapshot.scope,
+            SnapshotScope::Account | SnapshotScope::CachedAccount
+        ) {
+            ensure!(
+                !snapshot.games.is_empty(),
+                "Empty account response is not evidence of an empty owned library; previous records preserved"
+            );
+        }
+        let mut ids = HashSet::new();
+        for game in &snapshot.games {
+            ensure!(
+                !game.source_id.is_empty()
+                    && game.source_id.len() <= 512
+                    && !game.source_id.chars().any(char::is_control),
+                "Invalid catalog ID"
+            );
+            ensure!(
+                !game.title.trim().is_empty()
+                    && game.title.len() <= 2048
+                    && !game.title.contains('\0'),
+                "Invalid game title"
+            );
+            ensure!(
+                ids.insert(&game.source_id),
+                "Duplicate catalog ID in snapshot"
+            );
+            ensure!(
+                game.imported_playtime_seconds.is_none_or(|v| v >= 0),
+                "Invalid imported playtime"
+            );
+            for path in [&game.install_path, &game.executable].into_iter().flatten() {
+                ensure!(
+                    path.is_absolute() && path.as_os_str().len() <= 32768,
+                    "Invalid installation path"
+                );
+            }
+            if let Some(target) = &game.launch {
+                target.validate()?;
+            }
+        }
+        let tx = self.conn.transaction()?;
+        let matches:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM sync_runs WHERE id=?1 AND source=?2 AND scope=?3 AND state='running')",params![run,snapshot.source.key(),format!("{:?}",snapshot.scope)],|r|r.get(0))?;
+        ensure!(matches, "Snapshot does not match an active synchronization");
+        let mut summaries: HashMap<String, (&str, bool)> = HashMap::new();
+        let mut seen = HashSet::new();
+        for record in &snapshot.games {
+            let previous:Option<(String,String,String,Option<i64>)>=tx.query_row("SELECT id,game_id,title,imported_playtime_seconds FROM catalog_entries WHERE source=?1 AND source_id=?2",params![snapshot.source.key(),record.source_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()?;
+            let is_new = previous.is_none();
+            let (catalog, game, old_title, old_playtime) = if let Some(p) = previous {
+                p
+            } else {
+                let game = Uuid::new_v4().to_string();
+                let catalog = Uuid::new_v4().to_string();
+                tx.execute(
+                    "INSERT INTO games(id,title,normalized_title,created_at) VALUES(?1,?2,?3,?4)",
+                    params![game, record.title, normalize(&record.title), now()],
+                )?;
+                tx.execute("INSERT INTO catalog_entries(id,game_id,source,source_id,title) VALUES(?1,?2,?3,?4,?5)",params![catalog,game,snapshot.source.key(),record.source_id,record.title])?;
+                (catalog, game, String::new(), None)
+            };
+            let mut changed = false;
+            changed |= field(
+                &tx,
+                run,
+                &catalog,
+                "catalog_title",
+                (!is_new).then_some(old_title),
+                Some(record.title.clone()),
+            )?;
+            if let Some(seconds) = record.imported_playtime_seconds {
+                changed |= field(
+                    &tx,
+                    run,
+                    &catalog,
+                    "source_playtime_seconds",
+                    old_playtime.map(|v| v.to_string()),
+                    Some(seconds.to_string()),
+                )?;
+            }
+            tx.execute("UPDATE catalog_entries SET title=?2,imported_playtime_seconds=COALESCE(?3,imported_playtime_seconds) WHERE id=?1",params![catalog,record.title,record.imported_playtime_seconds])?;
+            // Source fallback follows title changes; provider metadata and user overrides take precedence.
+            tx.execute("UPDATE games SET title=?2,normalized_title=?3 WHERE id=?1 AND (SELECT count(*) FROM catalog_entries WHERE game_id=?1)=1",params![game,record.title,normalize(&record.title)])?;
+            if matches!(
+                snapshot.scope,
+                SnapshotScope::Account | SnapshotScope::CachedAccount
+            ) {
+                for (kind, positive) in [
+                    ("owned", record.owned),
+                    ("subscription", record.subscription),
+                ] {
+                    if positive {
+                        let active: Option<bool> = tx
+                            .query_row(
+                                "SELECT active FROM entitlements WHERE catalog_id=?1 AND kind=?2",
+                                params![catalog, kind],
+                                |r| r.get(0),
+                            )
+                            .optional()?;
+                        if active != Some(true) {
+                            changed |= field(
+                                &tx,
+                                run,
+                                &catalog,
+                                kind,
+                                active.map(|v| v.to_string()),
+                                Some("true".into()),
+                            )?;
+                        }
+                        tx.execute("INSERT INTO entitlements VALUES(?1,?2,1,?3) ON CONFLICT(catalog_id,kind) DO UPDATE SET active=1,observed_at=excluded.observed_at",params![catalog,kind,now()])?;
+                    }
+                }
+            }
+            if snapshot.scope == SnapshotScope::Local
+                && let Some(path) = &record.install_path
+            {
+                let path = path.to_string_lossy().into_owned();
+                seen.insert((catalog.clone(), path.clone()));
+                let old:Option<(String,bool,Option<String>)>=tx.query_row("SELECT id,present,executable FROM installations WHERE catalog_id=?1 AND path=?2",params![catalog,path],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
+                let install = old
+                    .as_ref()
+                    .map_or_else(|| Uuid::new_v4().to_string(), |v| v.0.clone());
+                if old.is_none() {
+                    changed |= field(
+                        &tx,
+                        run,
+                        &catalog,
+                        "installation_path",
+                        None,
+                        Some(path.clone()),
+                    )?;
+                }
+                changed |= field(
+                    &tx,
+                    run,
+                    &catalog,
+                    &format!("installation.{install}.present"),
+                    old.as_ref().map(|v| v.1.to_string()),
+                    Some("true".into()),
+                )?;
+                let executable = record
+                    .executable
+                    .as_ref()
+                    .map(|p| p.to_string_lossy().into_owned());
+                // Missing executable metadata in a partial scan is not an authoritative deletion.
+                if executable.is_some() || snapshot.complete {
+                    changed |= field(
+                        &tx,
+                        run,
+                        &catalog,
+                        "source_executable",
+                        old.as_ref().and_then(|v| v.2.clone()),
+                        executable.clone(),
+                    )?;
+                }
+                tx.execute("INSERT INTO installations(id,catalog_id,path,executable,present,last_seen) VALUES(?1,?2,?3,?4,1,?5) ON CONFLICT(catalog_id,path) DO UPDATE SET present=1,executable=CASE WHEN ?6 THEN excluded.executable ELSE COALESCE(excluded.executable,installations.executable) END,last_seen=excluded.last_seen",params![install,catalog,path,executable,now(),snapshot.complete])?;
+            }
+            if let Some(target) = &record.launch {
+                let old:Option<String>=tx.query_row("SELECT target_json FROM launch_profiles WHERE catalog_id=?1 AND origin='source' AND source_available=1",[&catalog],|r|r.get(0)).optional()?;
+                let old_target = old
+                    .as_deref()
+                    .map(serde_json::from_str::<LaunchTarget>)
+                    .transpose()?;
+                if old_target.as_ref() != Some(target) {
+                    let old = safe_target(old_target.as_ref());
+                    let new = safe_target(Some(target));
+                    // Two argument lists can differ while having the same safe representation.
+                    tx.execute("INSERT INTO sync_fields(run_id,catalog_id,change_kind,field,previous_value,current_value) VALUES(?1,?2,'updated','source_launch_target',?3,?4)",params![run,catalog,old,new])?;
+                    changed = true;
+                }
+                tx.execute("INSERT INTO launch_profiles(id,game_id,catalog_id,label,target_json,origin) VALUES(?1,?2,?3,?4,?5,'source') ON CONFLICT(catalog_id,origin) DO UPDATE SET target_json=excluded.target_json,source_available=1",params![Uuid::new_v4().to_string(),game,catalog,snapshot.source.name(),serde_json::to_string(target)?])?;
+            } else if snapshot.complete && snapshot.scope == SnapshotScope::Local {
+                let old:Option<String>=tx.query_row("SELECT target_json FROM launch_profiles WHERE catalog_id=?1 AND origin='source' AND source_available=1",[&catalog],|r|r.get(0)).optional()?;
+                if let Some(old) = old {
+                    let target: LaunchTarget = serde_json::from_str(&old)?;
+                    field(
+                        &tx,
+                        run,
+                        &catalog,
+                        "source_launch_target",
+                        safe_target(Some(&target)),
+                        None,
+                    )?;
+                    changed = true;
+                    tx.execute("UPDATE launch_profiles SET source_available=0 WHERE catalog_id=?1 AND origin='source'",[&catalog])?;
+                }
+            }
+            summaries.insert(
+                catalog,
+                (if is_new { "added" } else { "unchanged" }, changed),
+            );
+        }
+        let mut missing = HashSet::new();
+        let mut removal_warning = None;
+        let seen_catalog: HashSet<_> = seen.iter().map(|(id, _)| id.clone()).collect();
+        if snapshot.complete
+            && snapshot.scope == SnapshotScope::Local
+            && !matches!(snapshot.source, Source::Manual | Source::Xbox)
+        {
+            let existing = {
+                let mut q=tx.prepare("SELECT i.id,i.catalog_id,i.path FROM installations i JOIN catalog_entries c ON c.id=i.catalog_id WHERE c.source=?1 AND i.present=1")?;
+                q.query_map([snapshot.source.key()], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                    ))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+            };
+            let proposals = existing
+                .iter()
+                .filter(|(_, catalog, path)| !seen.contains(&(catalog.clone(), path.clone())))
+                .count();
+            if !allow_large_removals && proposals >= 10 && proposals * 2 >= existing.len() {
+                removal_warning = Some(format!(
+                    "Large removal proposal: {proposals} of {} installation copies missing. No removals applied. Verify drives and source state, then explicitly confirm a new local scan in Sources.",
+                    existing.len()
+                ));
+            }
+            for (install, catalog, path) in existing {
+                if removal_warning.is_some() {
+                    break;
+                }
+                if !seen.contains(&(catalog.clone(), path.clone())) {
+                    tx.execute("UPDATE installations SET present=0 WHERE id=?1", [&install])?;
+                    field(
+                        &tx,
+                        run,
+                        &catalog,
+                        &format!("installation.{install}.present"),
+                        Some(format!("true: {path}")),
+                        Some(format!("false: {path}")),
+                    )?;
+                    if let Some(summary) = summaries.get_mut(&catalog) {
+                        summary.1 = true;
+                    } else {
+                        summaries.insert(catalog.clone(), ("unavailable", false));
+                    }
+                    if !seen_catalog.contains(&catalog) {
+                        missing.insert(catalog);
+                    }
+                }
+            }
+        }
+        let (mut added, mut updated, mut unchanged) = (0, 0, 0);
+        for (catalog, (kind, changed)) in summaries {
+            let kind = match (kind, changed) {
+                ("added", _) => {
+                    added += 1;
+                    "added"
+                }
+                ("unchanged", true) => {
+                    updated += 1;
+                    "updated"
+                }
+                ("unchanged", false) => {
+                    unchanged += 1;
+                    "unchanged"
+                }
+                _ => "unavailable",
+            };
+            tx.execute(
+                "INSERT INTO sync_changes(run_id,catalog_id,change_kind) VALUES(?1,?2,?3)",
+                params![run, catalog, kind],
+            )?;
+            if kind == "added" {
+                tx.execute(
+                    "UPDATE sync_fields SET change_kind='added' WHERE run_id=?1 AND catalog_id=?2",
+                    params![run, catalog],
+                )?;
+            }
+        }
+        let state = if snapshot.complete && removal_warning.is_none() {
+            "completed"
+        } else {
+            "partial"
+        };
+        let mut warnings: Vec<_> = snapshot.warnings.iter().take(100).cloned().collect();
+        if let Some(warning) = removal_warning {
+            warnings.push(warning);
+        }
+        let warning = (!warnings.is_empty()).then(|| warnings.join("; "));
+        tx.execute("UPDATE sync_runs SET state=?2,finished_at=?3,added=?4,changed=?5,unchanged=?6,unavailable=?7,error=?8 WHERE id=?1",params![run,state,now(),added,updated,unchanged,missing.len() as i64,warning])?;
+        tx.execute("INSERT INTO connector_state(source,last_success,state,error) VALUES(?1,?2,?3,?4) ON CONFLICT(source) DO UPDATE SET last_success=CASE WHEN ?3='completed' THEN excluded.last_success ELSE connector_state.last_success END,state=excluded.state,error=excluded.error",params![snapshot.source.key(),(state=="completed").then(now),state,warning])?;
+        tx.commit()?;
+        Ok(())
+    }
+    pub fn source_states(&self) -> Result<Vec<SourceState>> {
+        let mut q=self.conn.prepare("SELECT s.source,s.last_success,s.state,s.error,(SELECT count(*) FROM catalog_entries c WHERE c.source=s.source),(SELECT max(finished_at) FROM sync_runs WHERE source=s.source AND scope='Local' AND state='completed'),(SELECT max(finished_at) FROM sync_runs WHERE source=s.source AND scope='Account' AND state='completed'),(SELECT max(finished_at) FROM sync_runs WHERE source=s.source AND scope='CachedAccount' AND state='completed') FROM connector_state s")?;
+        Ok(q.query_map([], |r| {
+            Ok(SourceState {
+                source: r.get(0)?,
+                last_success: r.get(1)?,
+                state: r.get(2)?,
+                error: r.get(3)?,
+                records: r.get::<_, u32>(4)? as usize,
+                last_local: r.get(5)?,
+                last_account: r.get(6)?,
+                last_cached_account: r.get(7)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?)
+    }
+    pub fn sync_history(&self) -> Result<Vec<SyncRun>> {
+        let mut q=self.conn.prepare("SELECT id,source,started_at,finished_at,state,added,changed,unavailable,error,scope,unchanged,count_version FROM sync_runs ORDER BY id DESC LIMIT 100")?;
+        Ok(q.query_map([], |r| {
+            Ok(SyncRun {
+                id: r.get(0)?,
+                source: r.get(1)?,
+                started: r.get(2)?,
+                finished: r.get(3)?,
+                state: r.get(4)?,
+                added: r.get(5)?,
+                changed: r.get(6)?,
+                unavailable: r.get(7)?,
+                error: r.get(8)?,
+                scope: r.get(9)?,
+                unchanged: r.get(10)?,
+                count_version: r.get(11)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?)
+    }
+    pub fn sync_fields(&self, run: i64, after: i64) -> Result<Vec<(i64, SyncFieldChange)>> {
+        let mut q=self.conn.prepare("SELECT f.id,c.id,c.source_id,c.title,f.change_kind,f.field,f.previous_value,f.current_value FROM sync_fields f JOIN catalog_entries c ON c.id=f.catalog_id WHERE f.run_id=?1 AND f.id>?2 ORDER BY f.id LIMIT 100")?;
+        Ok(q.query_map(params![run, after], |r| {
+            Ok((
+                r.get(0)?,
+                SyncFieldChange {
+                    catalog_id: r.get(1)?,
+                    source_id: r.get(2)?,
+                    title: r.get(3)?,
+                    kind: r.get(4)?,
+                    field: r.get(5)?,
+                    previous: r.get(6)?,
+                    current: r.get(7)?,
+                },
+            ))
+        })?
+        .collect::<rusqlite::Result<_>>()?)
+    }
+}

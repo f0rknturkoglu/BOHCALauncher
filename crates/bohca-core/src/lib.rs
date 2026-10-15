@@ -7,6 +7,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 pub use uuid::Uuid;
+pub mod identity;
 
 pub fn now() -> i64 {
     SystemTime::now()
@@ -281,6 +282,7 @@ pub struct Snapshot {
 pub enum SnapshotScope {
     Local,
     Account,
+    CachedAccount,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -299,6 +301,9 @@ pub struct SourceState {
     pub state: String,
     pub error: Option<String>,
     pub records: usize,
+    pub last_local: Option<i64>,
+    pub last_account: Option<i64>,
+    pub last_cached_account: Option<i64>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -428,6 +433,20 @@ pub struct SyncRun {
     pub changed: i64,
     pub unavailable: i64,
     pub error: Option<String>,
+    pub scope: String,
+    pub unchanged: i64,
+    pub count_version: i64,
+}
+
+#[derive(Clone, Debug)]
+pub struct SyncFieldChange {
+    pub catalog_id: String,
+    pub source_id: String,
+    pub title: String,
+    pub kind: String,
+    pub field: String,
+    pub previous: Option<String>,
+    pub current: Option<String>,
 }
 
 #[derive(Clone, Debug)]

@@ -26,8 +26,14 @@ pub struct LibraryData {
     pub findings: Vec<Finding>,
     pub jobs: Vec<Job>,
     pub history: Vec<SyncRun>,
+    pub identity: bohca_core::identity::CandidateReport,
 }
 pub enum Event {
+    SyncFields {
+        run: i64,
+        after: i64,
+        fields: Vec<(i64, SyncFieldChange)>,
+    },
     Library(LibraryData),
     Settings(Settings),
     Credentials(Vec<(String, bool)>),
@@ -56,6 +62,15 @@ pub enum Event {
     },
 }
 pub enum Command {
+    SyncFields {
+        run: i64,
+        after: i64,
+    },
+    IdentityDecision {
+        left: String,
+        right: String,
+        decision: Option<String>,
+    },
     UnlockArtwork {
         game: String,
         kind: ArtworkKind,
@@ -82,6 +97,7 @@ pub enum Command {
     RestoreHidden,
     Reload,
     Scan(Source),
+    ScanConfirmed(Source),
     Cancel,
     PickExecutable(Option<String>),
     AddManual {
@@ -147,6 +163,7 @@ pub enum Command {
     Packages,
     ImportPackage(PackagedApp),
     SteamOwned,
+    AmazonCached,
     ExportJson,
     ImportJson,
     Backup,
@@ -213,7 +230,42 @@ fn refresh(db: &Database, events: &SyncSender<Event>, ctx: &egui::Context) -> Re
     let games = db.library()?;
     let sources = db.source_states()?;
     let jobs = db.jobs()?;
-    let findings = health(&games, &sources, &jobs);
+    let mut findings = health(&games, &sources, &jobs);
+    let identity = db.identity_candidates_for(&games, true)?;
+    let suggested = identity
+        .candidates
+        .iter()
+        .filter(|c| c.decision.is_none())
+        .count();
+    if suggested > 0 {
+        findings.push(Finding {
+            id: "identity:review".into(),
+            game_id: None,
+            source: None,
+            category: "identity".into(),
+            severity: "info".into(),
+            reason: format!(
+                "{suggested} possible cross-store matches require review; no automatic merges"
+            ),
+            repair: "Review suggestions".into(),
+        });
+    }
+    findings.extend(db.installation_findings(&sources)?);
+    let history = db.sync_history()?;
+    for finding in findings.iter_mut().filter(|f| f.category == "source") {
+        if let Some(run) = history
+            .iter()
+            .find(|r| Some(&r.source) == finding.source.as_ref())
+            && matches!(run.state.as_str(), "failed" | "partial")
+        {
+            if run.scope == "Account" {
+                finding.repair = "Retry account sync".into();
+            }
+            if run.scope == "CachedAccount" {
+                finding.repair = "Retry cached library import".into();
+            }
+        }
+    }
     emit(
         events,
         ctx,
@@ -222,7 +274,8 @@ fn refresh(db: &Database, events: &SyncSender<Event>, ctx: &egui::Context) -> Re
             sources,
             jobs,
             findings,
-            history: db.sync_history()?,
+            history,
+            identity,
         }),
     );
     Ok(())
@@ -258,6 +311,7 @@ enum Task {
     Scan {
         run: i64,
         source: Source,
+        allow_large_removals: bool,
         result: Result<Snapshot>,
     },
     Job {
@@ -324,7 +378,7 @@ async fn run(
     credentials(&events, &ctx);
     refresh(&db, &events, &ctx)?;
     if settings.sync_on_start {
-        start_scan(Source::Steam, &settings, &db, &mut scans, &mut tasks)?;
+        start_scan(Source::Steam, &settings, &db, &mut scans, &mut tasks, false)?;
     }
     let mut interval = tokio::time::interval(Duration::from_millis(500));
     loop {
@@ -336,11 +390,14 @@ async fn run(
                         let Some(command)=command else {break};
                         let result=(||->Result<bool>{
                             match command {
+                                Command::SyncFields{run,after}=>{emit(&events,&ctx,Event::SyncFields{run,after,fields:db.sync_fields(run,after)?});return Ok(false);},
+                                Command::IdentityDecision{left,right,decision}=>db.decide_identity(&left,&right,decision.as_deref())?,
                                 Command::Preview{key,url}=>{let client=providers.clone();let permit=network.clone();tasks.spawn(async move{let _permit=permit.acquire_owned().await;Task::Thumbnail{path:key,result:client.preview(&url).await}});return Ok(false);},
                                 Command::Hide(game)=>db.hide_game(&game)?,
                                 Command::RestoreHidden=>db.restore_hidden_games()?,
                                 Command::Reload=>{},
-                                Command::Scan(source)=>start_scan(source,&settings,&db,&mut scans,&mut tasks)?,
+                                Command::Scan(source)=>start_scan(source,&settings,&db,&mut scans,&mut tasks,false)?,
+                                Command::ScanConfirmed(source)=>start_scan(source,&settings,&db,&mut scans,&mut tasks,true)?,
                                 Command::Cancel=>{for cancel in scans.values(){cancel.store(true,Ordering::Relaxed);}abort_jobs(&mut jobs,None);db.cancel_jobs(None)?;emit(&events,&ctx,Event::Notice("Cancellation requested; existing library preserved".into()));},
                                 Command::CancelGame(game)=>{abort_jobs(&mut jobs,Some(&game));db.cancel_jobs(Some(&game))?;},
                                 Command::PauseJobs(paused)=>{settings.jobs_paused=paused;if paused{abort_jobs(&mut jobs,None);db.pause_jobs()?;}db.save_settings(&settings)?;emit(&events,&ctx,Event::Settings(settings.clone()));},
@@ -409,7 +466,13 @@ async fn run(
                                 Command::SteamOwned=>{
                                     ensure!(!scans.contains_key(&Source::Steam),"A Steam operation is already running");let key=secret("steam_key")?;let id=settings.steam_id.clone();let run=db.begin_sync(Source::Steam,SnapshotScope::Account)?;let client=providers.clone();let permit=network.clone();
                                     scans.insert(Source::Steam,Arc::new(AtomicBool::new(false)));
-                                    tasks.spawn(async move{let _permit=permit.acquire_owned().await;Task::Scan{run,source:Source::Steam,result:client.steam_owned(&key,&id).await}});
+                                    tasks.spawn(async move{let _permit=permit.acquire_owned().await;Task::Scan{run,source:Source::Steam,allow_large_removals:false,result:client.steam_owned(&key,&id).await}});
+                                },
+                                Command::AmazonCached=>{
+                                    ensure!(!scans.contains_key(&Source::Amazon),"An Amazon operation is already running");
+                                    let amazon=bohca_connectors::Amazon{database:platform::amazon_database_path()?};
+                                    let run=db.begin_sync(Source::Amazon,SnapshotScope::CachedAccount)?;let cancel=Arc::new(AtomicBool::new(false));scans.insert(Source::Amazon,cancel.clone());
+                                    tasks.spawn_blocking(move||Task::Scan{run,source:Source::Amazon,allow_large_removals:false,result:amazon.cached_library(&cancel)});
                                 },
                                 Command::ExportJson|Command::ImportJson|Command::Backup|Command::Restore=>{
                                     let action=match command{Command::ExportJson=>FileAction::Export,Command::ImportJson=>FileAction::Import,Command::Backup=>FileAction::Backup,_=>FileAction::Restore};
@@ -425,10 +488,13 @@ async fn run(
                     task=tasks.join_next(),if !tasks.is_empty()=>{
                         let Some(Ok(task))=task else {continue};
                         let result=(||->Result<bool>{match task {
-                            Task::Scan{run,source,result}=>{
+                            Task::Scan{run,source,allow_large_removals,result}=>{
                                 let cancelled=scans.remove(&source).is_some_and(|c|c.load(Ordering::Relaxed));
                                 let result=if cancelled{Err(anyhow::anyhow!("Scan cancelled; previous records retained"))}else{result};
-                                match result {Ok(snapshot)=>{if let Err(e)=db.apply_snapshot(run,&snapshot){db.fail_sync(run,source,&format!("{e:#}"))?;return Err(e);}emit(&events,&ctx,Event::Notice(format!("{}: {} records, {}",source.name(),snapshot.games.len(),if snapshot.complete{"complete"}else{"partial; previous data retained"})));},Err(e)=>{db.fail_sync(run,source,&format!("{e:#}"))?;emit(&events,&ctx,Event::Error(format!("{}: {e:#}",source.name())));}}
+                                match result {Ok(snapshot)=>{
+                                    if let Err(e)=db.apply_snapshot_reviewed(run,&snapshot,allow_large_removals){db.fail_sync(run,source,&format!("{e:#}"))?;return Err(e);}
+                                    if let Some(summary)=db.sync_history()?.into_iter().find(|s|s.id==run){emit(&events,&ctx,Event::Notice(format!("{}: {} · added {} · updated {} · unchanged {} · unavailable {}",source.name(),summary.state,summary.added,summary.changed,summary.unchanged,summary.unavailable)));}
+                                },Err(e)=>{db.fail_sync(run,source,&format!("{e:#}"))?;emit(&events,&ctx,Event::Error(format!("{}: {e:#}",source.name())));}}
                             },
                             Task::Job{job,result}=>{if jobs.get(&job.id).is_some_and(|(active,_)|active.generation==job.generation){jobs.remove(&job.id);}
         if !db.job_current(&job)?{return Ok(false);}let result=result.and_then(|result|db.apply_metadata_kind(&job.game_id,&result,job.selected_url.is_some(),job.asset_kind));match result{Ok(())=>db.finish_job(&job,None)?,Err(e)=>{let unauthorized=e.downcast_ref::<bohca_metadata::AuthorizationError>().is_some();db.finish_job(&job,Some(&format!("{e:#}")))?;if unauthorized{settings.jobs_paused=true;abort_jobs(&mut jobs,None);db.pause_jobs()?;db.save_settings(&settings)?;emit(&events,&ctx,Event::Settings(settings.clone()));emit(&events,&ctx,Event::Error("Provider authorization expired or was rejected. Queue paused; update credentials and resume.".into()));}}}},
@@ -560,6 +626,7 @@ fn start_scan(
     db: &Database,
     scans: &mut HashMap<Source, Arc<AtomicBool>>,
     tasks: &mut JoinSet<Task>,
+    allow_large_removals: bool,
 ) -> Result<()> {
     ensure!(
         !scans.contains_key(&source),
@@ -573,6 +640,7 @@ fn start_scan(
     tasks.spawn_blocking(move || Task::Scan {
         run,
         source,
+        allow_large_removals,
         result: bohca_connectors::scan(source, &settings, &cancel),
     });
     Ok(())
@@ -581,6 +649,92 @@ fn start_scan(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn identity_and_history_commands_use_the_existing_worker_and_merge_flow() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let paths = DataPaths::resolve(Some(dir.path().to_path_buf()))?;
+        paths.create()?;
+        let mut db = Database::open(&paths.database)?;
+        let mut last = 0;
+        for source in [Source::Steam, Source::Gog] {
+            let snapshot = Snapshot {
+                source,
+                scope: SnapshotScope::Local,
+                complete: true,
+                warnings: vec![],
+                games: vec![DiscoveredGame {
+                    source_id: "fixture-product".into(),
+                    title: "Shared fixture".into(),
+                    install_path: None,
+                    executable: None,
+                    launch: None,
+                    owned: false,
+                    subscription: false,
+                    imported_playtime_seconds: None,
+                }],
+            };
+            last = db.begin_sync(source, snapshot.scope)?;
+            db.apply_snapshot(last, &snapshot)?;
+        }
+        drop(db);
+        let worker = Worker::start(paths.clone(), egui::Context::default())?;
+        let library = library_state_until(&worker, |d| d.identity.candidates.len() == 1)?;
+        let c = library.identity.candidates[0].clone();
+        worker.sender.blocking_send(Command::SyncFields {
+            run: last,
+            after: 0,
+        })?;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut detail = false;
+        while Instant::now() < deadline {
+            if let Ok(Event::SyncFields { run, fields, .. }) =
+                worker.events.recv_timeout(Duration::from_millis(100))
+            {
+                assert_eq!(run, last);
+                assert!(fields.iter().any(|(_, f)| f.field == "catalog_title"));
+                detail = true;
+                break;
+            }
+        }
+        ensure!(detail, "No sync details emitted by worker");
+        worker.sender.blocking_send(Command::IdentityDecision {
+            left: c.left.catalog_id.clone(),
+            right: c.right.catalog_id.clone(),
+            decision: Some("rejected".into()),
+        })?;
+        library_until(&worker, |d| {
+            d.identity
+                .candidates
+                .first()
+                .is_some_and(|c| c.decision.as_deref() == Some("rejected"))
+        })?;
+        worker.sender.blocking_send(Command::IdentityDecision {
+            left: c.left.catalog_id.clone(),
+            right: c.right.catalog_id.clone(),
+            decision: None,
+        })?;
+        library_until(&worker, |d| {
+            d.identity
+                .candidates
+                .first()
+                .is_some_and(|c| c.decision.is_none())
+        })?;
+        worker.sender.blocking_send(Command::Merge {
+            into: c.left.game_id.clone(),
+            other: c.right.game_id.clone(),
+        })?;
+        library_until(&worker, |d| {
+            d.games.len() == 1 && d.identity.candidates.is_empty()
+        })?;
+        worker
+            .sender
+            .blocking_send(Command::Split(c.right.catalog_id))?;
+        library_until(&worker, |d| d.games.len() == 2)?;
+        drop(worker);
+        let db = wait_closed(&paths.database)?;
+        assert_eq!(db.library()?.len(), 2);
+        Ok(())
+    }
     fn library_until(worker: &Worker, predicate: impl Fn(&LibraryData) -> bool) -> Result<()> {
         library_state_until(worker, predicate).map(|_| ())
     }

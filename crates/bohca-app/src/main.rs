@@ -53,7 +53,7 @@ fn start() -> Result<()> {
             }
             "--help" | "-h" => {
                 println!(
-                    "BOHCA Launcher\n  --data-dir <absolute path>  Isolated library directory\n  --diagnose                  Validate/open storage without launching a window\n  --scan-local                Import Steam/Epic/GOG local records, without launching games\n  --smoke-ui                  Close an idle native window after 8 seconds\n  --smoke-scroll              Close after an 8-second native scrolling measurement"
+                    "BOHCA Launcher\n  --data-dir <absolute path>  Isolated library directory\n  --diagnose                  Validate/open storage without launching a window\n  --scan-local                Import Steam/Epic/GOG/Amazon local records, without launching games\n  --smoke-ui                  Close an idle native window after 8 seconds\n  --smoke-scroll              Close after an 8-second native scrolling measurement\n  --fps <60|120|144|240>       Temporary UI frame cap\n  --frame-latency <1|2|3>      Temporary swapchain latency override"
                 );
                 return Ok(());
             }
@@ -82,6 +82,7 @@ fn start() -> Result<()> {
                 bohca_core::Source::Steam,
                 bohca_core::Source::Epic,
                 bohca_core::Source::Gog,
+                bohca_core::Source::Amazon,
             ] {
                 let run = db.begin_sync(source, bohca_core::SnapshotScope::Local)?;
                 match bohca_connectors::scan(source, &settings, &cancel) {

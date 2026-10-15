@@ -10,9 +10,11 @@ bohca-platform-windows.workspace = true
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+rusqlite.workspace = true
+tempfile.workspace = true
 
 [dev-dependencies]
-tempfile.workspace = true
+bohca-database.workspace = true
 
 [lints]
 workspace = true

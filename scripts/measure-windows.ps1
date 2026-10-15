@@ -7,6 +7,8 @@ param(
     [ValidateSet('default','low','high')][string]$PowerPreference='default',
     [ValidateSet(60,120,144,240)][int]$Fps=120,
     [ValidateSet(1,2,3)][int]$FrameLatency=2,
+    [string]$FixtureRoot=(Join-Path $PSScriptRoot '..\target\bench-fixtures'),
+    [ValidatePattern('^[A-Za-z0-9._-]*$')][string]$ReportName='',
     [switch]$Scroll
 )
 $ErrorActionPreference='Stop'
@@ -52,7 +54,7 @@ try {
     $env:WGPU_POWER_PREF=if($PowerPreference -eq 'default'){$null}else{$PowerPreference}
     $env:RUST_LOG='bohca=info,egui_wgpu=debug,wgpu=warn'
     foreach($count in $Counts){
-        $data=Join-Path $repo "target\bench-fixtures\$count"
+        $data=[IO.Path]::GetFullPath((Join-Path $FixtureRoot "$count"))
         if(!(Test-Path -LiteralPath (Join-Path $data 'library.sqlite3'))){throw 'Generate isolated benchmark fixtures with the database benchmark --export-dir target\bench-fixtures first'}
         $flag=if($Scroll){'--smoke-scroll'}else{'--smoke-ui'}
         $timer=[Diagnostics.Stopwatch]::StartNew()
@@ -89,7 +91,7 @@ try {
         $row=[pscustomobject]@{FrameLatency=$FrameLatency;DisplayHz=$displayHz;TargetFps=$Fps;ObservedUiFps=$observed;P95FrameStartIntervalMs=$intervalP95;Games=$count;Mode=if($Scroll){'scroll'}else{'idle'};Backend=$Backend;PowerPreference=$PowerPreference;Width=$width;Height=$height;WindowReadyMs=$ready;FirstUiFrameMs=$firstMs;WorkingSetMiB=$working;PrivateMiB=$private;PeakWorkingSetMiB=[math]::Round($peak,1);MeanCpuUiMs=$mean;P95CpuUiMs=$p95;Exit=$process.ExitCode}
         $results+=$row;$row | ConvertTo-Json -Compress | Write-Host
     }
-    $output=Join-Path $repo "target\benchmark-$Backend-$PowerPreference-$(if($Scroll){'scroll'}else{'idle'})-$Fps-latency$FrameLatency.json"
+    $output=Join-Path $repo ("target\"+$(if($ReportName){$ReportName}else{"benchmark-$Backend-$PowerPreference-$(if($Scroll){'scroll'}else{'idle'})-$Fps-latency$FrameLatency"})+'.json')
     $results | ConvertTo-Json | Set-Content -LiteralPath $output -Encoding utf8
     Write-Host "Saved $output. CPU UI timings exclude GPU presentation; these are not FPS measurements."
 } finally {$env:WGPU_BACKEND=$oldBackend;$env:RUST_LOG=$oldLog;$env:WGPU_POWER_PREF=$oldPower}

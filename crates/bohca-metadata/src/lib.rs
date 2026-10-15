@@ -323,6 +323,10 @@ impl Providers {
         let count=data.response.game_count.context("Steam did not return a visible library. Check API key and game-details privacy; previous records were preserved")?;
         let games = data.response.games.unwrap_or_default();
         ensure!(
+            count > 0,
+            "Steam returned an empty account response; ownership remains unknown and previous records are preserved"
+        );
+        ensure!(
             count == games.len() as u64,
             "Steam returned an incomplete owned-library response"
         );

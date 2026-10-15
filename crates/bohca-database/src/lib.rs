@@ -10,7 +10,9 @@ use std::{
     time::Duration,
 };
 
-const VERSION: i64 = 2;
+mod identity;
+mod sync;
+const VERSION: i64 = 3;
 const APP_ID: i64 = 0x424F4843;
 const ENQUEUE_SQL: &str = "INSERT INTO jobs(game_id,provider,state,available_at,asset_kind,selected_url) VALUES(?1,?2,'pending',?3,?4,?5) ON CONFLICT(game_id,provider,asset_kind) DO UPDATE SET state='pending',attempts=0,error=NULL,available_at=excluded.available_at,generation=jobs.generation+1,selected_url=excluded.selected_url WHERE jobs.state<>'running'";
 const EXPORT_TABLES: &[&str] = &[
@@ -27,6 +29,7 @@ const EXPORT_TABLES: &[&str] = &[
     "game_tags",
     "play_sessions",
     "identity_overrides",
+    "identity_decisions",
     "settings",
 ];
 
@@ -81,6 +84,12 @@ impl Database {
             conn.backup(rusqlite::MAIN_DB, &recovery, None)?;
             migrate_v2(&mut conn)?;
         }
+        if (1..3).contains(&version) {
+            let recovery =
+                path.with_file_name(format!("before-schema-3-{}.sqlite3", Uuid::new_v4()));
+            conn.backup(rusqlite::MAIN_DB, &recovery, None)?;
+            migrate_v3(&mut conn)?;
+        }
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         // Never count downtime as playtime. Interrupted sessions remain visible in exports.
@@ -118,128 +127,6 @@ impl Database {
         self.conn.execute("INSERT INTO settings VALUES('application',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[serde_json::to_string(settings)?])?;
         Ok(())
     }
-    pub fn begin_sync(&self, source: Source, scope: SnapshotScope) -> Result<i64> {
-        self.conn.execute(
-            "INSERT INTO sync_runs(source,scope,started_at,state) VALUES(?1,?2,?3,'running')",
-            params![source.key(), format!("{scope:?}"), now()],
-        )?;
-        let id = self.conn.last_insert_rowid();
-        self.conn.execute("INSERT INTO connector_state(source,state) VALUES(?1,'running') ON CONFLICT(source) DO UPDATE SET state='running',error=NULL",[source.key()])?;
-        Ok(id)
-    }
-    pub fn fail_sync(&self, id: i64, source: Source, error: &str) -> Result<()> {
-        self.conn.execute(
-            "UPDATE sync_runs SET state='failed',finished_at=?2,error=?3 WHERE id=?1",
-            params![id, now(), error],
-        )?;
-        self.conn.execute("INSERT INTO connector_state(source,state,error) VALUES(?1,'stale',?2) ON CONFLICT(source) DO UPDATE SET state='stale',error=excluded.error",params![source.key(),error])?;
-        Ok(())
-    }
-    pub fn apply_snapshot(&mut self, run: i64, snapshot: &Snapshot) -> Result<()> {
-        let mut ids = HashSet::new();
-        for game in &snapshot.games {
-            ensure!(
-                !game.source_id.is_empty() && game.source_id.len() <= 512,
-                "Invalid catalog ID"
-            );
-            ensure!(
-                !game.title.trim().is_empty() && game.title.len() <= 2048,
-                "Invalid game title"
-            );
-            ensure!(
-                ids.insert(&game.source_id),
-                "Duplicate catalog ID in snapshot: {}",
-                game.source_id
-            );
-            if let Some(target) = &game.launch {
-                target.validate()?;
-            }
-        }
-        let tx = self.conn.transaction()?;
-        let mut added = 0;
-        let mut changed = 0;
-        let mut seen = HashSet::new();
-        for record in &snapshot.games {
-            let previous: Option<(String, String)> = tx
-                .query_row(
-                    "SELECT id,game_id FROM catalog_entries WHERE source=?1 AND source_id=?2",
-                    params![snapshot.source.key(), record.source_id],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                )
-                .optional()?;
-            let is_new = previous.is_none();
-            let (catalog, game_id) = if let Some(existing) = previous {
-                changed += 1;
-                existing
-            } else {
-                let game = Uuid::new_v4().to_string();
-                let catalog = Uuid::new_v4().to_string();
-                tx.execute(
-                    "INSERT INTO games(id,title,normalized_title,created_at) VALUES(?1,?2,?3,?4)",
-                    params![game, record.title, normalize(&record.title), now()],
-                )?;
-                tx.execute("INSERT INTO catalog_entries(id,game_id,source,source_id,title) VALUES(?1,?2,?3,?4,?5)",params![catalog,game,snapshot.source.key(),record.source_id,record.title])?;
-                added += 1;
-                (catalog, game)
-            };
-            tx.execute("UPDATE catalog_entries SET title=?2,imported_playtime_seconds=COALESCE(?3,imported_playtime_seconds) WHERE id=?1",params![catalog,record.title,record.imported_playtime_seconds])?;
-            // Canonical title is a stable fallback; source names and user locks remain independent.
-            tx.execute(
-                "INSERT INTO sync_changes VALUES(?1,?2,?3)",
-                params![run, catalog, if is_new { "added" } else { "observed" }],
-            )?;
-            for (kind, active) in [
-                ("owned", record.owned),
-                ("subscription", record.subscription),
-            ] {
-                if active {
-                    tx.execute("INSERT INTO entitlements VALUES(?1,?2,1,?3) ON CONFLICT(catalog_id,kind) DO UPDATE SET active=1,observed_at=excluded.observed_at",params![catalog,kind,now()])?;
-                }
-            }
-            if let Some(path) = &record.install_path {
-                seen.insert((catalog.clone(), path.to_string_lossy().into_owned()));
-                tx.execute("INSERT INTO installations(id,catalog_id,path,executable,last_seen) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(catalog_id,path) DO UPDATE SET present=1,executable=excluded.executable,last_seen=excluded.last_seen",params![Uuid::new_v4().to_string(),catalog,path.to_string_lossy(),record.executable.as_ref().map(|p|p.to_string_lossy().into_owned()),now()])?;
-            }
-            if let Some(target) = &record.launch {
-                tx.execute("INSERT INTO launch_profiles(id,game_id,catalog_id,label,target_json,origin) VALUES(?1,?2,?3,?4,?5,'source') ON CONFLICT(catalog_id,origin) DO UPDATE SET target_json=excluded.target_json",params![Uuid::new_v4().to_string(),game_id,catalog,snapshot.source.name(),serde_json::to_string(target)?])?;
-            }
-        }
-        let mut unavailable = 0;
-        // Only a COMPLETE local snapshot may mark installations absent; ownership is never inferred.
-        if snapshot.complete
-            && snapshot.scope == SnapshotScope::Local
-            && snapshot.source != Source::Manual
-        {
-            let existing = {
-                let mut q=tx.prepare("SELECT i.id,i.catalog_id,i.path FROM installations i JOIN catalog_entries c ON c.id=i.catalog_id WHERE c.source=?1 AND i.present=1")?;
-                q.query_map([snapshot.source.key()], |r| {
-                    Ok((
-                        r.get::<_, String>(0)?,
-                        r.get::<_, String>(1)?,
-                        r.get::<_, String>(2)?,
-                    ))
-                })?
-                .collect::<rusqlite::Result<Vec<_>>>()?
-            };
-            for (install, catalog, path) in existing {
-                if !seen.contains(&(catalog, path)) {
-                    tx.execute("UPDATE installations SET present=0 WHERE id=?1", [install])?;
-                    unavailable += 1;
-                }
-            }
-        }
-        let state = if snapshot.complete {
-            "completed"
-        } else {
-            "partial"
-        };
-        let warning = (!snapshot.warnings.is_empty()).then(|| snapshot.warnings.join("; "));
-        tx.execute("UPDATE sync_runs SET state=?2,finished_at=?3,added=?4,changed=?5,unavailable=?6,error=?7 WHERE id=?1",params![run,state,now(),added,changed,unavailable,warning])?;
-        tx.execute("INSERT INTO connector_state(source,last_success,state,error) VALUES(?1,?2,?3,?4) ON CONFLICT(source) DO UPDATE SET last_success=CASE WHEN ?3='completed' THEN excluded.last_success ELSE connector_state.last_success END,state=excluded.state,error=excluded.error",params![snapshot.source.key(),if snapshot.complete {Some(now())} else {None},state,warning])?;
-        tx.commit()?;
-        Ok(())
-    }
-
     pub fn add_manual(&mut self, title: &str, target: LaunchTarget) -> Result<String> {
         target.validate()?;
         ensure!(!title.trim().is_empty(), "Enter a game title");
@@ -352,7 +239,7 @@ impl Database {
                 });
             }
         }
-        let mut q=self.conn.prepare("SELECT game_id,id,label,target_json,preferred FROM launch_profiles ORDER BY preferred DESC,label")?;
+        let mut q=self.conn.prepare("SELECT game_id,id,label,target_json,preferred FROM launch_profiles WHERE source_available=1 ORDER BY preferred DESC,label")?;
         for row in q.query_map([], |r| {
             Ok((
                 r.get::<_, String>(0)?,
@@ -663,36 +550,6 @@ impl Database {
         Ok(())
     }
 
-    pub fn source_states(&self) -> Result<Vec<SourceState>> {
-        let mut q=self.conn.prepare("SELECT s.source,s.last_success,s.state,s.error,(SELECT count(*) FROM catalog_entries c WHERE c.source=s.source) FROM connector_state s")?;
-        Ok(q.query_map([], |r| {
-            Ok(SourceState {
-                source: r.get(0)?,
-                last_success: r.get(1)?,
-                state: r.get(2)?,
-                error: r.get(3)?,
-                records: r.get::<_, u32>(4)? as usize,
-            })
-        })?
-        .collect::<rusqlite::Result<_>>()?)
-    }
-    pub fn sync_history(&self) -> Result<Vec<SyncRun>> {
-        let mut q=self.conn.prepare("SELECT id,source,started_at,finished_at,state,added,changed,unavailable,error FROM sync_runs ORDER BY id DESC LIMIT 100")?;
-        Ok(q.query_map([], |r| {
-            Ok(SyncRun {
-                id: r.get(0)?,
-                source: r.get(1)?,
-                started: r.get(2)?,
-                finished: r.get(3)?,
-                state: r.get(4)?,
-                added: r.get(5)?,
-                changed: r.get(6)?,
-                unavailable: r.get(7)?,
-                error: r.get(8)?,
-            })
-        })?
-        .collect::<rusqlite::Result<_>>()?)
-    }
     pub fn start_session(&self, game: &str, profile: &str, tracked: bool) -> Result<String> {
         let id = Uuid::new_v4().to_string();
         self.conn.execute("INSERT INTO play_sessions(id,game_id,profile_id,started_at,state) VALUES(?1,?2,?3,?4,?5)",params![id,game,profile,now(),if tracked {"running"} else {"untracked"}])?;
@@ -974,6 +831,9 @@ impl Database {
             if conn.pragma_query_value::<i64, _>(None, "user_version", |r| r.get(0))? == 1 {
                 migrate_v2(&mut conn)?;
             }
+            if conn.pragma_query_value::<i64, _>(None, "user_version", |r| r.get(0))? == 2 {
+                migrate_v3(&mut conn)?;
+            }
         }
         self.conn
             .restore(
@@ -1143,8 +1003,13 @@ impl Database {
                 }
                 let mut values = vec![];
                 for column in &columns {
+                    let default_available = serde_json::Value::Number(1.into());
                     let value = object
                         .get(column)
+                        .or_else(|| {
+                            (*table == "launch_profiles" && column == "source_available")
+                                .then_some(&default_available)
+                        })
                         .context("Export row is missing a column")?;
                     values.push(match value {
                         serde_json::Value::Null => rusqlite::types::Value::Null,
@@ -1183,7 +1048,14 @@ fn bail_import_number() -> Result<rusqlite::types::Value> {
 fn migrate_v2(conn: &mut Connection) -> Result<()> {
     let tx = conn.transaction()?;
     tx.execute_batch(include_str!("migrate_v2.sql"))?;
-    tx.pragma_update(None, "user_version", VERSION)?;
+    tx.pragma_update(None, "user_version", 2)?;
+    tx.commit()?;
+    Ok(())
+}
+fn migrate_v3(conn: &mut Connection) -> Result<()> {
+    let tx = conn.transaction()?;
+    tx.execute_batch(include_str!("migrate_v3.sql"))?;
+    tx.pragma_update(None, "user_version", 3)?;
     tx.commit()?;
     Ok(())
 }
@@ -1261,7 +1133,6 @@ pub fn normalize(title: &str) -> String {
 
 pub fn health(games: &[Game], sources: &[SourceState], jobs: &[Job]) -> Vec<Finding> {
     let mut findings = vec![];
-    let mut titles: HashMap<String, Vec<&Game>> = HashMap::new();
     for game in games {
         let mut add = |category: &str, severity: &str, reason: String, repair: &str| {
             findings.push(Finding {
@@ -1283,6 +1154,15 @@ pub fn health(games: &[Game], sources: &[SourceState], jobs: &[Job]) -> Vec<Find
             );
         }
         for profile in &game.profiles {
+            if game.records.iter().any(|r| {
+                sources.iter().any(|s| {
+                    s.source == r.source.key()
+                        && (s.error.is_some()
+                            || matches!(s.state.as_str(), "partial" | "stale" | "failed"))
+                })
+            }) {
+                continue;
+            }
             if let LaunchTarget::Executable { path, .. } = &profile.target
                 && !path.is_file()
             {
@@ -1294,23 +1174,12 @@ pub fn health(games: &[Game], sources: &[SourceState], jobs: &[Job]) -> Vec<Find
                 );
             }
         }
-        titles.entry(normalize(&game.title)).or_default().push(game);
-    }
-    for candidates in titles.values().filter(|items| items.len() > 1) {
-        for game in candidates {
-            findings.push(Finding {
-                id: format!("{}:duplicate", game.id),
-                game_id: Some(game.id.clone()),
-                source: None,
-                category: "identity".into(),
-                severity: "info".into(),
-                reason: "Same-title candidate; editions have not been merged automatically".into(),
-                repair: "Review / merge manually".into(),
-            });
-        }
     }
     for source in sources {
-        if source.error.is_some() || source.last_success.is_some_and(|t| now() - t > 7 * 86400) {
+        if matches!(source.state.as_str(), "partial" | "stale" | "failed")
+            || source.error.is_some()
+            || source.last_success.is_some_and(|t| now() - t > 7 * 86400)
+        {
             findings.push(Finding {
                 id: format!("source:{}", source.source),
                 game_id: None,

@@ -2,12 +2,16 @@
   #error SourceDir must point at the prepared portable directory
 #endif
 #ifndef BohcaVersion
-  #define BohcaVersion "0.1.0"
+  #define BohcaVersion "0.3.0-alpha"
+#endif
+#ifndef BohcaNumericVersion
+  #define BohcaNumericVersion "0.3.0"
 #endif
 [Setup]
 AppId={{79C226E3-0CC1-47D7-A7AF-DB3DF9728D06}
 AppName=BOHCA Launcher
 AppVersion={#BohcaVersion}
+VersionInfoVersion={#BohcaNumericVersion}
 MinVersion=10.0
 AppPublisher=BOHCA contributors
 DefaultDirName={localappdata}\Programs\BOHCA

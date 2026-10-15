@@ -1,5 +1,7 @@
 //! Local discovery never executes imported targets or establishes account ownership.
+mod amazon;
 pub mod vdf;
+pub use amazon::Amazon;
 use anyhow::{Context, Result, bail, ensure};
 use bohca_core::*;
 use serde::Deserialize;
@@ -19,9 +21,14 @@ pub fn capabilities(source: Source) -> Capabilities {
     Capabilities {
         local: matches!(
             source,
-            Source::Manual | Source::Steam | Source::Epic | Source::Gog | Source::Xbox
+            Source::Manual
+                | Source::Steam
+                | Source::Epic
+                | Source::Gog
+                | Source::Amazon
+                | Source::Xbox
         ),
-        owned: source == Source::Steam,
+        owned: matches!(source, Source::Steam | Source::Amazon),
         subscription: false,
         launch: source != Source::Amazon,
         metadata: source == Source::Steam,
@@ -368,9 +375,10 @@ pub fn scan(source: Source, settings: &Settings, cancel: &AtomicBool) -> Result<
         Source::Xbox => bail!(
             "Use the Windows application picker; packages are not automatically classified as owned games"
         ),
-        Source::Amazon => {
-            bail!("Amazon discovery is not yet implemented; add the installed EXE manually")
+        Source::Amazon => Amazon {
+            database: bohca_platform_windows::amazon_database_path()?,
         }
+        .discover(cancel),
         Source::Manual => bail!("Use Add game to choose a manual executable"),
     }
 }

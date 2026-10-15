@@ -110,7 +110,10 @@ fn version_one_upgrade_and_restore_preserve_library_and_legacy_jobs() -> Result<
     db.enqueue(&id, "steamgriddb")?;
     drop(db);
     let conn = rusqlite::Connection::open(&path)?;
-    conn.execute_batch("ALTER TABLE jobs RENAME TO new_jobs; DROP INDEX jobs_due;
+    conn.execute_batch("DROP TABLE sync_fields; DROP TABLE identity_decisions; DROP INDEX sync_runs_source_scope;
+      ALTER TABLE sync_runs DROP COLUMN unchanged; ALTER TABLE sync_runs DROP COLUMN count_version;
+      ALTER TABLE launch_profiles DROP COLUMN source_available;
+      ALTER TABLE jobs RENAME TO new_jobs; DROP INDEX jobs_due;
       CREATE TABLE jobs(id INTEGER PRIMARY KEY,game_id TEXT NOT NULL REFERENCES games(id),provider TEXT NOT NULL,state TEXT NOT NULL,attempts INTEGER NOT NULL DEFAULT 0,error TEXT,available_at INTEGER NOT NULL,UNIQUE(game_id,provider));
       INSERT INTO jobs(id,game_id,provider,state,attempts,error,available_at) SELECT id,game_id,provider,state,attempts,error,available_at FROM new_jobs;
       DROP TABLE new_jobs; CREATE INDEX jobs_due ON jobs(state,available_at); PRAGMA user_version=1;")?;
