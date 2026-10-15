@@ -1,3 +1,12 @@
+# Performance reports
+
+Current measurements: [0.4.0-alpha](PERFORMANCE-0.4.0-alpha.md).
+Historical reports: [0.3.0-alpha](PERFORMANCE-0.3.0-alpha.md), [0.2](PERFORMANCE-0.2.0.md).
+
+The 150 MB/sub-second and high-refresh presentation gates remain open.
+
+## Original 0.1 report (historical)
+
 # Performance — measured 2026-10-15
 
 Version 0.1.0 is an engineering alpha. **The v1 performance gate is open.**

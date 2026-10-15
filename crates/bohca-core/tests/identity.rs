@@ -11,10 +11,15 @@ fn record(index: usize, title: &str, source: Source) -> IdentityRecord {
         owned: false,
         subscription: false,
         confirmed_ids: BTreeMap::new(),
+        content_type: None,
     }
 }
 #[test]
 fn editions_years_remasters_demos_and_dlc_never_gain_title_only_high_confidence() {
+    let mut content = record(10, "Same title", Source::Epic);
+    content.content_type = Some("dlc".into());
+    let report = candidates(&[content, record(11, "Same title", Source::Steam)]);
+    assert_eq!(report.candidates[0].confidence, Confidence::Review);
     for title in [
         "Fixture Remastered",
         "Fixture Definitive Edition",

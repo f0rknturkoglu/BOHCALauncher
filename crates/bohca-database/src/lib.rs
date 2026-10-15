@@ -10,6 +10,7 @@ use std::{
     time::Duration,
 };
 
+mod accounts;
 mod identity;
 mod sync;
 const VERSION: i64 = 4;
@@ -163,6 +164,7 @@ impl Database {
                 complete: false,
                 warnings: vec![],
                 games: vec![DiscoveredGame {
+                    identities: Default::default(),
                     source_id: source_id.clone(),
                     title: title.trim().into(),
                     install_path: path,
@@ -247,6 +249,7 @@ impl Database {
                     subscription,
                     imported_playtime_seconds,
                     observations: vec![],
+                    active_owned: owned,
                     installations: vec![],
                     identities: BTreeMap::new(),
                 });
@@ -303,6 +306,19 @@ impl Database {
             if let Some(&(gi, ri)) = catalog_indices.get(&id) {
                 games[gi].records[ri].identities.insert(key, value);
             }
+        }
+        let account_keys: HashMap<_, _> = self
+            .store_accounts()?
+            .into_iter()
+            .map(|a| (a.source.key(), a.account_key))
+            .collect();
+        for record in games.iter_mut().flat_map(|g| &mut g.records) {
+            record.active_owned = record.observations.iter().any(|o| {
+                o.kind == "owned"
+                    && account_keys
+                        .get(record.source.key())
+                        .is_none_or(|key| key == &o.account_key)
+            });
         }
         let mut q=self.conn.prepare("SELECT game_id,id,label,target_json,preferred FROM launch_profiles WHERE source_available=1 ORDER BY preferred DESC,label")?;
         for row in q.query_map([], |r| {
@@ -1182,6 +1198,43 @@ fn validate_domain_rows(conn: &Connection) -> Result<()> {
     let mut assets = conn.prepare("SELECT DISTINCT kind FROM artwork_assets")?;
     for kind in assets.query_map([], |r| r.get::<_, String>(0))? {
         ArtworkKind::parse(&kind?)?;
+    }
+    if conn.pragma_query_value::<i64, _>(None, "user_version", |r| r.get(0))? >= 4 {
+        let mut q = conn.prepare("SELECT source,account_key,label,state FROM store_accounts")?;
+        for row in q.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+            ))
+        })? {
+            let (source, key, label, state) = row?;
+            ensure!(
+                matches!(source.as_str(), "epic" | "gog" | "steam"),
+                "Invalid account source"
+            );
+            ensure!(
+                !label.is_empty()
+                    && label.len() <= 64
+                    && label
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-')),
+                "Invalid account label"
+            );
+            let expected = if source == "steam" {
+                format!("steam:{label}")
+            } else {
+                format!("snapshot:{}", label.to_ascii_lowercase())
+            };
+            ensure!(key == expected, "Account scope mismatch");
+            let _: AccountState = serde_json::from_value(serde_json::Value::String(state))
+                .context("Invalid account state")?;
+        }
+        let bad:i64=conn.query_row("SELECT count(*) FROM entitlement_observations WHERE first_observed<0 OR last_observed<first_observed OR length(account_key)>128",[],|r|r.get(0))?;
+        ensure!(bad == 0, "Invalid entitlement observation");
+        let bad:i64=conn.query_row("SELECT count(*) FROM catalog_identity WHERE field NOT IN('namespace','catalog_id','product_id','content_type') OR length(value)=0 OR length(value)>256",[],|r|r.get(0))?;
+        ensure!(bad == 0, "Invalid catalog identity");
     }
     Ok(())
 }

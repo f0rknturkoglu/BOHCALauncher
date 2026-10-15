@@ -1,11 +1,11 @@
-# Source capabilities — 0.3.0-alpha
+# Source capabilities — 0.4.0-alpha
 
 | Source | Local discovery | Account library | Launch |
 |---|---|---|---|
 | Manual | User-selected native EXE | Not applicable | EXE, argv, working directory |
 | Steam | Registry, VDF, multiple libraries, appmanifest files | User-key Web API; existing 1,014-game validation path retained | Steam protocol |
-| Epic | Installed-game manifests | No login/account API | Epic protocol |
-| GOG | HKLM/HKCU registry, 32/64-bit views | No login/account API | Registered EXE |
+| Epic | Installed-game manifests including namespace/catalog IDs | Selected Legendary JSON snapshot; live login blocked | Existing Epic protocol |
+| GOG | HKLM/HKCU registry, 32/64-bit views | Selected LGOGDownloader JSON snapshot; live login blocked | Registered EXE |
 | Xbox / Store | Explicit user selection of current-user packages | Ownership/Game Pass unknown | AppListEntry activation |
 | Amazon | Read-only GameInstallInfo.sqlite | Separate local cached observations; no login/live sync | Manual EXE profile required |
 
@@ -72,5 +72,47 @@ sanitized without key-bearing URLs. An incomplete/empty response is an error.
 [Legendary's manifest model](https://github.com/legendary-gl/legendary/blob/master/legendary/models/egl.py)
 informs Epic local fields; no external CLI/runtime is bundled. GOG Galaxy SDK
 is not treated as an unrestricted account-library API. No speculative OAuth or
-private catalog scraping is included. Richer Epic namespace/edition evidence,
-GOG launch-argument parsing and shortcut import remain future work.
+private catalog scraping is included. Broader edition evidence, GOG launch-argument parsing and shortcut import remain future work.
+
+## Account feasibility reviewed 2026-10-16
+
+Epic's official [Ecom documentation](https://dev.epicgames.com/docs/epic-games-store/services/ecom/ecom-overview?lang=en-US)
+describes ownership for a developer's product/content and sandbox, not a grant
+to enumerate every third-party purchase. [Legendary's API adapter](https://github.com/legendary-gl/legendary/blob/master/legendary/api/egs.py)
+uses launcher-specific authentication, code/refresh grants and private library
+cursor endpoints. Those client credentials are not authorization for BOHCA.
+[Legendary core](https://github.com/legendary-gl/legendary/blob/master/legendary/core.py)
+also separates asset/non-asset content. No BOHCA-owned full-library client/grant,
+provider-supported scopes, redirect/PKCE, revocation or rate-limit contract was
+verified. Consequently Epic live authentication/inventory/pagination is **Blocked**,
+not fixture-verified live support. MFA/CAPTCHA remain with the provider.
+
+GOG's official [SDK credentials](https://docs.gog.com/bc-sdk-credentials/)
+are for game/base-product integrations. The [Galaxy integrations API](https://github.com/gogcom/galaxy-integrations-python-api)
+is a Galaxy-client plugin API, not standalone unrestricted GOG account OAuth.
+[GOGDL](https://github.com/Heroic-Games-Launcher/heroic-gogdl) manages authentication
+for its launcher; [gog-cli](https://github.com/aleksandarristic/gog-cli) and
+[LGOGDownloader](https://github.com/Sude-/lgogdownloader) are community protocol
+implementations, not proof that BOHCA may reuse their client identity/secrets.
+No authorized BOHCA full-library registration/refresh/revocation contract was
+verified. GOG live access is **Blocked**. No private account endpoint was exercised.
+These are BOHCA feasibility findings, not a claim that the providers can never
+authorize third-party access. Revocable private APIs carry maintenance risk.
+
+Independently useful imports are implemented using the actual JSON shapes from
+[Legendary list output](https://github.com/legendary-gl/legendary/blob/master/legendary/cli.py)
+and [game metadata model](https://github.com/legendary-gl/legendary/blob/master/legendary/models/game.py),
+plus [LGOGDownloader's documented JSON listing](https://github.com/Sude-/lgogdownloader/blob/master/man/lgogdownloader.1)
+and [serialized game details](https://github.com/Sude-/lgogdownloader/blob/master/src/gamedetails.cpp).
+Only product IDs/titles/content identifiers are retained. These Rust importers
+are **implemented, fixture verified only**; no real Epic/GOG user export or live
+login is claimed. Completeness, purchase/subscription status and account identity
+cannot be verified from these exports. The result is a scoped historical positive
+snapshot, never an authoritative current account response. See release notes for
+native actions, limits, conflicts and account-switch handling.
+
+Steam inventory remains user-key API access (historically live verified; no fresh
+call in this milestone). It does not authenticate the user as that Steam account.
+Amazon is **Partial: local/cached only**, with 217 historical cached records
+preserved/observed in the isolated current-library backup; current license and
+account identity are unknown. Xbox account/Game Pass services are **Not Started**.

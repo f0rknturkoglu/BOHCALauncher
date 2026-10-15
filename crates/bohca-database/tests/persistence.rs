@@ -8,6 +8,7 @@ fn snapshot(source: Source, id: &str, title: &str, complete: bool) -> Snapshot {
         complete,
         warnings: vec![],
         games: vec![DiscoveredGame {
+            identities: Default::default(),
             source_id: id.into(),
             title: title.into(),
             install_path: Some(std::env::temp_dir()),

@@ -85,3 +85,15 @@ Full interactive large-library/offline acceptance still remains. HTTP byte-range
 continuation and richer cross-provider mapping candidate review remain unimplemented.
 Fixed provider priorities are shown in Settings;
 editable priority ordering is not implemented. Cache misses show honest placeholders.
+
+## 0.3.1/0.4 closure
+
+Both API and CDN 429/503 responses share the bounded Retry-After gate (1–3,600
+seconds, default 60). Fixture HTTP tests exercise 401/403, 429/503 and truncated
+bodies without real keys; errors omit URLs and response bodies. Atomic completed
+originals are retained. Missing managed thumbnails regenerate locally. Automatic
+recovery jobs can reuse a completed selected asset instead of downloading it
+again; explicit new selections remain separate. Failed-image bookkeeping is
+bounded and the existing texture/pending/decode limits remain. Offline preference
+prevents dispatch and pauses jobs; restart preserves queued/completed work and
+user locks. Account snapshot imports queue no enrichment automatically.

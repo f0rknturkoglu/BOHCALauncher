@@ -151,6 +151,7 @@ impl Connector for Amazon {
                     "Amazon installation directory missing or inaccessible for product {id}"
                 );
                 Ok(Some(DiscoveredGame {
+                    identities: Default::default(),
                     source_id: id,
                     title,
                     install_path: Some(path),

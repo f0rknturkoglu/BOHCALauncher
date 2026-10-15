@@ -5,7 +5,7 @@
 | Crate | Responsibility / direct dependencies |
 |---|---|
 | bohca-core | Serde domain DTOs, stable UUIDs, source/capability models, typed launch targets and input validation. No GUI/SQLite/HTTP. |
-| bohca-database | rusqlite (bundled SQLite), schema v3, transactions, reconciliation, overrides, sessions, durable jobs, consistent backups/exports. |
+| bohca-database | rusqlite (bundled SQLite), schema v4, transactions, reconciliation, overrides, sessions, durable jobs, consistent backups/exports. |
 | bohca-connectors | Bounded Valve KeyValues parser, Steam/Epic local discovery, GOG and Amazon adapters; bounded indexed identity candidate generation lives in core. Depends on core/platform, not GUI. |
 | bohca-platform-windows | Windows registry, WinRT package enumeration/activation, URI handoff, Windows Credential Manager, direct process launch, user data paths. |
 | bohca-metadata | reqwest/rustls, SteamGridDB/IGDB/Steam Web API clients, throttling, URL/body/image limits, atomic artwork/thumbnail writes. |
@@ -83,3 +83,27 @@ The current view snapshot loads the whole indexed domain set, while drawing
 is virtualized. Large-library measurements are in PERFORMANCE.md. The UI and
 worker files should be split by surface/operation as the remaining v1 flows
 grow; domain and persistence are already independent.
+
+## Account observations in 0.4
+
+Sources emits a bounded native file-picker command. A blocking worker reads only
+the selected export into narrow ID/title/content DTOs (32 MiB/100,000 records).
+The sole DB owner validates account scope and immutable product identities, then
+commits observations, sync diffs and account metadata in one transaction. Local
+installations and launch targets are untouched. No import automatically enqueues
+metadata. Store counters and indexed candidate membership are computed outside
+rendering; texture handles retain the existing 48-entry LRU and 16 pending decodes.
+
+Authentication state, current request status, inventory timestamp and cached
+records are distinct. Epic/GOG native login controls are disabled: no authorized
+BOHCA OAuth/full-library transport exists. The typed state model is infrastructure,
+not a working OAuth implementation. Selected snapshots stay non-authoritative,
+account labels self-declared, historical observations retained after disconnect.
+Steam requests capture their actual requested SteamID64; a scope switch requires
+explicit disconnect. Existing WinCred secrets stay outside SQLite/export DTOs.
+
+Settings.offline suppresses new provider work and pauses active asset jobs.
+API/CDN responses share bounded backoff, and the image worker repairs a missing
+managed thumbnail from its original without HTTP. Native review smoke mode
+cycles grid/list/search/Sources/identity/details without actions or screenshots;
+it is only invoked explicitly against isolated offline acceptance copies.

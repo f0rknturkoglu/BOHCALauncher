@@ -36,6 +36,7 @@ impl Database {
                     owned: r.owned,
                     subscription: r.subscription,
                     confirmed_ids: ids.get(&game.id).cloned().unwrap_or_default(),
+                    content_type: r.identities.get("content_type").cloned(),
                 })
             })
             .collect();

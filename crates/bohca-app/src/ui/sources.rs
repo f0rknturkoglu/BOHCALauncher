@@ -12,11 +12,34 @@ impl App {
             egui::ScrollArea::vertical().show(ui,|ui|{
                 for source in Source::ALL {
                     let caps=bohca_connectors::capabilities(source);
+                    let account_caps=bohca_connectors::account_capabilities(source);
+                    let account=self.data.accounts.iter().find(|a|a.source==source).cloned();
                     let state=self.data.sources.iter().find(|s|s.source==source.key()).cloned();
                     let last=self.data.history.iter().find(|r|r.source==source.key()).cloned();
                     egui::Frame::group(ui.style()).inner_margin(12).show(ui,|ui|{
                         ui.horizontal(|ui|{ui.heading(source.name());ui.label(RichText::new(state.as_ref().map_or("Not scanned",|s|s.state.as_str())).color(GOLD));});
                         ui.label(format!("Local: {} · Account: {} · Subscription: {} · Launch: {}",if caps.local{"available"}else{"unsupported"},if source==Source::Amazon{"cached observations; no login/live sync"}else if caps.owned{"Steam Web API"}else{"unsupported"},if caps.subscription{"available"}else{"unsupported"},if caps.launch{"available"}else{"manual EXE profile required"}));
+                        let (owned,installed,uninstalled)=self.data.counts.get(source.key()).copied().unwrap_or_default();
+                        ui.label(format!("{owned} positive ownership observations in active scope · {installed} installed · {uninstalled} observed owned/uninstalled"));
+                        ui.small(account_caps.limitation);
+                        if account_caps.manual_import {
+                            ui.label(format!("Authentication: {:?} · Last authenticated sync: never",AccountState::Unsupported));
+                            if let Some(account)=&account {ui.label(format!("Snapshot label: {} (self-declared) · {:?} · Last import: {}",account.label,account.state,ago(account.last_sync)));}
+                            ui.horizontal_wrapped(|ui|{
+                                ui.add_enabled(false,egui::Button::new("Connect account")).on_disabled_hover_text(account_caps.limitation);
+                                ui.add_enabled(false,egui::Button::new("Sync live library"));
+                                ui.add_enabled(false,egui::Button::new("Reauthenticate"));
+                                if ui.add_enabled(state.as_ref().is_some_and(|s|s.state=="running"),egui::Button::new("Cancel operation")).clicked(){self.send(Command::CancelSource(source));}
+                            });
+                            ui.horizontal_wrapped(|ui|{
+                                ui.label("Snapshot account label:");let label=self.account_labels.entry(source).or_default();ui.add(egui::TextEdit::singleline(label).desired_width(160.).char_limit(64));
+                                let label=label.clone();
+                                if ui.add_enabled(state.as_ref().is_none_or(|s|s.state!="running"),egui::Button::new("Import / retry exported JSON")).clicked(){self.send(Command::ImportAccount{source,label});}
+                                if ui.add_enabled(account.is_some() && state.as_ref().is_none_or(|s|s.state!="running"),egui::Button::new("Disconnect snapshot")).clicked(){self.send(Command::DisconnectAccount(source));}
+                            });
+                            ui.small(if source==Source::Epic {"Format: Legendary list --json. Choose an existing export; BOHCA does not run Legendary."}else{"Format: LGOGDownloader --list=json. Choose an existing export; BOHCA does not run LGOGDownloader."});
+                            ui.small("Snapshots retain historical positives. Changing labels requires disconnect; filters/counts follow the selected scope. Reuse the same label for the same account. Labels cannot verify real account identity.");
+                        }
                         if let Some(s)=&state {
                             ui.label(format!("{} source records · Last completed local scan: {} · Last successful account sync: {}",s.records,ago(s.last_local),ago(s.last_account)));
                             if source==Source::Amazon {ui.label(format!("Last cached account observation: {}",ago(s.last_cached_account)));}
@@ -35,7 +58,8 @@ impl App {
                                 _=>{if ui.add_enabled(state.as_ref().is_none_or(|s|s.state!="running"),egui::Button::new("Scan local installations")).clicked(){self.send(Command::Scan(source));}},
                             }
                             if source==Source::Amazon {ui.label("No login/live sync or verified automatic launch. Cached ownership may be stale; add an EXE profile for installed games.");if ui.button("Import Amazon cached account library").clicked(){self.send(Command::AmazonCached);}}
-                            if source==Source::Steam && ui.button("Sync Steam account library").clicked(){self.send(Command::SteamOwned);}
+                            if source==Source::Steam {if ui.button("Sync Steam account library").clicked(){self.send(Command::SteamOwned);}
+                            if let Some(account)=&account {ui.label(format!("Steam inventory scope: {} · API observation: {} · no OAuth login",account.label,ago(account.last_sync))); if ui.add_enabled(state.as_ref().is_none_or(|s|s.state!="running"),egui::Button::new("Forget Steam inventory scope")).clicked(){self.send(Command::DisconnectAccount(source));}}}
                             if let Some(run)=&last && ui.button("Inspect last operation").clicked(){self.select_sync(run.id);}
                         });
                     });ui.add_space(8.);

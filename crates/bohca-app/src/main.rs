@@ -18,6 +18,7 @@ fn start() -> Result<()> {
     let mut data_dir = None;
     let mut smoke = false;
     let mut smoke_scroll = false;
+    let mut smoke_review = false;
     let mut diagnose = false;
     let mut scan_local = false;
     let mut fps_override = None;
@@ -31,6 +32,11 @@ fn start() -> Result<()> {
                 ))
             }
             "--smoke-ui" => smoke = true,
+            "--smoke-review" => {
+                smoke = true;
+                smoke_scroll = true;
+                smoke_review = true;
+            }
             "--smoke-scroll" => {
                 smoke = true;
                 smoke_scroll = true;
@@ -53,7 +59,7 @@ fn start() -> Result<()> {
             }
             "--help" | "-h" => {
                 println!(
-                    "BOHCA Launcher\n  --data-dir <absolute path>  Isolated library directory\n  --diagnose                  Validate/open storage without launching a window\n  --scan-local                Import Steam/Epic/GOG/Amazon local records, without launching games\n  --smoke-ui                  Close an idle native window after 8 seconds\n  --smoke-scroll              Close after an 8-second native scrolling measurement\n  --fps <60|120|144|240>       Temporary UI frame cap\n  --frame-latency <1|2|3>      Temporary swapchain latency override"
+                    "BOHCA Launcher\n  --data-dir <absolute path>  Isolated library directory\n  --diagnose                  Validate/open storage without launching a window\n  --scan-local                Import Steam/Epic/GOG/Amazon local records, without launching games\n  --smoke-ui                  Close an idle native window after 8 seconds\n  --smoke-scroll              Close after an 8-second native scrolling measurement\n  --smoke-review              Review saved library surfaces offline, close after 8 seconds\n  --fps <60|120|144|240>       Temporary UI frame cap\n  --frame-latency <1|2|3>      Temporary swapchain latency override"
                 );
                 return Ok(());
             }
@@ -139,8 +145,11 @@ fn start() -> Result<()> {
             Ok(Box::new(ui::App::new(
                 cc,
                 paths,
-                smoke,
-                smoke_scroll,
+                ui::SmokeOptions {
+                    enabled: smoke,
+                    scroll: smoke_scroll,
+                    review: smoke_review,
+                },
                 launch_started,
                 fps_override,
             )?))

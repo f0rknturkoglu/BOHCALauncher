@@ -91,6 +91,16 @@ pub fn launch(target: &LaunchTarget) -> Result<Option<Child>> {
         }
     }
 }
+/// Fixed provider home pages only; this is a browser handoff, never a game install/launch.
+pub fn open_store(source: bohca_core::Source) -> Result<()> {
+    let url = match source {
+        bohca_core::Source::Steam => "https://store.steampowered.com/",
+        bohca_core::Source::Epic => "https://store.epicgames.com/",
+        bohca_core::Source::Gog => "https://www.gog.com/",
+        _ => anyhow::bail!("No verified store destination for this source"),
+    };
+    launch_uri(url)
+}
 
 pub fn amazon_database_path() -> Result<PathBuf> {
     Ok(directories::BaseDirs::new()

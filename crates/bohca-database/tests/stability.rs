@@ -14,6 +14,7 @@ fn vanished_sources_need_confirmation_but_individual_uninstalls_do_not() -> Resu
             warnings: vec![],
             games: (0..count)
                 .map(|i| DiscoveredGame {
+                    identities: Default::default(),
                     source_id: i.to_string(),
                     title: format!("Game {i}"),
                     install_path: Some(dir.path().join(i.to_string())),
@@ -88,6 +89,16 @@ fn version_three_amazon_observations_are_preserved_with_honest_provenance() -> R
         )?;
     }
     c.execute("INSERT INTO sync_runs(source,scope,started_at,state,count_version,unchanged) VALUES('amazon','CachedAccount',123,'completed',2,217)",[])?;
+    let catalogs = {
+        let mut q = c.prepare("SELECT id FROM catalog_entries ORDER BY id LIMIT 2")?;
+        q.query_map([], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    c.execute(
+        "INSERT INTO identity_decisions VALUES(?1,?2,'rejected',123)",
+        rusqlite::params![catalogs[0], catalogs[1]],
+    )?;
+    c.execute("INSERT INTO sync_fields(run_id,catalog_id,change_kind,field,current_value) VALUES(1,?1,'updated','owned','true')",[&catalogs[0]])?;
     drop(c);
     let mut db = Database::open(&path)?;
     let games = db.library()?;
@@ -100,12 +111,41 @@ fn version_three_amazon_observations_are_preserved_with_honest_provenance() -> R
         assert_eq!(o.last_observed, 123);
     }
     assert_eq!(db.sync_history()?[0].unchanged, 217);
+    assert_eq!(db.sync_fields(1, 0)?.len(), 1);
     let ids: Vec<_> = games
         .iter()
         .map(|g| (&g.id, &g.records[0].id, &g.records[0].source_id))
         .collect();
     let export = dir.path().join("export.json");
     db.export_json(&export)?;
+    let serialized: serde_json::Value = serde_json::from_reader(std::fs::File::open(&export)?)?;
+    assert_eq!(
+        serialized["tables"]["identity_decisions"]
+            .as_array()
+            .map(Vec::len),
+        Some(1)
+    );
+    let mut old = serialized;
+    if let Some(tables) = old["tables"].as_object_mut() {
+        for table in [
+            "entitlement_observations",
+            "store_accounts",
+            "catalog_identity",
+        ] {
+            tables.remove(table);
+        }
+    }
+    let old_path = dir.path().join("v3-export.json");
+    std::fs::write(&old_path, serde_json::to_vec(&old)?)?;
+    let mut old_import = Database::open(&dir.path().join("old-import.db"))?;
+    old_import.import_json(&old_path)?;
+    assert_eq!(old_import.library()?.len(), 217);
+    assert!(old_import.library()?.iter().all(|g| {
+        g.records[0]
+            .observations
+            .iter()
+            .any(|o| o.origin == "cached" && o.last_observed == 123)
+    }));
     let mut restored = Database::open(&dir.path().join("restored.db"))?;
     restored.import_json(&export)?;
     let after = restored.library()?;

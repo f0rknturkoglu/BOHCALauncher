@@ -5,10 +5,12 @@
 A native Windows game library that brings locally installed games and your Steam
 account library into one place. Amazon account games can also be imported from
 the current Windows user’s local client cache, separately from installed games.
+Epic/GOG library exports can be imported as historical snapshots. **Live Epic/GOG
+login and owned-library APIs remain blocked by authorization/protocol eligibility.**
 Built with **Rust 2024, egui/eframe, wgpu and
 SQLite**, with an offline-first library and optional online metadata.
 
-> **0.3.0-alpha · Engineering alpha**
+> **0.4.0-alpha · Engineering alpha**
 > The launcher runs and the workflows below are implemented. This is an early,
 > unsigned build; v1.0 acceptance is still in progress. See the
 > [implementation status](docs/IMPLEMENTATION-STATUS.md) for delivery details.
@@ -20,6 +22,9 @@ SQLite**, with an offline-first library and optional online metadata.
 
 - **Build one collection:** add EXEs, discover Steam/Epic/GOG installations,
   select installed Windows applications, and sync Steam-owned games.
+- **Import existing account exports:** choose Epic/GOG JSON in Sources. IDs, DLC
+  distinctions and scoped positive observations are retained without inferring
+  installation. No external CLI is bundled or launched.
 - **Find and launch games:** search titles and tags, switch between virtualized
   grid/list views, use favorites and saved views, and choose a launch profile.
 - **Keep control of identity:** review source copies, explicitly merge or split
@@ -32,6 +37,8 @@ SQLite**, with an offline-first library and optional online metadata.
   later refreshes preserve your choices.
 - **Inspect actual synchronization changes:** separate added, updated, unchanged
   and unavailable records, inspect paged field changes, and review large-removal proposals.
+- **Use offline mode:** pause provider requests while browsing saved games; missing
+  managed thumbnails can regenerate from completed local artwork.
 - **Manage background work:** pause, resume, cancel and retry persistent metadata
   jobs. Completed artwork survives an application restart.
 - **Take your library with you:** export/import JSON or create and restore
@@ -52,8 +59,8 @@ disk does not establish account ownership.
 | --- | --- | --- | --- |
 | Manual | User-selected EXE | Not applicable | EXE, arguments and working directory |
 | Steam | Registry, manifests and multiple library folders | Owned games via your Web API key and SteamID64 | Steam protocol |
-| Epic Games | Installed-game manifests | Not implemented; no account login | Epic launcher protocol |
-| GOG | Windows registry, including 32/64-bit views | Not implemented; no account login | Registered EXE |
+| Epic Games | Installed-game manifests with catalog/namespace IDs | Selected Legendary JSON snapshot; live login blocked | Epic launcher protocol |
+| GOG | Windows registry, including 32/64-bit views | Selected LGOGDownloader JSON snapshot; live login blocked | Registered EXE |
 | Xbox / Microsoft Store | Installed applications selected by the user | Ownership and Game Pass sync not implemented | Windows application activation |
 | Amazon Games | Read-only installed-game database | Local cached entitlement observations; no login/live sync | Manual EXE profile |
 
@@ -146,7 +153,7 @@ cargo deny check licenses sources
 cargo audit
 ```
 
-The 0.3.0-alpha validation passed **36 offline tests**. The optional live
+The combined 0.3.1/0.4 work passes **44 offline tests**. The optional live
 metadata-worker test is ignored by default and was not rerun for this milestone;
 it requires your own provider credentials. If nextest is unavailable, use `cargo test --locked --workspace`.
 
@@ -169,15 +176,15 @@ installer checks for it. Packaging does not publish a GitHub release.
 | --- | --- | --- |
 | Native shell and local library | Implemented | Continued usability and regression testing |
 | Unified sources | Implemented for supported formats | Broader client-format coverage and contextual matching evidence |
-| Metadata and artwork | Partial | Broader interactive/offline validation, HTTP range resume, provider priorities |
-| Accounts and migration | Partial | Live non-Steam account connections, subscriptions, Playnite import |
+| Metadata and artwork | Partial | Broader artwork-heavy measurements and provider priorities |
+| Accounts and migration | Partial | Authorized Epic/GOG live clients, subscriptions, Playnite import |
 | Windows release | Partial | Performance gates, clean-machine installation checks, final security review and signing |
 
 The frame-limit settings are implemented; actual 120/144/240 FPS presentation
 has not been validated. The measured test-window display mode was 60 Hz.
 The 150 MB memory and sub-second startup targets are also still open. Current
 measurements and their limits are recorded in the
-[0.3.0-alpha performance report](docs/PERFORMANCE-0.3.0-alpha.md).
+[0.4.0-alpha performance report](docs/PERFORMANCE-0.4.0-alpha.md).
 
 See the [full roadmap](docs/ROADMAP.md) and
 [product contract](docs/PRODUCT-CONTRACT.md) for the v1.0 acceptance criteria.
@@ -190,11 +197,12 @@ See the [full roadmap](docs/ROADMAP.md) and
 | [Implementation status](docs/IMPLEMENTATION-STATUS.md) | Implemented, partial and outstanding work |
 | [Source capabilities](docs/CONNECTORS.md) | Discovery rules and account limitations |
 | [Metadata](docs/METADATA.md) | Providers, field locks, artwork and job recovery |
-| [0.3 migration notes](docs/RELEASE-0.3.0.md) | Alpha upgrade, backups and compatibility |
+| [0.3.1 stability](docs/RELEASE-0.3.1.md) | Separate stability fixes and real-library preservation |
+| [0.4 migration notes](docs/RELEASE-0.4.0.md) | Account snapshots, blockers and schema 4 upgrade |
 | [Database](docs/DATABASE.md) | Schema, migrations and recovery |
 | [Development setup](docs/DEVELOPMENT.md) | Windows tools, bootstrap and build workflow |
 | [Agent harness](docs/AGENT-HARNESS.md) | Optional coding-agent setup |
-| [Performance](docs/PERFORMANCE-0.3.0-alpha.md) | Current measurements and unverified targets |
+| [Performance](docs/PERFORMANCE-0.4.0-alpha.md) | Current measurements and unverified targets |
 
 ## License
 

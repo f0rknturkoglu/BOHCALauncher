@@ -1,23 +1,25 @@
-# Database contract (schema v3)
+# Database contract (schema v4)
 
-SQLite uses application_id 0x424F4843, user_version 3, foreign keys,
+SQLite uses application_id 0x424F4843, user_version 4, foreign keys,
 trusted_schema=OFF, WAL and synchronous=NORMAL. One background owner holds an
 exclusive OS lock on <database>.lock before opening/recovering SQLite. The
 five-second busy timeout and ownership rules from 0.2 are preserved.
 
 ## Migration and recovery
 
-Fresh databases create schema 3 transactionally. Schema 2 upgrades first create
+Fresh databases create schema 4 transactionally. Schema 2 upgrades first create
 a consistent before-schema-3-<uuid>.sqlite3 recovery backup, then atomically add
 the v3 columns/tables/indexes. Schema 1 still upgrades its jobs table through v2
 (with its before-schema-2 backup), then upgrades through v3. Each step updates
 user_version in its own transaction; restarting a completed migration does not
-reapply it. Future/unrelated schemas are rejected.
+reapply it. Versions 1/2/3 then create a consistent before-schema-4 recovery
+backup and atomically add provenance/account/catalog-identity tables.
+Future/unrelated schemas are rejected.
 
-Schema 1/2/3 backups are validated before restore. Restore first backs up the
+Schema 1/2/3/4 backups are validated before restore. Restore first backs up the
 current library, copies the selected backup to a private temporary database,
 upgrades the copy, and restores it. The source backup is never modified. The
-older 0.2 binary rejects a v3 library; return to an explicit pre-upgrade backup
+older binaries reject a schema 4 library; return to an explicit pre-upgrade backup
 if you need to use that binary. Credentials remain outside SQLite in WinCred.
 
 ## Existing data
@@ -61,8 +63,9 @@ catalog records losing their last observed installation; a moved installation
 remains installed and is an update. A record can have both changed fields and
 become unavailable. Partial/failed scans never reconcile absence.
 
-At least 10 proposed missing copies comprising at least half of current source
-installations triggers a partial result with no removals. Sources allows an
+Complete-source disappearance at any nonzero size, or at least 10 missing
+copies comprising half of source installations, triggers a partial result with
+no removals. Sources allows an
 explicitly confirmed fresh scan; its complete result may reconcile these copies.
 This is separate from scan status and never removes catalog/entitlement data.
 
@@ -94,3 +97,36 @@ source_available default to available. Other existing row/column validation,
 64 MiB / 500,000-row limits, no-clobber outputs and additive conflict handling
 remain unchanged. Jobs, sync history, secrets and log contents are not exported.
 Artwork files still need a separate copy. SQLite backups include all tables.
+
+## Schema 4 provenance and account scope
+
+entitlement_observations has (catalog_id,kind,account_key,origin) as its key,
+with first_observed/last_observed timestamps. Origins are provider, cached, manual
+and legacy. These are positive historical observations, not current license or
+authentication assertions. The old entitlements table remains an additive
+compatibility projection. Migration backfills Amazon positives as cached and
+other old positives as legacy, retaining observed_at exactly. No account identity
+is guessed for old/DPAPI-cache rows (key unknown). No positive is revoked on absence.
+
+store_accounts stores one selected scope per source: source, account_key, label,
+state, last_sync and error. No credential columns exist. Snapshot labels are
+self-declared; state Unsupported is separate from the import timestamp. Even a
+JSON value Connected cannot activate a nonexistent Epic/GOG session. A different
+scope requires disconnect, retaining old observation rows. Owned filters/counts
+use the active scope; all historical copies remain visible. Steam Web API scopes
+use the requested SteamID64 and are not authenticated login assertions.
+
+catalog_identity retains per-copy namespace/catalog ID (Epic), numeric product
+ID (GOG) and content type. Conflicting identities roll back the whole transaction.
+These unverified import identities do not become approved cross-store external
+IDs. Source manifests also retain Epic namespace/catalog data when present.
+
+The three new tables are additive to JSON v1; missing old tables are accepted.
+Old entitlement-only exports derive cached/legacy observations conservatively.
+Unknown columns/invalid states, keys and references are rejected transactionally.
+Jobs/history remain in SQLite backups, not portable JSON; private account labels
+are data in JSON, credentials never are. Copy artwork separately when moving PCs.
+
+Complete-source disappearance now requires review at any nonzero size. The
+10-copy/half-source rule also remains; incomplete snapshots never reconcile
+absence. Explicit confirmation affects only installations, never ownership.

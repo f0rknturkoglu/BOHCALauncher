@@ -83,13 +83,101 @@ impl Database {
         snapshot: &Snapshot,
         allow_large_removals: bool,
     ) -> Result<()> {
+        self.apply_snapshot_context(run, snapshot, allow_large_removals, None, None)
+    }
+    pub fn apply_imported_inventory(
+        &mut self,
+        run: i64,
+        inventory: &ManualAccountInventory,
+        label: &str,
+    ) -> Result<()> {
+        ensure!(
+            inventory.snapshot.scope == SnapshotScope::ImportedAccount
+                && matches!(inventory.snapshot.source, Source::Epic | Source::Gog),
+            "Unsupported imported inventory"
+        );
+        ensure!(
+            !label.is_empty()
+                && label.len() <= 64
+                && label
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-')),
+            "Use an account label of 1–64 letters, digits, hyphens or underscores"
+        );
+        ensure!(
+            inventory.identities.len() == inventory.snapshot.games.len(),
+            "Incomplete catalog identities"
+        );
+        for record in &inventory.snapshot.games {
+            let ids = inventory
+                .identities
+                .get(&record.source_id)
+                .context("Missing catalog identity")?;
+            ensure!(
+                record.identities == *ids
+                    && record.owned
+                    && !record.subscription
+                    && record.install_path.is_none()
+                    && record.executable.is_none()
+                    && record.launch.is_none(),
+                "Imported inventory must contain positive observations only, without installation or launch targets"
+            );
+            ensure!(ids.contains_key("content_type"), "Missing content type");
+            if inventory.snapshot.source == Source::Epic {
+                ensure!(
+                    ids.contains_key("namespace") && ids.contains_key("catalog_id"),
+                    "Epic namespace/catalog identity required"
+                );
+            } else {
+                ensure!(
+                    ids.get("product_id") == Some(&record.source_id),
+                    "GOG product identity mismatch"
+                );
+            }
+        }
+        self.apply_snapshot_context(
+            run,
+            &inventory.snapshot,
+            false,
+            Some((inventory, label)),
+            None,
+        )
+    }
+    pub fn apply_steam_inventory(
+        &mut self,
+        run: i64,
+        snapshot: &Snapshot,
+        steam_id: &str,
+    ) -> Result<()> {
+        ensure!(
+            snapshot.source == Source::Steam && snapshot.scope == SnapshotScope::Account,
+            "Expected Steam account inventory"
+        );
+        ensure!(
+            steam_id.len() == 17 && steam_id.bytes().all(|v| v.is_ascii_digit()),
+            "Invalid SteamID64"
+        );
+        self.apply_snapshot_context(run, snapshot, false, None, Some(steam_id))
+    }
+    fn apply_snapshot_context(
+        &mut self,
+        run: i64,
+        snapshot: &Snapshot,
+        allow_large_removals: bool,
+        imported: Option<(&ManualAccountInventory, &str)>,
+        steam_id: Option<&str>,
+    ) -> Result<()> {
+        ensure!(
+            snapshot.scope != SnapshotScope::ImportedAccount || imported.is_some(),
+            "Manual inventory requires explicit account scope"
+        );
         ensure!(
             snapshot.games.len() <= 100_000,
             "Snapshot exceeds 100,000 records"
         );
         if matches!(
             snapshot.scope,
-            SnapshotScope::Account | SnapshotScope::CachedAccount
+            SnapshotScope::Account | SnapshotScope::CachedAccount | SnapshotScope::ImportedAccount
         ) {
             ensure!(
                 !snapshot.games.is_empty(),
@@ -129,6 +217,24 @@ impl Database {
             }
         }
         let tx = self.conn.transaction()?;
+        let account_key = imported
+            .map(|(_, label)| format!("snapshot:{}", label.to_ascii_lowercase()))
+            .or_else(|| steam_id.map(|id| format!("steam:{id}")))
+            .unwrap_or_else(|| "unknown".into());
+        if let Some(label) = imported.map(|(_, label)| label).or(steam_id) {
+            let previous: Option<(String, String)> = tx
+                .query_row(
+                    "SELECT account_key,state FROM store_accounts WHERE source=?1",
+                    [snapshot.source.key()],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            ensure!(
+                previous.is_none_or(|(key, state)| key == account_key || state == "NotConnected"),
+                "Different account label: disconnect the previous snapshot before switching. Historical records are preserved."
+            );
+            tx.execute("INSERT INTO store_accounts VALUES(?1,?2,?3,'Unsupported',?4,NULL) ON CONFLICT(source) DO UPDATE SET account_key=excluded.account_key,label=excluded.label,state='Unsupported',last_sync=excluded.last_sync,error=NULL",params![snapshot.source.key(),account_key,label,now()])?;
+        }
         let matches:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM sync_runs WHERE id=?1 AND source=?2 AND scope=?3 AND state='running')",params![run,snapshot.source.key(),format!("{:?}",snapshot.scope)],|r|r.get(0))?;
         ensure!(matches, "Snapshot does not match an active synchronization");
         let mut summaries: HashMap<String, (&str, bool)> = HashMap::new();
@@ -149,6 +255,58 @@ impl Database {
                 (catalog, game, String::new(), None)
             };
             let mut changed = false;
+            let identities = if let Some((inventory, _)) = imported {
+                inventory
+                    .identities
+                    .get(&record.source_id)
+                    .context("Missing catalog identity")?
+            } else {
+                &record.identities
+            };
+            if !identities.is_empty() {
+                for (key, value) in identities {
+                    ensure!(
+                        matches!(
+                            key.as_str(),
+                            "namespace" | "catalog_id" | "product_id" | "content_type"
+                        ) && !value.is_empty()
+                            && value.len() <= 256
+                            && !value.chars().any(char::is_control),
+                        "Invalid catalog identity"
+                    );
+                    let old: Option<String> = tx
+                        .query_row(
+                            "SELECT value FROM catalog_identity WHERE catalog_id=?1 AND field=?2",
+                            params![catalog, key],
+                            |r| r.get(0),
+                        )
+                        .optional()?;
+                    ensure!(
+                        is_new
+                            || snapshot.source != Source::Epic
+                            || imported.is_none()
+                            || !matches!(key.as_str(), "namespace" | "catalog_id")
+                            || old.is_some(),
+                        "Existing Epic copy has no confirmed local namespace/catalog ID. Rescan local manifests before importing; no AppName-only association applied."
+                    );
+                    ensure!(
+                        old.as_ref().is_none_or(|v| v == value),
+                        "Catalog identity conflict; no inventory changes committed. Review source mapping."
+                    );
+                    changed |= field(
+                        &tx,
+                        run,
+                        &catalog,
+                        &format!("identity.{key}"),
+                        old,
+                        Some(value.clone()),
+                    )?;
+                    tx.execute(
+                        "INSERT OR IGNORE INTO catalog_identity VALUES(?1,?2,?3)",
+                        params![catalog, key, value],
+                    )?;
+                }
+            }
             changed |= field(
                 &tx,
                 run,
@@ -172,7 +330,9 @@ impl Database {
             tx.execute("UPDATE games SET title=?2,normalized_title=?3 WHERE id=?1 AND (SELECT count(*) FROM catalog_entries WHERE game_id=?1)=1",params![game,record.title,normalize(&record.title)])?;
             if matches!(
                 snapshot.scope,
-                SnapshotScope::Account | SnapshotScope::CachedAccount
+                SnapshotScope::Account
+                    | SnapshotScope::CachedAccount
+                    | SnapshotScope::ImportedAccount
             ) {
                 for (kind, positive) in [
                     ("owned", record.owned),
@@ -197,12 +357,25 @@ impl Database {
                             )?;
                         }
                         tx.execute("INSERT INTO entitlements VALUES(?1,?2,1,?3) ON CONFLICT(catalog_id,kind) DO UPDATE SET active=1,observed_at=excluded.observed_at",params![catalog,kind,now()])?;
-                        let origin = if snapshot.scope == SnapshotScope::CachedAccount {
+                        let origin = if snapshot.scope == SnapshotScope::ImportedAccount {
+                            "manual"
+                        } else if snapshot.scope == SnapshotScope::CachedAccount {
                             "cached"
                         } else {
                             "provider"
                         };
-                        tx.execute("INSERT INTO entitlement_observations VALUES(?1,?2,'unknown',?3,?4,?4) ON CONFLICT(catalog_id,kind,account_key,origin) DO UPDATE SET last_observed=excluded.last_observed",params![catalog,kind,origin,now()])?;
+                        let observed:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM entitlement_observations WHERE catalog_id=?1 AND kind=?2 AND account_key=?3 AND origin=?4)",params![catalog,kind,account_key,origin],|r|r.get(0))?;
+                        if !observed {
+                            changed |= field(
+                                &tx,
+                                run,
+                                &catalog,
+                                &format!("observation.{kind}.{origin}"),
+                                None,
+                                Some(account_key.clone()),
+                            )?;
+                        }
+                        tx.execute("INSERT INTO entitlement_observations VALUES(?1,?2,?3,?4,?5,?5) ON CONFLICT(catalog_id,kind,account_key,origin) DO UPDATE SET last_observed=excluded.last_observed",params![catalog,kind,account_key,origin,now()])?;
                     }
                 }
             }

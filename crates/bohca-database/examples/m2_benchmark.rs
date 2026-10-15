@@ -26,6 +26,7 @@ fn main() -> Result<()> {
                 warnings: vec![],
                 games: (0..count / 2)
                     .map(|i| DiscoveredGame {
+                        identities: Default::default(),
                         source_id: format!("product-{i}"),
                         title: format!("Benchmark title {i:05}"),
                         install_path: Some(temp.path().to_path_buf()),

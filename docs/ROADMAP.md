@@ -1,12 +1,12 @@
-# v1 roadmap — 0.3.0-alpha
+# v1 roadmap — 0.4.0-alpha
 
 | Milestone | Status | Delivery / remaining gate |
 |---|---|---|
 | M0 native shell | Implemented | Native wgpu window, four destinations, SQLite, settings, logging |
 | M1 local library | Implemented | Manual/Steam library, launch profiles, virtualized search/grid/list |
 | M2 unified sources | Implemented for supported formats | Accurate transactional diffs, safe Amazon discovery, reviewed cross-store identity, Sources/Health integration |
-| M3 metadata/repair | Partial | Four artwork kinds, IGDB locks, persistent queues/cache implemented; broader interactive/offline stress and byte-range resume remain |
-| M4 accounts/workflow | Partial | Steam API and Amazon cached observations, favorites/tags/views/sessions/backups; live non-Steam accounts, subscriptions and Playnite import remain |
+| M3 metadata/repair | Partial | Four artwork kinds, IGDB locks, persistent queues/cache implemented; failure/offline closure implemented; broader artwork-heavy stress remains |
+| M4 accounts/workflow | Partial | Steam API and Amazon cached observations, favorites/tags/views/sessions/backups; Epic/GOG JSON snapshots/scopes implemented; authorized live clients, subscriptions and Playnite import remain |
 | M5 Windows release | Partial | Versioned alpha packaging; performance gates, clean-machine checks, final review/signing remain |
 
 M2 scope is bounded and explicit: no automatic fuzzy merges, Amazon login/live
@@ -23,3 +23,10 @@ Source development and local alpha packages are separate from v1 publication.
 Source publication was authorized separately; no GitHub binary release is part
 of this milestone. A finished v1.0 label needs
 the complete acceptance contract and explicit publication authorization.
+
+0.3.1 stability closure is saved as a separate local milestone. The 0.4 engineering
+alpha includes validated imports and UI/provenance work; live Epic/GOG acceptance
+is Blocked until a BOHCA-owned authorized full-library client is verified. OAuth
+refresh/revoke/pagination and real account login are not implemented or claimed.
+No mandatory external CLI, copied client secret or private credential scraping
+is an acceptable shortcut. HTTP byte-range resume is not a release requirement.

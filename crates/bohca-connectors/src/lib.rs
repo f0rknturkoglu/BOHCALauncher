@@ -1,4 +1,5 @@
 //! Local discovery never executes imported targets or establishes account ownership.
+pub mod account_import;
 mod amazon;
 pub mod vdf;
 pub use amazon::Amazon;
@@ -32,6 +33,29 @@ pub fn capabilities(source: Source) -> Capabilities {
         subscription: false,
         launch: source != Source::Amazon,
         metadata: source == Source::Steam,
+    }
+}
+pub fn account_capabilities(source: Source) -> AccountCapabilities {
+    AccountCapabilities {
+        live_owned: source == Source::Steam,
+        cached: source == Source::Amazon,
+        manual_import: matches!(source, Source::Epic | Source::Gog),
+        login: false,
+        limitation: match source {
+            Source::Epic => {
+                "Blocked: no authorized BOHCA full-library OAuth client. Import a selected Legendary JSON snapshot; this does not log in."
+            }
+            Source::Gog => {
+                "Blocked: no authorized BOHCA full-library OAuth client. Import a selected LGOGDownloader JSON snapshot; this does not log in."
+            }
+            Source::Amazon => {
+                "Cached positive observations only; account identity/current license unverified."
+            }
+            Source::Steam => {
+                "User-key inventory API; no Steam account authentication or OAuth login."
+            }
+            _ => "Account ownership/subscription service unavailable.",
+        },
     }
 }
 fn check_cancel(cancel: &AtomicBool) -> Result<()> {
@@ -191,6 +215,7 @@ fn steam_manifest(path: &Path, steamapps: &Path) -> Result<DiscoveredGame> {
     );
     let installed = flags & 4 != 0 && dir.is_dir();
     Ok(DiscoveredGame {
+        identities: Default::default(),
         source_id: app_id.to_string(),
         title,
         install_path: installed.then_some(dir),
@@ -227,6 +252,10 @@ struct EpicManifest {
     incomplete: bool,
     #[serde(default)]
     main_game_app_name: String,
+    #[serde(default)]
+    catalog_namespace: String,
+    #[serde(default)]
+    catalog_item_id: String,
 }
 impl Connector for Epic {
     fn source(&self) -> Source {
@@ -274,7 +303,16 @@ impl Connector for Epic {
                         &manifest.launch_executable,
                     )?)
                 };
+                let identities = [
+                    ("namespace", manifest.catalog_namespace),
+                    ("catalog_id", manifest.catalog_item_id),
+                ]
+                .into_iter()
+                .filter(|(_, v)| !v.is_empty())
+                .map(|(k, v)| (k.into(), v))
+                .collect();
                 Ok(Some(DiscoveredGame {
+                    identities,
                     source_id: manifest.app_name,
                     title: manifest.display_name,
                     install_path: installed.then_some(manifest.install_location),
@@ -350,6 +388,7 @@ impl Connector for Gog {
                 ));
             }
             snapshot.games.push(DiscoveredGame {
+                identities: Default::default(),
                 source_id: game.id,
                 title: game.title,
                 install_path: available.then_some(game.path),

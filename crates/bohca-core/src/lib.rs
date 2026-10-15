@@ -148,6 +148,8 @@ pub struct CatalogRecord {
     #[serde(default)]
     pub observations: Vec<EntitlementObservation>,
     #[serde(default)]
+    pub active_owned: bool,
+    #[serde(default)]
     pub installations: Vec<PathBuf>,
     #[serde(default)]
     pub identities: BTreeMap<String, String>,
@@ -275,6 +277,21 @@ impl FrameRate {
     }
 }
 impl Game {
+    pub fn launchable(&self, profile: &LaunchProfile) -> bool {
+        match &profile.target {
+            LaunchTarget::Steam { app_id } => self.records.iter().any(|r| {
+                r.source == Source::Steam && r.installed && r.source_id == app_id.to_string()
+            }),
+            LaunchTarget::Epic { app_name } => self
+                .records
+                .iter()
+                .any(|r| r.source == Source::Epic && r.installed && r.source_id == *app_name),
+            _ => true,
+        }
+    }
+    pub fn has_launch_profile(&self) -> bool {
+        self.profiles.iter().any(|p| self.launchable(p))
+    }
     pub fn installed(&self) -> bool {
         self.records.iter().any(|r| r.installed)
     }
@@ -285,6 +302,8 @@ impl Game {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DiscoveredGame {
+    #[serde(default)]
+    pub identities: BTreeMap<String, String>,
     pub source_id: String,
     pub title: String,
     pub install_path: Option<PathBuf>,
@@ -308,6 +327,43 @@ pub enum SnapshotScope {
     Local,
     Account,
     CachedAccount,
+    ImportedAccount,
+}
+
+#[derive(Clone, Debug)]
+pub struct ManualAccountInventory {
+    pub snapshot: Snapshot,
+    pub identities: BTreeMap<String, BTreeMap<String, String>>,
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub enum AccountState {
+    #[default]
+    NotConnected,
+    Connecting,
+    Connected,
+    Refreshing,
+    Expired,
+    NeedsUserAction,
+    TemporarilyUnavailable,
+    Unsupported,
+}
+#[derive(Clone, Debug)]
+pub struct StoreAccount {
+    pub source: Source,
+    pub account_key: String,
+    pub label: String,
+    pub state: AccountState,
+    pub last_sync: Option<i64>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct AccountCapabilities {
+    pub live_owned: bool,
+    pub cached: bool,
+    pub manual_import: bool,
+    pub login: bool,
+    pub limitation: &'static str,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -342,9 +398,16 @@ pub enum Preset {
     Favorites,
     Duplicates,
     MissingArtwork,
+    SteamOwned,
+    EpicOwned,
+    GogOwned,
+    AmazonCached,
+    OwnedUninstalled,
+    Subscription,
+    DuplicateCandidates,
 }
 impl Preset {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 15] = [
         Self::All,
         Self::Installed,
         Self::NotInstalled,
@@ -353,6 +416,13 @@ impl Preset {
         Self::Favorites,
         Self::Duplicates,
         Self::MissingArtwork,
+        Self::SteamOwned,
+        Self::EpicOwned,
+        Self::GogOwned,
+        Self::AmazonCached,
+        Self::OwnedUninstalled,
+        Self::Subscription,
+        Self::DuplicateCandidates,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -364,6 +434,13 @@ impl Preset {
             Self::Favorites => "Favorites",
             Self::Duplicates => "Multiple copies",
             Self::MissingArtwork => "Missing artwork",
+            Self::SteamOwned => "Owned on Steam (observed)",
+            Self::EpicOwned => "Owned on Epic (snapshot)",
+            Self::GogOwned => "Owned on GOG (snapshot)",
+            Self::AmazonCached => "Observed in Amazon cache",
+            Self::OwnedUninstalled => "Owned but not installed",
+            Self::Subscription => "Subscription observations",
+            Self::DuplicateCandidates => "Duplicate candidates",
         }
     }
     pub fn accepts(self, g: &Game) -> bool {
@@ -382,6 +459,25 @@ impl Preset {
             Self::Favorites => g.favorite,
             Self::Duplicates => g.records.len() > 1,
             Self::MissingArtwork => g.artwork.is_none(),
+            Self::SteamOwned => g
+                .records
+                .iter()
+                .any(|r| r.source == Source::Steam && r.active_owned),
+            Self::EpicOwned => g
+                .records
+                .iter()
+                .any(|r| r.source == Source::Epic && r.active_owned),
+            Self::GogOwned => g
+                .records
+                .iter()
+                .any(|r| r.source == Source::Gog && r.active_owned),
+            Self::AmazonCached => g.records.iter().any(|r| {
+                r.source == Source::Amazon && r.observations.iter().any(|o| o.origin == "cached")
+            }),
+            Self::OwnedUninstalled => !g.installed() && g.records.iter().any(|r| r.active_owned),
+            Self::Subscription => g.records.iter().any(|r| r.subscription),
+            // UI intersects with its already computed indexed candidate set.
+            Self::DuplicateCandidates => true,
         }
     }
 }

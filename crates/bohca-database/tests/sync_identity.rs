@@ -11,6 +11,7 @@ fn snapshot(source: Source, root: &Path) -> Snapshot {
         complete: true,
         warnings: vec![],
         games: vec![DiscoveredGame {
+            identities: Default::default(),
             source_id: "fixture-product".into(),
             title: "Fixture Game".into(),
             install_path: Some(root.to_path_buf()),

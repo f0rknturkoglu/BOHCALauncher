@@ -17,6 +17,51 @@ fn main() -> Result<()> {
     connection.busy_timeout(std::time::Duration::from_secs(5))?;
     connection.backup(rusqlite::MAIN_DB, root.join("library.sqlite3"), None)?;
     drop(connection);
+    // A copied database must not repair thumbnails in the production artwork directory.
+    // Copy only selected bounded assets and remap references inside the isolated DB.
+    let replica = rusqlite::Connection::open(root.join("library.sqlite3"))?;
+    let assets = {
+        let mut q = replica.prepare("SELECT game_id,kind,path,thumbnail FROM artwork_assets")?;
+        q.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    let cache = root.join("artwork");
+    std::fs::create_dir_all(&cache)?;
+    for (game, kind, original, thumbnail) in assets {
+        Uuid::parse_str(&game)?;
+        ArtworkKind::parse(&kind)?;
+        let key = format!("{game}-{kind}-{}", Uuid::new_v4());
+        let new_original = cache.join(format!("{key}.original"));
+        let new_thumbnail = cache.join(format!("{key}.png"));
+        for (old, new, limit) in [
+            (original, &new_original, 20 * 1024 * 1024),
+            (thumbnail, &new_thumbnail, 4 * 1024 * 1024),
+        ] {
+            if let Ok(metadata) = std::fs::metadata(&old)
+                && metadata.is_file()
+                && metadata.len() <= limit
+            {
+                std::fs::copy(old, new)?;
+            }
+        }
+        replica.execute(
+            "UPDATE artwork_assets SET path=?3,thumbnail=?4 WHERE game_id=?1 AND kind=?2",
+            rusqlite::params![
+                game,
+                kind,
+                new_original.to_string_lossy(),
+                new_thumbnail.to_string_lossy()
+            ],
+        )?;
+    }
+    drop(replica);
     let started = std::time::Instant::now();
     let db = Database::open(&root.join("library.sqlite3"))?;
     let before = db.library()?;
@@ -90,6 +135,13 @@ fn main() -> Result<()> {
                     .map(|r| &r.id)
                     .eq(b.records.iter().map(|r| &r.id)),
             "Identity changed"
+        );
+        ensure!(
+            a.profiles
+                .iter()
+                .map(|p| (&p.id, p.preferred))
+                .eq(b.profiles.iter().map(|p| (&p.id, p.preferred))),
+            "Launch profile preferences changed"
         );
     }
     println!(

@@ -114,6 +114,7 @@ impl Amazon {
                     "Invalid cached Amazon title"
                 );
                 Ok(Some(DiscoveredGame {
+                    identities: Default::default(),
                     source_id: id,
                     title: item.product_title,
                     install_path: None,

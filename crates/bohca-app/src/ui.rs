@@ -65,6 +65,8 @@ pub struct App {
     identity_keep_left: bool,
     removal_confirm: Option<Source>,
     restore_confirm: bool,
+    account_labels: HashMap<Source, String>,
+    candidate_games: HashSet<String>,
     steam_roots_edit: String,
     textures: HashMap<PathBuf, (egui::TextureHandle, u64)>,
     pending: HashSet<PathBuf>,
@@ -74,6 +76,8 @@ pub struct App {
     started: Instant,
     smoke: bool,
     smoke_scroll: bool,
+    smoke_review: bool,
+    review_step: Option<u64>,
     frame_times: Vec<f64>,
 }
 struct ManualForm {
@@ -83,15 +87,25 @@ struct ManualForm {
     working_dir: String,
     args: String,
 }
+#[derive(Default)]
+pub struct SmokeOptions {
+    pub enabled: bool,
+    pub scroll: bool,
+    pub review: bool,
+}
 impl App {
     pub fn new(
         cc: &eframe::CreationContext<'_>,
         paths: DataPaths,
-        smoke: bool,
-        smoke_scroll: bool,
+        smoke_options: SmokeOptions,
         launch_started: Instant,
         fps_override: Option<FrameRate>,
     ) -> anyhow::Result<Self> {
+        let SmokeOptions {
+            enabled: smoke,
+            scroll: smoke_scroll,
+            review: smoke_review,
+        } = smoke_options;
         let mut style = (*cc.egui_ctx.global_style()).clone();
         style.spacing.item_spacing = Vec2::new(10., 8.);
         style.spacing.button_padding = Vec2::new(12., 8.);
@@ -109,6 +123,8 @@ impl App {
                 jobs: vec![],
                 history: vec![],
                 identity: Default::default(),
+                accounts: vec![],
+                counts: HashMap::new(),
             },
             settings: Settings::default(),
             loaded: false,
@@ -151,6 +167,8 @@ impl App {
             identity_keep_left: true,
             removal_confirm: None,
             restore_confirm: false,
+            account_labels: HashMap::new(),
+            candidate_games: HashSet::new(),
             steam_roots_edit: String::new(),
             textures: HashMap::new(),
             pending: HashSet::new(),
@@ -160,6 +178,8 @@ impl App {
             started: launch_started,
             smoke,
             smoke_scroll,
+            smoke_review,
+            review_step: None,
             frame_times: vec![],
         })
     }
@@ -180,6 +200,18 @@ impl App {
                     }
                 }
                 Event::Library(data) => {
+                    self.candidate_games = data
+                        .identity
+                        .candidates
+                        .iter()
+                        .filter(|c| c.decision.as_deref() != Some("rejected"))
+                        .flat_map(|c| [c.left.game_id.clone(), c.right.game_id.clone()])
+                        .collect();
+                    for account in &data.accounts {
+                        self.account_labels
+                            .entry(account.source)
+                            .or_insert_with(|| account.label.clone());
+                    }
                     self.search_text = data.games.iter().map(Game::search_text).collect();
                     self.data = data;
                     if self
@@ -288,6 +320,8 @@ impl App {
             .enumerate()
             .filter(|(i, g)| {
                 self.preset.accepts(g)
+                    && (self.preset != Preset::DuplicateCandidates
+                        || self.candidate_games.contains(&g.id))
                     && self
                         .search_text
                         .get(*i)
@@ -650,7 +684,9 @@ impl App {
                                 self.select(game.id.clone());
                                 ui.close();
                             }
-                            if ui.button("Launch preferred copy").clicked() {
+                            if game.has_launch_profile()
+                                && ui.button("Launch preferred copy").clicked()
+                            {
                                 self.launch_game(&game);
                                 ui.close();
                             }
@@ -745,8 +781,8 @@ impl App {
         if let Some(profile) = game
             .profiles
             .iter()
-            .find(|p| p.preferred)
-            .or_else(|| game.profiles.first())
+            .find(|p| p.preferred && game.launchable(p))
+            .or_else(|| game.profiles.iter().find(|p| game.launchable(p)))
         {
             self.send(Command::Launch {
                 game: game.id.clone(),
@@ -775,8 +811,21 @@ impl App {
             ui.add_space(8.);
             ui.heading(&game.title);
             ui.label(badges(&game));
+            if !game.has_launch_profile() {
+                ui.label("No installed store copy or explicit executable profile is available.");
+                for record in &game.records {
+                    if matches!(record.source, Source::Steam | Source::Epic | Source::Gog)
+                        && record.active_owned
+                        && ui
+                            .small_button(format!("Open {} store", record.source.name()))
+                            .clicked()
+                    {
+                        self.send(Command::OpenStore(record.source));
+                    }
+                }
+            }
             ui.add_space(10.);
-            if !game.profiles.is_empty()
+            if game.has_launch_profile()
                 && ui
                     .add_sized(
                         [ui.available_width(), 38.],
@@ -805,7 +854,7 @@ impl App {
                             profile: profile.id.clone(),
                         });
                     }
-                    if ui.small_button("Launch").clicked() {
+                    if game.launchable(profile) && ui.small_button("Launch").clicked() {
                         self.send(Command::Launch {
                             game: game.id.clone(),
                             profile: profile.id.clone(),
@@ -985,13 +1034,17 @@ impl App {
                 for observation in &record.observations {
                     ui.label(
                         RichText::new(format!(
-                            "{} · {} · {}",
+                            "{} / {} · {} · {}",
                             observation.kind,
+                            observation.account_key,
                             observation.label(),
                             sources::ago(Some(observation.last_observed))
                         ))
                         .small(),
                     );
+                }
+                for (key, value) in &record.identities {
+                    ui.label(RichText::new(format!("{key}: {value}")).small());
                 }
                 for path in &record.installations {
                     ui.label(RichText::new(path.display().to_string()).small());
@@ -1155,6 +1208,9 @@ impl App {
                                         && let Ok(source) = Source::parse(&source)
                                     {
                                         match (source, finding.repair.as_str()) {
+                                            (_, "Import updated snapshot") => {
+                                                self.surface = Surface::Sources
+                                            }
                                             (Source::Steam, "Retry account sync") => {
                                                 self.send(Command::SteamOwned)
                                             }
@@ -1408,6 +1464,50 @@ impl eframe::App for App {
                     });
                 }
             });
+        if self.smoke_review && self.loaded {
+            let step = self.started.elapsed().as_secs();
+            if self.review_step != Some(step) {
+                self.review_step = Some(step);
+                self.identity_open = false;
+                self.selected = None;
+                self.query.clear();
+                match step {
+                    0 | 1 => {
+                        self.surface = Surface::Library;
+                        self.settings.grid = true;
+                    }
+                    2 | 3 => {
+                        self.surface = Surface::Library;
+                        self.settings.grid = false;
+                    }
+                    4 => {
+                        self.surface = Surface::Library;
+                        if let Some(game) = self.data.games.first() {
+                            self.query = game.title.chars().take(5).collect();
+                        }
+                    }
+                    5 => self.surface = Surface::Sources,
+                    6 => {
+                        self.surface = Surface::Health;
+                        self.identity_open = true;
+                    }
+                    _ => {
+                        self.surface = Surface::Library;
+                        if let Some(game) = self.data.games.first() {
+                            self.select(game.id.clone());
+                        }
+                    }
+                }
+                self.refilter();
+                tracing::info!(
+                    phase = step,
+                    games = self.data.games.len(),
+                    filtered = self.filtered.len(),
+                    offline = self.settings.offline,
+                    "Offline native review phase"
+                );
+            }
+        }
         self.navigation(ui);
         match self.surface {
             Surface::Library => self.library(ui),

@@ -23,6 +23,7 @@ fn main() -> Result<()> {
             warnings: vec![],
             games: (0..count)
                 .map(|i| DiscoveredGame {
+                    identities: Default::default(),
                     source_id: (1_000_000 + i).to_string(),
                     title: format!("Benchmark game {i:05}"),
                     install_path: Some(temp.path().into()),

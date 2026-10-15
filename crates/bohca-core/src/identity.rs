@@ -13,6 +13,7 @@ pub struct IdentityRecord {
     pub owned: bool,
     pub subscription: bool,
     pub confirmed_ids: BTreeMap<String, String>,
+    pub content_type: Option<String>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Confidence {
@@ -156,6 +157,16 @@ pub fn candidates(records: &[IdentityRecord]) -> CandidateReport {
                 }
                 let mut evidence = vec![];
                 let mut conflicts = vec![];
+                if left
+                    .content_type
+                    .as_ref()
+                    .into_iter()
+                    .chain(right.content_type.as_ref())
+                    .any(|v| !matches!(v.as_str(), "game" | "unknown"))
+                    || matches!((&left.content_type,&right.content_type),(Some(a),Some(b)) if a!=b)
+                {
+                    conflicts.push("Source content types differ or identify DLC/demo/bundle content; explicit review required".into());
+                }
                 let shared = left
                     .confirmed_ids
                     .iter()

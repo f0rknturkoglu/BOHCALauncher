@@ -344,6 +344,7 @@ impl Providers {
             games: games
                 .into_iter()
                 .map(|g| DiscoveredGame {
+                    identities: Default::default(),
                     source_id: g.appid.to_string(),
                     title: g.name.unwrap_or_else(|| format!("Steam {}", g.appid)),
                     install_path: None,

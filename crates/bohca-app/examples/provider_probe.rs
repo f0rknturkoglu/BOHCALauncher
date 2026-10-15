@@ -104,6 +104,7 @@ async fn main() -> Result<()> {
             complete: true,
             warnings: vec![],
             games: vec![DiscoveredGame {
+                identities: Default::default(),
                 source_id: "620".into(),
                 title: "Portal 2".into(),
                 install_path: None,

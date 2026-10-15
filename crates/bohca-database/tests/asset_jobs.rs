@@ -157,6 +157,7 @@ fn large_batch_restart_preserves_completed_assets_and_imported_playtime() -> Res
         warnings: vec![],
         games: (0..2000)
             .map(|i| DiscoveredGame {
+                identities: Default::default(),
                 source_id: (100000 + i).to_string(),
                 title: format!("Batch game {i}"),
                 install_path: None,

@@ -1,4 +1,4 @@
-# Using BOHCA 0.3.0-alpha
+# Using BOHCA 0.4.0-alpha
 
 Run `bohca.exe`. No provider login or internet connection is required to open
 your saved library. Library files live in the current user's Windows local app
@@ -31,8 +31,8 @@ Sources separates Local, Account and CachedAccount operations. Select a recent
 operation to inspect added/updated/unchanged/unavailable counts and pages of 100
 field changes. Legacy v0.2 observed counts remain labeled as legacy, not updates.
 Failed or partial scans preserve previous installation/ownership observations.
-A proposal removing at least 10 copies and half the observed source installations
-is held as partial. Check drives/source state, then explicitly confirm a fresh
+Complete disappearance of a source (even one game), or a proposal removing at
+least 10 copies and half the observed installations, is held as partial. Check drives/source state, then explicitly confirm a fresh
 local scan using the Sources checkbox/action if the removals are expected.
 
 In Health, open cross-store identity review. Select a suggestion to inspect both
@@ -135,3 +135,41 @@ If an older graphics driver cannot initialize DX12, try a supported alternate
 wgpu backend from a terminal, for example set `$env:WGPU_BACKEND='vulkan'` for
 that session and run `bohca.exe`. Keep the driver's limitations in mind; BOHCA
 does not silently modify machine-wide driver or environment settings.
+
+## Epic/GOG exported libraries and owned views
+
+Live Epic/GOG login is blocked in this engineering alpha. Sources explains the
+missing authorized BOHCA full-library client; Connect, Live sync and Reauthenticate
+are disabled. Signing into the official store client alone does not authorize
+BOHCA to read its account. No passwords, cookies or launcher auth files are used.
+
+If you already have a legitimate library export, choose Sources → Epic/GOG, enter
+a short account label (letters/digits/hyphen/underscore), then Import / retry
+exported JSON. Epic accepts Legendary list --json output; GOG accepts
+LGOGDownloader --list=json output. BOHCA does not install or run these optional
+export tools. Export to UTF-8 JSON (UTF-8 BOM is accepted); Windows PowerShell 5
+redirection may write UTF-16, which is not accepted. Do not select credentials
+files. Files are limited to 32 MiB; malformed/empty/duplicate/conflicting imports
+preserve previous inventory and show a safe failure in source history.
+
+The label is your own identifier, not provider-verified account identity. Reuse
+the same label only for the same real account. Disconnect snapshot before
+switching labels; old games and scoped observations remain saved. Owned views
+and source counts follow the selected scope; details retain historical scopes.
+Steam scope switching similarly requires Forget Steam inventory scope first;
+your API key remains managed separately in Settings.
+
+Use sidebar owned views for Steam/Epic/GOG, Amazon cache, owned-but-uninstalled,
+subscription observations and duplicate candidates. An observed entitlement
+is not proof of a currently valid license. Amazon is explicitly cached/unverified.
+No subscription service is implemented. Uninstalled imports have no new launch
+profiles; Open Store opens the provider home page and does not install/play games.
+
+Settings → Offline mode pauses active asset jobs and prevents new provider
+requests; save settings to apply. Jobs remain durable. Resume the queue after
+turning offline mode off. Cached images render locally; a missing managed
+thumbnail regenerates from its original where available.
+
+Upgrade/recovery instructions: RELEASE-0.4.0.md. For explicitly isolated native
+acceptance, --smoke-review cycles grid/list/search/Sources/identity/details and
+closes after eight seconds; never use a production directory for acceptance.

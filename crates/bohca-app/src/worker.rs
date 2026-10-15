@@ -27,6 +27,8 @@ pub struct LibraryData {
     pub jobs: Vec<Job>,
     pub history: Vec<SyncRun>,
     pub identity: bohca_core::identity::CandidateReport,
+    pub accounts: Vec<StoreAccount>,
+    pub counts: HashMap<String, (usize, usize, usize)>,
 }
 pub enum Event {
     SyncFields {
@@ -62,6 +64,13 @@ pub enum Event {
     },
 }
 pub enum Command {
+    ImportAccount {
+        source: Source,
+        label: String,
+    },
+    DisconnectAccount(Source),
+    CancelSource(Source),
+    OpenStore(Source),
     SyncFields {
         run: i64,
         after: i64,
@@ -228,6 +237,13 @@ fn emit(events: &SyncSender<Event>, ctx: &egui::Context, event: Event) {
 }
 fn refresh(db: &Database, events: &SyncSender<Event>, ctx: &egui::Context) -> Result<()> {
     let games = db.library()?;
+    let mut counts: HashMap<String, (usize, usize, usize)> = HashMap::new();
+    for record in games.iter().flat_map(|g| &g.records) {
+        let count = counts.entry(record.source.key().into()).or_default();
+        count.0 += usize::from(record.active_owned);
+        count.1 += usize::from(record.installed);
+        count.2 += usize::from(record.active_owned && !record.installed);
+    }
     let sources = db.source_states()?;
     let jobs = db.jobs()?;
     let mut findings = health(&games, &sources, &jobs);
@@ -264,12 +280,17 @@ fn refresh(db: &Database, events: &SyncSender<Event>, ctx: &egui::Context) -> Re
             if run.scope == "CachedAccount" {
                 finding.repair = "Retry cached library import".into();
             }
+            if run.scope == "ImportedAccount" {
+                finding.repair = "Import updated snapshot".into();
+            }
         }
     }
     emit(
         events,
         ctx,
         Event::Library(LibraryData {
+            accounts: db.store_accounts()?,
+            counts,
             games,
             sources,
             jobs,
@@ -308,10 +329,17 @@ fn find_game(db: &Database, id: &str) -> Result<Game> {
 }
 
 enum Task {
+    AccountImport {
+        run: i64,
+        source: Source,
+        label: String,
+        result: Result<Option<ManualAccountInventory>>,
+    },
     Scan {
         run: i64,
         source: Source,
         allow_large_removals: bool,
+        steam_id: Option<String>,
         result: Result<Snapshot>,
     },
     Job {
@@ -391,6 +419,22 @@ async fn run(
                         let result=(||->Result<bool>{
                             if settings.offline && matches!(&command, Command::SteamOwned | Command::Search{..} | Command::ApproveMatch{..} | Command::Preview{..}) { anyhow::bail!("Offline mode: disable it in Settings to contact providers"); }
                             match command {
+                                Command::OpenStore(source)=>platform::open_store(source)?,
+                                Command::CancelSource(source)=>{if let Some(cancel)=scans.get(&source){cancel.store(true,Ordering::Relaxed);}},
+                                Command::DisconnectAccount(source)=>{ensure!(!scans.contains_key(&source),"Cancel/wait for the source operation before disconnecting");db.disconnect_snapshot(source)?;emit(&events,&ctx,Event::Notice("Snapshot disconnected. All games and historical observations retained; no account login or token was used.".into()));},
+                                Command::ImportAccount{source,label}=>{
+                                    ensure!(bohca_connectors::account_capabilities(source).manual_import,"Manual inventory import unavailable");
+                                    ensure!(!label.is_empty() && label.len()<=64 && label.chars().all(|c|c.is_ascii_alphanumeric()||matches!(c,'_'|'-')),"Enter an account label using 1–64 letters, digits, hyphens or underscores");
+                                    ensure!(!scans.contains_key(&source),"A source operation is already running");
+                                    let cancel=Arc::new(AtomicBool::new(false));scans.insert(source,cancel.clone());
+                                    let run=db.begin_sync(source,SnapshotScope::ImportedAccount)?;
+                                    tasks.spawn_blocking(move||{
+                                        let result=(||->Result<Option<ManualAccountInventory>>{
+                                            let Some(path)=rfd::FileDialog::new().set_title("Choose exported library JSON (not a credentials file)").add_filter("Library inventory JSON",&["json"]).pick_file() else{return Ok(None);};
+                                            Ok(Some(bohca_connectors::account_import::read(source,&path,&cancel)?))
+                                        })();Task::AccountImport{run,source,label,result}
+                                    });
+                                },
                                 Command::SyncFields{run,after}=>{emit(&events,&ctx,Event::SyncFields{run,after,fields:db.sync_fields(run,after)?});return Ok(false);},
                                 Command::IdentityDecision{left,right,decision}=>db.decide_identity(&left,&right,decision.as_deref())?,
                                 Command::Preview{key,url}=>{let client=providers.clone();let permit=network.clone();tasks.spawn(async move{let _permit=permit.acquire_owned().await;Task::Thumbnail{path:key,result:client.preview(&url).await}});return Ok(false);},
@@ -430,7 +474,7 @@ async fn run(
                                 Command::Profile{game,target}=>db.set_profile(&game,"Custom executable",&target)?,
                                 Command::Prefer{game,profile}=>db.prefer_profile(&game,&profile)?,
                                 Command::Launch{game,profile}=>{
-                                    let game=find_game(&db,&game)?;let profile=game.profiles.iter().find(|p|p.id==profile).context("Launch profile not found")?;
+                                    let game=find_game(&db,&game)?;let profile=game.profiles.iter().find(|p|p.id==profile).context("Launch profile not found")?;ensure!(game.launchable(profile),"Store copy is not observed installed; use Open Store or add an explicit executable profile");
                                     let tracked=matches!(profile.target,LaunchTarget::Executable{..});let session=db.start_session(&game.id,&profile.id,tracked)?;let started=Instant::now();
                                     match platform::launch(&profile.target) {
                                         Ok(Some(mut child))=>{tasks.spawn(async move{let result=loop{match child.try_wait(){Ok(Some(_))=>break Ok(started.elapsed().as_secs() as i64),Ok(None)=>tokio::time::sleep(Duration::from_millis(500)).await,Err(e)=>break Err(e).context("Observe launched process")}};Task::Session{session,result}});},
@@ -462,18 +506,18 @@ async fn run(
                                 Command::Packages=>{tasks.spawn_blocking(||Task::Packages(platform::packaged_apps()));return Ok(false);},
                                 Command::ImportPackage(app)=>{
                                     let run=db.begin_sync(Source::Xbox,SnapshotScope::Local)?;
-                                    db.apply_snapshot(run,&Snapshot{source:Source::Xbox,scope:SnapshotScope::Local,complete:false,warnings:vec!["User-selected installed application; ownership/subscription unknown".into()],games:vec![DiscoveredGame{source_id:app.aumid.clone(),title:app.title,install_path:Some(app.path),executable:None,launch:Some(LaunchTarget::WindowsApp{aumid:app.aumid}),owned:false,subscription:false,imported_playtime_seconds:None}]})?;
+                                    db.apply_snapshot(run,&Snapshot{source:Source::Xbox,scope:SnapshotScope::Local,complete:false,warnings:vec!["User-selected installed application; ownership/subscription unknown".into()],games:vec![DiscoveredGame { identities: Default::default(),source_id:app.aumid.clone(),title:app.title,install_path:Some(app.path),executable:None,launch:Some(LaunchTarget::WindowsApp{aumid:app.aumid}),owned:false,subscription:false,imported_playtime_seconds:None}]})?;
                                 },
                                 Command::SteamOwned=>{
                                     ensure!(!scans.contains_key(&Source::Steam),"A Steam operation is already running");let key=secret("steam_key")?;let id=settings.steam_id.clone();let run=db.begin_sync(Source::Steam,SnapshotScope::Account)?;let client=providers.clone();let permit=network.clone();
                                     scans.insert(Source::Steam,Arc::new(AtomicBool::new(false)));
-                                    tasks.spawn(async move{let _permit=permit.acquire_owned().await;Task::Scan{run,source:Source::Steam,allow_large_removals:false,result:client.steam_owned(&key,&id).await}});
+                                    tasks.spawn(async move{let _permit=permit.acquire_owned().await;Task::Scan{run,source:Source::Steam,allow_large_removals:false,steam_id:Some(id.clone()),result:client.steam_owned(&key,&id).await}});
                                 },
                                 Command::AmazonCached=>{
                                     ensure!(!scans.contains_key(&Source::Amazon),"An Amazon operation is already running");
                                     let amazon=bohca_connectors::Amazon{database:platform::amazon_database_path()?};
                                     let run=db.begin_sync(Source::Amazon,SnapshotScope::CachedAccount)?;let cancel=Arc::new(AtomicBool::new(false));scans.insert(Source::Amazon,cancel.clone());
-                                    tasks.spawn_blocking(move||Task::Scan{run,source:Source::Amazon,allow_large_removals:false,result:amazon.cached_library(&cancel)});
+                                    tasks.spawn_blocking(move||Task::Scan{run,source:Source::Amazon,allow_large_removals:false,steam_id:None,result:amazon.cached_library(&cancel)});
                                 },
                                 Command::ExportJson|Command::ImportJson|Command::Backup|Command::Restore=>{
                                     let action=match command{Command::ExportJson=>FileAction::Export,Command::ImportJson=>FileAction::Import,Command::Backup=>FileAction::Backup,_=>FileAction::Restore};
@@ -489,11 +533,20 @@ async fn run(
                     task=tasks.join_next(),if !tasks.is_empty()=>{
                         let Some(Ok(task))=task else {continue};
                         let result=(||->Result<bool>{match task {
-                            Task::Scan{run,source,allow_large_removals,result}=>{
+                            Task::AccountImport{run,source,label,result}=>{
+                                let cancelled=scans.remove(&source).is_some_and(|c|c.load(Ordering::Relaxed));
+                                let result=if cancelled{Err(anyhow::anyhow!("Import cancelled; previous library preserved"))}else{result};
+                                match result {
+                                    Ok(Some(inventory))=>{if let Err(e)=db.apply_imported_inventory(run,&inventory,&label){db.fail_sync(run,source,&format!("{e:#}"))?;return Err(e);}emit(&events,&ctx,Event::Notice(format!("{}: imported {} snapshot observations; account login/completeness unverified. No artwork queued automatically.",source.name(),inventory.snapshot.games.len())));},
+                                    Ok(None)=>db.fail_sync(run,source,"File selection cancelled; previous library preserved")?,
+                                    Err(e)=>{db.fail_sync(run,source,&format!("{e:#}"))?;return Err(e);}
+                                }
+                            },
+                            Task::Scan{run,source,allow_large_removals,steam_id,result}=>{
                                 let cancelled=scans.remove(&source).is_some_and(|c|c.load(Ordering::Relaxed));
                                 let result=if cancelled{Err(anyhow::anyhow!("Scan cancelled; previous records retained"))}else{result};
                                 match result {Ok(snapshot)=>{
-                                    if let Err(e)=db.apply_snapshot_reviewed(run,&snapshot,allow_large_removals){db.fail_sync(run,source,&format!("{e:#}"))?;return Err(e);}
+                                    let applied=if let Some(id)=steam_id {db.apply_steam_inventory(run,&snapshot,&id)}else{db.apply_snapshot_reviewed(run,&snapshot,allow_large_removals)}; if let Err(e)=applied{db.fail_sync(run,source,&format!("{e:#}"))?;return Err(e);}
                                     if let Some(summary)=db.sync_history()?.into_iter().find(|s|s.id==run){emit(&events,&ctx,Event::Notice(format!("{}: {} · added {} · updated {} · unchanged {} · unavailable {}",source.name(),summary.state,summary.added,summary.changed,summary.unchanged,summary.unavailable)));}
                                 },Err(e)=>{db.fail_sync(run,source,&format!("{e:#}"))?;emit(&events,&ctx,Event::Error(format!("{}: {e:#}",source.name())));}}
                             },
@@ -660,6 +713,7 @@ fn start_scan(
         run,
         source,
         allow_large_removals,
+        steam_id: None,
         result: bohca_connectors::scan(source, &settings, &cancel),
     });
     Ok(())
@@ -682,6 +736,7 @@ mod tests {
                 complete: true,
                 warnings: vec![],
                 games: vec![DiscoveredGame {
+                    identities: Default::default(),
                     source_id: "fixture-product".into(),
                     title: "Shared fixture".into(),
                     install_path: None,
@@ -754,6 +809,51 @@ mod tests {
         assert_eq!(db.library()?.len(), 2);
         Ok(())
     }
+    #[test]
+    fn offline_startup_preserves_queue_and_rejects_provider_work_before_credentials() -> Result<()>
+    {
+        let dir = tempfile::tempdir()?;
+        let paths = DataPaths::resolve(Some(dir.path().to_path_buf()))?;
+        paths.create()?;
+        let mut db = Database::open(&paths.database)?;
+        db.save_settings(&Settings {
+            offline: true,
+            jobs_paused: false,
+            ..Default::default()
+        })?;
+        let game = db.add_manual("Offline fixture", LaunchTarget::Steam { app_id: 620 })?;
+        db.enqueue(&game, "igdb")?;
+        drop(db);
+        let worker = Worker::start(paths.clone(), egui::Context::default())?;
+        let state = library_state_until(&worker, |d| d.games.len() == 1)?;
+        assert_eq!(state.jobs[0].state, "pending");
+        worker.sender.blocking_send(Command::Search {
+            game,
+            provider: "igdb".into(),
+            kind: ArtworkKind::Grid,
+        })?;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut rejected = false;
+        while Instant::now() < deadline {
+            if let Ok(Event::Error(message)) =
+                worker.events.recv_timeout(Duration::from_millis(100))
+            {
+                assert!(message.contains("Offline mode"));
+                rejected = true;
+                break;
+            }
+        }
+        assert!(rejected);
+        std::thread::sleep(Duration::from_millis(600));
+        worker.sender.blocking_send(Command::Reload)?;
+        let state = library_state_until(&worker, |d| !d.jobs.is_empty())?;
+        assert_eq!(state.jobs[0].attempts, 0);
+        assert_eq!(state.jobs[0].state, "pending");
+        drop(worker);
+        let db = wait_closed(&paths.database)?;
+        assert!(db.settings()?.offline);
+        Ok(())
+    }
     fn library_until(worker: &Worker, predicate: impl Fn(&LibraryData) -> bool) -> Result<()> {
         library_state_until(worker, predicate).map(|_| ())
     }
@@ -817,6 +917,7 @@ mod tests {
             complete: true,
             warnings: vec![],
             games: vec![DiscoveredGame {
+                identities: Default::default(),
                 source_id: "620".into(),
                 title: "Portal 2".into(),
                 install_path: None,
@@ -903,6 +1004,7 @@ mod tests {
             warnings: vec![],
             games: (0..20)
                 .map(|i| DiscoveredGame {
+                    identities: Default::default(),
                     source_id: (10000 + i).to_string(),
                     title: format!("Queue fixture {i}"),
                     install_path: None,
