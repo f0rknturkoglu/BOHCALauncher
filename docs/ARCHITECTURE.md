@@ -94,13 +94,24 @@ installations and launch targets are untouched. No import automatically enqueues
 metadata. Store counters and indexed candidate membership are computed outside
 rendering; texture handles retain the existing 48-entry LRU and 16 pending decodes.
 
-Authentication state, current request status, inventory timestamp and cached
-records are distinct. Epic/GOG native login controls are disabled: no authorized
-BOHCA OAuth/full-library transport exists. The typed state model is infrastructure,
-not a working OAuth implementation. Selected snapshots stay non-authoritative,
-account labels self-declared, historical observations retained after disconnect.
-Steam requests capture their actual requested SteamID64; a scope switch requires
-explicit disconnect. Existing WinCred secrets stay outside SQLite/export DTOs.
+Authentication state, request progress, inventory timestamps and cached records
+are distinct. Epic runs a hash-locked optional Legendary process; GOG runs a
+temporary app-owned STA WebView2 session. Neither is created to render a library.
+Progress travels through bounded channels. Each source allows one active scan/
+account operation, cancellation and shutdown. Offline mode blocks new account
+work and cancels active Epic/GOG connections. Credentials remain with Legendary
+or in BOHCA's Windows-protected browser profile, outside SQLite/export DTOs.
+Narrow browser-side projections prevent GOG access tokens entering Rust.
+
+Verified inventories stage off-thread, verify identities and page/count contracts,
+then reuse the existing reconciliation transaction. Schema 5 adds helper/native
+origins and connection metadata without changing canonical identity. Scope switches
+require explicit disconnect. Historical positives, profiles, user edits and review
+decisions remain authoritative; no title match auto-merges and no absence revokes.
+Persisted Connected becomes NeedsUserAction after process restart, JSON import
+or backup restore. An explicit saved-session sync verifies online before reconnecting.
+The small COM boundary owns STA initialization, callback registrations and window/
+controller lifetime; the static loader needs Evergreen Runtime only during GOG work.
 
 Settings.offline suppresses new provider work and pauses active asset jobs.
 API/CDN responses share bounded backoff, and the image worker repairs a missing

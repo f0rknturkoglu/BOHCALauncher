@@ -1,13 +1,13 @@
-# Database contract (schema v4)
+# Database contract (schema v5)
 
-SQLite uses application_id 0x424F4843, user_version 4, foreign keys,
+SQLite uses application_id 0x424F4843, user_version 5, foreign keys,
 trusted_schema=OFF, WAL and synchronous=NORMAL. One background owner holds an
 exclusive OS lock on <database>.lock before opening/recovering SQLite. The
 five-second busy timeout and ownership rules from 0.2 are preserved.
 
 ## Migration and recovery
 
-Fresh databases create schema 4 transactionally. Schema 2 upgrades first create
+Fresh databases create schema 5 transactionally. Schema 2 upgrades first create
 a consistent before-schema-3-<uuid>.sqlite3 recovery backup, then atomically add
 the v3 columns/tables/indexes. Schema 1 still upgrades its jobs table through v2
 (with its before-schema-2 backup), then upgrades through v3. Each step updates
@@ -16,10 +16,10 @@ reapply it. Versions 1/2/3 then create a consistent before-schema-4 recovery
 backup and atomically add provenance/account/catalog-identity tables.
 Future/unrelated schemas are rejected.
 
-Schema 1/2/3/4 backups are validated before restore. Restore first backs up the
+Schema 1/2/3/4/5 backups are validated before restore. Restore first backs up the
 current library, copies the selected backup to a private temporary database,
 upgrades the copy, and restores it. The source backup is never modified. The
-older binaries reject a schema 4 library; return to an explicit pre-upgrade backup
+older binaries reject a schema 5 library; return to an explicit pre-upgrade backup
 if you need to use that binary. Credentials remain outside SQLite in WinCred.
 
 ## Existing data
@@ -130,3 +130,21 @@ are data in JSON, credentials never are. Copy artwork separately when moving PCs
 Complete-source disappearance now requires review at any nonzero size. The
 10-copy/half-source rule also remains; incomplete snapshots never reconcile
 absence. Explicit confirmation affects only installations, never ownership.
+
+## Schema 5 authenticated account observations
+
+Schema 4 upgrades with a before-schema-5 recovery backup and an atomic table
+copy that expands entitlement_observations.origin to include helper and native.
+All existing catalog IDs, scopes, timestamps and observations are retained.
+store_accounts adds connection_mode, identity_kind, verified_at and complete.
+Old manual and Steam records receive compatible defaults. Origins distinguish
+provider/legacy/cache/manual from fresh helper-managed and BOHCA-native evidence.
+No credential or browser cookie table is added.
+
+Authenticated inventory commits account metadata, positive observations and sync
+diffs together. Failed validation or a different active scope rolls back everything.
+No absence-based ownership revocation is implemented. Connection state after reopen,
+JSON import or restore requires fresh verification; timestamps remain historical
+evidence. Old JSON lacks new columns and receives non-authenticated defaults.
+Old v1/v2/v3/v4 backups restore through a separately upgraded copy, never in place.
+Use a pre-upgrade backup with an older executable to downgrade.

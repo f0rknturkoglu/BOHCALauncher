@@ -1,4 +1,4 @@
-# Using BOHCA 0.4.0-alpha
+# Using BOHCA 0.4.1-alpha
 
 Run `bohca.exe`. No provider login or internet connection is required to open
 your saved library. Library files live in the current user's Windows local app
@@ -136,18 +136,39 @@ wgpu backend from a terminal, for example set `$env:WGPU_BACKEND='vulkan'` for
 that session and run `bohca.exe`. Keep the driver's limitations in mind; BOHCA
 does not silently modify machine-wide driver or environment settings.
 
-## Epic/GOG exported libraries and owned views
+## Connect Epic and GOG
 
-Live Epic/GOG login is blocked in this engineering alpha. Sources explains the
-missing authorized BOHCA full-library client; Connect, Live sync and Reauthenticate
-are disabled. Signing into the official store client alone does not authorize
-BOHCA to read its account. No passwords, cookies or launcher auth files are used.
+Sources → Epic → Choose Legendary executable: select the official 0.21.1 Windows
+x64 prebuilt executable from the linked upstream release. BOHCA checks its hash
+before running it. Connect / sign in again opens Legendary's user-controlled
+authentication. If its browser fallback gives an authorization code, paste that
+code into Legendary's console, not BOHCA or a chat. Sync verifies online status
+before and after loading the library. Verify & sync saved session reuses its
+session without passwords while valid. Account identity is the helper's verified
+display name, not an immutable Epic account ID. Disconnect leaves Legendary's
+session intact; an account switch must be performed in Legendary itself.
 
+Sources → GOG → Connect / sign in again opens the official GOG login in BOHCA's
+separate browser window. Complete login/MFA there, return to Sources and click
+Signed in — verify & sync. Closing the window cancels. Successful sync verifies
+the user ID, loads every page of the requested account-products query, rechecks
+identity and applies the result atomically. Future Verify & sync saved session
+uses the saved BOHCA profile without another login when valid. Disconnect clears
+only BOHCA's browser data. Reconnect if expired; other browsers/Galaxy are untouched.
+
+GOG actions require the official Microsoft Edge WebView2 Evergreen Runtime;
+the rest of the launcher opens without a browser/runtime/helper. BOHCA does not
+download/install Legendary or WebView2 automatically. Keep a selected Legendary
+executable at a persistent path. Authentication state resets to NeedsUserAction
+on restart until an explicit online verification; cached games stay visible.
+Neither provider's inventory proves subscription status or grants DRM access.
+Epic completion is helper-reported; GOG completeness covers its requested query.
+
+Advanced JSON fallback: expand Advanced: import an existing JSON snapshot.
 If you already have a legitimate library export, choose Sources → Epic/GOG, enter
 a short account label (letters/digits/hyphen/underscore), then Import / retry
 exported JSON. Epic accepts Legendary list --json output; GOG accepts
-LGOGDownloader --list=json output. BOHCA does not install or run these optional
-export tools. Export to UTF-8 JSON (UTF-8 BOM is accepted); Windows PowerShell 5
+LGOGDownloader --list=json output. This file-import action does not run these tools or authenticate an account. Export to UTF-8 JSON (UTF-8 BOM is accepted); Windows PowerShell 5
 redirection may write UTF-16, which is not accepted. Do not select credentials
 files. Files are limited to 32 MiB; malformed/empty/duplicate/conflicting imports
 preserve previous inventory and show a safe failure in source history.
@@ -170,6 +191,6 @@ requests; save settings to apply. Jobs remain durable. Resume the queue after
 turning offline mode off. Cached images render locally; a missing managed
 thumbnail regenerates from its original where available.
 
-Upgrade/recovery instructions: RELEASE-0.4.0.md. For explicitly isolated native
+Upgrade/recovery instructions: RELEASE-0.4.1.md. For explicitly isolated native
 acceptance, --smoke-review cycles grid/list/search/Sources/identity/details and
 closes after eight seconds; never use a production directory for acceptance.

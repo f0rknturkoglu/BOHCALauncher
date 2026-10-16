@@ -5,12 +5,12 @@
 A native Windows game library that brings locally installed games and your Steam
 account library into one place. Amazon account games can also be imported from
 the current Windows user’s local client cache, separately from installed games.
-Epic/GOG library exports can be imported as historical snapshots. **Live Epic/GOG
-login and owned-library APIs remain blocked by authorization/protocol eligibility.**
+Epic accounts connect through an optional verified Legendary executable. GOG uses
+a separate BOHCA-owned WebView2 sign-in session and paginated account inventory.
 Built with **Rust 2024, egui/eframe, wgpu and
 SQLite**, with an offline-first library and optional online metadata.
 
-> **0.4.0-alpha · Engineering alpha**
+> **0.4.1-alpha · Engineering alpha**
 > The launcher runs and the workflows below are implemented. This is an early,
 > unsigned build; v1.0 acceptance is still in progress. See the
 > [implementation status](docs/IMPLEMENTATION-STATUS.md) for delivery details.
@@ -22,9 +22,9 @@ SQLite**, with an offline-first library and optional online metadata.
 
 - **Build one collection:** add EXEs, discover Steam/Epic/GOG installations,
   select installed Windows applications, and sync Steam-owned games.
-- **Import existing account exports:** choose Epic/GOG JSON in Sources. IDs, DLC
-  distinctions and scoped positive observations are retained without inferring
-  installation. No external CLI is bundled or launched.
+- **Connect Epic and GOG:** sign in from Sources and synchronize owned games,
+  including uninstalled titles. Epic uses optional Legendary; GOG uses an isolated
+  official login window. Existing JSON exports remain an advanced fallback.
 - **Find and launch games:** search titles and tags, switch between virtualized
   grid/list views, use favorites and saved views, and choose a launch profile.
 - **Keep control of identity:** review source copies, explicitly merge or split
@@ -59,14 +59,39 @@ disk does not establish account ownership.
 | --- | --- | --- | --- |
 | Manual | User-selected EXE | Not applicable | EXE, arguments and working directory |
 | Steam | Registry, manifests and multiple library folders | Owned games via your Web API key and SteamID64 | Steam protocol |
-| Epic Games | Installed-game manifests with catalog/namespace IDs | Selected Legendary JSON snapshot; live login blocked | Epic launcher protocol |
-| GOG | Windows registry, including 32/64-bit views | Selected LGOGDownloader JSON snapshot; live login blocked | Registered EXE |
+| Epic Games | Installed-game manifests with catalog/namespace IDs | Optional verified Legendary 0.21.1 bridge; JSON fallback | Epic launcher protocol |
+| GOG | Windows registry, including 32/64-bit views | BOHCA-owned web session, verified user ID, paginated products; JSON fallback | Registered EXE |
 | Xbox / Microsoft Store | Installed applications selected by the user | Ownership and Game Pass sync not implemented | Windows application activation |
 | Amazon Games | Read-only installed-game database | Local cached entitlement observations; no login/live sync | Manual EXE profile |
 
 Store clients, DRM and license checks still apply. BOHCA tracks the directly
 launched process when possible; store-protocol launches have unknown session
 duration. Imported Steam playtime is shown separately from BOHCA-tracked time.
+
+## Epic and GOG connections
+
+In **Sources → Epic**, choose the official **Legendary 0.21.1 Windows x64**
+[executable](https://github.com/legendary-gl/legendary/releases/tag/0.21.1), then
+**Connect / sign in again**. BOHCA checks its size and published SHA-256 before
+every execution. Complete sign-in in Legendary's own flow; paste any authorization
+code into its console, never into BOHCA or a chat. **Verify & sync saved session**
+then refreshes without another login while Legendary's session remains valid.
+No helper is bundled, silently installed or required for ordinary library use.
+
+In **Sources → GOG**, choose **Connect / sign in again**, sign in on the official
+GOG page in BOHCA's separate window, then click **Signed in — verify & sync** in
+Sources. BOHCA verifies the account and all inventory pages in that same browser
+session. Microsoft Edge **WebView2 Evergreen Runtime** is needed for this action;
+the native library opens without it. Disconnect clears BOHCA's GOG browser data.
+Passwords/tokens are never exported to the library database. Other applications'
+browser/Galaxy sessions are not imported or modified.
+
+Real account acceptance on 2026-10-16: **329 Epic observations** (303 top-level
+items plus 26 DLC) and **190 GOG products across two pages**, reconciled into the
+existing collection. Epic's CLI exposes a verified display name, not an immutable
+account ID; completeness remains helper-reported. GOG completeness refers to its
+requested account-products query, not every possible DLC/hidden-content endpoint.
+Private provider endpoints can change. See [connector details](docs/CONNECTORS.md).
 
 ## Getting started
 
@@ -177,14 +202,15 @@ installer checks for it. Packaging does not publish a GitHub release.
 | Native shell and local library | Implemented | Continued usability and regression testing |
 | Unified sources | Implemented for supported formats | Broader client-format coverage and contextual matching evidence |
 | Metadata and artwork | Partial | Broader artwork-heavy measurements and provider priorities |
-| Accounts and migration | Partial | Authorized Epic/GOG live clients, subscriptions, Playnite import |
+| Accounts and migration | Partial | Broader provider acceptance, subscriptions, Playnite import |
 | Windows release | Partial | Performance gates, clean-machine installation checks, final security review and signing |
 
 The frame-limit settings are implemented; actual 120/144/240 FPS presentation
-has not been validated. The measured test-window display mode was 60 Hz.
+has not been validated as sustained presentation. The latest test-window display
+mode was 120 Hz; measured UI frame-start cadence was about 112/s.
 The 150 MB memory and sub-second startup targets are also still open. Current
 measurements and their limits are recorded in the
-[0.4.0-alpha performance report](docs/PERFORMANCE-0.4.0-alpha.md).
+[0.4.1-alpha performance report](docs/PERFORMANCE-0.4.1-alpha.md).
 
 See the [full roadmap](docs/ROADMAP.md) and
 [product contract](docs/PRODUCT-CONTRACT.md) for the v1.0 acceptance criteria.
@@ -198,11 +224,12 @@ See the [full roadmap](docs/ROADMAP.md) and
 | [Source capabilities](docs/CONNECTORS.md) | Discovery rules and account limitations |
 | [Metadata](docs/METADATA.md) | Providers, field locks, artwork and job recovery |
 | [0.3.1 stability](docs/RELEASE-0.3.1.md) | Separate stability fixes and real-library preservation |
+| [0.4.1 release notes](docs/RELEASE-0.4.1.md) | Working connections, real acceptance and schema 5 |
 | [0.4 migration notes](docs/RELEASE-0.4.0.md) | Account snapshots, blockers and schema 4 upgrade |
 | [Database](docs/DATABASE.md) | Schema, migrations and recovery |
 | [Development setup](docs/DEVELOPMENT.md) | Windows tools, bootstrap and build workflow |
 | [Agent harness](docs/AGENT-HARNESS.md) | Optional coding-agent setup |
-| [Performance](docs/PERFORMANCE-0.4.0-alpha.md) | Current measurements and unverified targets |
+| [Performance](docs/PERFORMANCE-0.4.1-alpha.md) | Current measurements and unverified targets |
 
 ## License
 
