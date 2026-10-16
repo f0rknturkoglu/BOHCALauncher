@@ -1,5 +1,6 @@
 //! Local discovery never executes imported targets or establishes account ownership.
 pub mod account_import;
+pub mod accounts;
 mod amazon;
 pub mod vdf;
 pub use amazon::Amazon;
@@ -37,16 +38,16 @@ pub fn capabilities(source: Source) -> Capabilities {
 }
 pub fn account_capabilities(source: Source) -> AccountCapabilities {
     AccountCapabilities {
-        live_owned: source == Source::Steam,
+        live_owned: matches!(source, Source::Steam | Source::Epic | Source::Gog),
         cached: source == Source::Amazon,
         manual_import: matches!(source, Source::Epic | Source::Gog),
-        login: false,
+        login: matches!(source, Source::Epic | Source::Gog),
         limitation: match source {
             Source::Epic => {
-                "Blocked: no authorized BOHCA full-library OAuth client. Import a selected Legendary JSON snapshot; this does not log in."
+                "Optional verified Legendary 0.21.1 bridge; credentials stay with Legendary. Helper display name is not an immutable Epic account ID."
             }
             Source::Gog => {
-                "Blocked: no authorized BOHCA full-library OAuth client. Import a selected LGOGDownloader JSON snapshot; this does not log in."
+                "BOHCA-owned GOG WebView2 session; official login, verified account ID and paginated owned-product query."
             }
             Source::Amazon => {
                 "Cached positive observations only; account identity/current license unverified."

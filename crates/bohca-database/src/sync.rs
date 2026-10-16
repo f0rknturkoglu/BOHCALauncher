@@ -83,7 +83,7 @@ impl Database {
         snapshot: &Snapshot,
         allow_large_removals: bool,
     ) -> Result<()> {
-        self.apply_snapshot_context(run, snapshot, allow_large_removals, None, None)
+        self.apply_snapshot_context(run, snapshot, allow_large_removals, None, None, None)
     }
     pub fn apply_imported_inventory(
         &mut self,
@@ -141,6 +141,7 @@ impl Database {
             false,
             Some((inventory, label)),
             None,
+            None,
         )
     }
     pub fn apply_steam_inventory(
@@ -157,7 +158,80 @@ impl Database {
             steam_id.len() == 17 && steam_id.bytes().all(|v| v.is_ascii_digit()),
             "Invalid SteamID64"
         );
-        self.apply_snapshot_context(run, snapshot, false, None, Some(steam_id))
+        self.apply_snapshot_context(run, snapshot, false, None, Some(steam_id), None)
+    }
+    pub fn apply_connected_inventory(
+        &mut self,
+        run: i64,
+        result: &ConnectedInventory,
+    ) -> Result<()> {
+        let inventory = &result.inventory;
+        ensure!(
+            inventory.snapshot.scope == SnapshotScope::Account,
+            "Expected authenticated inventory"
+        );
+        ensure!(
+            result.complete == inventory.snapshot.complete,
+            "Completeness mismatch"
+        );
+        ensure!(
+            !result.label.is_empty()
+                && result.label.len() <= 128
+                && !result.label.chars().any(char::is_control),
+            "Invalid account label"
+        );
+        match result.mode {
+            ConnectionMode::Legendary => ensure!(
+                inventory.snapshot.source == Source::Epic
+                    && result.account_key == format!("epic-helper:{}", result.label)
+                    && result.identity_kind == "helper_display_name",
+                "Invalid Epic scope"
+            ),
+            ConnectionMode::GogWeb => ensure!(
+                inventory.snapshot.source == Source::Gog
+                    && result.identity_kind == "provider_id"
+                    && result
+                        .account_key
+                        .strip_prefix("gog:")
+                        .is_some_and(|v| !v.is_empty()
+                            && v.len() <= 32
+                            && v.bytes().all(|c| c.is_ascii_digit())),
+                "Invalid GOG scope"
+            ),
+            _ => anyhow::bail!("Invalid authenticated connection mode"),
+        }
+        ensure!(
+            inventory.identities.len() == inventory.snapshot.games.len(),
+            "Missing identities"
+        );
+        for record in &inventory.snapshot.games {
+            ensure!(
+                record.owned
+                    && !record.subscription
+                    && record.launch.is_none()
+                    && record.install_path.is_none()
+                    && record.executable.is_none()
+                    && inventory.identities.get(&record.source_id) == Some(&record.identities),
+                "Invalid authenticated observation"
+            );
+            ensure!(
+                record.identities.contains_key("content_type"),
+                "Missing content type"
+            );
+            if result.mode == ConnectionMode::Legendary {
+                ensure!(
+                    record.identities.contains_key("namespace")
+                        && record.identities.contains_key("catalog_id"),
+                    "Missing Epic identity"
+                );
+            } else {
+                ensure!(
+                    record.identities.get("product_id") == Some(&record.source_id),
+                    "Invalid GOG product identity"
+                );
+            }
+        }
+        self.apply_snapshot_context(run, &inventory.snapshot, false, None, None, Some(result))
     }
     fn apply_snapshot_context(
         &mut self,
@@ -166,6 +240,7 @@ impl Database {
         allow_large_removals: bool,
         imported: Option<(&ManualAccountInventory, &str)>,
         steam_id: Option<&str>,
+        connected: Option<&ConnectedInventory>,
     ) -> Result<()> {
         ensure!(
             snapshot.scope != SnapshotScope::ImportedAccount || imported.is_some(),
@@ -217,11 +292,18 @@ impl Database {
             }
         }
         let tx = self.conn.transaction()?;
-        let account_key = imported
-            .map(|(_, label)| format!("snapshot:{}", label.to_ascii_lowercase()))
+        let account_key = connected
+            .map(|c| c.account_key.clone())
+            .or_else(|| {
+                imported.map(|(_, label)| format!("snapshot:{}", label.to_ascii_lowercase()))
+            })
             .or_else(|| steam_id.map(|id| format!("steam:{id}")))
             .unwrap_or_else(|| "unknown".into());
-        if let Some(label) = imported.map(|(_, label)| label).or(steam_id) {
+        if let Some(label) = imported
+            .map(|(_, label)| label)
+            .or(steam_id)
+            .or_else(|| connected.map(|c| c.label.as_str()))
+        {
             let previous: Option<(String, String)> = tx
                 .query_row(
                     "SELECT account_key,state FROM store_accounts WHERE source=?1",
@@ -233,7 +315,14 @@ impl Database {
                 previous.is_none_or(|(key, state)| key == account_key || state == "NotConnected"),
                 "Different account label: disconnect the previous snapshot before switching. Historical records are preserved."
             );
-            tx.execute("INSERT INTO store_accounts VALUES(?1,?2,?3,'Unsupported',?4,NULL) ON CONFLICT(source) DO UPDATE SET account_key=excluded.account_key,label=excluded.label,state='Unsupported',last_sync=excluded.last_sync,error=NULL",params![snapshot.source.key(),account_key,label,now()])?;
+            tx.execute("INSERT INTO store_accounts(source,account_key,label,state,last_sync,error) VALUES(?1,?2,?3,'Unsupported',?4,NULL) ON CONFLICT(source) DO UPDATE SET account_key=excluded.account_key,label=excluded.label,state='Unsupported',last_sync=excluded.last_sync,error=NULL",params![snapshot.source.key(),account_key,label,now()])?;
+        }
+        if let Some(c) = connected {
+            tx.execute("UPDATE store_accounts SET state='Connected',connection_mode=?2,identity_kind=?3,verified_at=?4,complete=?5 WHERE source=?1",params![snapshot.source.key(),c.mode.key(),c.identity_kind,now(),c.complete])?;
+        } else if steam_id.is_some() {
+            tx.execute("UPDATE store_accounts SET connection_mode='steam_api',identity_kind='provider_id',verified_at=?2 WHERE source=?1",params![snapshot.source.key(),now()])?;
+        } else if imported.is_some() {
+            tx.execute("UPDATE store_accounts SET connection_mode='manual',identity_kind='self_declared',verified_at=NULL,complete=0 WHERE source=?1",[snapshot.source.key()])?;
         }
         let matches:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM sync_runs WHERE id=?1 AND source=?2 AND scope=?3 AND state='running')",params![run,snapshot.source.key(),format!("{:?}",snapshot.scope)],|r|r.get(0))?;
         ensure!(matches, "Snapshot does not match an active synchronization");
@@ -284,7 +373,7 @@ impl Database {
                     ensure!(
                         is_new
                             || snapshot.source != Source::Epic
-                            || imported.is_none()
+                            || (imported.is_none() && connected.is_none())
                             || !matches!(key.as_str(), "namespace" | "catalog_id")
                             || old.is_some(),
                         "Existing Epic copy has no confirmed local namespace/catalog ID. Rescan local manifests before importing; no AppName-only association applied."
@@ -357,7 +446,13 @@ impl Database {
                             )?;
                         }
                         tx.execute("INSERT INTO entitlements VALUES(?1,?2,1,?3) ON CONFLICT(catalog_id,kind) DO UPDATE SET active=1,observed_at=excluded.observed_at",params![catalog,kind,now()])?;
-                        let origin = if snapshot.scope == SnapshotScope::ImportedAccount {
+                        let origin = if let Some(c) = connected {
+                            if c.mode == ConnectionMode::Legendary {
+                                "helper"
+                            } else {
+                                "native"
+                            }
+                        } else if snapshot.scope == SnapshotScope::ImportedAccount {
                             "manual"
                         } else if snapshot.scope == SnapshotScope::CachedAccount {
                             "cached"

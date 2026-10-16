@@ -66,6 +66,8 @@ pub struct App {
     removal_confirm: Option<Source>,
     restore_confirm: bool,
     account_labels: HashMap<Source, String>,
+    account_progress: HashMap<Source, AccountProgress>,
+    account_busy: HashSet<Source>,
     candidate_games: HashSet<String>,
     steam_roots_edit: String,
     textures: HashMap<PathBuf, (egui::TextureHandle, u64)>,
@@ -168,6 +170,8 @@ impl App {
             removal_confirm: None,
             restore_confirm: false,
             account_labels: HashMap::new(),
+            account_progress: HashMap::new(),
+            account_busy: HashSet::new(),
             candidate_games: HashSet::new(),
             steam_roots_edit: String::new(),
             textures: HashMap::new(),
@@ -194,6 +198,17 @@ impl App {
                 break;
             };
             match event {
+                Event::AccountProgress(p) => {
+                    self.status = p.message.clone();
+                    self.account_progress.insert(p.source, p);
+                }
+                Event::AccountActivity { source, busy } => {
+                    if busy {
+                        self.account_busy.insert(source);
+                    } else {
+                        self.account_busy.remove(&source);
+                    }
+                }
                 Event::SyncFields { run, after, fields } => {
                     if self.history_run == Some(run) && self.history_after == after {
                         self.history_fields = fields;

@@ -13,7 +13,7 @@ use std::{
 mod accounts;
 mod identity;
 mod sync;
-const VERSION: i64 = 4;
+const VERSION: i64 = 5;
 const APP_ID: i64 = 0x424F4843;
 const ENQUEUE_SQL: &str = "INSERT INTO jobs(game_id,provider,state,available_at,asset_kind,selected_url) VALUES(?1,?2,'pending',?3,?4,?5) ON CONFLICT(game_id,provider,asset_kind) DO UPDATE SET state='pending',attempts=0,error=NULL,available_at=excluded.available_at,generation=jobs.generation+1,selected_url=excluded.selected_url WHERE jobs.state<>'running'";
 const EXPORT_TABLES: &[&str] = &[
@@ -77,6 +77,7 @@ impl Database {
             let tx = conn.transaction()?;
             tx.execute_batch(include_str!("schema.sql"))?;
             tx.execute_batch(include_str!("migrate_v4.sql"))?;
+            tx.execute_batch(include_str!("migrate_v5.sql"))?;
             tx.pragma_update(None, "user_version", VERSION)?;
             tx.pragma_update(None, "application_id", APP_ID)?;
             tx.commit()?;
@@ -101,6 +102,13 @@ impl Database {
             conn.backup(rusqlite::MAIN_DB, &recovery, None)?;
             migrate_v4(&mut conn)?;
         }
+        if (1..5).contains(&version) {
+            let recovery =
+                path.with_file_name(format!("before-schema-5-{}.sqlite3", Uuid::new_v4()));
+            conn.backup(rusqlite::MAIN_DB, &recovery, None)?;
+            migrate_v5(&mut conn)?;
+        }
+        conn.execute("UPDATE store_accounts SET state='NeedsUserAction' WHERE connection_mode IN('legendary','gog_web') AND state IN('Connected','Connecting','Refreshing')",[])?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         // Never count downtime as playtime. Interrupted sessions remain visible in exports.
@@ -918,6 +926,9 @@ impl Database {
             if conn.pragma_query_value::<i64, _>(None, "user_version", |r| r.get(0))? == 3 {
                 migrate_v4(&mut conn)?;
             }
+            if conn.pragma_query_value::<i64, _>(None, "user_version", |r| r.get(0))? == 4 {
+                migrate_v5(&mut conn)?;
+            }
         }
         self.conn
             .restore(
@@ -926,6 +937,7 @@ impl Database {
                 None::<fn(rusqlite::backup::Progress)>,
             )
             .context("Restore SQLite backup")?;
+        self.invalidate_account_sessions()?;
         self.conn
             .execute("UPDATE jobs SET state=CASE WHEN attempts>=5 THEN 'failed' ELSE 'pending' END,generation=generation+1 WHERE state='running'", [])?;
         self.conn.execute(
@@ -1088,11 +1100,36 @@ impl Database {
                 let mut values = vec![];
                 for column in &columns {
                     let default_available = serde_json::Value::Number(1.into());
+                    let account_default = match column.as_str() {
+                        "connection_mode" => {
+                            serde_json::json!(if object.get("source").and_then(|v| v.as_str())
+                                == Some("steam")
+                            {
+                                "steam_api"
+                            } else {
+                                "manual"
+                            })
+                        }
+                        "identity_kind" => serde_json::json!("self_declared"),
+                        "complete" => serde_json::json!(0),
+                        _ => serde_json::Value::Null,
+                    };
                     let value = object
                         .get(column)
                         .or_else(|| {
                             (*table == "launch_profiles" && column == "source_available")
                                 .then_some(&default_available)
+                        })
+                        .or_else(|| {
+                            (*table == "store_accounts"
+                                && matches!(
+                                    column.as_str(),
+                                    "connection_mode"
+                                        | "identity_kind"
+                                        | "verified_at"
+                                        | "complete"
+                                ))
+                            .then_some(&account_default)
                         })
                         .context("Export row is missing a column")?;
                     values.push(match value {
@@ -1119,6 +1156,7 @@ impl Database {
         }
         // Older JSON exports have no provenance table. Preserve evidence without inventing verification.
         tx.execute("INSERT OR IGNORE INTO entitlement_observations SELECT e.catalog_id,e.kind,'unknown',CASE WHEN c.source='amazon' THEN 'cached' ELSE 'legacy' END,e.observed_at,e.observed_at FROM entitlements e JOIN catalog_entries c ON c.id=e.catalog_id WHERE e.active=1 AND NOT EXISTS(SELECT 1 FROM entitlement_observations o WHERE o.catalog_id=e.catalog_id AND o.kind=e.kind)",[])?;
+        tx.execute("UPDATE store_accounts SET state='NeedsUserAction' WHERE connection_mode IN('legendary','gog_web') AND state<>'NotConnected'",[])?;
         validate_domain_rows(&tx)?;
         tx.execute(
             "UPDATE play_sessions SET state='interrupted' WHERE state='running'",
@@ -1214,24 +1252,58 @@ fn validate_domain_rows(conn: &Connection) -> Result<()> {
                 matches!(source.as_str(), "epic" | "gog" | "steam"),
                 "Invalid account source"
             );
-            ensure!(
-                !label.is_empty()
-                    && label.len() <= 64
-                    && label
-                        .chars()
-                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-')),
-                "Invalid account label"
-            );
-            let expected = if source == "steam" {
-                format!("steam:{label}")
+            let mode: String =
+                if conn.pragma_query_value::<i64, _>(None, "user_version", |r| r.get(0))? >= 5 {
+                    conn.query_row(
+                        "SELECT connection_mode FROM store_accounts WHERE source=?1",
+                        [&source],
+                        |r| r.get(0),
+                    )?
+                } else if source == "steam" {
+                    "steam_api".into()
+                } else {
+                    "manual".into()
+                };
+            if matches!(mode.as_str(), "legendary" | "gog_web") {
+                ensure!(
+                    !label.is_empty() && label.len() <= 128 && !label.chars().any(char::is_control),
+                    "Invalid verified account label"
+                );
+                ensure!(
+                    (mode == "legendary"
+                        && source == "epic"
+                        && key == format!("epic-helper:{label}"))
+                        || (mode == "gog_web"
+                            && source == "gog"
+                            && key.strip_prefix("gog:").is_some_and(|v| !v.is_empty()
+                                && v.len() <= 32
+                                && v.bytes().all(|b| b.is_ascii_digit()))),
+                    "Invalid verified account scope"
+                );
             } else {
-                format!("snapshot:{}", label.to_ascii_lowercase())
-            };
-            ensure!(key == expected, "Account scope mismatch");
+                ensure!(
+                    matches!(mode.as_str(), "manual" | "steam_api"),
+                    "Invalid connection mode"
+                );
+                ensure!(
+                    !label.is_empty()
+                        && label.len() <= 64
+                        && label
+                            .chars()
+                            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-')),
+                    "Invalid account label"
+                );
+                let expected = if source == "steam" {
+                    format!("steam:{label}")
+                } else {
+                    format!("snapshot:{}", label.to_ascii_lowercase())
+                };
+                ensure!(key == expected, "Account scope mismatch");
+            }
             let _: AccountState = serde_json::from_value(serde_json::Value::String(state))
                 .context("Invalid account state")?;
         }
-        let bad:i64=conn.query_row("SELECT count(*) FROM entitlement_observations WHERE first_observed<0 OR last_observed<first_observed OR length(account_key)>128",[],|r|r.get(0))?;
+        let bad:i64=conn.query_row("SELECT count(*) FROM entitlement_observations WHERE first_observed<0 OR last_observed<first_observed OR length(account_key)>256",[],|r|r.get(0))?;
         ensure!(bad == 0, "Invalid entitlement observation");
         let bad:i64=conn.query_row("SELECT count(*) FROM catalog_identity WHERE field NOT IN('namespace','catalog_id','product_id','content_type') OR length(value)=0 OR length(value)>256",[],|r|r.get(0))?;
         ensure!(bad == 0, "Invalid catalog identity");
@@ -1337,6 +1409,13 @@ pub fn health(games: &[Game], sources: &[SourceState], jobs: &[Job]) -> Vec<Find
 fn migrate_v4(conn: &mut Connection) -> Result<()> {
     let tx = conn.transaction()?;
     tx.execute_batch(include_str!("migrate_v4.sql"))?;
+    tx.commit()?;
+    Ok(())
+}
+
+fn migrate_v5(conn: &mut Connection) -> Result<()> {
+    let tx = conn.transaction()?;
+    tx.execute_batch(include_str!("migrate_v5.sql"))?;
     tx.commit()?;
     Ok(())
 }

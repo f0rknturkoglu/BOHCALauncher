@@ -31,6 +31,11 @@ pub struct LibraryData {
     pub counts: HashMap<String, (usize, usize, usize)>,
 }
 pub enum Event {
+    AccountProgress(AccountProgress),
+    AccountActivity {
+        source: Source,
+        busy: bool,
+    },
     SyncFields {
         run: i64,
         after: i64,
@@ -64,6 +69,12 @@ pub enum Event {
     },
 }
 pub enum Command {
+    ConfigureLegendary,
+    ConnectAccount {
+        source: Source,
+        interactive: bool,
+    },
+    VerifyGog,
     ImportAccount {
         source: Source,
         label: String,
@@ -329,6 +340,16 @@ fn find_game(db: &Database, id: &str) -> Result<Game> {
 }
 
 enum Task {
+    HelperConfigured(Result<Option<PathBuf>>),
+    AccountSync {
+        run: i64,
+        source: Source,
+        result: Result<ConnectedInventory>,
+    },
+    AccountDisconnected {
+        source: Source,
+        result: Result<()>,
+    },
     AccountImport {
         run: i64,
         source: Source,
@@ -397,6 +418,7 @@ async fn run(
     let providers = Providers::new()?;
     let mut tasks = JoinSet::new();
     let mut scans: HashMap<Source, Arc<AtomicBool>> = HashMap::new();
+    let mut gog_verify: Option<Arc<AtomicBool>> = None;
     let mut jobs: HashMap<i64, (Job, AbortHandle)> = HashMap::new();
     let mut cache_running = false;
     let mut last_cache = Instant::now();
@@ -417,11 +439,61 @@ async fn run(
                     command=commands.recv()=>{
                         let Some(command)=command else {break};
                         let result=(||->Result<bool>{
-                            if settings.offline && matches!(&command, Command::SteamOwned | Command::Search{..} | Command::ApproveMatch{..} | Command::Preview{..}) { anyhow::bail!("Offline mode: disable it in Settings to contact providers"); }
+                            if settings.offline && matches!(&command, Command::ConnectAccount{..} | Command::SteamOwned | Command::Search{..} | Command::ApproveMatch{..} | Command::Preview{..}) { anyhow::bail!("Offline mode: disable it in Settings to contact providers"); }
                             match command {
                                 Command::OpenStore(source)=>platform::open_store(source)?,
                                 Command::CancelSource(source)=>{if let Some(cancel)=scans.get(&source){cancel.store(true,Ordering::Relaxed);}},
-                                Command::DisconnectAccount(source)=>{ensure!(!scans.contains_key(&source),"Cancel/wait for the source operation before disconnecting");db.disconnect_snapshot(source)?;emit(&events,&ctx,Event::Notice("Snapshot disconnected. All games and historical observations retained; no account login or token was used.".into()));},
+                                Command::ConfigureLegendary=>{
+                                    tasks.spawn_blocking(|| Task::HelperConfigured((||->Result<Option<PathBuf>> {
+                                        let Some(path)=rfd::FileDialog::new().set_title("Select official Legendary 0.21.1 Windows x64 executable").add_filter("Legendary executable",&["exe"]).pick_file() else {return Ok(None);};
+                                        platform::legendary::VerifiedHelper::open(&path)?;
+                                        Ok(Some(path))
+                                    })()));
+                                    return Ok(false);
+                                },
+                                Command::VerifyGog=>{gog_verify.as_ref().context("Start GOG sign-in first")?.store(true,Ordering::Relaxed);return Ok(false);},
+                                Command::ConnectAccount{source,interactive}=>{
+                                    ensure!(matches!(source,Source::Epic|Source::Gog),"Account connection unavailable");
+                                    ensure!(!scans.contains_key(&source),"A source operation is already running");
+                                    let helper=settings.legendary_path.clone().or_else(platform::legendary::discover);
+                                    if source==Source::Epic && helper.is_none() {
+                                        emit(&events,&ctx,Event::AccountProgress(AccountProgress{source,state:AccountState::HelperMissing,message:"Choose the official Legendary 0.21.1 Windows x64 executable. Nothing is downloaded or installed automatically.".into()}));
+                                        return Ok(false);
+                                    }
+                                    let cancel=Arc::new(AtomicBool::new(false));
+                                    let verify=Arc::new(AtomicBool::new(false));
+                                    if source==Source::Gog {gog_verify=Some(verify.clone());}
+                                    scans.insert(source,cancel.clone());
+                                    let run=db.begin_sync(source,SnapshotScope::Account)?;
+                                    emit(&events,&ctx,Event::AccountProgress(AccountProgress{source,state:if interactive{AccountState::Connecting}else{AccountState::Refreshing},message:"Opening requested account connection; saved library remains available".into()}));
+                                    emit(&events,&ctx,Event::AccountActivity{source,busy:true});
+                                    let tx=events.clone();let repaint=ctx.clone();
+                                    let progress:bohca_connectors::accounts::Progress=Arc::new(move|p|{let _=tx.try_send(Event::AccountProgress(p));repaint.request_repaint();});
+                                    let profile=paths.root.join("auth").join("gog");
+                                    tasks.spawn_blocking(move||{
+                                        let result=if source==Source::Epic {helper.as_deref().context("Choose Legendary first").and_then(|path|bohca_connectors::accounts::epic(path,interactive,&cancel,&progress))}
+                                        else {bohca_connectors::accounts::gog(profile,interactive,verify,cancel,progress)};
+                                        Task::AccountSync{run,source,result}
+                                    });
+                                },
+                                Command::DisconnectAccount(source)=>{
+                                    ensure!(!scans.contains_key(&source),"Cancel/wait for the source operation before disconnecting");
+                                    let native_gog=source==Source::Gog && paths.root.join("auth/gog").is_dir();
+                                    if native_gog {
+                                        let profile=paths.root.join("auth").join("gog");let cancel=Arc::new(AtomicBool::new(false));scans.insert(source,cancel.clone());
+                                        emit(&events,&ctx,Event::AccountActivity{source,busy:true});
+                                        tasks.spawn_blocking(move||{
+                                            #[cfg(windows)]
+                                            let result=platform::gog_browser::run(profile,false,true,Arc::new(AtomicBool::new(false)),cancel,Arc::new(|_|{}),|_,_|Ok(None));
+                                            #[cfg(not(windows))]
+                                            let result=Err(anyhow::anyhow!("Windows required"));
+                                            Task::AccountDisconnected{source,result}
+                                        });
+                                    } else {
+                                        db.disconnect_snapshot(source)?;
+                                        emit(&events,&ctx,Event::AccountProgress(AccountProgress{source,state:AccountState::NotConnected,message:"Disconnected from BOHCA. Historical records retained; Legendary's own session is unchanged.".into()}));
+                                    }
+                                },
                                 Command::ImportAccount{source,label}=>{
                                     ensure!(bohca_connectors::account_capabilities(source).manual_import,"Manual inventory import unavailable");
                                     ensure!(!label.is_empty() && label.len()<=64 && label.chars().all(|c|c.is_ascii_alphanumeric()||matches!(c,'_'|'-')),"Enter an account label using 1–64 letters, digits, hyphens or underscores");
@@ -486,7 +558,7 @@ async fn run(
                                     ensure!(jobs.is_empty(),"Wait for metadata work or cancel it before merging");db.merge(&into,&other)?;
                                 },
                                 Command::Split(catalog)=>{ensure!(jobs.is_empty(),"Wait for metadata work or cancel it before splitting");db.split(&catalog)?;},
-                                Command::Settings(value)=>{db.save_settings(&value)?;if (value.jobs_paused && !settings.jobs_paused) || (value.offline && !settings.offline){abort_jobs(&mut jobs,None);db.pause_jobs()?;}settings=value;emit(&events,&ctx,Event::Notice("Settings saved".into()));},
+                                Command::Settings(value)=>{if value.offline && !settings.offline {for source in [Source::Epic,Source::Gog] {if let Some(cancel)=scans.get(&source){cancel.store(true,Ordering::Relaxed);}}}db.save_settings(&value)?;if (value.jobs_paused && !settings.jobs_paused) || (value.offline && !settings.offline){abort_jobs(&mut jobs,None);db.pause_jobs()?;}settings=value;emit(&events,&ctx,Event::Notice("Settings saved".into()));},
                                 Command::Secret{slot,value}=>{platform::save_secret(&slot,&value)?;credentials(&events,&ctx);emit(&events,&ctx,Event::Notice("Credential saved in Windows Credential Manager".into()));return Ok(false);},
                                 Command::RemoveSecret(slot)=>{platform::remove_secret(&slot)?;credentials(&events,&ctx);return Ok(false);},
                                 Command::Search{game,provider,kind}=>{
@@ -533,6 +605,37 @@ async fn run(
                     task=tasks.join_next(),if !tasks.is_empty()=>{
                         let Some(Ok(task))=task else {continue};
                         let result=(||->Result<bool>{match task {
+                            Task::HelperConfigured(result)=>{
+                                if let Some(path)=result? {settings.legendary_path=Some(path);db.save_settings(&settings)?;emit(&events,&ctx,Event::Settings(settings.clone()));emit(&events,&ctx,Event::Notice("Official Legendary executable hash verified. Select Connect to sign in; choosing a file does not connect an account.".into()));}
+                                return Ok(false);
+                            },
+                            Task::AccountDisconnected{source,result}=>{
+                                scans.remove(&source);emit(&events,&ctx,Event::AccountActivity{source,busy:false});result?;
+                                db.disconnect_snapshot(source)?;
+                                emit(&events,&ctx,Event::AccountProgress(AccountProgress{source,state:AccountState::NotConnected,message:"BOHCA's GOG browser session cleared. Cached games retained; other GOG applications are unchanged.".into()}));
+                            },
+                            Task::AccountSync{run,source,result}=>{
+                                let cancelled=scans.remove(&source).is_some_and(|c|c.load(Ordering::Relaxed));
+                                if source==Source::Gog {gog_verify=None;}
+                                emit(&events,&ctx,Event::AccountActivity{source,busy:false});
+                                let result=if cancelled {Err(AccountFailure::Cancelled.into())} else {result};
+                                let applied=result.and_then(|inventory| {
+                                    db.apply_connected_inventory(run,&inventory)?;
+                                    Ok((inventory.inventory.snapshot.games.len(),inventory.pages,inventory.complete))
+                                });
+                                match applied {
+                                    Ok((count,pages,complete))=>{
+                                        emit(&events,&ctx,Event::AccountProgress(AccountProgress{source,state:AccountState::Connected,message:format!("Verified and reconciled {count} positive observations · {pages} directly validated pages · completeness: {}. No automatic artwork jobs.",if complete {"requested provider inventory"}else{"helper-reported; limited"})}));
+                                    },
+                                    Err(e)=>{
+                                        let state=match e.downcast_ref::<AccountFailure>() {Some(AccountFailure::Expired)=>AccountState::Expired,Some(AccountFailure::Cancelled)=>AccountState::NeedsUserAction,Some(AccountFailure::HelperMissing)=>AccountState::HelperMissing,_=>AccountState::TemporarilyUnavailable};
+                                        let message=format!("{e:#}");
+                                        db.fail_sync(run,source,&message)?;db.account_failure(source,state,&message)?;
+                                        emit(&events,&ctx,Event::AccountProgress(AccountProgress{source,state,message:message.clone()}));
+                                        emit(&events,&ctx,Event::Error(message));
+                                    }
+                                }
+                            },
                             Task::AccountImport{run,source,label,result}=>{
                                 let cancelled=scans.remove(&source).is_some_and(|c|c.load(Ordering::Relaxed));
                                 let result=if cancelled{Err(anyhow::anyhow!("Import cancelled; previous library preserved"))}else{result};

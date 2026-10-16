@@ -10,6 +10,11 @@ mod credentials;
 #[cfg(windows)]
 mod entitlement_data;
 #[cfg(windows)]
+pub mod gog_browser;
+#[cfg(windows)]
+mod gog_webview;
+pub mod legendary;
+#[cfg(windows)]
 pub use entitlement_data::unprotect_amazon_entitlement;
 #[cfg(not(windows))]
 pub fn unprotect_amazon_entitlement(_: &[u8]) -> Result<Vec<u8>> {

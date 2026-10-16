@@ -166,6 +166,8 @@ pub struct EntitlementObservation {
 impl EntitlementObservation {
     pub fn label(&self) -> &'static str {
         match self.origin.as_str() {
+            "native" => "Authenticated BOHCA provider observation; last verified sync",
+            "helper" => "Authenticated external helper observation; completeness limited",
             "provider" => "Provider observation (not account login)",
             "cached" => "Cached positive; unverified, may be stale",
             "manual" => "Imported snapshot; unverified, may be stale",
@@ -346,6 +348,7 @@ pub enum AccountState {
     Expired,
     NeedsUserAction,
     TemporarilyUnavailable,
+    HelperMissing,
     Unsupported,
 }
 #[derive(Clone, Debug)]
@@ -355,7 +358,72 @@ pub struct StoreAccount {
     pub label: String,
     pub state: AccountState,
     pub last_sync: Option<i64>,
+    pub mode: ConnectionMode,
+    pub identity_kind: String,
+    pub verified_at: Option<i64>,
+    pub complete: bool,
+    pub error: Option<String>,
 }
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ConnectionMode {
+    #[default]
+    Manual,
+    SteamApi,
+    Legendary,
+    GogWeb,
+}
+impl ConnectionMode {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Manual => "manual",
+            Self::SteamApi => "steam_api",
+            Self::Legendary => "legendary",
+            Self::GogWeb => "gog_web",
+        }
+    }
+}
+#[derive(Clone, Debug)]
+pub struct ConnectedInventory {
+    pub inventory: ManualAccountInventory,
+    pub account_key: String,
+    pub label: String,
+    pub mode: ConnectionMode,
+    pub identity_kind: String,
+    pub pages: usize,
+    pub complete: bool,
+}
+#[derive(Clone, Debug)]
+pub struct AccountProgress {
+    pub source: Source,
+    pub state: AccountState,
+    pub message: String,
+}
+#[derive(Debug, Clone, Copy)]
+pub enum AccountFailure {
+    Cancelled,
+    Expired,
+    HelperMissing,
+    Unavailable,
+    InvalidData,
+}
+impl std::fmt::Display for AccountFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Cancelled => "Account operation cancelled; previous library retained",
+            Self::Expired => "Account session is not verified or has expired; connect again",
+            Self::HelperMissing => {
+                "Verified Legendary 0.21.1 Windows x64 executable required; configure it in Sources"
+            }
+            Self::Unavailable => "Account service/helper unavailable or timed out; retry later",
+            Self::InvalidData => {
+                "Account inventory schema/completeness validation failed; previous library retained"
+            }
+        })
+    }
+}
+impl std::error::Error for AccountFailure {}
 
 #[derive(Clone, Copy, Debug)]
 pub struct AccountCapabilities {
@@ -502,6 +570,7 @@ pub struct Settings {
     pub jobs_paused: bool,
     pub cache_limit_mib: u64,
     pub offline: bool,
+    pub legendary_path: Option<PathBuf>,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -516,6 +585,7 @@ impl Default for Settings {
             jobs_paused: false,
             cache_limit_mib: 1024,
             offline: false,
+            legendary_path: None,
         }
     }
 }

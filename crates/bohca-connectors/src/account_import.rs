@@ -1,4 +1,4 @@
-//! User-selected upstream inventory exports only. No launcher credential files or HTTP.
+//! Bounded upstream inventory parser shared by file imports and the verified helper.
 use super::*;
 use std::collections::BTreeMap;
 
@@ -54,6 +54,13 @@ fn append(
         "Inventory exceeds 100,000 records"
     );
     identifier(&id)?;
+    // Real provider titles may contain tabs/line breaks. Normalize display whitespace,
+    // while rejecting non-whitespace control characters instead of persisting them.
+    ensure!(
+        !title.chars().any(|c| c.is_control() && !c.is_whitespace()),
+        "Invalid inventory title"
+    );
+    let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
     ensure!(
         !title.trim().is_empty() && title.len() <= 2048 && !title.chars().any(char::is_control),
         "Invalid inventory title"
@@ -165,7 +172,15 @@ pub fn read(source: Source, path: &Path, cancel: &AtomicBool) -> Result<ManualAc
         .read_to_end(&mut bytes)
         .context("Read selected inventory export")?;
     ensure!(bytes.len() <= 32 * 1024 * 1024, "Inventory exceeds 32 MiB");
-    let bytes = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes);
+    parse(source, &bytes, cancel)
+}
+pub fn parse(source: Source, bytes: &[u8], cancel: &AtomicBool) -> Result<ManualAccountInventory> {
+    ensure!(
+        matches!(source, Source::Epic | Source::Gog) && bytes.len() <= 32 * 1024 * 1024,
+        "Unsupported inventory format or size"
+    );
+    check_cancel(cancel)?;
+    let bytes = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes);
     let mut result=ManualAccountInventory{snapshot:Snapshot{source,scope:SnapshotScope::ImportedAccount,complete:false,warnings:vec!["User-selected snapshot: completeness, account identity and current ownership unverified; no revocations or installation inference.".into()],games:vec![]},identities:BTreeMap::new()};
     // Unknown export fields (serials, download URLs, paths, etc.) are ignored, never persisted.
     if source == Source::Epic {

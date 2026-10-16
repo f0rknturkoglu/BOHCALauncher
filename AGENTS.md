@@ -25,9 +25,9 @@
 - Do not automatically generate screenshots, browser automation, or unrelated
   end-to-end test scaffolding.
 - Read `docs/DEVELOPMENT.md` for setup and `docs/AGENT-HARNESS.md` for agent use.
-- Current account/provenance contract is schema 4; read `docs/CONNECTORS.md` and
-  `docs/RELEASE-0.4.0.md` before changing account access. Epic/GOG live OAuth is
-  blocked, selected JSON inventories are unverified snapshots. Never substitute
-  another launcher's client secrets or credential files for BOHCA authorization.
+- Account interoperability may use an explicitly configured, verified upstream
+  helper or an isolated BOHCA-owned WebView2 authentication surface. The main
+  library/UI stays egui/wgpu. Never copy launcher client secrets or unrelated
+  credential/browser profiles. Read CONNECTORS.md and current release notes.
 - Exercise real-library acceptance on SQLite online-backup copies with selected
   artwork copied/remapped too; thumbnail repair must not write into production.
