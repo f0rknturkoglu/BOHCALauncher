@@ -1,13 +1,13 @@
-# Database contract (schema v5)
+# Database contract (schema v6)
 
-SQLite uses application_id 0x424F4843, user_version 5, foreign keys,
+SQLite uses application_id 0x424F4843, user_version 6, foreign keys,
 trusted_schema=OFF, WAL and synchronous=NORMAL. One background owner holds an
 exclusive OS lock on <database>.lock before opening/recovering SQLite. The
 five-second busy timeout and ownership rules from 0.2 are preserved.
 
 ## Migration and recovery
 
-Fresh databases create schema 5 transactionally. Schema 2 upgrades first create
+Fresh databases create schema 6 transactionally. Schema 2 upgrades first create
 a consistent before-schema-3-<uuid>.sqlite3 recovery backup, then atomically add
 the v3 columns/tables/indexes. Schema 1 still upgrades its jobs table through v2
 (with its before-schema-2 backup), then upgrades through v3. Each step updates
@@ -16,10 +16,10 @@ reapply it. Versions 1/2/3 then create a consistent before-schema-4 recovery
 backup and atomically add provenance/account/catalog-identity tables.
 Future/unrelated schemas are rejected.
 
-Schema 1/2/3/4/5 backups are validated before restore. Restore first backs up the
+Schema 1/2/3/4/5/6 backups are validated before restore. Restore first backs up the
 current library, copies the selected backup to a private temporary database,
 upgrades the copy, and restores it. The source backup is never modified. The
-older binaries reject a schema 5 library; return to an explicit pre-upgrade backup
+older binaries reject a schema 6 library; return to an explicit pre-upgrade backup
 if you need to use that binary. Credentials remain outside SQLite in WinCred.
 
 ## Existing data
@@ -148,3 +148,21 @@ JSON import or restore requires fresh verification; timestamps remain historical
 evidence. Old JSON lacks new columns and receives non-authenticated defaults.
 Old v1/v2/v3/v4 backups restore through a separately upgraded copy, never in place.
 Use a pre-upgrade backup with an older executable to downgrade.
+
+## Schema 6 native Epic cutover
+
+Each older schema upgrades through its existing transactions, then creates a
+before-schema-6 recovery backup. Schema 6 retires active Legendary associations as
+NotConnected; their scopes, helper origins, observation timestamps and histories
+remain unchanged. Obsolete legendary_path is removed from application settings;
+all other preferences are preserved. No display-name-to-account-ID alias is made.
+Native Epic uses epic_native and epic:<verified provider ID>. New native observations
+coexist with historical helper positives. Namespace/catalog IDs remain immutable;
+native content_type corrections are metadata changes, logged in sync diffs and
+committed only after all immutable identities pass within the same transaction.
+
+Native sessions reopen as NeedsUserAction, requiring explicit online verification.
+Credentials never enter SQLite or JSON. Old JSON receives the existing compatible
+defaults. Restoring schema 1–5 upgrades an isolated copy before replacement; source
+backups remain unchanged. Tests and real online-backup acceptance preserve IDs,
+profiles, locks, metadata, queued jobs and original helper evidence.

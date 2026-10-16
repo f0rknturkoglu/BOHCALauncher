@@ -3,7 +3,6 @@ use super::*;
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
-    time::Duration,
 };
 pub type Progress = Arc<dyn Fn(AccountProgress) + Send + Sync>;
 fn report(progress: &Progress, source: Source, state: AccountState, message: &str) {
@@ -12,111 +11,6 @@ fn report(progress: &Progress, source: Source, state: AccountState, message: &st
         state,
         message: message.into(),
     });
-}
-
-#[derive(Deserialize)]
-struct LegendaryStatus {
-    account: String,
-    games_available: usize,
-}
-fn status(
-    helper: &bohca_platform_windows::legendary::VerifiedHelper,
-    cancel: &AtomicBool,
-) -> Result<LegendaryStatus> {
-    let bytes = helper.run(
-        &["status", "--json"],
-        false,
-        Duration::from_secs(120),
-        cancel,
-    )?;
-    let value: LegendaryStatus =
-        serde_json::from_slice(&bytes).map_err(|_| AccountFailure::InvalidData)?;
-    ensure!(
-        !value.account.trim().is_empty()
-            && !value.account.starts_with('<')
-            && value.account.len() <= 128
-            && !value.account.chars().any(char::is_control),
-        AccountFailure::Expired
-    );
-    ensure!(
-        value.games_available <= 100_000,
-        AccountFailure::InvalidData
-    );
-    Ok(value)
-}
-pub fn epic(
-    path: &Path,
-    connect: bool,
-    cancel: &AtomicBool,
-    progress: &Progress,
-) -> Result<ConnectedInventory> {
-    report(
-        progress,
-        Source::Epic,
-        AccountState::Connecting,
-        "Verifying official Legendary executable origin/version",
-    );
-    let helper = bohca_platform_windows::legendary::VerifiedHelper::open(path)?;
-    let version = helper.run(&["--version"], false, Duration::from_secs(15), cancel)?;
-    ensure!(
-        std::str::from_utf8(&version)
-            .is_ok_and(|s| s.contains(bohca_platform_windows::legendary::VERSION)),
-        "Legendary version mismatch"
-    );
-    if connect {
-        report(
-            progress,
-            Source::Epic,
-            AccountState::NeedsUserAction,
-            "Complete Epic sign-in in Legendary's own window/console. BOHCA never requests your password/code.",
-        );
-        helper.run(&["auth"], true, Duration::from_secs(600), cancel)?;
-    }
-    report(
-        progress,
-        Source::Epic,
-        AccountState::Refreshing,
-        "Verifying the helper's online account identity",
-    );
-    let before = status(&helper, cancel)?;
-    report(
-        progress,
-        Source::Epic,
-        AccountState::Refreshing,
-        "Retrieving fresh Legendary inventory; upstream handles library cursors",
-    );
-    let bytes = helper.run(
-        &["list", "--json", "--include-non-installable"],
-        false,
-        Duration::from_secs(300),
-        cancel,
-    )?;
-    let mut inventory = account_import::parse(Source::Epic, &bytes, cancel)?;
-    let after = status(&helper, cancel)?;
-    ensure!(
-        before.account == after.account,
-        "Epic helper account changed during sync; disconnect before switching accounts"
-    );
-    ensure!(
-        inventory.snapshot.games.len() >= before.games_available
-            && inventory.snapshot.games.len() >= after.games_available,
-        AccountFailure::InvalidData
-    );
-    inventory.snapshot.scope = SnapshotScope::Account;
-    inventory.snapshot.complete = false;
-    inventory.snapshot.warnings=vec!["Helper-managed online sync. Legendary reports completion; provider-wide completeness, excluded platform content and immutable Epic account ID are not exposed by this CLI. Historical positives are never revoked.".into()];
-    // The helper exposes a verified display name, not the immutable Epic account ID.
-    // Preserve this limitation in identity_kind and require explicit scope switching.
-    let key = format!("epic-helper:{}", before.account);
-    Ok(ConnectedInventory {
-        inventory,
-        account_key: key,
-        label: before.account,
-        mode: ConnectionMode::Legendary,
-        identity_kind: "helper_display_name".into(),
-        pages: 0,
-        complete: false,
-    })
 }
 
 #[derive(Deserialize)]
@@ -174,6 +68,11 @@ pub struct GogCollector {
     records: Vec<DiscoveredGame>,
     identities: BTreeMap<String, BTreeMap<String, String>>,
     seen: std::collections::HashSet<String>,
+    allow_empty: bool,
+    excluded: usize,
+    unclassified: usize,
+    declared_dlc: usize,
+    unclassified_ids: std::collections::HashSet<String>,
 }
 impl GogCollector {
     pub fn account(&mut self, json: &str) -> Result<()> {
@@ -223,14 +122,19 @@ impl GogCollector {
         let page = response.data.ok_or(AccountFailure::InvalidData)?;
         ensure!(
             page.page == requested
-                && (1..=500).contains(&page.total_pages)
-                && page.page <= page.total_pages
+                && page.total_pages <= 500
+                && (page.page <= page.total_pages
+                    || (self.allow_empty
+                        && requested == 1
+                        && page.total_pages == 0
+                        && page.total_products == 0
+                        && page.products.is_empty()))
                 && page.total_products <= 100_000
                 && page.products.len() <= 1000,
             AccountFailure::InvalidData
         );
         if requested == 1 {
-            self.pages = page.total_pages;
+            self.pages = page.total_pages.max(1);
             self.total = page.total_products;
         } else {
             ensure!(
@@ -257,15 +161,26 @@ impl GogCollector {
                 AccountFailure::InvalidData
             );
             if product.is_movie == Some(true) || product.is_game == Some(false) {
+                self.excluded += 1;
                 continue;
+            }
+            if !matches!(
+                product.category.as_deref(),
+                Some("game" | "games" | "dlc" | "demo" | "soundtrack" | "bundle")
+            ) {
+                self.unclassified += 1;
+                self.unclassified_ids.insert(id.clone());
             }
             let kind = match product.category.as_deref() {
                 Some("dlc") => "dlc",
                 Some("demo") => "demo",
                 Some("soundtrack") => "soundtrack",
                 Some("bundle") => "bundle",
+                // Existing schema-5 observations used this compatibility value.
+                // Coverage below counts absent categories as unclassified, never proven base games.
                 _ => "game",
             };
+            self.declared_dlc += usize::from(kind == "dlc");
             let ids = BTreeMap::from([
                 ("product_id".into(), id.clone()),
                 ("content_type".into(), kind.into()),
@@ -289,7 +204,7 @@ impl GogCollector {
             Ok(Some(requested + 1))
         } else {
             ensure!(
-                self.received == self.total && !self.records.is_empty(),
+                self.received == self.total && (self.allow_empty || !self.records.is_empty()),
                 AccountFailure::InvalidData
             );
             Ok(None)
@@ -321,6 +236,110 @@ impl GogCollector {
         })
     }
 }
+/// Stages optional hidden products separately: an incomplete optional response can
+/// never discard a fully validated visible inventory or commit partial hidden rows.
+#[derive(Default)]
+pub struct GogCoverageCollector {
+    primary: GogCollector,
+    hidden: Option<GogCollector>,
+    primary_done: bool,
+    hidden_done: bool,
+    hidden_failed: bool,
+    verified_after: bool,
+}
+impl GogCoverageCollector {
+    pub fn account(&mut self, json: &str) -> Result<()> {
+        self.primary.account(json)?;
+        if self.primary_done && self.hidden_done {
+            self.verified_after = true;
+        }
+        Ok(())
+    }
+    pub fn visible(&mut self, page: u32, json: &str) -> Result<Option<u32>> {
+        ensure!(!self.primary_done, AccountFailure::InvalidData);
+        let next = self.primary.page(page, json)?;
+        if next.is_none() {
+            self.primary_done = true;
+            self.hidden = Some(GogCollector {
+                identity: self.primary.identity.clone(),
+                next: 1,
+                allow_empty: true,
+                ..Default::default()
+            });
+        }
+        Ok(next)
+    }
+    pub fn hidden(&mut self, page: u32, json: &str) -> Result<Option<u32>> {
+        ensure!(
+            self.primary_done && !self.hidden_done,
+            AccountFailure::InvalidData
+        );
+        match self
+            .hidden
+            .as_mut()
+            .ok_or(AccountFailure::InvalidData)?
+            .page(page, json)
+        {
+            Ok(next) => {
+                self.hidden_done = next.is_none();
+                Ok(next)
+            }
+            Err(_) => {
+                self.hidden = None;
+                self.hidden_failed = true;
+                self.hidden_done = true;
+                Ok(None)
+            }
+        }
+    }
+    pub fn finish(self) -> Result<ConnectedInventory> {
+        ensure!(
+            self.primary_done && self.hidden_done && self.verified_after,
+            AccountFailure::InvalidData
+        );
+        let visible = self.primary.received;
+        let mut excluded = self.primary.excluded;
+        let mut unclassified = self.primary.unclassified;
+        let mut declared_dlc = self.primary.declared_dlc;
+        let mut result = self.primary.finish()?;
+        result.complete = !self.hidden_failed;
+        result.inventory.snapshot.complete = result.complete;
+        let mut added = 0;
+        let mut hidden_total = None;
+        if let Some(hidden) = self.hidden {
+            hidden_total = Some(hidden.received);
+            excluded += hidden.excluded;
+            result.pages += hidden.pages as usize;
+            for record in hidden.records {
+                if !result.inventory.identities.contains_key(&record.source_id) {
+                    let kind = record.identities.get("content_type").map(String::as_str);
+                    // Missing GOG categories use the legacy schema-5 value `game`.
+                    // Count these conservatively as unclassified in the coverage summary.
+                    unclassified +=
+                        usize::from(hidden.unclassified_ids.contains(&record.source_id));
+                    declared_dlc += usize::from(kind == Some("dlc"));
+                    result
+                        .inventory
+                        .identities
+                        .insert(record.source_id.clone(), record.identities.clone());
+                    result.inventory.snapshot.games.push(record);
+                    added += 1;
+                }
+            }
+        }
+        ensure!(
+            result.inventory.snapshot.games.len() <= 100_000,
+            AccountFailure::InvalidData
+        );
+        result.inventory.snapshot.warnings.push(format!(
+            "GOG coverage: visible products {visible}; hidden products {}; hidden-only additions {added}; main game products {}; declared DLC {declared_dlc}; unclassified game products {unclassified}; excluded non-game products {excluded}. Completed query: visible mediaType=1{}. This is not a provider-wide entitlement total; nested DLC, soundtrack and bundle coverage is not verified.",
+            hidden_total.map_or_else(||"unavailable".into(),|n|n.to_string()),
+            result.inventory.snapshot.games.iter().filter(|g|g.identities.get("content_type").is_some_and(|v|v=="game")).count().saturating_sub(unclassified),
+            if self.hidden_failed {"; optional hidden query failed, visible inventory retained"}else{" plus hiddenFlag=1"}
+        ));
+        Ok(result)
+    }
+}
 pub fn gog(
     profile: PathBuf,
     connect: bool,
@@ -331,7 +350,7 @@ pub fn gog(
     #[cfg(windows)]
     {
         use bohca_platform_windows::gog_browser::{self, Request};
-        let collector = Arc::new(Mutex::new(Some(GogCollector::default())));
+        let collector = Arc::new(Mutex::new(Some(GogCoverageCollector::default())));
         let sink = collector.clone();
         let notices = progress.clone();
         gog_browser::run(
@@ -346,7 +365,7 @@ pub fn gog(
                 let state = locked.as_mut().ok_or(AccountFailure::InvalidData)?;
                 match request {
                     Request::Account => {
-                        let final_check = state.identity.is_some();
+                        let final_check = state.primary_done && state.hidden_done;
                         state.account(json)?;
                         if final_check {
                             return Ok(None);
@@ -360,14 +379,33 @@ pub fn gog(
                         Ok(Some(Request::Products(1)))
                     }
                     Request::Products(page) => {
-                        let next = state.page(page, json)?;
+                        let next = state.visible(page, json)?;
                         report(
                             &notices,
                             Source::Gog,
                             AccountState::Refreshing,
-                            &format!("Validated GOG inventory page {page}/{}", state.pages),
+                            &format!(
+                                "Validated visible GOG inventory page {page}/{}",
+                                state.primary.pages
+                            ),
                         );
-                        Ok(Some(next.map_or(Request::Account, Request::Products)))
+                        Ok(Some(
+                            next.map_or(Request::HiddenProducts(1), Request::Products),
+                        ))
+                    }
+                    Request::HiddenProducts(page) => {
+                        let next = state.hidden(page, json)?;
+                        report(
+                            &notices,
+                            Source::Gog,
+                            AccountState::Refreshing,
+                            if state.hidden_failed {
+                                "Optional hidden query unavailable; visible inventory retained. Rechecking account identity."
+                            } else {
+                                "Validated hidden GOG products; finishing pages and rechecking identity"
+                            },
+                        );
+                        Ok(Some(next.map_or(Request::Account, Request::HiddenProducts)))
                     }
                 }
             },
@@ -458,6 +496,52 @@ mod tests {
         assert!(
             !serde_json::to_string(&result.inventory.snapshot.games)?.contains("secret-fixture")
         );
+        Ok(())
+    }
+    #[test]
+    fn hidden_pages_are_staged_deduplicated_and_require_final_identity_check() -> Result<()> {
+        let mut c = GogCoverageCollector::default();
+        c.account(&account("123"))?;
+        c.visible(1, &page(1, 1, 2, &[10, 11]))?;
+        assert_eq!(c.hidden(1, &page(1, 2, 3, &[10, 12]))?, Some(2));
+        assert_eq!(c.hidden(2, &page(2, 2, 3, &[13]))?, None);
+        c.account(&account("123"))?;
+        let result = c.finish()?;
+        assert_eq!(result.inventory.snapshot.games.len(), 4);
+        assert_eq!(result.pages, 3);
+        assert!(result.inventory.snapshot.warnings[0].contains("hidden-only additions 2"));
+        let mut c = GogCoverageCollector::default();
+        c.account(&account("123"))?;
+        c.visible(1, &page(1, 1, 1, &[10]))?;
+        c.hidden(1, &page(1, 1, 1, &[12]))?;
+        assert!(c.account(&account("456")).is_err());
+        assert!(c.finish().is_err());
+        Ok(())
+    }
+    #[test]
+    fn empty_hidden_is_valid_and_optional_failure_discards_all_staged_hidden_rows() -> Result<()> {
+        for failure in [None, Some("{truncated"), Some(r#"{"status":403}"#)] {
+            let mut c = GogCoverageCollector::default();
+            c.account(&account("123"))?;
+            c.visible(1, &page(1, 1, 1, &[10]))?;
+            if let Some(failure) = failure {
+                c.hidden(1, &page(1, 2, 2, &[12]))?;
+                c.hidden(2, failure)?;
+            } else {
+                c.hidden(1, &page(1, 0, 0, &[]))?;
+            }
+            c.account(&account("123"))?;
+            let result = c.finish()?;
+            assert_eq!(result.inventory.snapshot.games.len(), 1);
+            assert_eq!(result.complete, failure.is_none());
+            assert!(
+                result.inventory.snapshot.warnings[0].contains(if failure.is_some() {
+                    "hidden products unavailable"
+                } else {
+                    "hidden products 0"
+                })
+            );
+        }
         Ok(())
     }
 }

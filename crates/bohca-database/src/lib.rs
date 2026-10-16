@@ -13,7 +13,7 @@ use std::{
 mod accounts;
 mod identity;
 mod sync;
-const VERSION: i64 = 5;
+const VERSION: i64 = 6;
 const APP_ID: i64 = 0x424F4843;
 const ENQUEUE_SQL: &str = "INSERT INTO jobs(game_id,provider,state,available_at,asset_kind,selected_url) VALUES(?1,?2,'pending',?3,?4,?5) ON CONFLICT(game_id,provider,asset_kind) DO UPDATE SET state='pending',attempts=0,error=NULL,available_at=excluded.available_at,generation=jobs.generation+1,selected_url=excluded.selected_url WHERE jobs.state<>'running'";
 const EXPORT_TABLES: &[&str] = &[
@@ -78,6 +78,7 @@ impl Database {
             tx.execute_batch(include_str!("schema.sql"))?;
             tx.execute_batch(include_str!("migrate_v4.sql"))?;
             tx.execute_batch(include_str!("migrate_v5.sql"))?;
+            tx.execute_batch(include_str!("migrate_v6.sql"))?;
             tx.pragma_update(None, "user_version", VERSION)?;
             tx.pragma_update(None, "application_id", APP_ID)?;
             tx.commit()?;
@@ -108,7 +109,13 @@ impl Database {
             conn.backup(rusqlite::MAIN_DB, &recovery, None)?;
             migrate_v5(&mut conn)?;
         }
-        conn.execute("UPDATE store_accounts SET state='NeedsUserAction' WHERE connection_mode IN('legendary','gog_web') AND state IN('Connected','Connecting','Refreshing')",[])?;
+        if (1..6).contains(&version) {
+            let recovery =
+                path.with_file_name(format!("before-schema-6-{}.sqlite3", Uuid::new_v4()));
+            conn.backup(rusqlite::MAIN_DB, &recovery, None)?;
+            migrate_v6(&mut conn)?;
+        }
+        conn.execute("UPDATE store_accounts SET state='NeedsUserAction' WHERE connection_mode IN('legendary','gog_web','epic_native') AND state IN('Connected','Connecting','Refreshing')",[])?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         // Never count downtime as playtime. Interrupted sessions remain visible in exports.
@@ -929,6 +936,9 @@ impl Database {
             if conn.pragma_query_value::<i64, _>(None, "user_version", |r| r.get(0))? == 4 {
                 migrate_v5(&mut conn)?;
             }
+            if conn.pragma_query_value::<i64, _>(None, "user_version", |r| r.get(0))? == 5 {
+                migrate_v6(&mut conn)?;
+            }
         }
         self.conn
             .restore(
@@ -1156,7 +1166,7 @@ impl Database {
         }
         // Older JSON exports have no provenance table. Preserve evidence without inventing verification.
         tx.execute("INSERT OR IGNORE INTO entitlement_observations SELECT e.catalog_id,e.kind,'unknown',CASE WHEN c.source='amazon' THEN 'cached' ELSE 'legacy' END,e.observed_at,e.observed_at FROM entitlements e JOIN catalog_entries c ON c.id=e.catalog_id WHERE e.active=1 AND NOT EXISTS(SELECT 1 FROM entitlement_observations o WHERE o.catalog_id=e.catalog_id AND o.kind=e.kind)",[])?;
-        tx.execute("UPDATE store_accounts SET state='NeedsUserAction' WHERE connection_mode IN('legendary','gog_web') AND state<>'NotConnected'",[])?;
+        tx.execute("UPDATE store_accounts SET state='NeedsUserAction' WHERE connection_mode IN('legendary','gog_web','epic_native') AND state<>'NotConnected'",[])?;
         validate_domain_rows(&tx)?;
         tx.execute(
             "UPDATE play_sessions SET state='interrupted' WHERE state='running'",
@@ -1264,7 +1274,7 @@ fn validate_domain_rows(conn: &Connection) -> Result<()> {
                 } else {
                     "manual".into()
                 };
-            if matches!(mode.as_str(), "legendary" | "gog_web") {
+            if matches!(mode.as_str(), "legendary" | "gog_web" | "epic_native") {
                 ensure!(
                     !label.is_empty() && label.len() <= 128 && !label.chars().any(char::is_control),
                     "Invalid verified account label"
@@ -1273,6 +1283,11 @@ fn validate_domain_rows(conn: &Connection) -> Result<()> {
                     (mode == "legendary"
                         && source == "epic"
                         && key == format!("epic-helper:{label}"))
+                        || (mode == "epic_native"
+                            && source == "epic"
+                            && key.strip_prefix("epic:").is_some_and(
+                                |v| v.len() == 32 && v.bytes().all(|b| b.is_ascii_hexdigit())
+                            ))
                         || (mode == "gog_web"
                             && source == "gog"
                             && key.strip_prefix("gog:").is_some_and(|v| !v.is_empty()
@@ -1416,6 +1431,12 @@ fn migrate_v4(conn: &mut Connection) -> Result<()> {
 fn migrate_v5(conn: &mut Connection) -> Result<()> {
     let tx = conn.transaction()?;
     tx.execute_batch(include_str!("migrate_v5.sql"))?;
+    tx.commit()?;
+    Ok(())
+}
+fn migrate_v6(conn: &mut Connection) -> Result<()> {
+    let tx = conn.transaction()?;
+    tx.execute_batch(include_str!("migrate_v6.sql"))?;
     tx.commit()?;
     Ok(())
 }

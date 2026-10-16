@@ -18,36 +18,36 @@ impl App {
                     let last=self.data.history.iter().find(|r|r.source==source.key()).cloned();
                     egui::Frame::group(ui.style()).inner_margin(12).show(ui,|ui|{
                         ui.horizontal(|ui|{ui.heading(source.name());ui.label(RichText::new(state.as_ref().map_or("Not scanned",|s|s.state.as_str())).color(GOLD));});
-                        ui.label(format!("Local: {} · Account: {} · Subscription: {} · Launch: {}",if caps.local{"available"}else{"unsupported"},if source==Source::Amazon{"cached observations; no login/live sync"}else if source==Source::Epic{"optional Legendary bridge"}else if source==Source::Gog{"isolated GOG web session"}else if caps.owned{"Steam Web API"}else{"unsupported"},if caps.subscription{"available"}else{"unsupported"},if caps.launch{"available"}else{"manual EXE profile required"}));
+                        ui.label(format!("Local: {} · Account: {} · Subscription: {} · Launch: {}",if caps.local{"available"}else{"unsupported"},if source==Source::Amazon{"cached observations; no login/live sync"}else if source==Source::Epic{"BOHCA native sign-in"}else if source==Source::Gog{"isolated GOG web session"}else if caps.owned{"Steam Web API"}else{"unsupported"},if caps.subscription{"available"}else{"unsupported"},if caps.launch{"available"}else{"manual EXE profile required"}));
                         let (owned,installed,uninstalled)=self.data.counts.get(source.key()).copied().unwrap_or_default();
                         ui.label(format!("{owned} positive ownership observations in active scope · {installed} installed · {uninstalled} observed owned/uninstalled"));
                         ui.small(account_caps.limitation);
                         if account_caps.manual_import {
                             let busy=self.account_busy.contains(&source)||state.as_ref().is_some_and(|s|s.state=="running");
                             let current=self.account_progress.get(&source).cloned();
-                            let auth_state=current.as_ref().map(|p|p.state).or_else(||account.as_ref().map(|a|a.state)).unwrap_or(if source==Source::Epic && self.settings.legendary_path.is_none(){AccountState::HelperMissing}else{AccountState::NotConnected});
-                            ui.label(format!("Authentication: {auth_state:?}"));
+                            let auth_state=current.as_ref().map(|p|p.state).or_else(||account.as_ref().map(|a|a.state)).unwrap_or(AccountState::NotConnected);
+                            ui.label(format!("Authentication: {auth_state:?}")); if self.settings.offline {ui.small("Offline: saved observations remain available; account verification is paused.");}
                             if let Some(p)=current {ui.label(p.message);}
                             if let Some(a)=&account {
-                                ui.label(format!("Account: {} · {:?} · Identity: {}",a.label,a.mode,a.identity_kind));
-                                ui.small(format!("Scope: {} · Last verification: {} · Last inventory: {} · Complete requested inventory: {}",a.account_key,ago(a.verified_at),ago(a.last_sync),a.complete));
+                                ui.label(format!("{}: {}",if a.mode==ConnectionMode::Legendary{"Previous account (historical)"}else{"Account"},a.label));
+                                ui.small(format!("Last verification: {} · Last inventory: {} · Complete requested query: {}",ago(a.verified_at),ago(a.last_sync),a.complete));
+                                ui.collapsing("Connection details",|ui|{ui.small(format!("Stored scope: {} · {:?} · Identity: {}",a.account_key,a.mode,a.identity_kind));});
                                 if let Some(error)=&a.error {ui.label(error);}
                             }
-                            if source==Source::Epic {
-                                ui.horizontal_wrapped(|ui|{
-                                    if ui.add_enabled(!busy,egui::Button::new("Choose Legendary executable")).clicked(){self.send(Command::ConfigureLegendary);}
-                                    ui.hyperlink_to("Official Legendary 0.21.1 download",bohca_platform_windows::legendary::RELEASE_URL);
-                                });
-                                ui.small(self.settings.legendary_path.as_ref().map_or_else(||"Helper missing: select the official Windows x64 executable; BOHCA verifies its SHA-256 before every use.".into(),|p|format!("Selected helper: {} (checked before execution)",p.display())));
-                            }
                             ui.horizontal_wrapped(|ui|{
-                                if ui.add_enabled(!busy && !self.settings.offline,egui::Button::new("Connect / sign in again")).clicked(){self.send(Command::ConnectAccount{source,interactive:true});}
+                                if ui.add_enabled(!busy && !self.settings.offline,egui::Button::new(if source==Source::Epic{"Connect Epic Account"}else{"Connect GOG Account"})).clicked(){self.send(Command::ConnectAccount{source,interactive:true});}
                                 if ui.add_enabled(!busy && !self.settings.offline,egui::Button::new("Verify & sync saved session")).clicked(){self.send(Command::ConnectAccount{source,interactive:false});}
                                 if source==Source::Gog && busy && ui.button("Signed in — verify & sync").clicked(){self.send(Command::VerifyGog);}
                                 if ui.add_enabled(busy,egui::Button::new("Cancel operation")).clicked(){self.send(Command::CancelSource(source));}
-                                if ui.add_enabled(!busy && (account.is_some()||source==Source::Gog),egui::Button::new("Disconnect from BOHCA")).clicked(){self.send(Command::DisconnectAccount(source));}
+                                if ui.add_enabled((!busy||self.account_busy.contains(&source)) && (account.is_some()||source==Source::Gog),egui::Button::new("Disconnect from BOHCA")).clicked(){self.send(Command::DisconnectAccount(source));}
                             });
-                            if source==Source::Gog {ui.small("Sign in in BOHCA's separate GOG window, then click Signed in — verify & sync here. Closing the window cancels. Cookies remain in BOHCA's own profile; other browser and Galaxy sessions are never imported.");}
+                            if source==Source::Gog {
+                                ui.small("Sign in in BOHCA's GOG window. Verification starts on the official account return; Signed in — verify & sync is a fallback. Closing cancels. The session belongs only to BOHCA. Google redirects have protocol checks; live Google/MFA acceptance is pending. Apple and other unverified providers are unavailable.");
+                                if let Some(coverage)=self.data.history.iter().find(|r|r.source==source.key() && r.scope=="Account" && r.error.as_ref().is_some_and(|s|s.starts_with("GOG coverage:"))) {
+                                    ui.label(format!("Last verified query coverage ({})",ago(coverage.finished)));
+                                    if let Some(text)=&coverage.error {ui.small(text);}
+                                }
+                            }
                             ui.collapsing("Advanced: import an existing JSON snapshot (unverified)",|ui|{
                             ui.horizontal_wrapped(|ui|{
                                 ui.label("Snapshot account label:");let label=self.account_labels.entry(source).or_default();ui.add(egui::TextEdit::singleline(label).desired_width(160.).char_limit(64));
@@ -55,14 +55,14 @@ impl App {
                                 if ui.add_enabled(state.as_ref().is_none_or(|s|s.state!="running"),egui::Button::new("Import / retry exported JSON")).clicked(){self.send(Command::ImportAccount{source,label});}
                                 if ui.add_enabled(account.is_some() && state.as_ref().is_none_or(|s|s.state!="running"),egui::Button::new("Disconnect snapshot")).clicked(){self.send(Command::DisconnectAccount(source));}
                             });
-                            ui.small(if source==Source::Epic {"Format: Legendary list --json. Choose an existing export; Live connection above runs a verified helper; this file import is unverified."}else{"Format: LGOGDownloader --list=json. Choose an existing export; BOHCA does not run LGOGDownloader."});
+                            ui.small(if source==Source::Epic {"Compatibility: an existing Legendary JSON export is readable. BOHCA does not run or require Legendary. File imports do not verify an account."}else{"Format: LGOGDownloader --list=json. Choose an existing export; BOHCA does not run LGOGDownloader."});
                             });
                             ui.small("Snapshots retain historical positives. Changing labels requires disconnect; filters/counts follow the selected scope. Reuse the same label for the same account. Labels cannot verify real account identity.");
                         }
                         if let Some(s)=&state {
                             ui.label(format!("{} source records · Last completed local scan: {} · Last successful account sync: {}",s.records,ago(s.last_local),ago(s.last_account)));
                             if source==Source::Amazon {ui.label(format!("Last cached account observation: {}",ago(s.last_cached_account)));}
-                            if let Some(error)=&s.error {ui.colored_label(Color32::from_rgb(232,143,130),error);}
+                            if let Some(error)=&s.error {if error.starts_with("GOG coverage:")||error.starts_with("Epic coverage:"){ui.small(error);}else{ui.colored_label(Color32::from_rgb(232,143,130),error);}}
                         }
                         if let Some(run)=&last {ui.label(sync_summary(run));}
                         if last.as_ref().is_some_and(|r|r.scope=="Local"&&r.state=="partial"&&r.error.as_ref().is_some_and(|e|e.contains("Large removal proposal:"))) {

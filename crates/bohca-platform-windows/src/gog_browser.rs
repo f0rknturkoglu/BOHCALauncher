@@ -18,6 +18,7 @@ use windows_window::Window;
 pub enum Request {
     Account,
     Products(u32),
+    HiddenProducts(u32),
 }
 impl Request {
     fn url(self) -> String {
@@ -26,12 +27,15 @@ impl Request {
             Self::Products(page) => format!(
                 "https://www.gog.com/account/getFilteredProducts?hiddenFlag=0&mediaType=1&page={page}&sortBy=title"
             ),
+            Self::HiddenProducts(page) => format!(
+                "https://www.gog.com/account/getFilteredProducts?hiddenFlag=1&mediaType=1&page={page}&sortBy=title"
+            ),
         }
     }
     fn script(self) -> &'static str {
         match self {
             Self::Account => ACCOUNT_PROJECTION,
-            Self::Products(_) => PRODUCTS_PROJECTION,
+            Self::Products(_) | Self::HiddenProducts(_) => PRODUCTS_PROJECTION,
         }
     }
 }
@@ -111,7 +115,7 @@ where
     let resize = Rc::new(RefCell::new(None::<Rc<Controller>>));
     let on_resize = resize.clone();
     let window = Window::new(if interactive {
-        "BOHCA — GOG: sign in, then return to Sources and click Verify & sync"
+        "BOHCA — GOG sign-in (automatic verification on return)"
     } else {
         "BOHCA — verifying GOG library"
     })
@@ -146,22 +150,38 @@ where
     let browser = controller.webview()?;
     browser.secure_settings()?;
     controller.set_allow_external_drop(false)?;
+    let complete = Rc::new(Cell::new(false));
+    let failure = Rc::new(RefCell::new(None::<anyhow::Error>));
+    let policy = Rc::new(RefCell::new(crate::gog_navigation::NavigationPolicy::new(
+        interactive,
+    )));
+    let navigation_policy = policy.clone();
+    let sign_in_seen = Rc::new(Cell::new(false));
+    let navigating_sign_in = sign_in_seen.clone();
+    let nav_failure = failure.clone();
+    let popup_policy = policy.clone();
+    let popup_failure = failure.clone();
+    let popup_browser = browser.clone();
     let mut registrations = vec![
-        browser.on_navigation_starting(|args| {
-            if !allowed_navigation(&args.uri()) {
+        browser.on_navigation_starting(move |args| {
+            if !navigation_policy.borrow_mut().allow(&args.uri()) {
                 let _ = args.set_cancel(true);
+                *nav_failure.borrow_mut()=Some(anyhow::anyhow!("GOG sign-in redirect blocked. Use GOG email sign-in or the supported Google flow; this destination/provider is not verified."));
+            }else if url::Url::parse(&args.uri()).is_ok_and(|u|matches!(u.host_str(),Some("auth.gog.com"|"login.gog.com"|"external-accounts.gog.com"))) {
+                navigating_sign_in.set(true);
             }
         })?,
-        browser.on_new_window_requested(|args| {
+        browser.on_new_window_requested(move |args| {
             let _ = args.set_handled(true);
+            let uri=args.uri();
+            if popup_policy.borrow().clone().allow(&uri){let _=popup_browser.navigate(&uri);}
+            else{*popup_failure.borrow_mut()=Some(anyhow::anyhow!("GOG sign-in popup blocked: unsupported destination. Use the regular GOG email sign-in."));}
         })?,
         browser.block_downloads()?,
         browser.on_permission_requested(|args| {
             let _ = args.deny();
         })?,
     ];
-    let complete = Rc::new(Cell::new(false));
-    let failure = Rc::new(RefCell::new(None::<anyhow::Error>));
     if clear {
         let done = complete.clone();
         let error = failure.clone();
@@ -178,8 +198,21 @@ where
         let received = response.clone();
         let web = browser.clone();
         let error = failure.clone();
+        let auto_verify = verify.clone();
+        let returned_sign_in = sign_in_seen.clone();
         registrations.push(browser.on_navigation_completed(move |args| {
             let Some(current) = requested.get() else {
+                if interactive
+                    && args.is_success()
+                    && url::Url::parse(&web.source()).is_ok_and(|u| {
+                        u.host_str() == Some("www.gog.com")
+                            && !u.path().contains("login")
+                            && (u.path().starts_with("/account/") || returned_sign_in.get())
+                    })
+                {
+                    returned_sign_in.set(false);
+                    auto_verify.store(true, Ordering::Relaxed);
+                }
                 return;
             };
             let status = args.status();
@@ -190,11 +223,23 @@ where
                 return;
             }
             if !args.is_success() {
-                *error.borrow_mut() = Some(AccountFailure::Unavailable.into());
+                if matches!(current, Request::HiddenProducts(_)) {
+                    requested.set(None);
+                    *received.borrow_mut() =
+                        Some((current, serde_json::json!({"status":502}).to_string()));
+                } else {
+                    *error.borrow_mut() = Some(AccountFailure::Unavailable.into());
+                }
                 return;
             }
             if web.source() != current.url() {
-                *error.borrow_mut() = Some(AccountFailure::Expired.into());
+                if matches!(current, Request::HiddenProducts(_)) {
+                    requested.set(None);
+                    *received.borrow_mut() =
+                        Some((current, serde_json::json!({"status":401}).to_string()));
+                } else {
+                    *error.borrow_mut() = Some(AccountFailure::Expired.into());
+                }
                 return;
             }
             requested.set(None);
@@ -227,7 +272,7 @@ where
         })?);
         if interactive {
             browser.navigate("https://www.gog.com/account/")?;
-            progress(AccountProgress{source:Source::Gog,state:AccountState::NeedsUserAction,message:"Sign in in the dedicated GOG window, then click Verify & sync in BOHCA Sources. Closing the window cancels; it never proves login.".into()});
+            progress(AccountProgress{source:Source::Gog,state:AccountState::NeedsUserAction,message:"Sign in on GOG. Returning to the account page starts verification automatically; the Sources verify button remains a fallback. Closing cancels.".into()});
         } else {
             verify.store(true, Ordering::Relaxed);
         }
@@ -249,7 +294,12 @@ where
                 return Err(AccountFailure::Cancelled.into());
             }
             if request.get().is_some() && requested_at.elapsed() > Duration::from_secs(45) {
-                return Err(AccountFailure::Unavailable.into());
+                if let Some(current @ Request::HiddenProducts(_)) = request.take() {
+                    *response.borrow_mut() =
+                        Some((current, serde_json::json!({"status":504}).to_string()));
+                } else {
+                    return Err(AccountFailure::Unavailable.into());
+                }
             }
             if verify.swap(false, Ordering::Relaxed) && request.get().is_none() {
                 request.set(Some(Request::Account));
@@ -265,15 +315,35 @@ where
                 }
                 let status: Status =
                     serde_json::from_str(&json).map_err(|_| AccountFailure::InvalidData)?;
-                if matches!(status.status, 429 | 503) && retries < 2 {
+                if matches!(status.status, 429 | 503)
+                    && retries < 2
+                    && !matches!(current, Request::HiddenProducts(_))
+                {
                     retries += 1;
                     retry = Some((current, Instant::now() + Duration::from_secs(60)));
                     progress(AccountProgress{source:Source::Gog,state:AccountState::TemporarilyUnavailable,message:"GOG requested a delayed retry; waiting 60 seconds. Cancel remains available.".into()});
-                } else if matches!(status.status, 401 | 403) {
+                } else if matches!(status.status, 401 | 403)
+                    && !matches!(current, Request::HiddenProducts(_))
+                {
                     return Err(AccountFailure::Expired.into());
                 } else {
                     retries = 0;
-                    match handler(current, &json)? {
+                    let handled = handler(current, &json);
+                    if interactive
+                        && matches!(current, Request::Account)
+                        && handled
+                            .as_ref()
+                            .err()
+                            .and_then(|e| e.downcast_ref::<AccountFailure>())
+                            .is_some_and(|e| matches!(e, AccountFailure::Expired))
+                    {
+                        // The account page may show an inline login before authentication.
+                        // A failed probe is never success; leave the user-controlled flow open.
+                        progress(AccountProgress{source:Source::Gog,state:AccountState::NeedsUserAction,message:"GOG has not verified a signed-in account yet. Finish signing in, then use Verify & sync if needed.".into()});
+                        browser.navigate("https://www.gog.com/")?;
+                        continue;
+                    }
+                    match handled? {
                         Some(next) => {
                             request.set(Some(next));
                             requested_at = Instant::now();

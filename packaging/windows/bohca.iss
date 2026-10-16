@@ -2,10 +2,10 @@
   #error SourceDir must point at the prepared portable directory
 #endif
 #ifndef BohcaVersion
-  #define BohcaVersion "0.3.0-alpha"
+  #define BohcaVersion "0.4.2-alpha"
 #endif
 #ifndef BohcaNumericVersion
-  #define BohcaNumericVersion "0.3.0"
+  #define BohcaNumericVersion "0.4.2"
 #endif
 [Setup]
 AppId={{79C226E3-0CC1-47D7-A7AF-DB3DF9728D06}

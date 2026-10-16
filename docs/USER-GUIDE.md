@@ -1,4 +1,4 @@
-# Using BOHCA 0.4.1-alpha
+# Using BOHCA 0.4.2-alpha
 
 Run `bohca.exe`. No provider login or internet connection is required to open
 your saved library. Library files live in the current user's Windows local app
@@ -88,8 +88,7 @@ structured locks while preserving title/description/artwork choices.
 
 Optional Steam account sync requires your own Web API key and 17-digit SteamID64.
 Steam's game-details privacy controls may prevent access. BOHCA never changes
-privacy or collects store passwords. Amazon supports a separate local cached-library import; live non-Steam
-account-library integrations are unsupported.
+privacy or collects store passwords. Amazon supports a separate local cached-library import; Epic/GOG connections are described below; other non-Steam live account services remain unsupported.
 Source-reported playtime is displayed separately from BOHCA-tracked sessions.
 
 ## Frame rate and cache
@@ -126,8 +125,7 @@ scrolling sample. These developer modes never seed production sample games.
 `--fps 60|120|144|240` overrides the frame cap for a developer run without saving it.
 `--frame-latency 1|2|3` is an optional swapchain measurement override (default 2).
 
-This is an unsigned alpha. Live non-Steam account connections, subscription
-ownership, Playnite import and shortcut import are not implemented.
+This is an unsigned alpha. Subscription ownership, Playnite import and shortcut import remain unimplemented. Epic/GOG account scope limits are described below.
 Full v1 performance gates are still
 under measurement. See IMPLEMENTATION-STATUS.md for precise delivery state.
 
@@ -138,31 +136,37 @@ does not silently modify machine-wide driver or environment settings.
 
 ## Connect Epic and GOG
 
-Sources → Epic → Choose Legendary executable: select the official 0.21.1 Windows
-x64 prebuilt executable from the linked upstream release. BOHCA checks its hash
-before running it. Connect / sign in again opens Legendary's user-controlled
-authentication. If its browser fallback gives an authorization code, paste that
-code into Legendary's console, not BOHCA or a chat. Sync verifies online status
-before and after loading the library. Verify & sync saved session reuses its
-session without passwords while valid. Account identity is the helper's verified
-display name, not an immutable Epic account ID. Disconnect leaves Legendary's
-session intact; an account switch must be performed in Legendary itself.
+Sources → Epic → Connect Epic Account opens Epic's official sign-in in BOHCA's
+own window. Finish login there; verification and sync start automatically. You
+never need to press Enter in a terminal or copy a code/token. BOHCA verifies the
+immutable Epic account ID before and after paging through Library Service, then
+applies the complete staged result in one transaction. Catalog categories are
+metadata; namespace/catalog IDs remain immutable. Existing titles/launch profiles,
+locks and historical observations are retained. No Legendary executable is used.
 
-Sources → GOG → Connect / sign in again opens the official GOG login in BOHCA's
-separate browser window. Complete login/MFA there, return to Sources and click
-Signed in — verify & sync. Closing the window cancels. Successful sync verifies
-the user ID, loads every page of the requested account-products query, rechecks
-identity and applies the result atomically. Future Verify & sync saved session
-uses the saved BOHCA profile without another login when valid. Disconnect clears
-only BOHCA's browser data. Reconnect if expired; other browsers/Galaxy are untouched.
+Sources → GOG → Connect GOG Account opens the official GOG login. The supported
+return to GOG starts verification automatically. Signed in — verify & sync remains
+a fallback if the provider leaves the page in an unrecognized state. Closing cancels.
+All visible pages are required; hidden products are staged separately and deduplicated.
+A failed optional hidden query retains the validated visible result and reports
+unknown hidden coverage. Sources shows the last verified query breakdown. Nested
+DLC/extra coverage is not claimed. Google redirects are protocol-tested, with live
+Google/MFA acceptance pending. Apple/other unverified identity providers are blocked
+with an actionable message; use regular GOG sign-in if necessary.
 
-GOG actions require the official Microsoft Edge WebView2 Evergreen Runtime;
-the rest of the launcher opens without a browser/runtime/helper. BOHCA does not
-download/install Legendary or WebView2 automatically. Keep a selected Legendary
-executable at a persistent path. Authentication state resets to NeedsUserAction
-on restart until an explicit online verification; cached games stay visible.
-Neither provider's inventory proves subscription status or grants DRM access.
-Epic completion is helper-reported; GOG completeness covers its requested query.
+Both first sign-ins require Microsoft Edge WebView2 Evergreen Runtime. The offline
+library and Epic saved-token refresh do not. BOHCA does not install WebView2 or
+another launcher automatically. Verify & sync saved session reuses valid authorization.
+Expired sessions ask for reconnect. Disconnect stops account work, then clears only
+BOHCA's refresh token/browser profile while retaining imported games. Remote,
+account-wide session revocation is not claimed. Other browser/launcher sessions are
+untouched. Restart/import/restore shows NeedsUserAction until explicit online sync;
+stored timestamps describe historical observations. A different account requires
+disconnect first. Schema 6 retires old helper associations without aliasing a display
+name to a native Epic ID; the original helper observations stay historical.
+
+Epic uses an unofficial launcher-compatible OAuth client. Provider changes can
+invalidate compatibility. Neither provider inventory grants subscription or DRM access.
 
 Advanced JSON fallback: expand Advanced: import an existing JSON snapshot.
 If you already have a legitimate library export, choose Sources → Epic/GOG, enter
@@ -191,6 +195,6 @@ requests; save settings to apply. Jobs remain durable. Resume the queue after
 turning offline mode off. Cached images render locally; a missing managed
 thumbnail regenerates from its original where available.
 
-Upgrade/recovery instructions: RELEASE-0.4.1.md. For explicitly isolated native
+Upgrade/recovery instructions: RELEASE-0.4.2.md. For explicitly isolated native
 acceptance, --smoke-review cycles grid/list/search/Sources/identity/details and
 closes after eight seconds; never use a production directory for acceptance.

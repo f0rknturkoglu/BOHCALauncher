@@ -29,5 +29,8 @@
   helper or an isolated BOHCA-owned WebView2 authentication surface. The main
   library/UI stays egui/wgpu. Never copy launcher client secrets or unrelated
   credential/browser profiles. Read CONNECTORS.md and current release notes.
+- Exception explicitly authorized by the user on 2026-10-16: the published Epic
+  launcher-compatible OAuth client used by the native 0.4.2 connector. This does
+  not authorize copying other client secrets or unrelated user credential profiles.
 - Exercise real-library acceptance on SQLite online-backup copies with selected
   artwork copied/remapped too; thumbnail repair must not write into production.

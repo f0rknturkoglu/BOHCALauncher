@@ -10,10 +10,13 @@ mod credentials;
 #[cfg(windows)]
 mod entitlement_data;
 #[cfg(windows)]
+pub mod epic_auth;
+#[cfg(windows)]
 pub mod gog_browser;
 #[cfg(windows)]
+pub mod gog_navigation;
+#[cfg(windows)]
 mod gog_webview;
-pub mod legendary;
 #[cfg(windows)]
 pub use entitlement_data::unprotect_amazon_entitlement;
 #[cfg(not(windows))]

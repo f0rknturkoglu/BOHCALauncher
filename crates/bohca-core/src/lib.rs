@@ -346,9 +346,10 @@ pub enum AccountState {
     Connected,
     Refreshing,
     Expired,
+    #[serde(alias = "HelperMissing")]
     NeedsUserAction,
     TemporarilyUnavailable,
-    HelperMissing,
+    AuthenticatedLimited,
     Unsupported,
 }
 #[derive(Clone, Debug)]
@@ -373,6 +374,7 @@ pub enum ConnectionMode {
     SteamApi,
     Legendary,
     GogWeb,
+    EpicNative,
 }
 impl ConnectionMode {
     pub fn key(self) -> &'static str {
@@ -381,6 +383,7 @@ impl ConnectionMode {
             Self::SteamApi => "steam_api",
             Self::Legendary => "legendary",
             Self::GogWeb => "gog_web",
+            Self::EpicNative => "epic_native",
         }
     }
 }
@@ -404,21 +407,21 @@ pub struct AccountProgress {
 pub enum AccountFailure {
     Cancelled,
     Expired,
-    HelperMissing,
     Unavailable,
     InvalidData,
+    LibraryUnavailable,
 }
 impl std::fmt::Display for AccountFailure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::Cancelled => "Account operation cancelled; previous library retained",
             Self::Expired => "Account session is not verified or has expired; connect again",
-            Self::HelperMissing => {
-                "Verified Legendary 0.21.1 Windows x64 executable required; configure it in Sources"
-            }
-            Self::Unavailable => "Account service/helper unavailable or timed out; retry later",
+            Self::Unavailable => "Account service unavailable or timed out; retry later",
             Self::InvalidData => {
                 "Account inventory schema/completeness validation failed; previous library retained"
+            }
+            Self::LibraryUnavailable => {
+                "Authenticated, but library access unavailable. Previous library retained"
             }
         })
     }
@@ -503,8 +506,8 @@ impl Preset {
             Self::Duplicates => "Multiple copies",
             Self::MissingArtwork => "Missing artwork",
             Self::SteamOwned => "Owned on Steam (observed)",
-            Self::EpicOwned => "Owned on Epic (snapshot)",
-            Self::GogOwned => "Owned on GOG (snapshot)",
+            Self::EpicOwned => "Observed owned on Epic",
+            Self::GogOwned => "Observed owned on GOG",
             Self::AmazonCached => "Observed in Amazon cache",
             Self::OwnedUninstalled => "Owned but not installed",
             Self::Subscription => "Subscription observations",
@@ -570,7 +573,6 @@ pub struct Settings {
     pub jobs_paused: bool,
     pub cache_limit_mib: u64,
     pub offline: bool,
-    pub legendary_path: Option<PathBuf>,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -585,7 +587,6 @@ impl Default for Settings {
             jobs_paused: false,
             cache_limit_mib: 1024,
             offline: false,
-            legendary_path: None,
         }
     }
 }

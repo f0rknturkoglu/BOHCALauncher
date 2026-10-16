@@ -3,18 +3,18 @@ members = ["crates/*"]
 resolver = "3"
 
 [workspace.package]
-version = "0.4.1-alpha"
+version = "0.4.2-alpha"
 edition = "2024"
 rust-version = "1.99"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/f0rknturkoglu/BOHCALauncher"
 
 [workspace.dependencies]
-bohca-core = { path = "crates/bohca-core", version = "0.4.1-alpha" }
-bohca-database = { path = "crates/bohca-database", version = "0.4.1-alpha" }
-bohca-connectors = { path = "crates/bohca-connectors", version = "0.4.1-alpha" }
-bohca-platform-windows = { path = "crates/bohca-platform-windows", version = "0.4.1-alpha" }
-bohca-metadata = { path = "crates/bohca-metadata", version = "0.4.1-alpha" }
+bohca-core = { path = "crates/bohca-core", version = "0.4.2-alpha" }
+bohca-database = { path = "crates/bohca-database", version = "0.4.2-alpha" }
+bohca-connectors = { path = "crates/bohca-connectors", version = "0.4.2-alpha" }
+bohca-platform-windows = { path = "crates/bohca-platform-windows", version = "0.4.2-alpha" }
+bohca-metadata = { path = "crates/bohca-metadata", version = "0.4.2-alpha" }
 anyhow = "1.0.104"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
@@ -31,7 +31,7 @@ tempfile = "3.27.0"
 sha2 = "0.10.9"
 
 windows-window = "0.100.0"
-windows = { version = "0.62.2", features = ["Foundation", "Foundation_Collections", "Management_Deployment", "ApplicationModel", "ApplicationModel_Core", "Security_Credentials", "Storage", "Storage_Search", "System", "Win32_Foundation", "Win32_Security_Credentials", "Win32_Security_Cryptography", "Win32_System_Threading", "Win32_System_ProcessStatus", "Win32_System_JobObjects", "Win32_System_Com", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.62.2", features = ["Foundation", "Foundation_Collections", "Management_Deployment", "ApplicationModel", "ApplicationModel_Core", "Security_Credentials", "Storage", "Storage_Search", "System", "Win32_Foundation", "Win32_Security_Credentials", "Win32_Security_Cryptography", "Win32_System_Threading", "Win32_System_ProcessStatus", "Win32_System_Com", "Win32_UI_WindowsAndMessaging"] }
 
 [profile.release]
 lto = "thin"

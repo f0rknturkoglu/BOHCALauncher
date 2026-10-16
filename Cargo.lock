@@ -503,7 +503,7 @@ dependencies = [
 
 [[package]]
 name = "bohca-app"
-version = "0.4.1-alpha"
+version = "0.4.2-alpha"
 dependencies = [
  "anyhow",
  "bohca-connectors",
@@ -523,21 +523,23 @@ dependencies = [
 
 [[package]]
 name = "bohca-connectors"
-version = "0.4.1-alpha"
+version = "0.4.2-alpha"
 dependencies = [
  "anyhow",
  "bohca-core",
  "bohca-database",
  "bohca-platform-windows",
+ "reqwest",
  "rusqlite",
  "serde",
  "serde_json",
  "tempfile",
+ "tokio",
 ]
 
 [[package]]
 name = "bohca-core"
-version = "0.4.1-alpha"
+version = "0.4.2-alpha"
 dependencies = [
  "anyhow",
  "serde",
@@ -546,7 +548,7 @@ dependencies = [
 
 [[package]]
 name = "bohca-database"
-version = "0.4.1-alpha"
+version = "0.4.2-alpha"
 dependencies = [
  "anyhow",
  "bohca-core",
@@ -559,7 +561,7 @@ dependencies = [
 
 [[package]]
 name = "bohca-metadata"
-version = "0.4.1-alpha"
+version = "0.4.2-alpha"
 dependencies = [
  "anyhow",
  "bohca-core",
@@ -574,7 +576,7 @@ dependencies = [
 
 [[package]]
 name = "bohca-platform-windows"
-version = "0.4.1-alpha"
+version = "0.4.2-alpha"
 dependencies = [
  "anyhow",
  "bohca-core",

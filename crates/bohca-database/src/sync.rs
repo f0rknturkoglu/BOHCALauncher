@@ -181,6 +181,15 @@ impl Database {
             "Invalid account label"
         );
         match result.mode {
+            ConnectionMode::EpicNative => ensure!(
+                inventory.snapshot.source == Source::Epic
+                    && result.identity_kind == "provider_id"
+                    && result
+                        .account_key
+                        .strip_prefix("epic:")
+                        .is_some_and(|v| v.len() == 32 && v.bytes().all(|b| b.is_ascii_hexdigit())),
+                "Invalid native Epic scope"
+            ),
             ConnectionMode::Legendary => ensure!(
                 inventory.snapshot.source == Source::Epic
                     && result.account_key == format!("epic-helper:{}", result.label)
@@ -218,7 +227,10 @@ impl Database {
                 record.identities.contains_key("content_type"),
                 "Missing content type"
             );
-            if result.mode == ConnectionMode::Legendary {
+            if matches!(
+                result.mode,
+                ConnectionMode::Legendary | ConnectionMode::EpicNative
+            ) {
                 ensure!(
                     record.identities.contains_key("namespace")
                         && record.identities.contains_key("catalog_id"),
@@ -378,9 +390,14 @@ impl Database {
                             || old.is_some(),
                         "Existing Epic copy has no confirmed local namespace/catalog ID. Rescan local manifests before importing; no AppName-only association applied."
                     );
+                    // Content classification is provider metadata. Native Epic
+                    // may correct a legacy helper fallback after matching the
+                    // immutable namespace/catalog ID in this same transaction.
+                    let classification = key == "content_type"
+                        && connected.is_some_and(|c| c.mode == ConnectionMode::EpicNative);
                     ensure!(
-                        old.as_ref().is_none_or(|v| v == value),
-                        "Catalog identity conflict; no inventory changes committed. Review source mapping."
+                        old.as_ref().is_none_or(|v| v == value) || classification,
+                        "Catalog identity conflict in {key}; no inventory changes committed. Review source mapping."
                     );
                     changed |= field(
                         &tx,
@@ -391,7 +408,7 @@ impl Database {
                         Some(value.clone()),
                     )?;
                     tx.execute(
-                        "INSERT OR IGNORE INTO catalog_identity VALUES(?1,?2,?3)",
+                        "INSERT INTO catalog_identity VALUES(?1,?2,?3) ON CONFLICT(catalog_id,field) DO UPDATE SET value=excluded.value",
                         params![catalog, key, value],
                     )?;
                 }

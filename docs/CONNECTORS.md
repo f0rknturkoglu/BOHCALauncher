@@ -1,10 +1,10 @@
-# Source capabilities — 0.4.1-alpha
+# Source capabilities — 0.4.2-alpha
 
 | Source | Local discovery | Account library | Launch |
 |---|---|---|---|
 | Manual | User-selected native EXE | Not applicable | EXE, argv, working directory |
 | Steam | Registry, VDF, multiple libraries, appmanifest files | User-key Web API; existing 1,014-game validation path retained | Steam protocol |
-| Epic | Installed-game manifests including namespace/catalog IDs | Verified optional Legendary 0.21.1 bridge; JSON fallback | Existing Epic protocol |
+| Epic | Installed-game manifests including namespace/catalog IDs | Native Rust OAuth, immutable account ID and paginated library; JSON fallback | Existing Epic protocol |
 | GOG | HKLM/HKCU registry, 32/64-bit views | Isolated BOHCA web session; verified ID and paginated products | Registered EXE |
 | Xbox / Store | Explicit user selection of current-user packages | Ownership/Game Pass unknown | AppListEntry activation |
 | Amazon | Read-only GameInstallInfo.sqlite | Separate local cached observations; no login/live sync | Manual EXE profile required |
@@ -71,83 +71,106 @@ needs the user's key, SteamID64 and visible game details. Request errors are
 sanitized without key-bearing URLs. An incomplete/empty response is an error.
 [Legendary's manifest model](https://github.com/legendary-gl/legendary/blob/master/legendary/models/egl.py)
 informs Epic local fields; no external CLI/runtime is bundled. GOG Galaxy SDK
-is not treated as an unrestricted account-library API. No speculative OAuth or
-private catalog scraping is included. Broader edition evidence, GOG launch-argument parsing and shortcut import remain future work.
+is not treated as an unrestricted account-library API. Account services below run only on explicit user requests. Broader edition evidence, GOG launch-argument parsing and shortcut import remain future work.
 
-## Account connections — reviewed and live verified 2026-10-16
+## Native Epic account connection — 0.4.2, live verified 2026-10-16
 
-Epic uses strategy C: an explicitly selected optional upstream executable, not
-BOHCA OAuth. The official [Legendary 0.21.1 release](https://github.com/legendary-gl/legendary/releases/tag/0.21.1)
-Windows x64 binary is 17,654,404 bytes, SHA-256
+Sources calls the in-process Rust connector. No Legendary process, executable
+selection/discovery/hash check, helper setting, Python or Node runtime remains.
+The independent implementation references the MIT [egs-api-rs OAuth adapter](https://github.com/AchetaGames/egs-api-rs/blob/master/src/api/login.rs),
+its [library pagination](https://github.com/AchetaGames/egs-api-rs/blob/master/src/api/egs.rs),
+and [Playnite's Epic account client](https://github.com/JosefNemec/PlayniteExtensions/blob/master/source/Libraries/EpicLibrary/Services/EpicAccountClient.cs).
+It does not adopt their error-swallowing/partial-result behavior or credential files.
 
-    6BE77857DC0A6DD33EA7442CE8B5291944EC6DA53757F81CA95B57CE794BAF5B
+The user explicitly authorized the published shared launcher-compatible OAuth
+client, overriding the original no-borrowed-client constraint for this client only.
+This is unofficial interoperability, not a BOHCA-issued/approved OAuth client.
+Provider permission or client changes can break it. No private credentials are
+extracted from installed applications; user passwords, MFA and challenges remain
+on the actual provider page. No access-control/challenge bypass is implemented.
 
-A read handle denies replacement while the verified executable runs. Structured
-arguments invoke --version, user-controlled auth, online status --json, list
---json --include-non-installable, then online status again. BOHCA never invokes
-get-token, auth --import or auth --delete and never reads Legendary credential
-files. Disconnect only removes BOHCA's association; upstream sessions remain intact.
-For an intentional account switch, manage sign-out in Legendary itself first.
-The [pinned CLI](https://github.com/legendary-gl/legendary/blob/0.21.1/legendary/cli.py)
-and [core](https://github.com/legendary-gl/legendary/blob/0.21.1/legendary/core.py)
-show that ordinary list refreshes owned assets while reusing catalog metadata;
-forcing a complete metadata refresh is unnecessary and substantially slower.
+A dedicated BOHCA-owned STA WebView2 profile opens Epic's official login with the
+expected authorization-return endpoint/client ID. Only that response projects an
+authorization code into memory. A matching localhost launcher callback is cancelled
+and consumed before navigation, with no local listener. No pasted code or terminal
+input is needed. Host objects, web messages, password autosave, general autofill,
+extensions, devtools, external drops, downloads and permission grants are disabled.
+External unverified sign-in providers are rejected with an actionable message.
 
-All subprocess work runs off the render thread, with a 32 MiB stdout bound,
-15/120/300/600-second operation limits, cancellation and a Windows job containing
-helper descendants. Stderr is suppressed for noninteractive operations. Error
-codes are reported without upstream token-bearing URLs. Passwords/codes stay in
-the upstream interactive flow. Helper-managed private-protocol pagination is
-not direct BOHCA page validation. The CLI reports display name rather than an
-immutable Epic ID; both pre/post identities must match and record counts cannot
-fall below its reported available-game count. Scope is epic-helper:<displayName>;
-identity_kind=helper_display_name. Results remain positive, limited-completeness
-helper observations; Unreal Marketplace content is excluded. No revocations.
+Rust reqwest/rustls exchanges the code at Account Service. Token verification checks
+the expected client and immutable account ID. A rotated refresh token is saved in
+Windows Credential Manager under a BOHCA-owned profile-path hash; access tokens
+remain in memory. Neither is serialized to SQLite, exports, observations or logs.
+Saved-session sync uses the refresh grant and does not open a browser. Expired
+credentials require reconnect. No account/browser work runs merely to open a library.
 
-GOG uses strategy B, based on the actual [Playnite GOG account client](https://github.com/JosefNemec/PlayniteExtensions/blob/master/source/Libraries/GogLibrary/Services/GogAccountClient.cs).
-The official GOG account page runs only in a temporary dedicated STA WebView2
-window. Its user-data directory belongs to BOHCA (<data-dir>/auth/gog).
-The statically linked WebView2 loader avoids a mandatory loader DLL at application
-startup. No global browser profile, launcher auth database or OAuth client secret
-is copied. General autofill/password saving, host objects, web messages, devtools,
-external drops, popups, downloads and permission grants are disabled.
+Library Service `/library/api/public/items?includeMetadata=true` is read until its
+continuation ends. Repeated cursors, conflicting AppNames, malformed pages, limits
+and incomplete data abort. Identical AppName/namespace/catalog overlaps deduplicate.
+Catalog Service enriches only authenticated owned records with titles/categories;
+public catalog DLC trees cannot create ownership. Namespace/catalog IDs must match.
+The immutable account ID is checked again before returning a staged inventory.
+Limits: 500 pages, 2,000 rows/page, 100,000 raw rows, 32 MiB HTTP bodies, two catalog
+requests at a time, 10-second connect/30-second request/300-second sync bounds and
+a 10-minute user sign-in deadline. Cancellation aborts requests before reconciliation;
+429/503 fails safely without switching identities or bypassing provider limits.
 
-Only HTTPS GOG/auth/login/menu domains may navigate the top-level surface.
-menu.gog.com/v1/account/basic verifies isLoggedIn, userId and username. A constant
-browser-side projection excludes the endpoint's accessToken before returning
-anything to Rust. Account products are read through
-www.gog.com/account/getFilteredProducts?hiddenFlag=0&mediaType=1&page=N&sortBy=title
-in the same session. Required page/total counters, unique product IDs, title and
-game/movie flags are validated; all pages stage in memory before one transaction.
-The account ID is rechecked after the final page. Limits: 500 pages, 100,000
-products, 1,000 products/page, 8 MiB projected response, 30-second startup,
-45-second page and 5/10-minute refresh/interactive deadlines. HTTP 429/503 permits
-two cancellable 60-second delayed retries; 401/403 requests reconnection.
-Required ownership does not depend on optional stats. Product category is retained
-where supplied; this query is not a promise to enumerate every hidden item or
-standalone DLC. These web endpoints are unofficial and can change.
+Real native acceptance: **329 unique owned observations over four pages**,
+**301 game-classified + 26 DLC + two unclassified**. Multiple fresh-process saved
+refreshes used the same authorized identity without login. A SQLite online-backup
+copy retained **1,751 games**, canonical IDs, profiles, user edits, metadata, jobs
+and the original helper observations. No artwork jobs were queued. Two legacy
+fallback classifications were corrected as metadata; immutable IDs were preserved.
+Completeness covers this library query, not every possible provider entitlement.
+The Sources card uses the same connector and database transaction as this acceptance
+harness; broad interactive MFA/region/challenge coverage remains pending.
 
-Connected means a fresh verified inventory was reconciled during this process.
-On restart/import/restore, persisted native/helper Connected is downgraded to
-NeedsUserAction pending explicit verification. Cached records remain browsable.
-GOG disconnect clears only BOHCA's browser data; remote account-wide token
-revocation is not claimed. A different account scope requires explicit disconnect.
+Disconnect cancels the active task before clearing only BOHCA's refresh token and
+browser data. Other launcher/browser sessions remain untouched. Account-wide remote
+revocation is not claimed. Schema 6 retires the previous helper association without
+mapping its changeable display name to a native ID or relabeling historical evidence.
+Historical/manual observations remain readable, including existing Legendary JSON.
 
-Real acceptance: Epic sign-in succeeded, 303 top-level plus 26 DLC records were
-loaded, and a saved-session repeat added no duplicates. GOG user-controlled login
-loaded 190 products over two pages; a fresh saved-session process verified the
-same ID and repeated without another login. These exercised the connector and
-transaction paths also used by native Sources; fixture tests are separate.
-The existing 1,232-game collection now has 1,751 canonical games. All 217 Amazon
-cached records remain. No artwork jobs were automatically queued.
+## GOG account connection and coverage
 
-GOGDL's current [CLI](https://github.com/Heroic-Games-Launcher/heroic-gogdl) was
-reviewed for authentication/download capabilities, but is not presented as a
-verified Windows owned-inventory JSON command. LGOGDownloader's main supported
-environment likewise was not adopted as a Windows dependency. Its JSON format
-remains an advanced file-import fallback. File imports are self-declared manual
-snapshots with no authenticated connection or completeness claim.
+GOG retains a separate `<data-dir>/auth/gog` WebView2 session. The account endpoint
+`menu.gog.com/v1/account/basic` projects only isLoggedIn/userId/username; its token
+never enters Rust. Visible products use `getFilteredProducts?hiddenFlag=0&mediaType=1`;
+a separate `hiddenFlag=1` pass is staged independently. These parameters are grounded
+in [LGOGDownloader's actual visible/hidden loop](https://github.com/Sude-/lgogdownloader/blob/master/src/website.cpp).
+Every stated page, total, product ID and game/movie flag is checked. Hidden/visible
+products deduplicate by stable ID. If optional hidden retrieval fails, no partial
+hidden records commit: verified visible records remain, coverage is marked partial,
+and the final account identity check is still mandatory. Zero hidden products is a
+valid empty optional result, not evidence that primary ownership is empty.
 
-Steam remains user-key API access, not OAuth login. Amazon remains cached/local
-only; Xbox account/Game Pass services are not implemented. No third-party service
-integration grants subscription status merely because a game is owned.
+Sources persists/displays query coverage through synchronization history: visible,
+hidden, added hidden IDs, declared DLC, unclassified and excluded products. A missing
+category retains the schema-5 compatibility value but is counted as unclassified,
+not asserted as a proven base game. Nested DLC, soundtracks, bundles and deluxe
+entitlements are not comprehensively verified; a zero declared-DLC count is not a
+claim that the user owns no DLC. `gameDetails/*.json` download groups were investigated
+but are not imported as standalone entitlements without verified stable product IDs.
+
+The top-level navigation policy permits exact trusted HTTPS GOG origins. Google is
+only allowed after the official `external-accounts.gog.com/login/providers/google/init`
+transition, with an expected Google OAuth endpoint, exact GOG return URI and matching
+state. Uninitialized providers, duplicate/mismatched state, spoofed domains, userinfo,
+non-443 ports and arbitrary HTTPS are blocked. Popups reroute into the same isolated
+surface only after policy checks. A recognized return starts account verification;
+Sources keeps an explicit verify fallback for unrecognized inline login completion.
+No redirect/window closure alone is accepted as successful authentication.
+
+The official GOG login page/Google init redirect and policy tests were verified.
+**Live Google/MFA acceptance remains pending. Apple has no verified official route**
+and is not enabled. These protocol checks do not claim successful federated login.
+Regular GOG sign-in and saved-session identity were previously live verified.
+Current acceptance returned **190 visible products over two pages plus zero hidden
+products in one page**, retained all 1,751 games and did not add jobs. Optional stats
+and broader extras do not gate primary ownership. Web endpoints remain unofficial.
+
+Both account sign-in windows need Microsoft WebView2 Evergreen Runtime; the loader
+is statically linked so ordinary offline use does not require it. It is not silently
+installed. Reopen/import/restore cannot manufacture Connected; explicit verification
+is required. Steam remains a user-key API, Amazon cached/local only, and Xbox/Game
+Pass/subscription account services remain unimplemented.

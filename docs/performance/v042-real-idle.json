@@ -1,0 +1,22 @@
+{
+  "FrameLatency": 2,
+  "DisplayHz": 120,
+  "TargetFps": 120,
+  "ObservedUiFps": null,
+  "P95FrameStartIntervalMs": null,
+  "Games": 1751,
+  "Mode": "idle",
+  "Backend": "default",
+  "PowerPreference": "default",
+  "Width": 1288,
+  "Height": 847,
+  "WindowReadyMs": 99.7,
+  "FirstUiFrameMs": 679,
+  "WorkingSetMiB": 160.6,
+  "PrivateMiB": 226.9,
+  "PeakWorkingSetMiB": 161.1,
+  "MeanCpuUiMs": 1.168624,
+  "P95CpuUiMs": 1.9012,
+  "Exit": 0,
+  "ProcessToFirstUiFrameMs": 691.2
+}

@@ -281,6 +281,9 @@ impl Completed {
     }
 }
 impl NewWindow {
+    pub fn uri(&self) -> String {
+        text(|p| unsafe { self.0.Uri(p) })
+    }
     pub fn set_handled(&self, value: bool) -> Result<()> {
         unsafe {
             self.0.SetHandled(value)?;

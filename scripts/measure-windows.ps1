@@ -59,6 +59,7 @@ try {
         $flag=if($Scroll){'--smoke-scroll'}else{'--smoke-ui'}
         $timer=[Diagnostics.Stopwatch]::StartNew()
         $process=Start-Process -FilePath $exe -ArgumentList @($flag,'--fps',[string]$Fps,'--frame-latency',[string]$FrameLatency,'--data-dir',('"'+$data+'"')) -WindowStyle Hidden -PassThru
+        $createdUtc=$process.StartTime.ToUniversalTime()
         $ready=$null;$working=$null;$private=$null;$peak=0.;$width=$null;$height=$null;$displayHz=$null
         while(!$process.HasExited -and $timer.Elapsed.TotalSeconds -lt 20){
             $sample=Get-Process -Id $process.Id -ErrorAction SilentlyContinue
@@ -79,16 +80,24 @@ try {
         $process.WaitForExit()
         if($process.ExitCode -ne 0){throw "Native benchmark exited $($process.ExitCode); see $data\logs"}
         $log=Get-ChildItem -LiteralPath (Join-Path $data 'logs') -File | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-        $lines=Get-Content -LiteralPath $log.FullName
+        # Daily logs can contain earlier runs, including a scrolling cadence in
+        # an idle run. Only this process's timestamp range is evidence.
+        $lines=Get-Content -LiteralPath $log.FullName | Where-Object {
+            $_ -match '^(\d{4}-\d{2}-\d{2}T[0-9:.]+Z)' -and
+            [DateTimeOffset]::Parse($Matches[1]).UtcDateTime -ge $createdUtc
+        }
         $first=$lines | Where-Object {$_ -match 'first native UI frame'} | Select-Object -Last 1
         $complete=$lines | Where-Object {$_ -match 'UI smoke completed'} | Select-Object -Last 1
+        if(!$first -or !$complete){throw 'Current process did not record first-frame and completed-smoke evidence'}
         $firstMs=if($first -match 'elapsed_ms=(\d+)'){[int]$Matches[1]}else{$null}
+        $processFirstMs=if($first -match '^(\d{4}-\d{2}-\d{2}T[0-9:.]+Z)'){[math]::Round(([DateTimeOffset]::Parse($Matches[1]).UtcDateTime-$createdUtc).TotalMilliseconds,1)}else{$null}
         $mean=if($complete -match 'mean_ui_ms=([\d.]+)'){[double]$Matches[1]}else{$null}
         $p95=if($complete -match 'p95_ui_ms=([\d.]+)'){[double]$Matches[1]}else{$null}
         $cadence=$lines | Where-Object {$_ -match 'Native UI frame-start cadence'} | Select-Object -Last 1
         $observed=if($cadence -match 'observed_ui_fps=([\d.]+)'){[double]$Matches[1]}else{$null}
         $intervalP95=if($cadence -match 'p95_interval_ms=([\d.]+)'){[double]$Matches[1]}else{$null}
         $row=[pscustomobject]@{FrameLatency=$FrameLatency;DisplayHz=$displayHz;TargetFps=$Fps;ObservedUiFps=$observed;P95FrameStartIntervalMs=$intervalP95;Games=$count;Mode=if($Scroll){'scroll'}else{'idle'};Backend=$Backend;PowerPreference=$PowerPreference;Width=$width;Height=$height;WindowReadyMs=$ready;FirstUiFrameMs=$firstMs;WorkingSetMiB=$working;PrivateMiB=$private;PeakWorkingSetMiB=[math]::Round($peak,1);MeanCpuUiMs=$mean;P95CpuUiMs=$p95;Exit=$process.ExitCode}
+        $row | Add-Member -NotePropertyName ProcessToFirstUiFrameMs -NotePropertyValue $processFirstMs
         $results+=$row;$row | ConvertTo-Json -Compress | Write-Host
     }
     $output=Join-Path $repo ("target\"+$(if($ReportName){$ReportName}else{"benchmark-$Backend-$PowerPreference-$(if($Scroll){'scroll'}else{'idle'})-$Fps-latency$FrameLatency"})+'.json')

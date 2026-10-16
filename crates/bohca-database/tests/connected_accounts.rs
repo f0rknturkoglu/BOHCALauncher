@@ -218,3 +218,98 @@ fn v4_upgrade_and_restore_preserve_manual_scope_and_positive_evidence() -> Resul
     assert_eq!(db.store_accounts()?[0].account_key, "snapshot:fixture");
     Ok(())
 }
+
+#[test]
+fn v5_native_cutover_preserves_helper_evidence_without_aliasing_display_name() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library.db");
+    let mut db = Database::open(&path)?;
+    apply(
+        &mut db,
+        &inventory(Source::Epic, "Old display name", &["101"]),
+    )?;
+    let original = db.library()?[0].id.clone();
+    db.set_override(&original, "title", Some("User title"))?;
+    drop(db);
+    let conn = rusqlite::Connection::open(&path)?;
+    conn.execute("UPDATE store_accounts SET state='Connected'", [])?;
+    let mut settings = serde_json::to_value(Settings::default())?;
+    settings["offline"] = serde_json::json!(true);
+    settings["legendary_path"] = serde_json::json!("C:/fixture/retired-helper.exe");
+    conn.execute(
+        "INSERT OR REPLACE INTO settings VALUES('application',?1)",
+        [settings.to_string()],
+    )?;
+    conn.pragma_update(None, "user_version", 5)?;
+    drop(conn);
+    let mut db = Database::open(&path)?;
+    let historical = db.store_accounts()?.remove(0);
+    assert_eq!(historical.mode, ConnectionMode::Legendary);
+    assert_eq!(historical.state, AccountState::NotConnected);
+    assert_eq!(historical.account_key, "epic-helper:Old display name");
+    assert!(db.settings()?.offline);
+    let mut native = inventory(Source::Epic, "Current display name", &["101"]);
+    native.mode = ConnectionMode::EpicNative;
+    native.account_key = "epic:00000000000000000000000000000001".into();
+    native.identity_kind = "provider_id".into();
+    native.complete = true;
+    native.inventory.snapshot.complete = true;
+    native.inventory.snapshot.games[0]
+        .identities
+        .insert("content_type".into(), "unclassified".into());
+    native.inventory.identities.insert(
+        "101".into(),
+        native.inventory.snapshot.games[0].identities.clone(),
+    );
+    apply(&mut db, &native)?;
+    let game = db.library()?.remove(0);
+    assert_eq!(game.id, original);
+    assert_eq!(game.title, "User title");
+    assert!(
+        game.records[0]
+            .observations
+            .iter()
+            .any(|o| o.origin == "helper")
+    );
+    assert!(
+        game.records[0]
+            .observations
+            .iter()
+            .any(|o| o.origin == "native")
+    );
+    let mut conflict = native.clone();
+    conflict.inventory.snapshot.games[0]
+        .identities
+        .insert("namespace".into(), "wrong".into());
+    conflict.inventory.identities.insert(
+        "101".into(),
+        conflict.inventory.snapshot.games[0].identities.clone(),
+    );
+    assert!(apply(&mut db, &conflict).is_err());
+    assert_eq!(db.library()?[0].id, original);
+    let export = dir.path().join("native.json");
+    db.export_json(&export)?;
+    let text = std::fs::read_to_string(&export)?;
+    assert!(!text.contains("legendary_path"));
+    assert!(!text.contains("refresh_token"));
+    let mut restored = Database::open(&dir.path().join("restored.db"))?;
+    restored.import_json(&export)?;
+    assert_eq!(
+        restored.store_accounts()?[0].mode,
+        ConnectionMode::EpicNative
+    );
+    assert_eq!(
+        restored.store_accounts()?[0].state,
+        AccountState::NeedsUserAction
+    );
+    assert_eq!(restored.library()?[0].id, original);
+    assert!(
+        std::fs::read_dir(dir.path())?
+            .filter_map(Result::ok)
+            .any(|p| p
+                .file_name()
+                .to_string_lossy()
+                .starts_with("before-schema-6-"))
+    );
+    Ok(())
+}

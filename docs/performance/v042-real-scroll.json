@@ -1,0 +1,22 @@
+{
+  "FrameLatency": 2,
+  "DisplayHz": 120,
+  "TargetFps": 120,
+  "ObservedUiFps": 112.14240341535844,
+  "P95FrameStartIntervalMs": 9.2158,
+  "Games": 1751,
+  "Mode": "scroll",
+  "Backend": "default",
+  "PowerPreference": "default",
+  "Width": 1288,
+  "Height": 847,
+  "WindowReadyMs": 120.4,
+  "FirstUiFrameMs": 628,
+  "WorkingSetMiB": 161.2,
+  "PrivateMiB": 229.0,
+  "PeakWorkingSetMiB": 161.2,
+  "MeanCpuUiMs": 0.869899632352942,
+  "P95CpuUiMs": 1.4446,
+  "Exit": 0,
+  "ProcessToFirstUiFrameMs": 640.9
+}

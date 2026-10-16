@@ -1,7 +1,7 @@
 //! Explicit live acceptance harness; the same connector/database paths as Sources.
 //! Default to a new directory/copy. Explicit --apply-to-library delivers a verified
 //! inventory to a selected library, first saving an online recovery backup.
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use bohca_core::*;
 use bohca_database::Database;
 use std::{
@@ -15,7 +15,7 @@ fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     ensure!(
         args.len() >= 2,
-        "Usage: account_connection epic|gog ABSOLUTE_NEW_DATA_DIRECTORY [LEGENDARY_EXE] [saved]"
+        "Usage: account_connection epic|gog ABSOLUTE_NEW_DATA_DIRECTORY [saved]"
     );
     let root = PathBuf::from(&args[1]);
     ensure!(root.is_absolute(), "Use an absolute test directory");
@@ -31,7 +31,7 @@ fn main() -> Result<()> {
         old.backup(
             rusqlite::MAIN_DB,
             root.join("backups")
-                .join(format!("before-account-041-{}.sqlite3", Uuid::new_v4())),
+                .join(format!("before-account-042-{}.sqlite3", Uuid::new_v4())),
             None,
         )?;
     }
@@ -47,8 +47,7 @@ fn main() -> Result<()> {
     let cancel = Arc::new(AtomicBool::new(false));
     let run = db.begin_sync(source, SnapshotScope::Account)?;
     let result = if source == Source::Epic {
-        let helper = PathBuf::from(args.get(2).context("Legendary path required")?);
-        bohca_connectors::accounts::epic(&helper, connect, &cancel, &progress)
+        bohca_connectors::epic::connect(root.join("auth/epic"), connect, cancel, progress)
     } else {
         let verify = Arc::new(AtomicBool::new(false));
         if connect {
@@ -68,13 +67,6 @@ fn main() -> Result<()> {
     match result {
         Ok(inventory) => {
             db.apply_connected_inventory(run, &inventory)?;
-            if delivery && source == Source::Epic {
-                let mut settings = db.settings()?;
-                settings.legendary_path = Some(PathBuf::from(
-                    args.get(2).context("Legendary path required")?,
-                ));
-                db.save_settings(&settings)?;
-            }
             let count = inventory.inventory.snapshot.games.len();
             println!(
                 "VERIFIED: mode={:?}; observations={count}; pages={}; requested_inventory_complete={}; library_games={}",

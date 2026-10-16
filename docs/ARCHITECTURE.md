@@ -5,7 +5,7 @@
 | Crate | Responsibility / direct dependencies |
 |---|---|
 | bohca-core | Serde domain DTOs, stable UUIDs, source/capability models, typed launch targets and input validation. No GUI/SQLite/HTTP. |
-| bohca-database | rusqlite (bundled SQLite), schema v4, transactions, reconciliation, overrides, sessions, durable jobs, consistent backups/exports. |
+| bohca-database | rusqlite (bundled SQLite), schema v6, transactions, reconciliation, overrides, sessions, durable jobs, consistent backups/exports. |
 | bohca-connectors | Bounded Valve KeyValues parser, Steam/Epic local discovery, GOG and Amazon adapters; bounded indexed identity candidate generation lives in core. Depends on core/platform, not GUI. |
 | bohca-platform-windows | Windows registry, WinRT package enumeration/activation, URI handoff, Windows Credential Manager, direct process launch, user data paths. |
 | bohca-metadata | reqwest/rustls, SteamGridDB/IGDB/Steam Web API clients, throttling, URL/body/image limits, atomic artwork/thumbnail writes. |
@@ -95,23 +95,24 @@ metadata. Store counters and indexed candidate membership are computed outside
 rendering; texture handles retain the existing 48-entry LRU and 16 pending decodes.
 
 Authentication state, request progress, inventory timestamps and cached records
-are distinct. Epic runs a hash-locked optional Legendary process; GOG runs a
-temporary app-owned STA WebView2 session. Neither is created to render a library.
-Progress travels through bounded channels. Each source allows one active scan/
-account operation, cancellation and shutdown. Offline mode blocks new account
-work and cancels active Epic/GOG connections. Credentials remain with Legendary
-or in BOHCA's Windows-protected browser profile, outside SQLite/export DTOs.
-Narrow browser-side projections prevent GOG access tokens entering Rust.
+are distinct. Epic uses native Rust OAuth/HTTPS and an isolated STA sign-in window;
+GOG uses a temporary app-owned STA WebView2 session. Neither renders the library.
+Epic refresh tokens remain in Windows Credential Manager; access tokens stay in
+memory. GOG retains its Windows-protected BOHCA browser profile. Narrow projections
+exclude GOG tokens and capture only the expected Epic authorization response.
+Each source permits one active operation. Disconnect cancels it before clearing
+BOHCA-owned session state. Offline mode cancels account work and blocks new requests.
 
-Verified inventories stage off-thread, verify identities and page/count contracts,
-then reuse the existing reconciliation transaction. Schema 5 adds helper/native
-origins and connection metadata without changing canonical identity. Scope switches
-require explicit disconnect. Historical positives, profiles, user edits and review
-decisions remain authoritative; no title match auto-merges and no absence revokes.
-Persisted Connected becomes NeedsUserAction after process restart, JSON import
-or backup restore. An explicit saved-session sync verifies online before reconnecting.
-The small COM boundary owns STA initialization, callback registrations and window/
-controller lifetime; the static loader needs Evergreen Runtime only during GOG work.
+Verified inventories stage off-thread, check identities before/after retrieval and
+page/count contracts, then use the existing reconciliation transaction. Schema 6
+retires helper associations without aliasing display names to native provider IDs
+or relabeling helper observations. Namespace/catalog IDs remain immutable; native
+classification corrections produce metadata diffs. Canonical IDs, edits, review
+decisions and profiles are retained. No title match auto-merges or absence revokes.
+Persisted Connected becomes NeedsUserAction after restart/import/restore until an
+explicit online sync. The COM boundary owns callback registrations, windows and
+controllers; the static loader needs Evergreen Runtime only for account browser work.
+No startup authentication browser, helper process or background account refresh is added.
 
 Settings.offline suppresses new provider work and pauses active asset jobs.
 API/CDN responses share bounded backoff, and the image worker repairs a missing

@@ -2,6 +2,7 @@
 pub mod account_import;
 pub mod accounts;
 mod amazon;
+pub mod epic;
 pub mod vdf;
 pub use amazon::Amazon;
 use anyhow::{Context, Result, bail, ensure};
@@ -44,7 +45,7 @@ pub fn account_capabilities(source: Source) -> AccountCapabilities {
         login: matches!(source, Source::Epic | Source::Gog),
         limitation: match source {
             Source::Epic => {
-                "Optional verified Legendary 0.21.1 bridge; credentials stay with Legendary. Helper display name is not an immutable Epic account ID."
+                "BOHCA sign-in window; session protected by Windows Credential Manager. Native account ID and paginated game inventory; unofficial service compatibility may change."
             }
             Source::Gog => {
                 "BOHCA-owned GOG WebView2 session; official login, verified account ID and paginated owned-product query."
