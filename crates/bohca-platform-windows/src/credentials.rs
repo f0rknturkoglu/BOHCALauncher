@@ -10,7 +10,14 @@ use windows::{
 
 fn target(name: &str) -> Result<Vec<u16>> {
     ensure!(
-        ["steamgriddb", "igdb_client_id", "igdb_token", "steam_key"].contains(&name)
+        [
+            "steamgriddb",
+            "igdb_client_id",
+            "igdb_token",
+            "steam_key",
+            "itch_key",
+        ]
+        .contains(&name)
             || name
                 .strip_prefix("epic_refresh_")
                 .is_some_and(|v| v.len() == 64 && v.bytes().all(|b| b.is_ascii_hexdigit()))

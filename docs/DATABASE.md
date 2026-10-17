@@ -216,3 +216,24 @@ never as BOHCA-tracked sessions; imported last-played dates are stored as
 `playnite_id` is added to the accepted `catalog_identity` field set. A recovery
 backup is created before the single-transaction apply, and re-import is
 idempotent.
+
+## Schema 9 Ubisoft, Battle.net and itch.io provenance (0.6.0)
+
+Schema 1–8 upgrades create a `before-schema-9-<timestamp>.sqlite3` SQLite online
+backup before advancing the schema version to `9` in a single transaction.
+
+- **New sources**: `ubisoft`, `battlenet`, and `itch` are accepted in
+  `source_accounts`, `catalog_entries`, `catalog_identities`, `sync_runs`, and
+  portable JSON v1 exports/imports.
+- **Connection modes**: `itch_api` is accepted as an authenticated account
+  connection mode for itch.io owned-library synchronization alongside `local_scan`
+  and `manual`.
+- **Catalog identity fields**:
+  - `itch_claim_type`: Records whether an itch.io owned key came from a
+    `purchase` or a `claimed` key without storing raw download key secrets.
+  - `battlenet_region` and `battlenet_branch`: Record the installed Battle.net
+    region and active tag parsed from `product.db`.
+- **Cross-source Playnite linking**: Playnite JSON imports now match existing
+  canonical BOHCA copies across Steam, Epic, GOG, Amazon, Xbox, Ubisoft Connect,
+  Battle.net, and itch.io when both `(source, source_id)` match exactly.
+

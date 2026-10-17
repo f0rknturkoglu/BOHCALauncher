@@ -1,10 +1,8 @@
-# Source expansion roadmap (post-0.5.0)
+# Source expansion roadmap (updated in 0.6.0)
 
-Engineering comparison of candidate game ecosystems for BOHCA. This document is
-a grounded plan, not a claim that any connector below is implemented. No new
-account login flow was built in 0.5.0. The goal is to rank the next sources by
-value, risk and end-user friction, and to state honestly which form of support
-is realistically achievable.
+Engineering comparison of game ecosystems for BOHCA. In **v0.6.0**, **Ubisoft Connect**,
+**Battle.net**, and **itch.io** were promoted from roadmap candidates to first-class
+implemented sources.
 
 ## Capability legend
 
@@ -22,43 +20,44 @@ trait or a settings label does not count as a source.
 
 ## Comparison
 
-| Source | Installed discovery | Owned account library | Account method | Launch | Confidence | Maintenance risk |
+| Source | Installed discovery | Owned account library | Account method | Launch | Status in 0.6.0 | Maintenance risk |
 |---|---|---|---|---|---|---|
-| **Ubisoft Connect** | Registry `SOFTWARE\Ubisoft\Launcher\Installs\<id>\InstallDir` (32/64 views); optional client configuration cache | Deferred; no verified credential-free source | Isolated BOHCA sign-in (deferred) | `uplay://launch/<id>/0` or registered EXE | Installed: High. Owned: Low until validated | Medium — launcher/API churn |
-| **Battle.net** | Agent `product.db` (SQLite) plus registry fallback | Deferred; multi-region/account complications | Isolated BOHCA sign-in (deferred) | `battlenet://` / registered EXE | Installed: High. Owned: Low | Medium |
-| **EA App** | Registry `SOFTWARE\Electronic Arts\EA Games` / legacy Origin keys | Blocked: older Origin endpoints are obsolete and unverified | None safe today | Registered EXE / `origin2://` | Installed: High. Owned: Blocked | High (legacy) / Low (installs) |
-| **itch.io** | `%APPDATA%\itch\apps` manifests, or `butler`/`butlerd` if present | Possible via user API key | User API key (public API) | Registered EXE / `itch://` | Installed: Medium. Owned: Medium | Low–Medium |
-| **Rockstar Games Launcher** | Registry `SOFTWARE\Rockstar Games\<title>\InstallFolder` | Blocked: no public account API | None safe today | Registered EXE / `rockstar://` | Installed: High. Owned: Blocked | Low |
-| **Humble Bundle** | Installed apps are DRM-free (file scan, not a launcher) | Possible via user API key | User API key | Registered EXE | Owned: Medium | Low |
-| **Riot Client** | Registry / installed client files | Blocked: no public owned-games API | None safe today | Registered EXE | Installed: Medium. Owned: Blocked | Medium |
-| **Standalone DRM-free** | User-selected EXE/folders | Not applicable | Manual | Manual profile | High | None |
-| **IndieGala / others** | Key-based downloads | Not a launcher library | Manual/keys | Manual profile | Low | Low |
+| **Ubisoft Connect** | Registry `SOFTWARE\Ubisoft\Launcher\Installs\<id>\InstallDir` (32/64 views) + read-only `configurations` cache enrichment | Deferred; no verified credential-free source | None (honestly labeled installed-only) | `uplay://launch/<id>/0` or registered EXE | **Implemented (local discovery + launch)** | Low–Medium |
+| **Battle.net** | Agent `product.db` (**Protobuf** binary, not SQLite) + `.product.db` + Windows Uninstall registry fallback | Deferred; multi-region/account complications | None (honestly labeled installed-only) | `battlenet://<product>` or registered EXE | **Implemented (local discovery + launch)** | Low–Medium |
+| **itch.io** | Read-only `%APPDATA%\itch\db\butler.db` (`caves`) + `.itch.toml` manifest parsing (no `butlerd` dependency) | Official itch.io API (`/profile` + paginated `/profile/owned-keys`) | Personal API key in WinCred (`itch_key`) or optional OAuth 2.0 loopback | Registered EXE or `https://itch.io` store page | **Implemented (owned account sync + local discovery + launch)** | Low |
+| **EA App** | Registry `SOFTWARE\Electronic Arts\EA Games` / legacy Origin keys | Blocked: older Origin endpoints are obsolete and unverified | None safe today | Registered EXE / `origin2://` | Planned (installed-only) | High (legacy) / Low (installs) |
+| **Rockstar Games Launcher** | Registry `SOFTWARE\Rockstar Games\<title>\InstallFolder` | Blocked: no public account API | None safe today | Registered EXE / `rockstar://` | Planned (installed-only) | Low |
+| **Humble Bundle** | Installed apps are DRM-free (file scan, not a launcher) | Possible via user API key | User API key | Registered EXE | Planned | Low |
+| **Riot Client** | Registry / installed client files | Blocked: no public owned-games API | None safe today | Registered EXE | Planned | Medium |
+| **Standalone DRM-free** | User-selected EXE/folders | Not applicable | Manual | Manual profile | Implemented (`Source::Manual`) | None |
+| **IndieGala / others** | Key-based downloads | Not a launcher library | Manual/keys | Manual profile | Manual | Low |
 
-## Ranked recommendation
+## 0.6.0 implementation notes & technical corrections
 
-1. **Ubisoft Connect — validated local-client discovery first.** Highest value:
-   many installed titles expose a stable registry install path and product id.
-   Add a local discovery connector that records installations only, plus an
-   optional `uplay://` launch target. Do **not** claim owned-library support
-   until a user-authenticated flow is verified live. Low implementation risk,
-   immediate usefulness.
-2. **Battle.net — validated local-client cache.** `product.db` is a small SQLite
-   database BOHCA can read read-only using the same online-backup safety pattern
-   already used for Amazon. Multi-account and game-region entries must be
-   handled conservatively; subscription/game-account rows are never ownership.
-3. **EA App — installed-only discovery.** Modern EA App installs are in the
-   registry. Reusing obsolete Origin authentication endpoints is explicitly out
-   of scope; ship installed-only support and a clear "account library not
-   available" label rather than a broken login.
-4. **itch.io — local installs plus optional user API key.** The public API key
-   gives an honest owned-library list; local installs can be discovered from the
-   itch app. Avoid requiring `butlerd`; treat a running daemon as an optional
-   accelerator, never a dependency.
-5. **Rockstar — installed-only discovery.** Registry records and registered EXE
-   launch are straightforward; the account library has no public API, so it
-   stays installed-only.
-6. **Humble Bundle / Riot / IndieGala — later, lower priority.** Humble can grow
-   via a user API key; Riot and most key stores remain installed-only or manual.
+1. **Ubisoft Connect — validated local-client discovery & launch (`Source::Ubisoft`).**
+   Reads `HKLM` and `HKCU` (`KEY_WOW64_32KEY` and `KEY_WOW64_64KEY`) under
+   `SOFTWARE\Ubisoft\Launcher\Installs\<id>`, enriches titles and executables
+   from `%LocalAppData%\Ubisoft Game Launcher\cache\configuration\configurations`
+   (read-only, bounded), and creates both `uplay://launch/<id>/0` and direct
+   executable launch profiles when observed. Never claims account ownership.
+2. **Battle.net — Protobuf `product.db` correction (`Source::BattleNet`).**
+   Earlier roadmap notes mistakenly described `%ProgramData%\Battle.net\Agent\product.db`
+   as SQLite. Inspection confirmed `product.db` (and per-install `.product.db`) is
+   a **Protocol Buffers** binary file containing `ProductInstall` records (`uid`,
+   `product_code`, `CachedProductState.BaseProductState.installed`, `install_path`,
+   `playable`, `region`, `branch`). BOHCA 0.6.0 includes a dedicated, bounds-checked
+   wire-format Protobuf parser that excludes the `agent` and `bna` bootstrap entries,
+   pairs with a Windows `Uninstall` registry fallback, and launches via
+   `battlenet://<code_or_uid>` or discovered executables.
+3. **itch.io — owned API library + read-only `butler.db` (`Source::Itch`).**
+   Supports full owned-library synchronization via a personal API key stored in
+   Windows Credential Manager (`itch_key`) or optional OAuth 2.0 loopback
+   implicit flow (`itch_client_id`), querying `GET /profile` and paginated
+   `GET /profile/owned-keys`, deduplicating multiple download keys per game ID
+   without storing raw key secrets, and recording `itch_claim_type`. Local
+   installations are discovered read-only from `%APPDATA%\itch\db\butler.db`
+   (`caves` table via a private temporary replica) and `.itch.toml` manifests
+   without requiring a running `butlerd` daemon.
 
 ### Why not "just add five providers"
 

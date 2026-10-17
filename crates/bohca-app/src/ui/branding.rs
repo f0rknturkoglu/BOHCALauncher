@@ -113,6 +113,9 @@ pub(super) fn provider_heading(ui: &mut egui::Ui, source: Source, subtitle: &str
         Source::Gog => Some(include_bytes!("../../assets/providers/gog.png")),
         Source::Amazon => Some(include_bytes!("../../assets/providers/amazon.png")),
         Source::Xbox => Some(include_bytes!("../../assets/providers/xbox.png")),
+        Source::Ubisoft => Some(include_bytes!("../../assets/providers/ubisoft.png")),
+        Source::BattleNet => Some(include_bytes!("../../assets/providers/battlenet.png")),
+        Source::Itch => Some(include_bytes!("../../assets/providers/itch.png")),
         Source::Manual => None,
     };
     ui.horizontal(|ui| {
@@ -159,6 +162,58 @@ pub(super) fn provider_heading(ui: &mut egui::Ui, source: Source, subtitle: &str
             ui.label(RichText::new(subtitle).small().weak());
         });
     });
+}
+
+pub(super) fn source_badge(ui: &mut egui::Ui, source: Source) {
+    let bytes: Option<&'static [u8]> = match source {
+        Source::Steam => Some(include_bytes!("../../assets/providers/steam.png")),
+        Source::Epic => Some(include_bytes!("../../assets/providers/epic.png")),
+        Source::Gog => Some(include_bytes!("../../assets/providers/gog.png")),
+        Source::Amazon => Some(include_bytes!("../../assets/providers/amazon.png")),
+        Source::Xbox => Some(include_bytes!("../../assets/providers/xbox.png")),
+        Source::Ubisoft => Some(include_bytes!("../../assets/providers/ubisoft.png")),
+        Source::BattleNet => Some(include_bytes!("../../assets/providers/battlenet.png")),
+        Source::Itch => Some(include_bytes!("../../assets/providers/itch.png")),
+        Source::Manual => None,
+    };
+    egui::Frame::new()
+        .fill(Color32::from_rgb(31, 36, 46))
+        .corner_radius(8)
+        .inner_margin(egui::Margin::symmetric(8, 4))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                if let Some(bytes) = bytes {
+                    let id = egui::Id::unique(("provider-logo", source));
+                    let mut texture = ui.ctx().data(|d| d.get_temp::<egui::TextureHandle>(id));
+                    if texture.is_none()
+                        && let Ok(image) = image::load_from_memory(bytes)
+                    {
+                        let rgba = image.to_rgba8();
+                        let image = egui::ColorImage::from_rgba_unmultiplied(
+                            [rgba.width() as usize, rgba.height() as usize],
+                            rgba.as_raw(),
+                        );
+                        texture = Some(ui.ctx().load_texture(
+                            format!("{}-logo", source.key()),
+                            image,
+                            egui::TextureOptions::LINEAR,
+                        ));
+                        if let Some(texture) = &texture {
+                            ui.ctx().data_mut(|d| d.insert_temp(id, texture.clone()));
+                        }
+                    }
+                    if let Some(texture) = texture {
+                        ui.add(
+                            egui::Image::new(&texture)
+                                .fit_to_exact_size(Vec2::splat(16.))
+                                .alt_text(format!("{} logo", source.name())),
+                        );
+                    }
+                }
+                ui.label(RichText::new(source.name()).small().strong());
+            });
+        });
 }
 
 pub(super) fn group<R>(
@@ -224,6 +279,55 @@ impl App {
         if let Some(status) = status {
             ui.label(&status.message);
         }
+        if source == Source::Itch {
+            let has_key = self.credentials.get("itch_key") == Some(&true);
+            let has_oauth = !self.settings.itch_client_id.trim().is_empty();
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .add_enabled(
+                        !busy && !source_busy && !self.settings.offline && has_key,
+                        egui::Button::new("Sync itch.io owned library"),
+                    )
+                    .clicked()
+                {
+                    self.send(Command::ConnectAccount {
+                        source: Source::Itch,
+                        interactive: false,
+                    });
+                }
+                if has_oauth
+                    && ui
+                        .add_enabled(
+                            !busy && !source_busy && !self.settings.offline,
+                            egui::Button::new("Sign in with OAuth & sync"),
+                        )
+                        .clicked()
+                {
+                    self.send(Command::ConnectAccount {
+                        source: Source::Itch,
+                        interactive: true,
+                    });
+                }
+                if ui.button("Open itch.io API keys page").clicked() {
+                    self.send(Command::OpenItchApiKeys);
+                }
+                if ui.add_enabled(busy, egui::Button::new("Cancel")).clicked() {
+                    self.send(Command::CancelSource(source));
+                }
+                if ui
+                    .add_enabled(!busy && !source_busy, egui::Button::new("Disconnect"))
+                    .clicked()
+                {
+                    self.send(Command::DisconnectAccount(source));
+                }
+            });
+            ui.small(if has_key {
+                "Personal API key is saved in Windows Credential Manager (slot: itch_key). Sync fetches your profile and all owned download keys."
+            } else {
+                "Generate an API key on itch.io (User Settings → API keys) and save it under Settings → Metadata & keys → itch.io API key to sync owned games."
+            });
+            return;
+        }
         ui.horizontal_wrapped(|ui| {
             for (text, interactive) in [
                 (if native { "Sign in" } else { "Sign in & sync" }, true),
@@ -278,9 +382,9 @@ impl App {
         });
         if native {
             ui.small(match source {
-                Source::Steam=>"OpenID verifies your SteamID. Owned-library sync still uses your Steam API key and privacy settings. Verification can reopen Steam's sign-in window.",
-                Source::Amazon=>"Sign-in verifies your Amazon identity. Import cached games separately in Sources; live Amazon inventory sync is not implemented.",
-                _=>"Sign-in verifies your Xbox profile. Game ownership, Game Pass and subscriptions are not inferred from profile or play history.",
+                Source::Steam => "OpenID verifies your SteamID. Owned-library sync still uses your Steam API key and privacy settings. Verification can reopen Steam's sign-in window.",
+                Source::Amazon => "Sign-in verifies your Amazon identity. Import cached games separately in Sources; live Amazon inventory sync is not implemented.",
+                _ => "Sign-in verifies your Xbox profile. Game ownership, Game Pass and subscriptions are not inferred from profile or play history.",
             });
         }
         if source == Source::Amazon {
@@ -302,6 +406,9 @@ mod tests {
             include_bytes!("../../assets/providers/gog.png"),
             include_bytes!("../../assets/providers/amazon.png"),
             include_bytes!("../../assets/providers/xbox.png"),
+            include_bytes!("../../assets/providers/ubisoft.png"),
+            include_bytes!("../../assets/providers/battlenet.png"),
+            include_bytes!("../../assets/providers/itch.png"),
         ] {
             let image = image::load_from_memory(bytes)?;
             assert!(image.width() > 0 && image.height() > 0);

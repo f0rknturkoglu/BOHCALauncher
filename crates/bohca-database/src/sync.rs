@@ -31,6 +31,8 @@ fn safe_target(value: Option<&LaunchTarget>) -> Option<String> {
         LaunchTarget::Steam { app_id } => format!("Steam {app_id}"),
         LaunchTarget::Epic { app_name } => format!("Epic {app_name}"),
         LaunchTarget::WindowsApp { aumid } => format!("Windows app {aumid}"),
+        LaunchTarget::Ubisoft { game_id } => format!("Ubisoft {game_id}"),
+        LaunchTarget::BattleNet { product } => format!("Battle.net {product}"),
     })
 }
 
@@ -181,13 +183,15 @@ impl Database {
             "Invalid account label"
         );
         match result.mode {
-            ConnectionMode::AmazonNative | ConnectionMode::XboxStore => ensure!(
-                result.identity_kind == "provider_id"
-                    && result
-                        .mode
-                        .valid_inventory_key(inventory.snapshot.source, &result.account_key),
-                "Invalid native inventory scope"
-            ),
+            ConnectionMode::AmazonNative | ConnectionMode::XboxStore | ConnectionMode::ItchApi => {
+                ensure!(
+                    result.identity_kind == "provider_id"
+                        && result
+                            .mode
+                            .valid_inventory_key(inventory.snapshot.source, &result.account_key),
+                    "Invalid native inventory scope"
+                )
+            }
             ConnectionMode::EpicNative => ensure!(
                 inventory.snapshot.source == Source::Epic
                     && result.identity_kind == "provider_id"
@@ -404,6 +408,9 @@ impl Database {
                                 | "content_type"
                                 | "subscription_valid_until"
                                 | "subscription_account"
+                                | "itch_claim_type"
+                                | "battlenet_region"
+                                | "battlenet_branch"
                         ) && !value.is_empty()
                             && value.len() <= 256
                             && !value.chars().any(char::is_control),
@@ -432,7 +439,11 @@ impl Database {
                         || (matches!(
                             key.as_str(),
                             "subscription_valid_until" | "subscription_account"
-                        ) && connected.is_some_and(|c| c.mode == ConnectionMode::XboxStore));
+                        ) && connected.is_some_and(|c| c.mode == ConnectionMode::XboxStore))
+                        || matches!(
+                            key.as_str(),
+                            "itch_claim_type" | "battlenet_region" | "battlenet_branch"
+                        );
                     ensure!(
                         old.as_ref().is_none_or(|v| v == value) || classification,
                         "Catalog identity conflict in {key}; no inventory changes committed. Review source mapping."

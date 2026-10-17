@@ -103,7 +103,15 @@ impl App {
                 "Discover your installed games",
                 "Scan one source at a time. Existing accounts and manual edits stay intact.",
                 |ui| {
-                    for source in [Source::Steam, Source::Epic, Source::Gog, Source::Amazon] {
+                    for source in [
+                        Source::Steam,
+                        Source::Epic,
+                        Source::Gog,
+                        Source::Amazon,
+                        Source::Ubisoft,
+                        Source::BattleNet,
+                        Source::Itch,
+                    ] {
                         let busy = self
                             .data
                             .sources
@@ -238,28 +246,11 @@ impl App {
         if !configured {
             ui.label("Add a SteamGridDB or IGDB key in Setup to enable metadata downloads.");
         }
-        let missing_artwork = self
-            .data
-            .games
-            .iter()
-            .filter(|game| {
-                ArtworkKind::ALL.iter().any(|kind| {
-                    !game
-                        .assets
-                        .iter()
-                        .any(|asset| asset.kind == *kind && asset.path.is_file())
-                })
-            })
-            .count();
-        let need_information = self
-            .data
-            .games
-            .iter()
-            .filter(|game| game.metadata.is_empty())
-            .count();
         ui.small(format!(
-            "{missing_artwork} of {} games miss at least one artwork kind · {need_information} have no structured information",
-            self.data.games.len()
+            "{} of {} games miss at least one artwork kind · {} have no structured information",
+            self.missing_artwork_count,
+            self.data.games.len(),
+            self.need_information_count
         ));
         let count = |state: &str| self.data.jobs.iter().filter(|j| j.state == state).count();
         let pending = count("pending") + count("running");
@@ -319,6 +310,14 @@ pub(super) fn key_instructions(ui: &mut egui::Ui, slot: &str, url: &str) {
                 "Sign in to Steam on the official key page. Copy the existing key, or complete the registration form if offered.",
                 "Paste the Key value below and save it. Steam sign-in alone does not supply an API key.",
                 "In Steam → Edit Profile → Privacy Settings, make Game details Public. Then check your SteamID64 below and sync owned games.",
+            ],
+        ),
+        "itch_key" => (
+            "Open itch.io API keys",
+            &[
+                "Sign in to itch.io and open User Settings → API keys.",
+                "Click Generate new API key, then copy the generated key string.",
+                "Paste the key above and save it in Windows Credential Manager. Then use Sync itch.io owned library in Accounts or Sources.",
             ],
         ),
         _ => return,

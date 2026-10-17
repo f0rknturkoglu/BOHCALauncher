@@ -210,17 +210,208 @@ pub enum Command {
     ImportPlayniteFile,
     ImportPlayniteFolder,
     ApplyPlaynite(bohca_core::playnite::PlayniteImportOptions),
-    Thumbnail(PathBuf),
+    OpenItchApiKeys,
 }
+
+#[derive(Clone, Debug)]
+pub struct ThumbnailRequest {
+    pub path: PathBuf,
+    pub generation: u64,
+    pub priority: u8,
+    pub requested_at: Instant,
+}
+
+pub struct ThumbnailEvent {
+    pub path: PathBuf,
+    pub decode_ms: f64,
+    pub wait_ms: f64,
+    pub result: Result<egui::ColorImage, String>,
+}
+
+struct ThumbnailQueueState {
+    requests: Vec<ThumbnailRequest>,
+    in_flight: HashSet<PathBuf>,
+    current_generation: u64,
+    dropped_stale: u64,
+    shutdown: bool,
+}
+
+pub struct ThumbnailQueue {
+    state: std::sync::Mutex<ThumbnailQueueState>,
+    cvar: std::sync::Condvar,
+}
+
+impl ThumbnailQueue {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self {
+            state: std::sync::Mutex::new(ThumbnailQueueState {
+                requests: Vec::with_capacity(64),
+                in_flight: HashSet::new(),
+                current_generation: 0,
+                dropped_stale: 0,
+                shutdown: false,
+            }),
+            cvar: std::sync::Condvar::new(),
+        })
+    }
+
+    /// Prune queued (not yet started) thumbnail requests that are more than 2
+    /// frames behind the current viewport generation and return their paths so
+    /// the UI can clear them from its pending set.
+    pub fn begin_frame(&self, generation: u64, evicted: &mut Vec<PathBuf>) -> u64 {
+        let Ok(mut guard) = self.state.lock() else {
+            return 0;
+        };
+        guard.current_generation = generation;
+        let mut idx = 0;
+        while idx < guard.requests.len() {
+            if guard.requests[idx].generation + 2 < generation {
+                let stale = guard.requests.swap_remove(idx);
+                guard.dropped_stale += 1;
+                evicted.push(stale.path);
+            } else {
+                idx += 1;
+            }
+        }
+        guard.dropped_stale
+    }
+
+    pub fn refresh(&self, path: &Path, generation: u64, priority: u8) {
+        let Ok(mut guard) = self.state.lock() else {
+            return;
+        };
+        if let Some(existing) = guard.requests.iter_mut().find(|r| r.path == path) {
+            existing.generation = generation;
+            existing.priority = existing.priority.min(priority);
+        }
+    }
+
+    pub fn request(&self, path: PathBuf, generation: u64, priority: u8) -> Option<PathBuf> {
+        let Ok(mut guard) = self.state.lock() else {
+            return None;
+        };
+        if guard.in_flight.contains(&path) {
+            return None;
+        }
+        if let Some(existing) = guard.requests.iter_mut().find(|r| r.path == path) {
+            existing.generation = generation;
+            existing.priority = existing.priority.min(priority);
+            self.cvar.notify_one();
+            return None;
+        }
+        let mut dropped = None;
+        if guard.requests.len() >= 96
+            && let Some((worst_idx, _)) = guard
+                .requests
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, r)| (r.generation, std::cmp::Reverse(r.priority)))
+        {
+            let evicted = guard.requests.swap_remove(worst_idx);
+            guard.dropped_stale += 1;
+            dropped = Some(evicted.path);
+        }
+        guard.requests.push(ThumbnailRequest {
+            path,
+            generation,
+            priority,
+            requested_at: Instant::now(),
+        });
+        self.cvar.notify_one();
+        dropped
+    }
+
+    pub fn counts(&self) -> (usize, usize, u64) {
+        let Ok(guard) = self.state.lock() else {
+            return (0, 0, 0);
+        };
+        (
+            guard.requests.len(),
+            guard.in_flight.len(),
+            guard.dropped_stale,
+        )
+    }
+
+    fn pop_next(&self) -> Option<ThumbnailRequest> {
+        let mut guard = self.state.lock().ok()?;
+        loop {
+            if guard.shutdown {
+                return None;
+            }
+            if let Some((best_idx, _)) = guard
+                .requests
+                .iter()
+                .enumerate()
+                .max_by_key(|(_, r)| (r.generation, std::cmp::Reverse(r.priority)))
+            {
+                let req = guard.requests.swap_remove(best_idx);
+                guard.in_flight.insert(req.path.clone());
+                return Some(req);
+            }
+            guard = self.cvar.wait(guard).ok()?;
+        }
+    }
+
+    pub fn finish(&self, path: &Path) {
+        if let Ok(mut guard) = self.state.lock() {
+            guard.in_flight.remove(path);
+        }
+    }
+
+    fn shutdown(&self) {
+        if let Ok(mut guard) = self.state.lock() {
+            guard.shutdown = true;
+            self.cvar.notify_all();
+        }
+    }
+}
+
 pub struct Worker {
     pub sender: async_mpsc::Sender<Command>,
     pub events: Receiver<Event>,
+    pub thumbnails: Arc<ThumbnailQueue>,
+    pub thumbnail_events: Receiver<ThumbnailEvent>,
     shutdown: Arc<AtomicBool>,
 }
 impl Worker {
     pub fn start(paths: DataPaths, ctx: egui::Context) -> Result<Self> {
         let (sender, commands) = async_mpsc::channel(64);
         let (events_tx, events) = mpsc::sync_channel(64);
+        let (thumb_tx, thumbnail_events) = mpsc::sync_channel(128);
+        let thumbnails = ThumbnailQueue::new();
+        for i in 0..4 {
+            let queue = thumbnails.clone();
+            let tx = thumb_tx.clone();
+            let repaint = ctx.clone();
+            let _ = std::thread::Builder::new()
+                .name(format!("bohca-thumb-{i}"))
+                .spawn(move || {
+                    while let Some(req) = queue.pop_next() {
+                        let decode_start = Instant::now();
+                        let result = bohca_metadata::decode_thumbnail(&req.path)
+                            .map(|(w, h, rgba)| {
+                                egui::ColorImage::from_rgba_unmultiplied([w, h], &rgba)
+                            })
+                            .map_err(|e| format!("{e:#}"));
+                        let decode_ms = decode_start.elapsed().as_secs_f64() * 1000.0;
+                        let wait_ms = req.requested_at.elapsed().as_secs_f64() * 1000.0;
+                        let path = req.path.clone();
+                        if tx
+                            .send(ThumbnailEvent {
+                                path: req.path,
+                                decode_ms,
+                                wait_ms,
+                                result,
+                            })
+                            .is_err()
+                        {
+                            queue.finish(&path);
+                            break;
+                        }
+                        repaint.request_repaint();
+                    }
+                });
+        }
         let shutdown = Arc::new(AtomicBool::new(false));
         let stop = shutdown.clone();
         std::thread::Builder::new()
@@ -255,6 +446,8 @@ impl Worker {
         Ok(Self {
             sender,
             events,
+            thumbnails,
+            thumbnail_events,
             shutdown,
         })
     }
@@ -262,6 +455,7 @@ impl Worker {
 impl Drop for Worker {
     fn drop(&mut self) {
         self.shutdown.store(true, Ordering::Relaxed);
+        self.thumbnails.shutdown();
     }
 }
 fn emit(events: &SyncSender<Event>, ctx: &egui::Context, event: Event) {
@@ -339,15 +533,21 @@ fn credentials(events: &SyncSender<Event>, ctx: &egui::Context) {
         events,
         ctx,
         Event::Credentials(
-            ["steamgriddb", "igdb_client_id", "igdb_token", "steam_key"]
-                .into_iter()
-                .map(|slot| {
-                    (
-                        slot.into(),
-                        platform::read_secret(slot).ok().flatten().is_some(),
-                    )
-                })
-                .collect(),
+            [
+                "steamgriddb",
+                "igdb_client_id",
+                "igdb_token",
+                "steam_key",
+                "itch_key",
+            ]
+            .into_iter()
+            .map(|slot| {
+                (
+                    slot.into(),
+                    platform::read_secret(slot).ok().flatten().is_some(),
+                )
+            })
+            .collect(),
         ),
     );
 }
@@ -458,7 +658,6 @@ async fn run(
     let mut cache_running = false;
     let mut last_cache = Instant::now();
     let mut last_access_refresh = Instant::now();
-    let images = Arc::new(Semaphore::new(4));
     let network = Arc::new(Semaphore::new(2));
     emit(&events, &ctx, Event::Settings(settings.clone()));
     credentials(&events, &ctx);
@@ -494,10 +693,11 @@ async fn run(
                                     });
                                 },
                                 Command::OpenStore(source)=>platform::open_store(source)?,
+                                Command::OpenItchApiKeys=>{platform::open_itch_api_keys_page()?;return Ok(false);},
                                 Command::CancelSource(source)=>{if let Some(cancel)=scans.get(&source){cancel.store(true,Ordering::Relaxed);}},
                                 Command::VerifyGog=>{gog_verify.as_ref().context("Start GOG sign-in first")?.store(true,Ordering::Relaxed);return Ok(false);},
                                 Command::ConnectAccount{source,interactive}=>{
-                                    ensure!(matches!(source,Source::Epic|Source::Gog|Source::Amazon|Source::Xbox),"Account connection unavailable");
+                                    ensure!(matches!(source,Source::Epic|Source::Gog|Source::Amazon|Source::Xbox|Source::Itch),"Account connection unavailable");
                                     ensure!(!scans.contains_key(&source),"A source operation is already running");
                                     let cancel=Arc::new(AtomicBool::new(false));
                                     let verify=Arc::new(AtomicBool::new(false));
@@ -509,19 +709,47 @@ async fn run(
                                     emit(&events,&ctx,Event::AccountActivity{source,busy:true});
                                     let tx=events.clone();let repaint=ctx.clone();
                                     let progress:bohca_connectors::accounts::Progress=Arc::new(move|p|{let _=tx.try_send(Event::AccountProgress(p));repaint.request_repaint();});
-                                    let profile=paths.root.join("auth").join(source.key());
-                                    let market=settings.store_market.clone();
-                                    tasks.spawn_blocking(move||{
-                                        let result=if source==Source::Epic {bohca_connectors::epic::connect(profile,interactive,cancel,progress)}
-                                        else if source==Source::Gog {bohca_connectors::accounts::gog(profile,interactive,verify,cancel,progress)}
-                                        else {
-                                            #[cfg(windows)]
-                                            {bohca_connectors::native_accounts::sync(source,profile,interactive,market,cancel)}
-                                            #[cfg(not(windows))]
-                                            {Err(anyhow::anyhow!("Windows required"))}
-                                        };
-                                        Task::AccountSync{run,source,result}
-                                    });
+                                    if source==Source::Itch {
+                                        let client_id=settings.itch_client_id.trim().to_string();
+                                        let events_cred=events.clone();
+                                        let ctx_cred=ctx.clone();
+                                        tasks.spawn(async move {
+                                            let result=async {
+                                                let token=match platform::read_secret("itch_key")? {
+                                                    Some(token) if !token.trim().is_empty() => token,
+                                                    _ if interactive && !client_id.is_empty() => {
+                                                        let cancel_oauth=cancel.clone();
+                                                        let cid=client_id.clone();
+                                                        let token=tokio::task::spawn_blocking(move || {
+                                                            bohca_connectors::itch::oauth_loopback_token(&cid,&cancel_oauth)
+                                                        }).await.context("itch.io OAuth worker stopped")??;
+                                                        platform::save_secret("itch_key",&token)?;
+                                                        credentials(&events_cred,&ctx_cred);
+                                                        token
+                                                    }
+                                                    _ => {
+                                                        anyhow::bail!("Save an itch.io personal API key in Setup or Settings first (or configure an itch.io OAuth Client ID).");
+                                                    }
+                                                };
+                                                bohca_connectors::itch::fetch_owned_inventory("https://api.itch.io",&token,&cancel,Some(&progress)).await
+                                            }.await;
+                                            Task::AccountSync{run,source,result}
+                                        });
+                                    } else {
+                                        let profile=paths.root.join("auth").join(source.key());
+                                        let market=settings.store_market.clone();
+                                        tasks.spawn_blocking(move||{
+                                            let result=if source==Source::Epic {bohca_connectors::epic::connect(profile,interactive,cancel,progress)}
+                                            else if source==Source::Gog {bohca_connectors::accounts::gog(profile,interactive,verify,cancel,progress)}
+                                            else {
+                                                #[cfg(windows)]
+                                                {bohca_connectors::native_accounts::sync(source,profile,interactive,market,cancel)}
+                                                #[cfg(not(windows))]
+                                                {Err(anyhow::anyhow!("Windows required"))}
+                                            };
+                                            Task::AccountSync{run,source,result}
+                                        });
+                                    }
                                 },
                                 Command::DisconnectAccount(source)=>{
                                     if let Some(cancel)=scans.get(&source) {
@@ -607,7 +835,7 @@ async fn run(
                                 },
                                 Command::Split(catalog)=>{ensure!(jobs.is_empty(),"Wait for metadata work or cancel it before splitting");db.split(&catalog)?;},
                                 Command::Settings(value)=>{if value.offline {metadata_plan=None;emit(&events,&ctx,Event::MetadataActivity(false));}
-                                    if value.offline && !settings.offline {for source in [Source::Steam,Source::Epic,Source::Gog,Source::Amazon,Source::Xbox] {if let Some(cancel)=scans.get(&source){cancel.store(true,Ordering::Relaxed);}}}db.save_settings(&value)?;if (value.jobs_paused && !settings.jobs_paused) || (value.offline && !settings.offline){abort_jobs(&mut jobs,None);db.pause_jobs()?;}settings=value;emit(&events,&ctx,Event::Notice("Settings saved".into()));},
+                                    if value.offline && !settings.offline {for source in [Source::Steam,Source::Epic,Source::Gog,Source::Amazon,Source::Xbox,Source::Itch] {if let Some(cancel)=scans.get(&source){cancel.store(true,Ordering::Relaxed);}}}db.save_settings(&value)?;if (value.jobs_paused && !settings.jobs_paused) || (value.offline && !settings.offline){abort_jobs(&mut jobs,None);db.pause_jobs()?;}settings=value;emit(&events,&ctx,Event::Notice("Settings saved".into()));},
                                 Command::Secret{slot,value}=>{platform::save_secret(&slot,&value)?;credentials(&events,&ctx);emit(&events,&ctx,Event::Notice("Credential saved in Windows Credential Manager".into()));return Ok(false);},
                                 Command::RemoveSecret(slot)=>{platform::remove_secret(&slot)?;credentials(&events,&ctx);return Ok(false);},
                                 Command::Search{game,provider,kind}=>{
@@ -688,7 +916,6 @@ async fn run(
                                         let dialog=rfd::FileDialog::new();let path=match action {FileAction::Export=>dialog.add_filter("BOHCA JSON",&["json"]).set_file_name(format!("bohca-{}.json",now())).save_file(),FileAction::Import=>dialog.add_filter("BOHCA JSON",&["json"]).pick_file(),FileAction::Backup=>dialog.add_filter("SQLite backup",&["sqlite3"]).set_file_name(format!("bohca-{}.sqlite3",now())).save_file(),FileAction::Restore=>dialog.add_filter("SQLite backup",&["sqlite3","db"]).pick_file()};Task::File{action,path}
                                     });return Ok(false);
                                 },
-                                Command::Thumbnail(path)=>{let permit=images.clone();tasks.spawn(async move {let _permit=permit.acquire_owned().await;let path2=path.clone();let result=tokio::task::spawn_blocking(move||bohca_metadata::decode_thumbnail(&path2)).await.context("Thumbnail worker stopped").and_then(|r|r);Task::Thumbnail{path,result}});return Ok(false);},
                             }Ok(true)
                         })();
                         match result{Ok(true)=>{if let Err(e)=refresh(&db,&events,&ctx){emit(&events,&ctx,Event::Error(format!("{e:#}")));}},Ok(false)=>{},Err(e)=>emit(&events,&ctx,Event::Error(format!("{e:#}")))}

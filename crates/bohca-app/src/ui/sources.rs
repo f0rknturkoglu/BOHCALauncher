@@ -18,11 +18,11 @@ impl App {
                     let last=self.data.history.iter().find(|r|r.source==source.key()).cloned();
                     egui::Frame::group(ui.style()).inner_margin(12).show(ui,|ui|{
                         super::branding::provider_heading(ui,source,state.as_ref().map_or("Not scanned",|s|s.state.as_str())); ui.add_space(10.);
-                        ui.label(format!("Local: {} · Account: {} · Subscription: {} · Launch: {}",if caps.local{"available"}else{"unsupported"},if source==Source::Amazon{"live Amazon game library"}else if source==Source::Epic{"BOHCA native sign-in"}else if source==Source::Gog{"isolated GOG web session"}else if source==Source::Xbox{"Store licenses + PC Game Pass"}else if caps.owned{"Steam Web API"}else{"unsupported"},if caps.subscription{"available"}else{"unsupported"},if caps.launch{"available"}else{"manual EXE profile required"}));
+                        ui.label(format!("Local: {} · Account: {} · Subscription: {} · Launch: {}",if caps.local{"available"}else{"unsupported"},if source==Source::Amazon{"live Amazon game library"}else if source==Source::Epic{"BOHCA native sign-in"}else if source==Source::Gog{"isolated GOG web session"}else if source==Source::Xbox{"Store licenses + PC Game Pass"}else if source==Source::Itch{"official itch.io API"}else if caps.owned{"Steam Web API"}else{"unsupported"},if caps.subscription{"available"}else{"unsupported"},if caps.launch{"available"}else{"manual EXE profile required"}));
                         let (owned,installed,uninstalled)=self.data.counts.get(source.key()).copied().unwrap_or_default();
                         ui.label(format!("{owned} positive ownership observations in active scope · {installed} installed · {uninstalled} observed owned/uninstalled"));
                         ui.small(account_caps.limitation);
-                        if matches!(source,Source::Steam|Source::Amazon|Source::Xbox) { self.account_access(ui,source); ui.add_space(8.); }
+                        if matches!(source,Source::Steam|Source::Amazon|Source::Xbox|Source::Itch) { self.account_access(ui,source); ui.add_space(8.); }
                         if account_caps.manual_import {
                             let busy=self.account_busy.contains(&source)||state.as_ref().is_some_and(|s|s.state=="running");
                             let current=self.account_progress.get(&source).cloned();

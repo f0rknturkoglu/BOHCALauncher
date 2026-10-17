@@ -160,6 +160,13 @@ fn map_source(name: &str) -> Option<Source> {
         Some(Source::Amazon)
     } else if name.contains("xbox") || name.contains("microsoft") {
         Some(Source::Xbox)
+    } else if name.contains("ubisoft") || name.contains("uplay") {
+        Some(Source::Ubisoft)
+    } else if name.contains("battle.net") || name.contains("battlenet") || name.contains("blizzard")
+    {
+        Some(Source::BattleNet)
+    } else if name.contains("itch") {
+        Some(Source::Itch)
     } else {
         None
     }

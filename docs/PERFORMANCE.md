@@ -1,7 +1,7 @@
 # Performance reports
 
-Current measurements: [0.4.2-alpha](PERFORMANCE-0.4.2-alpha.md).
-Previous: [0.4.1-alpha](PERFORMANCE-0.4.1-alpha.md), [0.4.0-alpha](PERFORMANCE-0.4.0-alpha.md).
+Current measurements: [0.6.0](PERFORMANCE-0.6.0.md).
+Previous: [0.4.2-alpha](PERFORMANCE-0.4.2-alpha.md), [0.4.1-alpha](PERFORMANCE-0.4.1-alpha.md), [0.4.0-alpha](PERFORMANCE-0.4.0-alpha.md).
 Historical reports: [0.3.0-alpha](PERFORMANCE-0.3.0-alpha.md), [0.2](PERFORMANCE-0.2.0.md).
 
 The 150 MB/sub-second and high-refresh presentation gates remain open.

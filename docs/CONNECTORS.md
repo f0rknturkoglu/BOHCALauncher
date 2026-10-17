@@ -358,3 +358,38 @@ database instead of JSON. In that case, export to JSON and select the folder;
 BOHCA reports the limitation instead of importing placeholder data.
 
 Reference: https://github.com/JosefNemec/Playnite (game model and library layout).
+
+## Ubisoft Connect, Battle.net and itch.io integrations (0.6.0)
+
+### Ubisoft Connect (`Source::Ubisoft`)
+
+- **Local install discovery**: Scans Windows Registry keys under `HKLM\SOFTWARE\WOW6432Node\Ubisoft\Launcher\Installs\<id>` and `HKCU\Software\Ubisoft\Launcher\Installs\<id>`, reading `InstallDir` and verifying that the directory exists on disk.
+- **Read-only configuration cache enrichment**: Parses `%LOCALAPPDATA%\Ubisoft Game Launcher\cache\configuration\configurations` in read-only mode to extract game titles (`display_name`, `name`, `root.name`, `l1:` localization tables), relative executables, `space_id`, and `install_id` mappings without requiring any private Ubisoft OAuth client secret.
+- **Launch modes**:
+  - Primary launcher protocol: `uplay://launch/<id>/0` (`LaunchTarget::Ubisoft { id }`).
+  - Direct executable fallback: Verified installed `.exe` (`LaunchTarget::Exe`).
+- **Diagnostics & limitations**: Reports whether the Ubisoft Connect client, configuration cache, and install registry keys are detected. Full remote un-installed Ubisoft account ownership is not attempted without a clean public auth contract.
+
+### Battle.net (`Source::BattleNet`)
+
+- **Local `product.db` Protobuf parser**: Parses `%ProgramData%\Battle.net\Agent\product.db` in read-only mode using a native Rust Protobuf wire-format parser (`crates/bohca-connectors/src/battlenet.rs`). Note: `product.db` is a binary Protobuf message stream (`ProductInstall` records containing `uid`, `product_code`, `CachedProductState.BaseProductState` with `installed`/`playable` flags, `install_path`, `active_tag`, and `region`), **not** a SQLite database.
+- **Registry fallback**: Scans 32-bit and 64-bit Windows Uninstall registry trees for Battle.net/Blizzard entries (`Battle.net.exe --game=...`, `InstallLocation`, `DisplayName`, `DisplayIcon`) to supplement or recover installs when `product.db` is absent.
+- **Product family mapping**: Maps internal UIDs and product codes (`fenris` -> `D4` Diablo IV, `osi` -> `D2R` Diablo II: Resurrected, `d3` -> `D3` Diablo III, `pro` -> `Pro` Overwatch 2, `wow`/`wow_classic` -> `WoW`, `wtcg` -> `WTCG` Hearthstone, `s2` -> `S2` StarCraft II, `s1` -> `S1` StarCraft: Remastered, `w3` -> `W3` Warcraft III: Reforged, `hero` -> `Hero` Heroes of the Storm, `viper`/`odin`/`zeus`/`lazr`/`fore`/`auks` -> Call of Duty titles, `rtro` -> Blizzard Arcade Collection, `wlby` -> Crash Bandicoot 4, `garfield` -> Sea of Thieves) with human-readable titles and official Battle.net URI switch codes.
+- **Launch modes**:
+  - Primary launcher protocol: `battlenet://<product_code>` (`LaunchTarget::BattleNet { code }`).
+  - Direct executable fallback: Verified installed `.exe` (`LaunchTarget::Exe`).
+- **Diagnostics & limitations**: Reports Battle.net client presence, `product.db` availability, and installed product counts. Full remote Battle.net account ownership requires developer client credentials and is not fabricated.
+
+### itch.io (`Source::Itch`)
+
+- **Official owned-library sync (`ConnectionMode::ItchApi`)**:
+  - Authenticates against the documented itch.io HTTP API (`https://itch.io/api/1/<key>/profile` or `https://api.itch.io/profile` with Bearer token) and fetches paginated owned download keys (`GET /profile/owned-keys?page=N`) up to a bounded 100-page safety limit.
+  - Deduplicates multiple download keys for the same `game.id` into a single canonical game ownership record while recording `itch_claim_type` (`purchase` vs `claimed`) and platform compatibility metadata (`p_windows`, `p_linux`, `p_osx`, `p_android`).
+  - Stores the user's personal API key or OAuth token exclusively in Windows Credential Manager (`itch_key` slot) and **never** persists raw download key secrets in SQLite or logs.
+  - Supports both pasting a personal API key generated at `https://itch.io/user/settings/api-keys` and an optional OAuth 2.0 implicit loopback flow (`http://127.0.0.1:19421/itch/callback`) when `itch_client_id` is configured in Settings.
+- **Local install discovery (`butler.db` + `.itch.toml`)**:
+  - Opens `%APPDATA%\itch\db\butler.db` in read-only mode (`SQLITE_OPEN_READ_ONLY`) to read installed `caves`, `games`, and `install_locations` without requiring or spawning a `butlerd` daemon.
+  - Evaluates `.itch.toml` manifests inside install folders (`[[actions]]` entries with `name = "play"`, platform filters, `path`, `args`, `working_dir`, or `sandbox`) and prevents path traversal outside the install root.
+  - Falls back to executable heuristics when `.itch.toml` is absent.
+- **Deduplication**: Merges owned API records and locally installed caves that share the same itch.io `game_id` into a single `SourceRecord` with `owned = true`, `installed = true`, verified launch targets, and cover URLs.
+

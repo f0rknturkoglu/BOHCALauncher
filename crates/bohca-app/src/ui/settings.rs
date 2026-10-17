@@ -24,12 +24,22 @@ impl App {
                         ui.small("Sessions are isolated from other applications. Passwords and MFA stay on the provider page. A restored library never verifies a login.");
                         if self.settings.offline {ui.colored_label(GOLD,"Offline mode is enabled. Disable it in General and save to sign in.");}
                         ui.add_space(12.);
-                        for source in [Source::Steam,Source::Epic,Source::Gog,Source::Xbox,Source::Amazon] {
+                        for source in [Source::Steam,Source::Epic,Source::Gog,Source::Xbox,Source::Amazon,Source::Itch] {
                             egui::Frame::group(ui.style()).corner_radius(14).inner_margin(18).show(ui,|ui| {
                                 ui.set_width(ui.available_width());
-                                provider_heading(ui,source,match source {Source::Epic|Source::Gog|Source::Xbox|Source::Amazon=>"Account connection & library sync",_=>"Native account sign-in"});
+                                provider_heading(ui,source,match source {Source::Epic|Source::Gog|Source::Xbox|Source::Amazon|Source::Itch=>"Account connection & library sync",_=>"Native account sign-in"});
                                 ui.add_space(12.);
                                 self.account_access(ui,source);
+                            });
+                            ui.add_space(12.);
+                        }
+                        for source in [Source::Ubisoft,Source::BattleNet] {
+                            egui::Frame::group(ui.style()).corner_radius(14).inner_margin(18).show(ui,|ui| {
+                                ui.set_width(ui.available_width());
+                                provider_heading(ui,source,"Local installation discovery & native launch");
+                                ui.add_space(8.);
+                                ui.small(bohca_connectors::account_capabilities(source).limitation);
+                                if ui.button(format!("Scan {} installations",source.name())).clicked(){self.send(Command::Scan(source));}
                             });
                             ui.add_space(12.);
                         }
@@ -49,17 +59,19 @@ impl App {
                             ui.checkbox(&mut self.settings.sync_on_start,"Scan local Steam installations on startup");
                             ui.checkbox(&mut self.settings.offline,"Offline mode — pause provider requests");
                         });
-                        group(ui,"Steam library","Optional account inventory and additional installation locations.",|ui| {
+                        group(ui,"Steam & itch.io options","Optional account inventory and additional installation locations.",|ui| {
                             ui.label("SteamID64");ui.add(egui::TextEdit::singleline(&mut self.settings.steam_id).hint_text("17-digit SteamID64").desired_width(320.));
                             ui.add_space(6.);ui.label("Additional Steam roots");
                             ui.add(egui::TextEdit::multiline(&mut self.steam_roots_edit).hint_text("One absolute folder path per line").desired_rows(3).desired_width(f32::INFINITY));
+                            ui.add_space(6.);ui.label("Optional itch.io OAuth Client ID");
+                            ui.add(egui::TextEdit::singleline(&mut self.settings.itch_client_id).hint_text("Leave blank to use your personal itch.io API key").desired_width(320.));
                         });
                         if ui.button("Save general settings").clicked(){self.save_general_settings();}
                     },
                     3=>{
                         group(ui,"Provider credentials","Saved in Windows Credential Manager, never in the library database or logs.",|ui| {
                             egui::Grid::new("credential-status").num_columns(3).spacing([24.,12.]).show(ui,|ui| {
-                                for slot in ["steamgriddb","igdb_client_id","igdb_token","steam_key"] {
+                                for slot in ["steamgriddb","igdb_client_id","igdb_token","steam_key","itch_key"] {
                                     ui.label(credential_label(slot));
                                     let configured=self.credentials.get(slot)==Some(&true);
                                     ui.label(RichText::new(if configured{"Configured"}else{"Not configured"}).color(if configured{Color32::from_rgb(64,176,125)}else{ui.visuals().weak_text_color()}));
@@ -67,14 +79,14 @@ impl App {
                                 }
                             });
                             ui.add_space(16.);ui.separator();ui.add_space(8.);
-                            egui::ComboBox::from_id_salt("credential-slot").selected_text(credential_label(&self.secret_slot)).show_ui(ui,|ui| {for slot in ["steamgriddb","igdb_client_id","igdb_token","steam_key"]{ui.selectable_value(&mut self.secret_slot,slot.into(),credential_label(slot));}});
-                            super::setup::key_instructions(ui,&self.secret_slot,match self.secret_slot.as_str(){"steamgriddb"=>"https://www.steamgriddb.com/profile/preferences/api","igdb_client_id"=>"https://dev.twitch.tv/console/apps","igdb_token"=>"https://api-docs.igdb.com/#account-creation","steam_key"=>"https://steamcommunity.com/dev/apikey",_=>""});
+                            egui::ComboBox::from_id_salt("credential-slot").selected_text(credential_label(&self.secret_slot)).show_ui(ui,|ui| {for slot in ["steamgriddb","igdb_client_id","igdb_token","steam_key","itch_key"]{ui.selectable_value(&mut self.secret_slot,slot.into(),credential_label(slot));}});
+                            super::setup::key_instructions(ui,&self.secret_slot,match self.secret_slot.as_str(){"steamgriddb"=>"https://www.steamgriddb.com/profile/preferences/api","igdb_client_id"=>"https://dev.twitch.tv/console/apps","igdb_token"=>"https://api-docs.igdb.com/#account-creation","steam_key"=>"https://steamcommunity.com/dev/apikey","itch_key"=>"https://itch.io/user/settings/api-keys",_=>""});
                             ui.add(egui::TextEdit::singleline(&mut self.secret_value).password(true).hint_text("Paste your own key or access token").desired_width(ui.available_width()));
                             if ui.add_enabled(!self.secret_value.trim().is_empty(),egui::Button::new("Save credential")).clicked(){let value=std::mem::take(&mut self.secret_value);self.send(Command::Secret{slot:self.secret_slot.clone(),value});}
                         });
                         group(ui,"How metadata works","Your locked edits always take priority.",|ui| {
                             ui.label("Locked user fields → IGDB metadata → store title. Artwork is selected separately.");
-                            ui.small("IGDB requires your Twitch Client ID and app access token. Steam owned-library access requires an API key and visible game details. Account sign-in does not create these keys.");
+                            ui.small("IGDB requires your Twitch Client ID and app access token. Steam owned-library access requires an API key and visible game details. itch.io owned-library access uses your personal API key.");
                         });
                     },
                     4=>{
@@ -147,6 +159,7 @@ fn credential_label(slot: &str) -> &str {
         "igdb_client_id" => "IGDB / Twitch Client ID",
         "igdb_token" => "IGDB access token",
         "steam_key" => "Steam Web API key",
+        "itch_key" => "itch.io API key",
         _ => slot,
     }
 }

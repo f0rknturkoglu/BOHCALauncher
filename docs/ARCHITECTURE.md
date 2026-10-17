@@ -5,8 +5,8 @@
 | Crate | Responsibility / direct dependencies |
 |---|---|
 | bohca-core | Serde domain DTOs, stable UUIDs, source/capability models, typed launch targets and input validation. No GUI/SQLite/HTTP. |
-| bohca-database | rusqlite (bundled SQLite), schema v7, transactions, reconciliation, overrides, sessions, durable jobs, consistent backups/exports. |
-| bohca-connectors | Bounded Valve KeyValues parser, Steam/Epic local discovery, GOG/Amazon/Store native account inventories; bounded indexed identity candidate generation lives in core. Depends on core/platform, not GUI. |
+| bohca-database | rusqlite (bundled SQLite), schema v9, transactions, reconciliation, overrides, sessions, durable jobs, consistent backups/exports. |
+| bohca-connectors | Bounded Valve KeyValues parser, Steam/Epic/Ubisoft/Battle.net/itch.io local discovery, GOG/Amazon/Store/itch.io native account inventories; bounded indexed identity candidate generation lives in core. Depends on core/platform, not GUI. |
 | bohca-platform-windows | Windows registry, WinRT package enumeration/activation, URI handoff, Windows Credential Manager, direct process launch, user data paths. |
 | bohca-metadata | reqwest/rustls, SteamGridDB/IGDB/Steam Web API clients, throttling, URL/body/image limits, atomic artwork/thumbnail writes. |
 | bohca-app | Thin entry point, native UI, bounded command/event channels and the database-owner worker. |
@@ -19,10 +19,13 @@ cycles or speculative plugin factories. Cargo.lock is authoritative.
 
 egui receives immutable library snapshots and emits bounded commands. It never
 opens SQLite, walks directories, decodes images, opens file dialogs or downloads
-assets in the render path. Search strings are cached when snapshots arrive;
-filtering is invalidated on query/preset/data changes. ScrollArea::show_rows
-constructs visible grid/list rows only. Texture handles use a 48-item LRU;
-at most 16 image requests are pending and four local decoders run concurrently.
+assets in the render path. Search strings and card metadata are pre-indexed when
+snapshots arrive; filtering is invalidated on query/preset/data changes.
+ScrollArea::show_rows constructs visible grid/list rows only. GPU texture handles
+use a bounded memory-aware cache (up to 512 grid/detail textures or 160 MiB RGBA,
+preserving visible viewport textures and uploading at most 8 ready textures per
+frame) backed by a viewport-generation `ThumbnailQueue` and four dedicated decode
+threads with directional row prefetch.
 
 A named worker owns SQLite. Its Tokio runtime executes HTTP orchestration;
 blocking scans/dialogs/image work uses the blocking pool. A global semaphore

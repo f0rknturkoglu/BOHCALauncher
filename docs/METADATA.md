@@ -57,8 +57,11 @@ Artwork accepts HTTPS only, no credentials/custom ports/redirects and only the
 approved SteamGridDB CDN hosts. API bodies are limited to 8 MiB, originals 20 MiB,
 previews 4 MiB. Image decoding is format-sniffed, bounded to 8192 pixels per
 dimension and 64 MiB allocation. Disk writes use temporary files and no-clobber
-commit. Rendering loads thumbnails lazily; 48 texture handles, 16 pending loads,
-four local decoders. Decode/network work is off the UI thread.
+commit. Rendering loads thumbnails lazily into a bounded memory-aware GPU cache
+(up to 512 textures or 160 MiB RGBA, never evicting visible cards, max 8 uploads
+per frame) via a viewport-aware priority queue and four dedicated local decoder
+threads. Pre-sized thumbnails skip redundant resampling during decode. Decode and
+network work stay strictly off the UI thread.
 
 Disk cache cleanup is a soft quota, default 1024 MiB (configurable 64–16384).
 Automatic maintenance runs at most once per minute; the manual cleanup action

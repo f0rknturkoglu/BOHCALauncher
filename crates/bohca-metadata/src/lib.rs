@@ -409,7 +409,7 @@ pub fn decode_thumbnail(path: &Path) -> Result<(usize, usize, Vec<u8>)> {
     if !path.exists() {
         repair_thumbnail(path)?;
     }
-    let mut bytes = vec![];
+    let mut bytes = Vec::with_capacity(256 * 1024);
     std::fs::File::open(path)
         .context("Read cached thumbnail")?
         .take(4 * 1024 * 1024 + 1)
@@ -418,7 +418,12 @@ pub fn decode_thumbnail(path: &Path) -> Result<(usize, usize, Vec<u8>)> {
         bytes.len() <= 4 * 1024 * 1024,
         "Thumbnail exceeds disk limit"
     );
-    let image = decode(&bytes)?.thumbnail(320, 480).to_rgba8();
+    let decoded = decode(&bytes)?;
+    let image = if decoded.width() <= 960 && decoded.height() <= 480 {
+        decoded.into_rgba8()
+    } else {
+        decoded.thumbnail(320, 480).into_rgba8()
+    };
     Ok((
         image.width() as usize,
         image.height() as usize,
@@ -438,6 +443,11 @@ pub fn repair_thumbnail(path: &Path) -> Result<()> {
             && stem.get(..36).is_some_and(|id| Uuid::parse_str(id).is_ok()),
         "Not a managed thumbnail"
     );
+    let (max_w, max_h) = stem
+        .get(37..)
+        .and_then(|rest| rest.split('-').next())
+        .and_then(|k| ArtworkKind::parse(k).ok())
+        .map_or((320, 480), ArtworkKind::thumbnail_size);
     let mut bytes = Vec::new();
     std::fs::File::open(original)?
         .take(20 * 1024 * 1024 + 1)
@@ -450,7 +460,7 @@ pub fn repair_thumbnail(path: &Path) -> Result<()> {
     let parent = path.parent().context("Missing artwork directory")?;
     let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
     image
-        .thumbnail(320, 480)
+        .thumbnail(max_w, max_h)
         .write_to(&mut temporary, image::ImageFormat::Png)?;
     temporary.as_file().sync_all()?;
     match temporary.persist_noclobber(path) {

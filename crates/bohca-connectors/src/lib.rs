@@ -2,14 +2,19 @@
 pub mod account_import;
 pub mod accounts;
 mod amazon;
+pub mod battlenet;
 pub mod epic;
+pub mod itch;
 #[cfg(windows)]
 pub mod native_accounts;
 pub mod playnite;
+pub mod ubisoft;
 pub mod vdf;
 pub use amazon::Amazon;
 use anyhow::{Context, Result, bail, ensure};
+pub use battlenet::BattleNet;
 use bohca_core::*;
+pub use itch::Itch;
 use serde::Deserialize;
 use std::{
     collections::HashSet,
@@ -17,6 +22,7 @@ use std::{
     path::{Component, Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
 };
+pub use ubisoft::Ubisoft;
 
 pub trait Connector: Send + Sync {
     fn source(&self) -> Source;
@@ -33,10 +39,18 @@ pub fn capabilities(source: Source) -> Capabilities {
                 | Source::Gog
                 | Source::Amazon
                 | Source::Xbox
+                | Source::Ubisoft
+                | Source::BattleNet
+                | Source::Itch
         ),
         owned: matches!(
             source,
-            Source::Steam | Source::Epic | Source::Gog | Source::Amazon | Source::Xbox
+            Source::Steam
+                | Source::Epic
+                | Source::Gog
+                | Source::Amazon
+                | Source::Xbox
+                | Source::Itch
         ),
         subscription: source == Source::Xbox,
         launch: source != Source::Amazon,
@@ -47,11 +61,24 @@ pub fn account_capabilities(source: Source) -> AccountCapabilities {
     AccountCapabilities {
         live_owned: matches!(
             source,
-            Source::Steam | Source::Epic | Source::Gog | Source::Amazon | Source::Xbox
+            Source::Steam
+                | Source::Epic
+                | Source::Gog
+                | Source::Amazon
+                | Source::Xbox
+                | Source::Itch
         ),
         cached: source == Source::Amazon,
         manual_import: matches!(source, Source::Epic | Source::Gog),
-        login: source != Source::Manual,
+        login: matches!(
+            source,
+            Source::Steam
+                | Source::Epic
+                | Source::Gog
+                | Source::Amazon
+                | Source::Xbox
+                | Source::Itch
+        ),
         limitation: match source {
             Source::Epic => {
                 "BOHCA sign-in window; session protected by Windows Credential Manager. Native account ID and paginated game inventory; unofficial service compatibility may change."
@@ -67,6 +94,15 @@ pub fn account_capabilities(source: Source) -> AccountCapabilities {
             }
             Source::Xbox => {
                 "Native Microsoft Store license collection. Direct perpetual Full licenses and verified PC Game Pass / Ultimate catalog access are separate; access expires locally after 24 hours without refresh."
+            }
+            Source::Itch => {
+                "Official itch.io HTTP API sync via personal API key (protected in Windows Credential Manager) or optional OAuth 2.0 loopback, plus local butler.db cave discovery."
+            }
+            Source::Ubisoft => {
+                "Local installation discovery via Ubisoft Connect registry keys and read-only configuration cache enrichment. Uninstalled account ownership requires private Ubisoft services and is not claimed."
+            }
+            Source::BattleNet => {
+                "Local installation discovery via Battle.net Agent product.db (Protobuf) and Windows registry Uninstall entries. Uninstalled Battle.net account inventory is not exposed publicly."
             }
             _ => "Account ownership/subscription service unavailable.",
         },
@@ -432,6 +468,9 @@ pub fn scan(source: Source, settings: &Settings, cancel: &AtomicBool) -> Result<
             database: bohca_platform_windows::amazon_database_path()?,
         }
         .discover(cancel),
+        Source::Ubisoft => Ubisoft::system().discover(cancel),
+        Source::BattleNet => BattleNet::system().discover(cancel),
+        Source::Itch => Itch::system().discover(cancel),
         Source::Manual => bail!("Use Add game to choose a manual executable"),
     }
 }

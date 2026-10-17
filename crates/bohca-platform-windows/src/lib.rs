@@ -101,6 +101,14 @@ pub fn launch(target: &LaunchTarget) -> Result<Option<Child>> {
             launch_packaged(aumid)?;
             Ok(None)
         }
+        LaunchTarget::Ubisoft { game_id } => {
+            launch_uri(&format!("uplay://launch/{game_id}/0"))?;
+            Ok(None)
+        }
+        LaunchTarget::BattleNet { product } => {
+            launch_uri(&format!("battlenet://{product}"))?;
+            Ok(None)
+        }
     }
 }
 /// Fixed provider home pages only; this is a browser handoff, never a game install/launch.
@@ -109,8 +117,23 @@ pub fn open_store(source: bohca_core::Source) -> Result<()> {
         bohca_core::Source::Steam => "https://store.steampowered.com/",
         bohca_core::Source::Epic => "https://store.epicgames.com/",
         bohca_core::Source::Gog => "https://www.gog.com/",
+        bohca_core::Source::Ubisoft => "https://store.ubisoft.com/",
+        bohca_core::Source::BattleNet => "https://shop.battle.net/",
+        bohca_core::Source::Itch => "https://itch.io/",
         _ => anyhow::bail!("No verified store destination for this source"),
     };
+    launch_uri(url)
+}
+
+pub fn open_itch_api_keys_page() -> Result<()> {
+    launch_uri("https://itch.io/user/settings/api-keys")
+}
+
+pub fn open_https_url(url: &str) -> Result<()> {
+    ensure!(
+        url.starts_with("https://"),
+        "Only https:// URLs may be opened in the browser"
+    );
     launch_uri(url)
 }
 
@@ -119,6 +142,24 @@ pub fn amazon_database_path() -> Result<PathBuf> {
         .context("Cannot resolve current-user local app data")?
         .data_local_dir()
         .join("Amazon Games/Data/Games/Sql/GameInstallInfo.sqlite"))
+}
+
+pub fn ubisoft_configurations_path() -> Option<PathBuf> {
+    directories::BaseDirs::new().map(|d| {
+        d.data_local_dir()
+            .join("Ubisoft Game Launcher/cache/configuration/configurations")
+    })
+}
+
+pub fn battlenet_product_db_path() -> PathBuf {
+    std::env::var_os("ProgramData")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"))
+        .join(r"Battle.net\Agent\product.db")
+}
+
+pub fn itch_appdata_path() -> Option<PathBuf> {
+    directories::BaseDirs::new().map(|d| d.config_dir().join("itch"))
 }
 
 #[derive(Clone, Debug)]
@@ -323,4 +364,230 @@ pub fn gog_installs() -> Result<Vec<GogInstall>> {
 #[cfg(not(windows))]
 pub fn gog_installs() -> Result<Vec<GogInstall>> {
     anyhow::bail!("GOG registry discovery requires Windows")
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UbisoftInstall {
+    pub id: String,
+    pub title: Option<String>,
+    pub path: PathBuf,
+    pub executable: Option<PathBuf>,
+}
+
+fn clean_icon_exe(raw: &str) -> Option<PathBuf> {
+    let trimmed = raw.trim().trim_matches('"');
+    let without_index = trimmed
+        .rsplit_once(',')
+        .map_or(trimmed, |(prefix, suffix)| {
+            if suffix
+                .trim()
+                .bytes()
+                .all(|b| b.is_ascii_digit() || b == b'-')
+            {
+                prefix.trim().trim_matches('"')
+            } else {
+                trimmed
+            }
+        });
+    let candidate = PathBuf::from(without_index.replace('/', "\\"));
+    (candidate.is_absolute()
+        && candidate
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("exe")))
+    .then_some(candidate)
+}
+
+#[cfg(windows)]
+pub fn ubisoft_installs() -> Result<Vec<UbisoftInstall>> {
+    use std::collections::BTreeMap;
+    use winreg::{RegKey, enums::*};
+
+    let mut uninstall_meta: BTreeMap<String, (Option<String>, Option<PathBuf>, Option<PathBuf>)> =
+        BTreeMap::new();
+    for hive in [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER] {
+        for flag in [KEY_WOW64_32KEY, KEY_WOW64_64KEY] {
+            let Ok(uninstall) = RegKey::predef(hive).open_subkey_with_flags(
+                "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
+                KEY_READ | flag,
+            ) else {
+                continue;
+            };
+            for sub in uninstall.enum_keys().flatten() {
+                let Some(id) = sub
+                    .strip_prefix("Uplay Install ")
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+                else {
+                    continue;
+                };
+                let Ok(entry) = uninstall.open_subkey(&sub) else {
+                    continue;
+                };
+                let title = entry
+                    .get_value::<String, _>("DisplayName")
+                    .ok()
+                    .map(|s| s.trim().to_owned())
+                    .filter(|s| !s.is_empty());
+                let location = entry
+                    .get_value::<String, _>("InstallLocation")
+                    .ok()
+                    .map(|s| s.replace('/', "\\").trim_end_matches('\\').to_owned())
+                    .filter(|s| !s.is_empty())
+                    .map(PathBuf::from)
+                    .filter(|p| p.is_absolute());
+                let exe = entry
+                    .get_value::<String, _>("DisplayIcon")
+                    .ok()
+                    .and_then(|s| clean_icon_exe(&s));
+                let slot = uninstall_meta.entry(id.to_owned()).or_default();
+                if slot.0.is_none() {
+                    slot.0 = title;
+                }
+                if slot.1.is_none() {
+                    slot.1 = location;
+                }
+                if slot.2.is_none() {
+                    slot.2 = exe;
+                }
+            }
+        }
+    }
+
+    let mut games: BTreeMap<String, UbisoftInstall> = BTreeMap::new();
+    for hive in [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER] {
+        for flag in [KEY_WOW64_32KEY, KEY_WOW64_64KEY] {
+            let key = match RegKey::predef(hive)
+                .open_subkey_with_flags("SOFTWARE\\Ubisoft\\Launcher\\Installs", KEY_READ | flag)
+            {
+                Ok(k) => k,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e).context("Read Ubisoft Connect installed-game registry"),
+            };
+            for id in key.enum_keys() {
+                let id = id?;
+                let id_trimmed = id.trim();
+                if id_trimmed.is_empty() || !id_trimmed.bytes().all(|b| b.is_ascii_digit()) {
+                    continue;
+                }
+                let Ok(game) = key.open_subkey(&id) else {
+                    continue;
+                };
+                let Ok(raw_dir) = game.get_value::<String, _>("InstallDir") else {
+                    continue;
+                };
+                let cleaned = raw_dir.replace('/', "\\").trim_end_matches('\\').to_owned();
+                if cleaned.is_empty() {
+                    continue;
+                }
+                let path = PathBuf::from(cleaned);
+                if !path.is_absolute() {
+                    continue;
+                }
+                let meta = uninstall_meta.get(id_trimmed);
+                games
+                    .entry(id_trimmed.to_owned())
+                    .or_insert_with(|| UbisoftInstall {
+                        id: id_trimmed.to_owned(),
+                        title: meta.and_then(|m| m.0.clone()),
+                        path,
+                        executable: meta.and_then(|m| m.2.clone()),
+                    });
+            }
+        }
+    }
+    for (id, (title, maybe_path, executable)) in uninstall_meta {
+        if let Some(path) = maybe_path {
+            games.entry(id.clone()).or_insert(UbisoftInstall {
+                id,
+                title,
+                path,
+                executable,
+            });
+        }
+    }
+    Ok(games.into_values().collect())
+}
+#[cfg(not(windows))]
+pub fn ubisoft_installs() -> Result<Vec<UbisoftInstall>> {
+    anyhow::bail!("Ubisoft registry discovery requires Windows")
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BattleNetUninstallEntry {
+    pub key_name: String,
+    pub title: String,
+    pub install_location: Option<PathBuf>,
+    pub executable: Option<PathBuf>,
+    pub product_uid: Option<String>,
+}
+
+#[cfg(windows)]
+pub fn battlenet_uninstall_entries() -> Result<Vec<BattleNetUninstallEntry>> {
+    use winreg::{RegKey, enums::*};
+    let mut entries = Vec::new();
+    for hive in [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER] {
+        for flag in [KEY_WOW64_32KEY, KEY_WOW64_64KEY] {
+            let Ok(uninstall) = RegKey::predef(hive).open_subkey_with_flags(
+                "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
+                KEY_READ | flag,
+            ) else {
+                continue;
+            };
+            for sub in uninstall.enum_keys().flatten() {
+                let Ok(entry) = uninstall.open_subkey(&sub) else {
+                    continue;
+                };
+                let uninstall_str = entry
+                    .get_value::<String, _>("UninstallString")
+                    .unwrap_or_default();
+                let publisher = entry
+                    .get_value::<String, _>("Publisher")
+                    .unwrap_or_default();
+                let is_bnet = uninstall_str.contains("Battle.net")
+                    || uninstall_str.contains("Blizzard Uninstaller")
+                    || publisher.contains("Blizzard Entertainment");
+                if !is_bnet {
+                    continue;
+                }
+                let Ok(title) = entry.get_value::<String, _>("DisplayName") else {
+                    continue;
+                };
+                let title = title.trim().to_owned();
+                if title.is_empty() || title.eq_ignore_ascii_case("Battle.net") {
+                    continue;
+                }
+                let install_location = entry
+                    .get_value::<String, _>("InstallLocation")
+                    .ok()
+                    .map(|s| s.replace('/', "\\").trim_end_matches('\\').to_owned())
+                    .filter(|s| !s.is_empty())
+                    .map(PathBuf::from)
+                    .filter(|p| p.is_absolute());
+                let executable = entry
+                    .get_value::<String, _>("DisplayIcon")
+                    .ok()
+                    .and_then(|s| clean_icon_exe(&s));
+                let product_uid = uninstall_str
+                    .split("--uid=")
+                    .nth(1)
+                    .and_then(|s| s.split_whitespace().next())
+                    .map(|s| s.trim_matches('"').to_owned())
+                    .filter(|s| !s.is_empty());
+                entries.push(BattleNetUninstallEntry {
+                    key_name: sub,
+                    title,
+                    install_location,
+                    executable,
+                    product_uid,
+                });
+            }
+        }
+    }
+    entries.sort_by(|a, b| a.key_name.cmp(&b.key_name));
+    entries.dedup_by(|a, b| a.key_name == b.key_name && a.install_location == b.install_location);
+    Ok(entries)
+}
+#[cfg(not(windows))]
+pub fn battlenet_uninstall_entries() -> Result<Vec<BattleNetUninstallEntry>> {
+    anyhow::bail!("Battle.net registry discovery requires Windows")
 }

@@ -61,18 +61,18 @@ pub fn strip_html(input: &str) -> String {
 }
 
 impl Database {
-    fn playnite_steam_link(&self, game: &PlayniteGame) -> Result<Option<(String, String)>> {
-        if game.source != Some(Source::Steam) {
+    fn playnite_source_link(&self, game: &PlayniteGame) -> Result<Option<(String, String)>> {
+        let Some(source) = game.source.filter(|s| *s != Source::Manual) else {
             return Ok(None);
-        }
+        };
         let Some(id) = game.game_id.as_deref().filter(|id| !id.is_empty()) else {
             return Ok(None);
         };
         Ok(self
             .conn
             .query_row(
-                "SELECT id,game_id FROM catalog_entries WHERE source='steam' AND source_id=?1",
-                [id],
+                "SELECT id,game_id FROM catalog_entries WHERE source=?1 AND source_id=?2",
+                params![source.key(), id],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?)
@@ -103,7 +103,7 @@ impl Database {
                 usize::from(game.executable.as_ref().is_some_and(|path| path.is_file()));
             if self.playnite_existing(game)?.is_some() {
                 preview.already_imported += 1;
-            } else if self.playnite_steam_link(game)?.is_some() {
+            } else if self.playnite_source_link(game)?.is_some() {
                 preview.linked += 1;
             } else {
                 preview.new_games += 1;
@@ -145,14 +145,14 @@ impl Database {
                     |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
                 )
                 .optional()?;
-            let steam_link = if game.source == Some(Source::Steam) {
+            let source_link = if let Some(source) = game.source.filter(|s| *s != Source::Manual) {
                 game.game_id
                     .as_deref()
                     .filter(|id| !id.is_empty())
                     .map(|id| {
                         tx.query_row(
-                            "SELECT id,game_id FROM catalog_entries WHERE source='steam' AND source_id=?1",
-                            [id],
+                            "SELECT id,game_id FROM catalog_entries WHERE source=?1 AND source_id=?2",
+                            params![source.key(), id],
                             |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
                         )
                         .optional()
@@ -164,7 +164,7 @@ impl Database {
             };
             let (catalog, canonical, mapping) = if let Some((catalog, canonical)) = existing {
                 (catalog, canonical, PlayniteMapping::AlreadyImported)
-            } else if let Some((catalog, canonical)) = steam_link {
+            } else if let Some((catalog, canonical)) = source_link {
                 (catalog, canonical, PlayniteMapping::LinkExisting)
             } else {
                 let game_id = Uuid::new_v4().to_string();

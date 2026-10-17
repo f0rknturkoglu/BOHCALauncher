@@ -14,7 +14,7 @@ mod accounts;
 mod identity;
 mod playnite;
 mod sync;
-const VERSION: i64 = 8;
+const VERSION: i64 = 9;
 const APP_ID: i64 = 0x424F4843;
 const ENQUEUE_SQL: &str = "INSERT INTO jobs(game_id,provider,state,available_at,asset_kind,selected_url) VALUES(?1,?2,'pending',?3,?4,?5) ON CONFLICT(game_id,provider,asset_kind) DO UPDATE SET state='pending',attempts=0,error=NULL,available_at=excluded.available_at,generation=jobs.generation+1,selected_url=excluded.selected_url WHERE jobs.state<>'running'";
 const EXPORT_TABLES: &[&str] = &[
@@ -83,6 +83,7 @@ impl Database {
             tx.execute_batch(include_str!("migrate_v6.sql"))?;
             tx.execute_batch(include_str!("migrate_v7.sql"))?;
             tx.execute_batch(include_str!("migrate_v8.sql"))?;
+            tx.execute_batch(include_str!("migrate_v9.sql"))?;
             tx.pragma_update(None, "user_version", VERSION)?;
             tx.pragma_update(None, "application_id", APP_ID)?;
             tx.commit()?;
@@ -131,7 +132,13 @@ impl Database {
             conn.backup(rusqlite::MAIN_DB, &recovery, None)?;
             migrate_v8(&mut conn)?;
         }
-        conn.execute("UPDATE store_accounts SET state='NeedsUserAction' WHERE connection_mode IN('legendary','gog_web','epic_native','amazon_native','xbox_store') AND state IN('Connected','Connecting','Refreshing')",[])?;
+        if (1..9).contains(&version) {
+            let recovery =
+                path.with_file_name(format!("before-schema-9-{}.sqlite3", Uuid::new_v4()));
+            conn.backup(rusqlite::MAIN_DB, &recovery, None)?;
+            migrate_v9(&mut conn)?;
+        }
+        conn.execute("UPDATE store_accounts SET state='NeedsUserAction' WHERE connection_mode IN('legendary','gog_web','epic_native','amazon_native','xbox_store','itch_api') AND state IN('Connected','Connecting','Refreshing')",[])?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         // Never count downtime as playtime. Interrupted sessions remain visible in exports.
@@ -1087,6 +1094,9 @@ impl Database {
             if conn.pragma_query_value::<i64, _>(None, "user_version", |r| r.get(0))? == 7 {
                 migrate_v8(&mut conn)?;
             }
+            if conn.pragma_query_value::<i64, _>(None, "user_version", |r| r.get(0))? == 8 {
+                migrate_v9(&mut conn)?;
+            }
         }
         self.conn
             .restore(
@@ -1314,7 +1324,7 @@ impl Database {
         }
         // Older JSON exports have no provenance table. Preserve evidence without inventing verification.
         tx.execute("INSERT OR IGNORE INTO entitlement_observations SELECT e.catalog_id,e.kind,'unknown',CASE WHEN c.source='amazon' THEN 'cached' ELSE 'legacy' END,e.observed_at,e.observed_at FROM entitlements e JOIN catalog_entries c ON c.id=e.catalog_id WHERE e.active=1 AND NOT EXISTS(SELECT 1 FROM entitlement_observations o WHERE o.catalog_id=e.catalog_id AND o.kind=e.kind)",[])?;
-        tx.execute("UPDATE store_accounts SET state='NeedsUserAction' WHERE connection_mode IN('legendary','gog_web','epic_native','amazon_native','xbox_store') AND state<>'NotConnected'",[])?;
+        tx.execute("UPDATE store_accounts SET state='NeedsUserAction' WHERE connection_mode IN('legendary','gog_web','epic_native','amazon_native','xbox_store','itch_api') AND state<>'NotConnected'",[])?;
         validate_domain_rows(&tx)?;
         tx.execute(
             "UPDATE play_sessions SET state='interrupted' WHERE state='running'",
@@ -1409,7 +1419,7 @@ fn validate_domain_rows(conn: &Connection) -> Result<()> {
             ensure!(
                 matches!(
                     source.as_str(),
-                    "epic" | "gog" | "steam" | "amazon" | "xbox"
+                    "epic" | "gog" | "steam" | "amazon" | "xbox" | "ubisoft" | "battlenet" | "itch"
                 ),
                 "Invalid account source"
             );
@@ -1427,7 +1437,12 @@ fn validate_domain_rows(conn: &Connection) -> Result<()> {
                 };
             if matches!(
                 mode.as_str(),
-                "legendary" | "gog_web" | "epic_native" | "amazon_native" | "xbox_store"
+                "legendary"
+                    | "gog_web"
+                    | "epic_native"
+                    | "amazon_native"
+                    | "xbox_store"
+                    | "itch_api"
             ) {
                 ensure!(
                     !label.is_empty() && label.len() <= 128 && !label.chars().any(char::is_control),
@@ -1440,6 +1455,9 @@ fn validate_domain_rows(conn: &Connection) -> Result<()> {
                         || (ConnectionMode::XboxStore
                             .valid_inventory_key(Source::parse(&source)?, &key)
                             && mode == "xbox_store")
+                        || (ConnectionMode::ItchApi
+                            .valid_inventory_key(Source::parse(&source)?, &key)
+                            && mode == "itch_api")
                         || (mode == "legendary"
                             && source == "epic"
                             && key == format!("epic-helper:{label}"))
@@ -1480,7 +1498,7 @@ fn validate_domain_rows(conn: &Connection) -> Result<()> {
         }
         let bad:i64=conn.query_row("SELECT count(*) FROM entitlement_observations WHERE first_observed<0 OR last_observed<first_observed OR length(account_key)>256",[],|r|r.get(0))?;
         ensure!(bad == 0, "Invalid entitlement observation");
-        let bad:i64=conn.query_row("SELECT count(*) FROM catalog_identity WHERE field NOT IN('namespace','catalog_id','product_id','content_type','subscription_valid_until','subscription_account','playnite_id') OR length(value)=0 OR length(value)>256",[],|r|r.get(0))?;
+        let bad:i64=conn.query_row("SELECT count(*) FROM catalog_identity WHERE field NOT IN('namespace','catalog_id','product_id','content_type','subscription_valid_until','subscription_account','playnite_id','itch_claim_type','battlenet_region') OR length(value)=0 OR length(value)>256",[],|r|r.get(0))?;
         ensure!(bad == 0, "Invalid catalog identity");
     }
     if conn.pragma_query_value::<i64, _>(None, "user_version", |r| r.get(0))? >= 8 {
@@ -1613,6 +1631,12 @@ fn migrate_v7(conn: &mut Connection) -> Result<()> {
 fn migrate_v8(conn: &mut Connection) -> Result<()> {
     let tx = conn.transaction()?;
     tx.execute_batch(include_str!("migrate_v8.sql"))?;
+    tx.commit()?;
+    Ok(())
+}
+fn migrate_v9(conn: &mut Connection) -> Result<()> {
+    let tx = conn.transaction()?;
+    tx.execute_batch(include_str!("migrate_v9.sql"))?;
     tx.commit()?;
     Ok(())
 }

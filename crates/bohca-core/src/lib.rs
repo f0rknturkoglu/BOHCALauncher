@@ -25,15 +25,21 @@ pub enum Source {
     Gog,
     Amazon,
     Xbox,
+    Ubisoft,
+    BattleNet,
+    Itch,
 }
 impl Source {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 9] = [
         Self::Manual,
         Self::Steam,
         Self::Epic,
         Self::Gog,
         Self::Amazon,
         Self::Xbox,
+        Self::Ubisoft,
+        Self::BattleNet,
+        Self::Itch,
     ];
     pub fn key(self) -> &'static str {
         match self {
@@ -43,6 +49,9 @@ impl Source {
             Self::Gog => "gog",
             Self::Amazon => "amazon",
             Self::Xbox => "xbox",
+            Self::Ubisoft => "ubisoft",
+            Self::BattleNet => "battlenet",
+            Self::Itch => "itch",
         }
     }
     pub fn name(self) -> &'static str {
@@ -53,9 +62,18 @@ impl Source {
             Self::Gog => "GOG",
             Self::Amazon => "Amazon Games",
             Self::Xbox => "Xbox / Microsoft Store",
+            Self::Ubisoft => "Ubisoft Connect",
+            Self::BattleNet => "Battle.net",
+            Self::Itch => "itch.io",
         }
     }
     pub fn parse(value: &str) -> Result<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "uplay" | "ubisoft_connect" => return Ok(Self::Ubisoft),
+            "battle.net" | "bnet" => return Ok(Self::BattleNet),
+            "itch.io" | "itchio" => return Ok(Self::Itch),
+            _ => {}
+        }
         Self::ALL
             .into_iter()
             .find(|s| s.key() == value)
@@ -79,6 +97,12 @@ pub enum LaunchTarget {
     },
     WindowsApp {
         aumid: String,
+    },
+    Ubisoft {
+        game_id: u32,
+    },
+    BattleNet {
+        product: String,
     },
 }
 impl LaunchTarget {
@@ -121,6 +145,15 @@ impl LaunchTarget {
                         .chars()
                         .all(|c| c.is_ascii_alphanumeric() || "!._-".contains(c)),
                 "Invalid Windows AppUserModelID"
+            ),
+            Self::Ubisoft { game_id } => ensure!(*game_id > 0, "Invalid Ubisoft game ID"),
+            Self::BattleNet { product } => ensure!(
+                !product.is_empty()
+                    && product.len() <= 32
+                    && product
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'_'),
+                "Invalid Battle.net product code"
             ),
         }
         Ok(())
@@ -359,6 +392,13 @@ impl Game {
                 .records
                 .iter()
                 .any(|r| r.source == Source::Epic && r.installed && r.source_id == *app_name),
+            LaunchTarget::Ubisoft { game_id } => self.records.iter().any(|r| {
+                r.source == Source::Ubisoft && r.installed && r.source_id == game_id.to_string()
+            }),
+            LaunchTarget::BattleNet { .. } => self
+                .records
+                .iter()
+                .any(|r| r.source == Source::BattleNet && r.installed),
             _ => true,
         }
     }
@@ -448,6 +488,7 @@ pub enum ConnectionMode {
     EpicNative,
     AmazonNative,
     XboxStore,
+    ItchApi,
 }
 impl ConnectionMode {
     pub fn key(self) -> &'static str {
@@ -459,12 +500,14 @@ impl ConnectionMode {
             Self::EpicNative => "epic_native",
             Self::AmazonNative => "amazon_native",
             Self::XboxStore => "xbox_store",
+            Self::ItchApi => "itch_api",
         }
     }
     pub fn valid_inventory_key(self, source: Source, key: &str) -> bool {
         let expected = match self {
             Self::AmazonNative => Source::Amazon,
             Self::XboxStore => Source::Xbox,
+            Self::ItchApi => Source::Itch,
             _ => return false,
         };
         source == expected
@@ -571,13 +614,16 @@ pub enum Preset {
     GogOwned,
     AmazonOwned,
     XboxOwned,
+    UbisoftLibrary,
+    BattleNetLibrary,
+    ItchOwned,
     AmazonCached,
     OwnedUninstalled,
     Subscription,
     DuplicateCandidates,
 }
 impl Preset {
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 20] = [
         Self::All,
         Self::Installed,
         Self::NotInstalled,
@@ -591,6 +637,9 @@ impl Preset {
         Self::GogOwned,
         Self::AmazonOwned,
         Self::XboxOwned,
+        Self::UbisoftLibrary,
+        Self::BattleNetLibrary,
+        Self::ItchOwned,
         Self::AmazonCached,
         Self::OwnedUninstalled,
         Self::Subscription,
@@ -611,6 +660,9 @@ impl Preset {
             Self::GogOwned => "GOG library",
             Self::AmazonOwned => "Amazon library",
             Self::XboxOwned => "Xbox owned games",
+            Self::UbisoftLibrary => "Ubisoft Connect",
+            Self::BattleNetLibrary => "Battle.net",
+            Self::ItchOwned => "itch.io library",
             Self::AmazonCached => "Amazon cached games",
             Self::OwnedUninstalled => "Owned but not installed",
             Self::Subscription => "Game Pass access",
@@ -656,6 +708,12 @@ impl Preset {
                 .records
                 .iter()
                 .any(|r| r.source == Source::Xbox && r.active_owned),
+            Self::UbisoftLibrary => g.records.iter().any(|r| r.source == Source::Ubisoft),
+            Self::BattleNetLibrary => g.records.iter().any(|r| r.source == Source::BattleNet),
+            Self::ItchOwned => g
+                .records
+                .iter()
+                .any(|r| r.source == Source::Itch && (r.active_owned || r.installed)),
             Self::OwnedUninstalled => !g.installed() && g.records.iter().any(|r| r.active_owned),
             Self::Subscription => g.records.iter().any(|r| r.subscription),
             // UI intersects with its already computed indexed candidate set.
@@ -682,6 +740,7 @@ pub struct Settings {
     pub steam_roots: Vec<PathBuf>,
     pub sync_on_start: bool,
     pub steam_id: String,
+    pub itch_client_id: String,
     pub saved_filters: Vec<SavedFilter>,
     pub frame_rate: FrameRate,
     pub jobs_paused: bool,
@@ -699,6 +758,7 @@ impl Default for Settings {
             steam_roots: vec![],
             sync_on_start: false,
             steam_id: String::new(),
+            itch_client_id: String::new(),
             saved_filters: vec![],
             frame_rate: FrameRate::default(),
             jobs_paused: false,
@@ -808,5 +868,21 @@ mod tests {
             .is_err()
         );
         assert!(LaunchTarget::Steam { app_id: 0 }.validate().is_err());
+        assert!(LaunchTarget::Ubisoft { game_id: 0 }.validate().is_err());
+        assert!(LaunchTarget::Ubisoft { game_id: 5172 }.validate().is_ok());
+        assert!(
+            LaunchTarget::BattleNet {
+                product: "Pro;bad".into()
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            LaunchTarget::BattleNet {
+                product: "Fen".into()
+            }
+            .validate()
+            .is_ok()
+        );
     }
 }

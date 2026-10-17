@@ -8,6 +8,9 @@ PNG service marks from JosefNemec/PlayniteExtensions, commit
 - source/Libraries/GogLibrary/Resources/gogicon.png
 - source/Libraries/AmazonGamesLibrary/icon.png
 - source/Libraries/XboxLibrary/icon.png
+- source/Libraries/UplayLibrary/Resources/uplayicon.png
+- source/Libraries/BattleNetLibrary/Resources/battleneticon.png
+- source/Libraries/ItchioLibrary/Resources/itchioicon.png
 
 Upstream license is included in LICENSE-PlayniteExtensions.md. Service names and
 marks identify their respective providers. Assets are bundled locally; rendering
