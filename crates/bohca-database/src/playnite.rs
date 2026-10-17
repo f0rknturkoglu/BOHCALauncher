@@ -359,6 +359,15 @@ mod tests {
         assert_eq!(games[0].observed_seconds, 0);
         db.clear_completion_time(&game, CompletionStyle::MainStory)?;
         assert_eq!(db.library()?[0].completion_times.len(), 1);
+        // Estimates never leak across same-title games; there is no title match.
+        let twin = db.add_manual("Completion Fixture", LaunchTarget::Steam { app_id: 441 })?;
+        let twin_times = db
+            .library()?
+            .into_iter()
+            .find(|g| g.id == twin)
+            .map(|g| g.completion_times)
+            .unwrap_or_default();
+        assert!(twin_times.is_empty());
         // Invalid estimates are rejected rather than truncated silently.
         assert!(
             db.set_completion_time(
