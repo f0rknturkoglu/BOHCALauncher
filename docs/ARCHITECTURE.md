@@ -5,8 +5,8 @@
 | Crate | Responsibility / direct dependencies |
 |---|---|
 | bohca-core | Serde domain DTOs, stable UUIDs, source/capability models, typed launch targets and input validation. No GUI/SQLite/HTTP. |
-| bohca-database | rusqlite (bundled SQLite), schema v6, transactions, reconciliation, overrides, sessions, durable jobs, consistent backups/exports. |
-| bohca-connectors | Bounded Valve KeyValues parser, Steam/Epic local discovery, GOG and Amazon adapters; bounded indexed identity candidate generation lives in core. Depends on core/platform, not GUI. |
+| bohca-database | rusqlite (bundled SQLite), schema v7, transactions, reconciliation, overrides, sessions, durable jobs, consistent backups/exports. |
+| bohca-connectors | Bounded Valve KeyValues parser, Steam/Epic local discovery, GOG/Amazon/Store native account inventories; bounded indexed identity candidate generation lives in core. Depends on core/platform, not GUI. |
 | bohca-platform-windows | Windows registry, WinRT package enumeration/activation, URI handoff, Windows Credential Manager, direct process launch, user data paths. |
 | bohca-metadata | reqwest/rustls, SteamGridDB/IGDB/Steam Web API clients, throttling, URL/body/image limits, atomic artwork/thumbnail writes. |
 | bohca-app | Thin entry point, native UI, bounded command/event channels and the database-owner worker. |
@@ -119,3 +119,29 @@ API/CDN responses share bounded backoff, and the image worker repairs a missing
 managed thumbnail from its original without HTTP. Native review smoke mode
 cycles grid/list/search/Sources/identity/details without actions or screenshots;
 it is only invoked explicitly against isolated offline acceptance copies.
+
+## Current native accounts, setup and automatic metadata
+
+Steam OpenID, Xbox/Microsoft and Amazon use isolated BOHCA WebView2 authentication
+surfaces. The main app remains egui/wgpu. Refresh credentials are scoped to the
+provider/profile in Windows Credential Manager; temporary Store tickets stay in
+memory. GOG uses a second invisible controller in the same BOHCA environment to
+probe identity without disturbing an inline login page. Controller/event lifetimes
+remain on the owning STA; native auth windows and the main viewport share the ICO.
+
+Amazon stages full paginated inventory before a final identity check and commit.
+Microsoft Store collects licenses, resolves public catalog metadata in bounded
+batches and retries omitted IDs once. Unresolved metadata produces partial coverage
+rather than discarding valid games. Only complete queries expire previous Game Pass
+access; local validity is bounded to 24 hours and never becomes permanent ownership.
+
+Settings is split into Setup, Accounts, General, Metadata & keys, Library & storage
+and Background jobs. Segoe UI is loaded from the installed OS on a background thread,
+with bundled font fallbacks; no Apple or Windows font files are redistributed.
+Provider marks are bundled assets with their upstream license notice.
+
+The whole-library metadata planner runs under the existing provider request gate
+and semaphore. It uses exact IDs or unique full-title matches, never fuzzy merges.
+Match results return to the single database owner and are discarded after a title
+edit, cancellation, pause, offline transition or library replacement. Pending match
+requests are abortable; existing provider IDs, user locks and usable assets win.

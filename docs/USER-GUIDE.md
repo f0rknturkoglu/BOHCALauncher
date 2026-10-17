@@ -10,13 +10,42 @@ Visual C++ v14 Redistributable first. With WinGet, inspect
 `winget show --id 'Microsoft.VCRedist.2015+.x64' --exact --source winget`, then
 install that exact package. BOHCA does not silently install system prerequisites.
 
+## Guided setup and connected accounts
+
+Open **Settings → Setup** (or **Continue setup** in the sidebar). Follow eleven
+optional steps: appearance/Store region, Steam, Epic, GOG, Xbox, Amazon,
+SteamGridDB, IGDB, Steam Web API, local discovery and finish. Back, Skip and the
+step picker let you return later; progress is saved. Account sign-in does not
+create API keys. Enter your own keys in the explicit, masked provider fields.
+
+Steam OpenID verifies your Steam ID; owned-game sync additionally needs your
+Steam Web API key and visible game details. Epic/GOG/Amazon cards offer
+**Sign in & sync**, **Sync library**, Cancel and Disconnect. GOG automatically
+checks its isolated session without navigating away from inline login/MFA, then
+hides the login window after identity verification and synchronizes in the
+background. An older Amazon identity-only session may need one reconnect to
+register the device serial used by live inventory sync.
+
+Xbox uses Microsoft's official sign-in in BOHCA's separate window and reads
+Store license collections. Set your account's two-letter Store region in Setup
+or General. Direct perpetual Full licenses appear under **Xbox owned games**;
+verified PC Game Pass / Ultimate catalog observations appear under **Game Pass
+access**. Other subscription tiers and shared/console-only licenses are not
+inferred. Subscription access expires locally within 24 hours without refresh.
+
+A partial Xbox catalog result is a successful limited sync: resolved games are
+imported, omitted/unlocalized products are retried individually, and remaining
+omissions are counted in the account message. Previous ownership and subscription
+observations stay intact. Check the Store region or retry later. Partial does
+not mean that the omitted product was uninstalled or no longer owned.
+
 ## Build your collection
 
 - **Add game** opens a native EXE picker. Review the title, working directory
   and arguments (one argument per line), then save. Import does not execute it.
 - **Scan Steam** discovers Steam's registry installation and every libraryfolder.
   Additional Steam root paths can be entered in Settings, one per line.
-- **Sources** rescans Epic/GOG/Amazon. **Choose installed applications** lists Windows
+- **Connections** rescans Epic/GOG/Amazon. **Choose installed applications** lists Windows
   packages; select actual games yourself. Installed status is separate from ownership.
 - Games are stored immediately. Close/reopen BOHCA to use them offline.
 
@@ -27,13 +56,13 @@ have separate source badges and launch targets. Context menus offer common actio
 
 ## Synchronization and identity review
 
-Sources separates Local, Account and CachedAccount operations. Select a recent
+Connections separates Local, Account and CachedAccount operations. Select a recent
 operation to inspect added/updated/unchanged/unavailable counts and pages of 100
 field changes. Legacy v0.2 observed counts remain labeled as legacy, not updates.
 Failed or partial scans preserve previous installation/ownership observations.
 Complete disappearance of a source (even one game), or a proposal removing at
 least 10 copies and half the observed installations, is held as partial. Check drives/source state, then explicitly confirm a fresh
-local scan using the Sources checkbox/action if the removals are expected.
+local scan using the Connections checkbox/action if the removals are expected.
 
 In Health, open cross-store identity review. Select a suggestion to inspect both
 source IDs, installation/ownership observations, evidence and edition conflicts.
@@ -71,7 +100,11 @@ are not counted as application downtime or added to imported store playtime.
 In Settings, save your SteamGridDB API key to Windows Credential Manager. Native
 Ctrl+V is enabled for text fields, including the masked credential field. Choose
 artwork from game details, confirm the exact title/edition, then click a preview.
-Queue artwork can use an exact Steam App ID; other games require a confirmed match.
+Queue artwork can use an exact Steam App ID or an existing provider match.
+The home-page **Download missing metadata** button covers the whole library,
+regardless of the current filter. It accepts only unique exact title matches
+automatically; ambiguous results require review. Existing usable artwork, active
+jobs and locked edits are preserved. Keys must be configured first.
 Select grid, hero, logo or icon in game details. Selected artwork is locked;
 Allow automatic artwork updates clears that kind's lock. Previews preserve aspect ratio.
 The Library's Metadata menu queues missing covers/all artwork or confirmed IGDB
@@ -88,7 +121,8 @@ structured locks while preserving title/description/artwork choices.
 
 Optional Steam account sync requires your own Web API key and 17-digit SteamID64.
 Steam's game-details privacy controls may prevent access. BOHCA never changes
-privacy or collects store passwords. Amazon supports a separate local cached-library import; Epic/GOG connections are described below; other non-Steam live account services remain unsupported.
+privacy or collects store passwords. Amazon live sync and Xbox license/access
+sync are described above; the local Amazon cache remains a separate historical import.
 Source-reported playtime is displayed separately from BOHCA-tracked sessions.
 
 ## Frame rate and cache
@@ -136,7 +170,7 @@ does not silently modify machine-wide driver or environment settings.
 
 ## Connect Epic and GOG
 
-Sources → Epic → Connect Epic Account opens Epic's official sign-in in BOHCA's
+Connections → Epic → Connect Epic Account opens Epic's official sign-in in BOHCA's
 own window. Finish login there; verification and sync start automatically. You
 never need to press Enter in a terminal or copy a code/token. BOHCA verifies the
 immutable Epic account ID before and after paging through Library Service, then
@@ -144,12 +178,12 @@ applies the complete staged result in one transaction. Catalog categories are
 metadata; namespace/catalog IDs remain immutable. Existing titles/launch profiles,
 locks and historical observations are retained. No Legendary executable is used.
 
-Sources → GOG → Connect GOG Account opens the official GOG login. The supported
-return to GOG starts verification automatically. Signed in — verify & sync remains
+Connections → GOG → Connect GOG Account opens the official GOG login. Automatic
+session checks detect inline login as well as navigation returns. Signed in — verify & sync remains
 a fallback if the provider leaves the page in an unrecognized state. Closing cancels.
 All visible pages are required; hidden products are staged separately and deduplicated.
 A failed optional hidden query retains the validated visible result and reports
-unknown hidden coverage. Sources shows the last verified query breakdown. Nested
+unknown hidden coverage. Connections shows the last verified query breakdown. Nested
 DLC/extra coverage is not claimed. Google redirects are protocol-tested, with live
 Google/MFA acceptance pending. Apple/other unverified identity providers are blocked
 with an actionable message; use regular GOG sign-in if necessary.
@@ -169,7 +203,7 @@ Epic uses an unofficial launcher-compatible OAuth client. Provider changes can
 invalidate compatibility. Neither provider inventory grants subscription or DRM access.
 
 Advanced JSON fallback: expand Advanced: import an existing JSON snapshot.
-If you already have a legitimate library export, choose Sources → Epic/GOG, enter
+If you already have a legitimate library export, choose Connections → Epic/GOG, enter
 a short account label (letters/digits/hyphen/underscore), then Import / retry
 exported JSON. Epic accepts Legendary list --json output; GOG accepts
 LGOGDownloader --list=json output. This file-import action does not run these tools or authenticate an account. Export to UTF-8 JSON (UTF-8 BOM is accepted); Windows PowerShell 5

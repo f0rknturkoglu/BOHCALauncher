@@ -6,13 +6,14 @@ Credential Manager, current-user generic targets `BOHCA Launcher/<slot>`, never
 SQLite, exports or logs. The first alpha's PasswordVault is a legacy read fallback.
 New writes use WinCred because PasswordVault.Add hung on the development machine.
 
-- SteamGridDB: user API key; search requires explicit game/edition confirmation.
+- SteamGridDB: user API key; the manual picker requires game/edition confirmation.
   Steam App IDs can use exact-ID artwork lookup. Grid/hero/logo/icon selectors
   load bounded CDN previews and save selected originals plus kind-sized thumbnails
   atomically. PNG/JPEG/WebP/ICO decoding is explicitly allowed and bounded.
 - IGDB: user Twitch Client ID + user-obtained app access token. There is no
   bundled confidential client secret and no desktop token-minting shortcut.
-  Search results require confirmation before a durable game enrichment job.
+  Manual search results require confirmation. The whole-library action can also
+  accept a unique exact full-title match without replacing an existing identity.
   Structured fields include title/description, genres, platforms, developers,
   publishers, release date and aggregate rating. User overrides retain precedence;
   structured-field and artwork locks can be cleared independently in details.
@@ -97,3 +98,15 @@ again; explicit new selections remain separate. Failed-image bookkeeping is
 bounded and the existing texture/pending/decode limits remain. Offline preference
 prevents dispatch and pauses jobs; restart preserves queued/completed work and
 user locks. Account snapshot imports queue no enrichment automatically.
+
+## Home-page whole-library action
+
+Download missing metadata scans all games independently of the current view.
+Existing provider IDs and Steam app IDs are used directly; otherwise matching is
+case/whitespace-normalized full-title equality with exactly one provider ID.
+Edition/remaster words are retained. Automatic IDs are not marked user-approved
+and cannot replace existing mappings. Ambiguous titles remain for manual review.
+Usable artwork, artwork locks, structured metadata and active jobs are skipped.
+A title edit while a search is in flight invalidates that match result. Cancel,
+pause and offline transitions abort pending automatic requests. Setup explains
+each optional key separately; Background jobs shows download progress and controls.

@@ -1,26 +1,30 @@
-# Implementation status — 2026-10-16
+# Implementation status — 2026-10-17
 
-Current: **0.4.2-alpha**, schema 6. Native Windows Rust/egui/wgpu library.
-The 0.4.1 release/artifacts remain historical and recoverable; v1.0 gates remain open.
+Current development build: **0.4.2-alpha**, **schema 7**. Native Windows
+Rust/egui/wgpu library. The 0.4.2 release notes and prior binaries remain
+historical; these source changes do not publish a new tagged/binary release.
 
 | Area | Status | Evidence / limit |
 |---|---|---|
-| Native Epic | Implemented | In-process Rust OAuth + Library/Catalog services; automatic code capture, immutable ID before/after retrieval, four pages / 329 observations, fresh-process saved-token refresh |
-| Legendary removal | Implemented | No helper process/module/discovery/UI/settings in current runtime; historical mode/origins/JSON remain readable |
-| GOG visible + hidden | Implemented | 190 visible, zero hidden, three validated pages; optional hidden failure preserves primary and reports partial coverage |
-| GOG federated login / extras | Partial | Exact Google transition/state protocol checks; live Google/MFA pending. Apple route unverified. Nested DLC/extra inventory not claimed |
-| Account lifecycle | Implemented | Background work, cancellation, queued disconnect/session cleanup, offline rejection, restart/import/restore re-verification; no startup auth browser |
-| Storage preservation | Implemented | Schema 1–6 recovery/restore, separate historical helper/native scopes, original canonical IDs/profiles/edits/metadata/jobs retained on the real 1,751-game backup copy |
-| Native Sources | Implemented | Epic sign-in/verify/reconnect/disconnect; GOG automatic return verification with fallback; coverage/limitations and technical scope details separated |
-| Validation | Implemented | 63 tests passed, one opt-in live metadata test skipped; Clippy, advisory and dependency-policy checks passed. Release validation is recorded separately |
-| Local distribution | Implemented | Optimized native EXE and portable/Inno Setup pipeline; local artifacts use a SHA-256 sidecar. Clean-machine acceptance remains pending; source push authorized separately on 2026-10-16; no tagged release published |
-| Performance / clean machine | Partial | See PERFORMANCE-0.4.2-alpha.md. Memory, cold startup, physical high-refresh presentation, clean-machine/runtime-absent checks and signing remain open |
-| Other account services | Not Started | Amazon live, Xbox/Game Pass, subscriptions, remote account-wide revocation and Playnite migration |
+| Native accounts | Implemented | Steam OpenID identity; Epic OAuth and GOG/Amazon libraries; Microsoft Store license collection. BOHCA-owned sign-in windows share the application icon |
+| Xbox acceptance | Live, partial | User reported 43 positive observations over 2 pages, with 1 unresolved catalog product after individual retry. This is successful partial coverage, not proof of complete account/Game Pass coverage |
+| Xbox/Game Pass semantics | Implemented | Perpetual direct Full licenses separate from PC Game Pass / Ultimate access; access tied to account and capped at 24 hours. Omitted/unlocalized catalog entries preserve prior observations |
+| Amazon live library | Implemented; live acceptance pending | Paginated full entitlement query, BOHCA device serial and final identity check; earlier cached 217-game acceptance remains historical/cache evidence |
+| GOG inline login | Fixed; live acceptance pending | Separate invisible session probe every 5 seconds leaves login/MFA intact; visible window hides after account validation, inventory continues in background |
+| Existing Epic/GOG acceptance | Retained | Earlier 329 Epic/four-page and 190 visible GOG/three-page results are recorded in RELEASE-0.4.2.md; broader MFA/federated/region checks remain open |
+| Guided setup | Implemented | Eleven optional persisted steps, separate account/key inputs, Store region, local discovery and metadata action; Back/Continue remain accessible |
+| UI and branding | Implemented | Larger Segoe UI, bold headings/buttons, contrast/spacing changes, scrollable sidebar, local provider logos and shared ICO; 519-game offline backup-copy visual check |
+| Whole-library metadata | Implemented | Existing IDs or unique exact title matches, no fuzzy merge/edition stripping, locks/usable assets/active jobs preserved, cancellation/pause/offline abort matching |
+| Database preservation | Implemented | Schema 1–7 backup/restore, scope validation, partial result transaction, expiry, edits and export/import tests. No credentials stored in SQLite |
+| Distribution | Source only for this update | Build and tests recorded in UPDATE-2026-10-17.md. Existing release artifacts were not replaced; signing/clean-machine acceptance remain open |
+| Next work | Not implemented | HowLongToBeat integration and redesigned game page; broader Playnite features/import, additional subscription tiers, remote revocation and release performance gates |
 
-Epic uses a published launcher-compatible OAuth client explicitly authorized by the
-user for this implementation. It is not a BOHCA-issued provider client; compatibility
-and future authorization are unofficial. No user credentials appear in code/config,
-SQLite, exports, logs or packages. Account session data remains OS-protected.
+Published upstream-compatible public-client Microsoft/Amazon flows were explicitly
+authorized by the user. They are unofficial compatibility, not provider endorsement.
+No launcher secrets, unrelated browser profiles or account passwords are copied.
+Refresh/session data is BOHCA-scoped and OS-protected; temporary Store tickets stay
+in memory. Live account acceptance is distinguished from fixture/protocol tests.
 
-Full details: [release](RELEASE-0.4.2.md), [connectors](CONNECTORS.md),
-[database](DATABASE.md), [performance](PERFORMANCE-0.4.2-alpha.md).
+See [current update](UPDATE-2026-10-17.md), [setup guide](SETUP-AND-METADATA.md),
+[connectors](CONNECTORS.md), [database](DATABASE.md), and
+[historical release performance](PERFORMANCE-0.4.2-alpha.md).

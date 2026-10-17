@@ -6,8 +6,8 @@
 | Steam | Registry, VDF, multiple libraries, appmanifest files | User-key Web API; existing 1,014-game validation path retained | Steam protocol |
 | Epic | Installed-game manifests including namespace/catalog IDs | Native Rust OAuth, immutable account ID and paginated library; JSON fallback | Existing Epic protocol |
 | GOG | HKLM/HKCU registry, 32/64-bit views | Isolated BOHCA web session; verified ID and paginated products | Registered EXE |
-| Xbox / Store | Explicit user selection of current-user packages | Ownership/Game Pass unknown | AppListEntry activation |
-| Amazon | Read-only GameInstallInfo.sqlite | Separate local cached observations; no login/live sync | Manual EXE profile required |
+| Xbox / Store | Explicit user selection of current-user packages | Native Store license collection; separate PC Game Pass / Ultimate access; partial coverage disclosed | AppListEntry activation |
+| Amazon | Read-only GameInstallInfo.sqlite | Native Amazon sign-in and paginated live library; historical cache import remains separate | Manual EXE profile required |
 
 Discovery never executes games and never establishes ownership. Missing Steam
 drives, unreadable manifests and partial results do not authorize uninstall
@@ -60,9 +60,10 @@ updates and inferred zero installations. Synthetic DPAPI roundtrip and cache
 schema/filtering tests use no user credentials or real entitlement fixtures.
 
 This explicit import is labeled CachedAccount, not a server refresh. It may be
-stale or include previous Amazon-account observations. No account login, token
-acquisition, secure.sqlite access, subscription inference or network API is
-implemented. The same Windows user must be able to decode the cache.
+stale or include previous Amazon-account observations. This cached import does
+not perform login, token acquisition, secure.sqlite access or subscription
+inference. Native live synchronization is a separate explicit operation below.
+The same Windows user must be able to decode the cache.
 
 ## Other source boundaries
 
@@ -157,8 +158,9 @@ only allowed after the official `external-accounts.gog.com/login/providers/googl
 transition, with an expected Google OAuth endpoint, exact GOG return URI and matching
 state. Uninitialized providers, duplicate/mismatched state, spoofed domains, userinfo,
 non-443 ports and arbitrary HTTPS are blocked. Popups reroute into the same isolated
-surface only after policy checks. A recognized return starts account verification;
-Sources keeps an explicit verify fallback for unrecognized inline login completion.
+surface only after policy checks. BOHCA checks the isolated GOG session every
+five seconds in an invisible view without interrupting inline login/MFA.
+Connections keeps an explicit verification fallback.
 No redirect/window closure alone is accepted as successful authentication.
 
 The official GOG login page/Google init redirect and policy tests were verified.
@@ -169,8 +171,154 @@ Current acceptance returned **190 visible products over two pages plus zero hidd
 products in one page**, retained all 1,751 games and did not add jobs. Optional stats
 and broader extras do not gate primary ownership. Web endpoints remain unofficial.
 
-Both account sign-in windows need Microsoft WebView2 Evergreen Runtime; the loader
+All account sign-in windows need Microsoft WebView2 Evergreen Runtime; the loader
 is statically linked so ordinary offline use does not require it. It is not silently
 installed. Reopen/import/restore cannot manufacture Connected; explicit verification
-is required. Steam remains a user-key API, Amazon cached/local only, and Xbox/Game
-Pass/subscription account services remain unimplemented.
+is required. Steam inventory uses a user-key API. Amazon live inventory and
+Microsoft Store/Game Pass scope are described below; cached Amazon observations
+remain a separate historical source.
+
+## Identity utilities — Steam and original Xbox/Amazon flows (2026-10-17)
+
+This section describes identity-only utility functions. Current Xbox/Amazon
+account cards use the live inventory workflow in the following section.
+
+Settings > Accounts and Sources provide explicit sign-in, verify saved session,
+cancel and disconnect controls for all five currently modeled online providers:
+Steam, Epic, GOG, Xbox and Amazon. Manual EXE entries have no provider account.
+Each WebView2 session uses its own BOHCA data-root/auth/provider profile and the
+same embedded BOHCA ICO (both title-bar and taskbar icon slots). Provider PNG
+marks are bundled locally with upstream attribution; no logo HTTP requests occur.
+
+On 2026-10-17 the user explicitly authorized upstream compatibility flows for
+Xbox and Amazon. The implementation references PlayniteExtensions' public
+Microsoft client ID and Amazon launcher-compatible device registration flow.
+This is unofficial interoperability, not a claim of BOHCA provider approval.
+No installed launcher's credentials, browser profiles, machine GUID, client
+secrets or private credential databases are copied. Only the requested official
+provider pages receive passwords/MFA/challenges directly from the user.
+
+- Steam uses OpenID 2.0. An exact loopback return is intercepted before navigation;
+  no listener is opened. Per-operation random state, exact return URI, endpoint,
+  claimed/identity equality and signed-field coverage are checked. Steam's
+  check_authentication endpoint verifies the assertion before accepting SteamID64.
+  OpenID establishes identity only; it does not supply an inventory API key.
+- Xbox uses Microsoft authorization code + S256 PKCE + state, then Xbox user-token
+  and XSTS authorization. The Xbox profile endpoint must return the matching XUID
+  and a display name. Played titles are never imported as ownership. Game Pass,
+  subscriptions and Microsoft Store ownership are not implemented by this flow.
+- Amazon uses a per-operation cryptographic PKCE verifier and state-bound return
+  URI, then the official device registration/token and user/profile endpoints.
+  A random BOHCA registration serial is generated; no machine identifier is read.
+  User/profile must verify a stable account ID. Native login does not relabel
+  stale cached entitlements or implement live Amazon owned-library sync.
+
+Xbox/Amazon refresh credentials and the verified stable identity are retained
+only in Windows Credential Manager under a hash of provider and BOHCA profile
+path. Access tokens stay in memory. Saved verification checks the same identity;
+identity changes require explicit reconnect. Steam uses its isolated browser
+session and rechecks OpenID when asked to verify. Account identity progress is
+process-local: restarting the application requires explicit verification again.
+No ownership snapshot, sync run, account inventory scope or database schema is
+changed by these identity-only flows. Existing Epic/GOG inventory behavior stays
+separate. Disconnect clears only the requested BOHCA secret/profile session;
+remote revocation and signing out other apps are not claimed.
+
+Navigation requires exact provider HTTPS hosts (no userinfo/non-default ports).
+Callbacks are separately checked; duplicated query fields are rejected. Unverified
+federated providers/popups fail explicitly. Downloads, host objects, web messages,
+permissions, password autosave and general autofill are disabled as in GOG/Epic.
+Cancellation is checked while awaiting bounded HTTP operations; provider JSON and
+error bodies/credential-bearing URLs are never dumped into diagnostics.
+
+Validation: compilation, focused callback/PKCE/Steam assertion/cancellation tests,
+and bundled-image decode tests pass. Live Xbox/Amazon/Steam login, consent,
+MFA/region-specific redirects and saved refresh require user acceptance; no
+successful account login or library synchronization is claimed from unit tests.
+
+Protocol references:
+- https://steamcommunity.com/dev (OpenID provider)
+- https://github.com/JosefNemec/PlayniteExtensions/blob/master/source/Libraries/XboxLibrary/Services/XboxAccountClient.cs
+- https://github.com/JosefNemec/PlayniteExtensions/blob/master/source/Libraries/AmazonGamesLibrary/Services/AmazonAccountClient.cs
+
+## Live Amazon and Microsoft Store inventories (2026-10-17)
+
+GOG sign-in now checks its BOHCA-owned session every five seconds in a separate
+invisible WebView sharing the same isolated environment. This also detects inline
+sign-in without a top-level navigation return. Logged-out/unauthorized initial
+probes leave the visible login and MFA page intact. The visible window is hidden
+only after the inventory collector validates the account ID and username; product
+pagination and the final account check continue in the background, after which
+both controllers and the window are released. Saved-session verification retains
+its existing noninteractive failure behavior. No cookies or tokens are extracted.
+
+This extends the identity-only flows described above. The account cards now route
+Amazon and Xbox to native inventory synchronization. Steam still uses OpenID for
+identity and the user's Web API key for owned-library requests.
+
+Amazon refreshes BOHCA's registered bearer session, preserves its random device
+serial in Credential Manager, requests the full paginated GetEntitlements query,
+then rechecks the stable account ID. A session created by the earlier identity-only
+build needs one explicit reconnect to register and save its serial. Conflicting,
+malformed, cancelled or incomplete pagination does not commit inventory changes.
+This does not run Nile or read its credentials.
+
+Xbox uses the consumer Microsoft Store collections v7 compatibility flow, with
+the public Store client, random state and an exact intercepted HTTPS fragment
+callback. Its temporary MSA ticket stays in memory and is sent only in the official
+collections request body. The callback must identify the stable Microsoft account;
+no account identity is guessed from play history or a previously signed-in profile.
+Synchronizing can reopen Microsoft's official login page in BOHCA's isolated window.
+The earlier Xbox PKCE/XSTS profile-verification utility remains separate.
+
+Store collection parsing accepts the explicit camelCase and PascalCase field
+variants used by the Store service, including productType/productKind. Optional
+SKU/acquisition/grant fields can be omitted or null; an absent Full SKU never
+establishes permanent ownership. Required identity/status/date fields, duplicate
+field variants, invalid types and malformed/partial page envelopes still fail
+closed. Diagnostics identify callback, collection page/row or catalog stage and
+report only fixed schema field names and JSON types, never raw response values,
+account identifiers, callback URLs, tickets or tokens.
+
+Display-catalog batches may omit delisted or region-unavailable products. Missing
+IDs and products without localized titles are retried individually once in the
+same market. If some remain unresolved, verified/resolved games are imported with
+partial coverage and AuthenticatedLimited status. This never fabricates titles,
+switches market silently, deletes historical ownership or invalidates previous
+subscription observations. A subsequent fully resolved query can refresh/expire
+subscription access normally. A query resolving no games while products remain
+unresolved is rejected, as are malformed envelopes, unexpected IDs and duplicates.
+
+The Microsoft desktop implicit callback can include numeric `lc` (locale) and
+`vv` (version) query metadata before the OAuth fragment. Those two bounded,
+non-duplicated fields are accepted; other query parameters still fail closed.
+The exact HTTPS callback host/path, fragment state and duplicate OAuth-field
+checks remain required. Reference example:
+https://learn.microsoft.com/en-us/archive/msdn-magazine/2016/january/windows-10-using-the-onedrive-rest-api-in-a-windows-10-app
+
+Only active, direct Full licenses with perpetual end dates are classified as owned.
+Trials, recurring licenses, expired/revoked licenses, shared grants and purchasability
+are not ownership evidence. An active PC Game Pass or Ultimate license enables a
+separate observation of the public PC Game Pass catalog in the selected Store market.
+This is subscription access, never permanent ownership, and ages out locally at the
+earlier of the pass expiry and 24 hours. A complete successful sync invalidates old
+access before applying new access atomically; failed syncs preserve previous data.
+Other subscription tiers, family sharing, console-only catalogs and separate EA or
+Ubisoft licenses are outside this query's verified coverage. The catalog can contain
+games requiring another launcher; availability is not an installation/launch claim.
+
+Schema 7 stores the new account modes and bounded subscription observations. A
+schema upgrade creates a SQLite online backup. Export/import and backup/restore
+retain records and user edits; restored sessions require verification. No ownership
+observations are deleted merely because a title is absent from a later response.
+
+Protocol sources inspected:
+- https://github.com/imLinguin/nile/blob/main/nile/api/library.py
+- https://github.com/ToMuchNeverEnuf/XboxOwnershipFilter
+- https://learn.microsoft.com/en-us/gaming/gdk/docs/store/commerce/service-to-service/xstore-detecting-game-pass
+
+Automated tests cover pagination conflicts, repeated cursors, callback state,
+license classification, scoped transactional storage, failed-sync preservation,
+subscription expiry and successful empty collections, identity conflicts, edits,
+export/import and restore. Authenticated Amazon/Store responses and regional/MFA
+behavior still require the user's live account acceptance.

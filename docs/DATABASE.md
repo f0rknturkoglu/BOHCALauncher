@@ -1,13 +1,13 @@
-# Database contract (schema v6)
+# Database contract (schema v7)
 
-SQLite uses application_id 0x424F4843, user_version 6, foreign keys,
+SQLite uses application_id 0x424F4843, user_version 7, foreign keys,
 trusted_schema=OFF, WAL and synchronous=NORMAL. One background owner holds an
 exclusive OS lock on <database>.lock before opening/recovering SQLite. The
 five-second busy timeout and ownership rules from 0.2 are preserved.
 
 ## Migration and recovery
 
-Fresh databases create schema 6 transactionally. Schema 2 upgrades first create
+Fresh databases create schema 7 transactionally. Schema 2 upgrades first create
 a consistent before-schema-3-<uuid>.sqlite3 recovery backup, then atomically add
 the v3 columns/tables/indexes. Schema 1 still upgrades its jobs table through v2
 (with its before-schema-2 backup), then upgrades through v3. Each step updates
@@ -16,10 +16,10 @@ reapply it. Versions 1/2/3 then create a consistent before-schema-4 recovery
 backup and atomically add provenance/account/catalog-identity tables.
 Future/unrelated schemas are rejected.
 
-Schema 1/2/3/4/5/6 backups are validated before restore. Restore first backs up the
+Schema 1/2/3/4/5/6/7 backups are validated before restore. Restore first backs up the
 current library, copies the selected backup to a private temporary database,
 upgrades the copy, and restores it. The source backup is never modified. The
-older binaries reject a schema 6 library; return to an explicit pre-upgrade backup
+older binaries reject a schema 7 library; return to an explicit pre-upgrade backup
 if you need to use that binary. Credentials remain outside SQLite in WinCred.
 
 ## Existing data
@@ -55,7 +55,9 @@ Changes and reconciliation share one transaction. A run must match the source,
 scope and running state before it accepts a snapshot. Local observations never
 grant ownership. Account/CachedAccount observations never infer installation,
 revoke ownership on omission, or clear installation records. Empty account
-responses are rejected. Subscription observations remain separate from owned.
+responses are rejected except for a complete, verified empty Xbox collection.
+That result can expire earlier Game Pass access without deleting historical games
+or ownership. Subscription observations remain separate from owned.
 
 Only complete local scans can reconcile absent installations, excluding the
 incremental manual/Windows-app picker workflows. Unavailable counts distinct
@@ -166,3 +168,24 @@ Credentials never enter SQLite or JSON. Old JSON receives the existing compatibl
 defaults. Restoring schema 1–5 upgrades an isolated copy before replacement; source
 backups remain unchanged. Tests and real online-backup acceptance preserve IDs,
 profiles, locks, metadata, queued jobs and original helper evidence.
+## Schema 7 native Amazon and Store scopes
+
+Schema 1–6 upgrades create a before-schema-7 SQLite online backup, then advance
+the version transactionally. This version marks the new amazon_native/xbox_store
+mode contract; it does not add secret or cookie columns. Account scopes are
+amazon:<verified ID> and xbox:<verified Microsoft account ID>. Restore upgrades
+a private copy, and old binaries refuse schema 7. Import/restore/reopen requires
+fresh authentication verification while preserving historical evidence.
+
+Xbox subscription observations use catalog identity fields subscription_account
+and subscription_valid_until. They must match the selected verified account and
+have a positive validity window of at most 24 hours. Library reads recompute
+current access from account scope, native provenance and expiry; the app rechecks
+expiry locally each minute. Ownership remains separate. A complete Xbox sync
+invalidates old access and applies new access in one transaction. Partial catalog
+coverage commits resolved positives with AuthenticatedLimited and complete=false;
+it cannot expire previous access. Failed validation commits no inventory changes.
+
+Settings additionally store setup step/completion and the two-letter Store market.
+Automatic metadata matches enter external_ids with user_approved=0 and cannot
+replace an existing provider ID. User-confirmed choices retain precedence.

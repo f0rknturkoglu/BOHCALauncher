@@ -18,3 +18,11 @@ crate archives, including font licenses. It conservatively lists build,
 development and other platform dependencies as well. Run the checks again
 when changing Cargo.lock. The unsigned alpha artifacts are local outputs;
 publishing, signing and a final release review remain separate actions.
+
+The five embedded provider PNG marks come from the MIT-licensed
+JosefNemec/PlayniteExtensions source at the commit recorded in
+`crates/bohca-app/assets/providers/README.md`. Its full license is retained beside
+the assets. `third-party-notices.ps1` includes both provenance and license in
+portable/installer notices. Marks identify their respective service owners;
+they do not imply provider endorsement. Segoe UI is loaded from the user's
+Windows installation, never bundled; no Apple font files are distributed.

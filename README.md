@@ -2,13 +2,14 @@
 
 **All your games. One bundle.**
 
-A native Windows game library that brings locally installed games and your Steam
-account library into one place. Amazon account games can also be imported from
-the current Windows user’s local client cache, separately from installed games.
-Epic accounts connect through a native Rust OAuth client. GOG uses
-a separate BOHCA-owned WebView2 sign-in session and paginated account inventory.
-Built with **Rust 2024, egui/eframe, wgpu and
-SQLite**, with an offline-first library and optional online metadata.
+A native Windows game library for installed games and connected Steam, Epic,
+GOG, Amazon and Microsoft Store accounts. Xbox permanent licenses and supported
+PC Game Pass / Ultimate access remain separate. Built with **Rust 2024,
+egui/eframe, wgpu and SQLite**, with an offline-first library and optional metadata.
+
+The current development build adds native account windows, guided Setup and
+whole-library metadata. See the [2026-10-17 development update](docs/UPDATE-2026-10-17.md)
+for validation and limits; no new binary release or version tag is implied.
 
 > **0.4.2-alpha · Engineering alpha**
 > The launcher runs and the workflows below are implemented. This is an early,
@@ -22,16 +23,21 @@ SQLite**, with an offline-first library and optional online metadata.
 
 - **Build one collection:** add EXEs, discover Steam/Epic/GOG installations,
   select installed Windows applications, and sync Steam-owned games.
-- **Connect Epic and GOG:** sign in from Sources and synchronize owned games,
-  including uninstalled titles. Epic runs inside BOHCA; GOG uses an isolated
-  official login window. Existing JSON exports remain an advanced fallback.
+- **Connect your accounts:** use **Settings → Setup** for native Steam identity,
+  Epic/GOG/Amazon libraries and Microsoft Store licenses. PC Game Pass / Ultimate
+  access is time-bounded and never counted as permanent ownership. Existing
+  Epic/GOG JSON exports remain an advanced fallback.
+- **Set up step by step:** configure only the accounts and API keys you use;
+  setup progress survives restart, with Back, Skip and a step picker.
 - **Find and launch games:** search titles and tags, switch between virtualized
   grid/list views, use favorites and saved views, and choose a launch profile.
 - **Keep control of identity:** review source copies, explicitly merge or split
   records, repair launch targets, and hide games without deleting their files.
   Review indexed cross-store suggestions with evidence, conflicts and persistent rejections.
 - **Choose the artwork:** pick covers, heroes, logos and icons from SteamGridDB.
-  Batch missing artwork for the current filtered view.
+  Download missing metadata for the whole library from the home page, or use
+  the Metadata menu for the current filtered view. Automatic title matches must
+  be unique and exact; ambiguous editions stay available for review.
 - **Enrich the details:** confirm an IGDB match for descriptions, genres,
   platforms, developers, publishers, release dates and ratings. Lock edits so
   later refreshes preserve your choices.
@@ -61,8 +67,8 @@ disk does not establish account ownership.
 | Steam | Registry, manifests and multiple library folders | Owned games via your Web API key and SteamID64 | Steam protocol |
 | Epic Games | Installed-game manifests with catalog/namespace IDs | Native Rust OAuth, immutable account ID and paginated library; JSON fallback | Epic launcher protocol |
 | GOG | Windows registry, including 32/64-bit views | BOHCA-owned web session, verified user ID, paginated products; JSON fallback | Registered EXE |
-| Xbox / Microsoft Store | Installed applications selected by the user | Ownership and Game Pass sync not implemented | Windows application activation |
-| Amazon Games | Read-only installed-game database | Local cached entitlement observations; no login/live sync | Manual EXE profile |
+| Xbox / Microsoft Store | Installed applications selected by the user | Native Store license collection; separate PC Game Pass / Ultimate access, partial catalog coverage disclosed | Windows application activation |
+| Amazon Games | Read-only installed-game database | Native sign-in and paginated live library; legacy cache import remains separate | Manual EXE profile |
 
 Store clients, DRM and license checks still apply. BOHCA tracks the directly
 launched process when possible; store-protocol launches have unknown session
@@ -70,19 +76,19 @@ duration. Imported Steam playtime is shown separately from BOHCA-tracked time.
 
 ## Epic and GOG connections
 
-In **Sources → Epic → Connect Epic Account**, sign in on Epic's official page in
+In **Connections → Epic → Connect Epic Account**, sign in on Epic's official page in
 BOHCA's own window. The authorization response is received automatically: no
 console, copied code, helper executable, Python or second launcher is needed for
 account sync. **Verify & sync saved session** refreshes through Windows Credential
 Manager without opening a browser while authorization remains valid.
 
-In **Sources → GOG → Connect GOG Account**, sign in on the official GOG page.
-Returning from the supported login flow starts account verification automatically;
+In **Connections → GOG → Connect GOG Account**, sign in on the official GOG page.
+A hidden BOHCA view checks the session every five seconds without interrupting login/MFA;
 **Signed in — verify & sync** remains a fallback. BOHCA checks every visible page,
 then the separate hidden-products query, and verifies the account ID again.
 Disconnect cancels active account work and clears only BOHCA's own session.
 
-Both sign-in windows need Microsoft Edge **WebView2 Evergreen Runtime**. The
+Native sign-in windows need Microsoft Edge **WebView2 Evergreen Runtime**. The
 native offline library opens without it. BOHCA never imports other browsers' or
 launchers' credentials. Epic refresh tokens stay in Windows Credential Manager;
 access tokens stay in memory. Neither enters SQLite, exports or logs.
@@ -127,11 +133,12 @@ dependencies.
 
 ### Build your library
 
-1. Use **Add game** for an EXE or **Scan Steam** for local Steam installations.
-2. Open **Sources** to scan Epic/GOG/Amazon or choose installed Windows applications.
-   Amazon’s separate cached-account action imports validated cached game entitlements.
-3. Configure optional providers in **Settings** and confirm metadata matches.
-4. Select a game to choose artwork, edit details or repair its launch profile.
+1. Open **Settings → Setup** and choose your Microsoft Store region.
+2. Connect the services you use, then add optional artwork/information API keys.
+3. Scan local installations or use **Add game** for an EXE. Connections also offers
+   advanced local scans, account sync and historical cache imports.
+4. Use **Download missing metadata** on the home page for the entire library.
+5. Select a game to review ambiguous matches, lock edits or repair launch profiles.
 
 Importing a game never executes it. Failed or partial scans preserve the
 previous collection. See the [user guide](docs/USER-GUIDE.md) for the full flow.
@@ -209,11 +216,11 @@ installer checks for it. Packaging does not publish a GitHub release.
 | Native shell and local library | Implemented | Continued usability and regression testing |
 | Unified sources | Implemented for supported formats | Broader client-format coverage and contextual matching evidence |
 | Metadata and artwork | Partial | Broader artwork-heavy measurements and provider priorities |
-| Accounts and migration | Partial | Broader provider acceptance, subscriptions, Playnite import |
+| Accounts and migration | Partial | Broader live acceptance, additional subscription tiers, Playnite import |
 | Windows release | Partial | Performance gates, clean-machine installation checks, final security review and signing |
 
 The frame-limit settings are implemented; actual 120/144/240 FPS presentation
-has not been validated as sustained presentation. The latest test-window display
+has not been validated as sustained presentation. The historical 0.4.2 test-window display
 mode was 120 Hz; measured UI frame-start cadence was about 112/s.
 The 150 MB memory and sub-second startup targets are also still open. Current
 measurements and their limits are recorded in the
@@ -226,6 +233,8 @@ See the [full roadmap](docs/ROADMAP.md) and
 
 | Guide | Contents |
 | --- | --- |
+| [Development update](docs/UPDATE-2026-10-17.md) | Native accounts, schema 7, UI/setup and verified limits |
+| [Setup & metadata](docs/SETUP-AND-METADATA.md) | Guided integration setup and whole-library downloads |
 | [User guide](docs/USER-GUIDE.md) | Library, launch profiles, metadata, backups and diagnostics |
 | [Implementation status](docs/IMPLEMENTATION-STATUS.md) | Implemented, partial and outstanding work |
 | [Source capabilities](docs/CONNECTORS.md) | Discovery rules and account limitations |

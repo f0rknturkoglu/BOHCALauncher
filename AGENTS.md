@@ -32,5 +32,9 @@
 - Exception explicitly authorized by the user on 2026-10-16: the published Epic
   launcher-compatible OAuth client used by the native 0.4.2 connector. This does
   not authorize copying other client secrets or unrelated user credential profiles.
+- Additional authorization on 2026-10-17: use published upstream-compatible
+  Microsoft Store/Xbox and Amazon public-client sign-in/inventory flows. The
+  same prohibition on copying client secrets or unrelated credential/browser
+  profiles applies. See docs/CONNECTORS.md for the implemented scope and limits.
 - Exercise real-library acceptance on SQLite online-backup copies with selected
   artwork copied/remapped too; thumbnail repair must not write into production.
