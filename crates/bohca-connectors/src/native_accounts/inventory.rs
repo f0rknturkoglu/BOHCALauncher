@@ -121,12 +121,40 @@ fn game(
         imported_playtime_seconds: None,
     })
 }
+/// Amazon entitlement rows are only positive when the provider explicitly
+/// reports `LIVE`. Missing, null or non-string state is malformed provider
+/// data and must never fabricate ownership; unknown non-live semantics are
+/// rejected conservatively so a later successful sync can re-establish truth.
+const AMAZON_NON_LIVE_STATES: [&str; 7] = [
+    "CANCELLED",
+    "CANCELED",
+    "EXPIRED",
+    "REVOKED",
+    "PENDING",
+    "PENDING_ACTIVATION",
+    "NOT_ENTITLED",
+];
+fn amazon_entitlement_state(row: &Value) -> Result<bool> {
+    let state = row
+        .get("state")
+        .and_then(Value::as_str)
+        .ok_or(AccountFailure::InvalidData)?;
+    if state == "LIVE" {
+        return Ok(true);
+    }
+    ensure!(
+        AMAZON_NON_LIVE_STATES.contains(&state),
+        AccountFailure::InvalidData
+    );
+    Ok(false)
+}
 #[derive(Default)]
 struct AmazonCollector {
     games: BTreeMap<String, DiscoveredGame>,
     cursors: HashSet<String>,
     pages: usize,
     rows: usize,
+    ignored: usize,
 }
 impl AmazonCollector {
     fn page(&mut self, value: &Value) -> Result<Option<String>> {
@@ -145,11 +173,8 @@ impl AmazonCollector {
             let product = row.get("product").ok_or(AccountFailure::InvalidData)?;
             // Full requests (syncPoint=null) may still carry tombstones. They
             // never authorize removal of historical ownership observations.
-            if row
-                .get("state")
-                .and_then(Value::as_str)
-                .is_some_and(|s| s != "LIVE")
-            {
+            if !amazon_entitlement_state(row)? {
+                self.ignored += 1;
                 continue;
             }
             let id = field(product, "/id")?;
@@ -706,7 +731,7 @@ mod tests {
     #[test]
     fn amazon_rejects_partial_schema_conflicts_and_repeated_pages() -> Result<()> {
         let mut c = AmazonCollector::default();
-        let first = json!({"entitlements":[{"product":{"id":"game-1","title":"Fixture"}}],"nextToken":"next"});
+        let first = json!({"entitlements":[{"state":"LIVE","product":{"id":"game-1","title":"Fixture"}}],"nextToken":"next"});
         assert_eq!(c.page(&first)?, Some("next".into()));
         assert!(c.page(&first).is_err());
         assert!(
@@ -717,9 +742,84 @@ mod tests {
         let mut c = AmazonCollector::default();
         c.page(&first)?;
         assert!(
-            c.page(&json!({"entitlements":[{"product":{"id":"game-1","title":"Wrong"}}]}))
+            c.page(&json!({"entitlements":[{"state":"LIVE","product":{"id":"game-1","title":"Wrong"}}]}))
                 .is_err()
         );
+        Ok(())
+    }
+    #[test]
+    fn amazon_requires_explicit_live_state_and_never_fabricates_ownership() -> Result<()> {
+        let live =
+            json!({"entitlements":[{"state":"LIVE","product":{"id":"game-live","title":"Owned"}}]});
+        let mut c = AmazonCollector::default();
+        c.page(&live)?;
+        assert_eq!(c.games.len(), 1);
+        assert!(c.games.contains_key("game-live"));
+        assert_eq!(c.ignored, 0);
+        // Known non-live tombstones are skipped, not treated as ownership.
+        let mut c = AmazonCollector::default();
+        c.page(&json!({"entitlements":[
+            {"state":"CANCELLED","product":{"id":"gone","title":"Cancelled"}},
+            {"state":"EXPIRED","product":{"id":"old","title":"Expired"}},
+            {"state":"PENDING","product":{"id":"soon","title":"Pending"}},
+            {"state":"LIVE","product":{"id":"kept","title":"Kept"}}
+        ]}))?;
+        assert_eq!(c.games.len(), 1);
+        assert!(c.games.contains_key("kept"));
+        assert_eq!(c.ignored, 3);
+        // Missing, null and malformed state are invalid provider data, not ownership.
+        for row in [
+            json!({"product":{"id":"game-x","title":"No state"}}),
+            json!({"state":null,"product":{"id":"game-x","title":"Null state"}}),
+            json!({"state":7,"product":{"id":"game-x","title":"Number state"}}),
+            json!({"state":{"kind":"LIVE"},"product":{"id":"game-x","title":"Object state"}}),
+            json!({"state":"LIVE ","product":{"id":"game-x","title":"Padded state"}}),
+            json!({"state":"SOMETHING_NEW","product":{"id":"game-x","title":"Unknown state"}}),
+        ] {
+            let mut c = AmazonCollector::default();
+            let mut page = json!({"entitlements":[row]});
+            assert!(c.page(&page).is_err());
+            // An empty but structurally valid page is accepted and yields no games.
+            page = json!({"entitlements":[]});
+            let mut empty = AmazonCollector::default();
+            assert_eq!(empty.page(&page)?, None);
+            assert!(empty.games.is_empty());
+        }
+        Ok(())
+    }
+    #[test]
+    fn amazon_invalid_or_conflicting_rows_abort_before_any_commit_and_preserve_history()
+    -> Result<()> {
+        // A partially invalid page is rejected as a whole; nothing is staged.
+        let mut collector = AmazonCollector::default();
+        assert!(
+            collector
+                .page(&json!({"entitlements":[
+                    {"state":"LIVE","product":{"id":"good","title":"Good"}},
+                    {"product":{"id":"bad","title":"Missing state"}}
+                ]}))
+                .is_err()
+        );
+        // Conflicting duplicate product IDs across pages are rejected.
+        let mut collector = AmazonCollector::default();
+        collector.page(
+            &json!({"entitlements":[{"state":"LIVE","product":{"id":"dup","title":"One"}}]}),
+        )?;
+        assert!(
+            collector
+                .page(
+                    &json!({"entitlements":[{"state":"LIVE","product":{"id":"dup","title":"Two"}}]})
+                )
+                .is_err()
+        );
+        // A structurally valid empty result is not evidence of an empty library:
+        // make_inventory rejects it so historical ownership is never revoked.
+        let identity = Identity {
+            id: "amazon-fixture".into(),
+            label: "Amazon Fixture".into(),
+        };
+        let empty = make_inventory(Source::Amazon, identity, vec![], 1, vec![]);
+        assert!(empty.is_err());
         Ok(())
     }
     #[test]

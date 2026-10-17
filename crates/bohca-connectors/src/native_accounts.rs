@@ -682,6 +682,22 @@ mod tests {
             Some(AccountFailure::Cancelled)
         ));
     }
+    #[tokio::test]
+    async fn cancellation_stops_waiting_provider_requests_during_pagination() {
+        let client = Client {
+            http: reqwest::Client::new(),
+            cancel: Arc::new(AtomicBool::new(true)),
+        };
+        let result = client
+            .wait(std::future::pending::<reqwest::Result<()>>())
+            .await;
+        assert!(matches!(
+            result
+                .err()
+                .and_then(|error| error.downcast::<AccountFailure>().ok()),
+            Some(AccountFailure::Cancelled)
+        ));
+    }
     #[test]
     fn pkce_and_duplicate_callback_validation() -> Result<()> {
         assert_eq!(
