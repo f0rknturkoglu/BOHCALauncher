@@ -68,6 +68,7 @@ impl App {
                             });
                             ui.add_space(16.);ui.separator();ui.add_space(8.);
                             egui::ComboBox::from_id_salt("credential-slot").selected_text(credential_label(&self.secret_slot)).show_ui(ui,|ui| {for slot in ["steamgriddb","igdb_client_id","igdb_token","steam_key"]{ui.selectable_value(&mut self.secret_slot,slot.into(),credential_label(slot));}});
+                            super::setup::key_instructions(ui,&self.secret_slot,match self.secret_slot.as_str(){"steamgriddb"=>"https://www.steamgriddb.com/profile/preferences/api","igdb_client_id"=>"https://dev.twitch.tv/console/apps","igdb_token"=>"https://api-docs.igdb.com/#account-creation","steam_key"=>"https://steamcommunity.com/dev/apikey",_=>""});
                             ui.add(egui::TextEdit::singleline(&mut self.secret_value).password(true).hint_text("Paste your own key or access token").desired_width(ui.available_width()));
                             if ui.add_enabled(!self.secret_value.trim().is_empty(),egui::Button::new("Save credential")).clicked(){let value=std::mem::take(&mut self.secret_value);self.send(Command::Secret{slot:self.secret_slot.clone(),value});}
                         });

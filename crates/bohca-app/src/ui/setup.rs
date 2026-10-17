@@ -188,7 +188,6 @@ impl App {
             } else {
                 "Status: not configured"
             });
-            ui.hyperlink_to("Open provider instructions / key page", url);
             // One explicit slot per input prevents a token being saved under a
             // different integration when moving between setup steps.
             let id = egui::Id::unique(("setup-secret", slot));
@@ -212,6 +211,7 @@ impl App {
                 });
             }
             ui.ctx().data_mut(|d| d.insert_temp(id, value));
+            key_instructions(ui, slot, url);
         });
     }
     pub(super) fn metadata_action(&mut self, ui: &mut egui::Ui) {
@@ -261,6 +261,64 @@ impl App {
             }
         }
     }
+}
+
+pub(super) fn key_instructions(ui: &mut egui::Ui, slot: &str, url: &str) {
+    let (action, steps): (&str, &[&str]) = match slot {
+        "steamgriddb" => (
+            "Open SteamGridDB API keys",
+            &[
+                "Sign in to SteamGridDB with your Steam account.",
+                "Open Profile → Preferences → API. Copy your API key (generate one if needed).",
+                "Paste the key below and choose Save securely. Covers and other artwork are now available.",
+            ],
+        ),
+        "igdb_client_id" => (
+            "Open Twitch developer applications",
+            &[
+                "Sign in to Twitch and enable two-factor authentication on your account.",
+                "Choose Register Your Application. Give it a name, use http://localhost as the redirect URL, choose a category, and set Client Type to Confidential.",
+                "Open Manage for the application. Copy its Client ID into this field and save it. Keep the Client Secret for the next step.",
+            ],
+        ),
+        "igdb_token" => (
+            "Open IGDB account & token guide",
+            &[
+                "Use the same Twitch application's Client ID and Client Secret from Manage → New Secret.",
+                "Follow the official token guide below: send a POST to https://id.twitch.tv/oauth2/token with client_id, client_secret and grant_type=client_credentials.",
+                "Copy only access_token from the response into this field and save it. Replace it here when it expires; BOHCA does not need your Client Secret.",
+            ],
+        ),
+        "steam_key" => (
+            "Open Steam Web API keys",
+            &[
+                "Sign in to Steam on the official key page. Copy the existing key, or complete the registration form if offered.",
+                "Paste the Key value below and save it. Steam sign-in alone does not supply an API key.",
+                "In Steam → Edit Profile → Privacy Settings, make Game details Public. Then check your SteamID64 below and sync owned games.",
+            ],
+        ),
+        _ => return,
+    };
+    ui.add_space(8.);
+    ui.horizontal_wrapped(|ui| {
+        if ui.button(action).on_hover_text(url).clicked() {
+            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+        }
+        if ui.small_button("Copy link").clicked() {
+            ui.ctx().copy_text(url.into());
+        }
+        ui.weak("Opens in your browser");
+    });
+    ui.add(egui::Hyperlink::from_label_and_url(url, url));
+    ui.add_space(8.);
+    ui.label(RichText::new("How to get it").strong());
+    for (index, step) in steps.iter().enumerate() {
+        ui.label(format!("{}. {step}", index + 1));
+    }
+    if slot == "igdb_token" {
+        ui.hyperlink_to("Twitch · Create an app access token", "https://dev.twitch.tv/docs/authentication/getting-tokens-oauth/#client-credentials-grant-flow");
+    }
+    ui.add_space(12.);
 }
 pub(super) fn store_market(ui: &mut egui::Ui, market: &mut String) {
     ui.horizontal_wrapped(|ui| {

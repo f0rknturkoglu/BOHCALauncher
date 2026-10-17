@@ -6,6 +6,15 @@ IGDB Client ID and access token, Steam Web API inventory, local discovery and fi
 Progress survives restart. Back, skip and a step picker let users return later.
 Keys are entered into explicit per-integration fields and saved only in Windows
 Credential Manager. Provider instruction links open in the user's browser.
+Each key card includes a named provider button, a visible URL, Copy link and
+short numbered instructions. The same help appears under Metadata & keys.
+The native eframe `links` feature is enabled so both provider buttons and URL
+labels launch the default browser; clipboard support handles Copy link.
+The user confirmed browser opening after this feature was enabled on 2026-10-17.
+SteamGridDB links directly to Profile / Preferences / API; Twitch application
+registration and app-token instructions are separate, and Steam explains the
+key page plus public Game details requirement. BOHCA does not accept a Twitch
+Client Secret in place of an access token.
 
 The home library has a Download missing metadata action for the complete library,
 independent of the current search/filter. Existing provider IDs and Steam app IDs
