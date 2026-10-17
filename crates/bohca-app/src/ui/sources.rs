@@ -17,11 +17,12 @@ impl App {
                     let state=self.data.sources.iter().find(|s|s.source==source.key()).cloned();
                     let last=self.data.history.iter().find(|r|r.source==source.key()).cloned();
                     egui::Frame::group(ui.style()).inner_margin(12).show(ui,|ui|{
-                        ui.horizontal(|ui|{ui.heading(source.name());ui.label(RichText::new(state.as_ref().map_or("Not scanned",|s|s.state.as_str())).color(GOLD));});
-                        ui.label(format!("Local: {} · Account: {} · Subscription: {} · Launch: {}",if caps.local{"available"}else{"unsupported"},if source==Source::Amazon{"cached observations; no login/live sync"}else if source==Source::Epic{"BOHCA native sign-in"}else if source==Source::Gog{"isolated GOG web session"}else if caps.owned{"Steam Web API"}else{"unsupported"},if caps.subscription{"available"}else{"unsupported"},if caps.launch{"available"}else{"manual EXE profile required"}));
+                        super::branding::provider_heading(ui,source,state.as_ref().map_or("Not scanned",|s|s.state.as_str())); ui.add_space(10.);
+                        ui.label(format!("Local: {} · Account: {} · Subscription: {} · Launch: {}",if caps.local{"available"}else{"unsupported"},if source==Source::Amazon{"live Amazon game library"}else if source==Source::Epic{"BOHCA native sign-in"}else if source==Source::Gog{"isolated GOG web session"}else if source==Source::Xbox{"Store licenses + PC Game Pass"}else if caps.owned{"Steam Web API"}else{"unsupported"},if caps.subscription{"available"}else{"unsupported"},if caps.launch{"available"}else{"manual EXE profile required"}));
                         let (owned,installed,uninstalled)=self.data.counts.get(source.key()).copied().unwrap_or_default();
                         ui.label(format!("{owned} positive ownership observations in active scope · {installed} installed · {uninstalled} observed owned/uninstalled"));
                         ui.small(account_caps.limitation);
+                        if matches!(source,Source::Steam|Source::Amazon|Source::Xbox) { self.account_access(ui,source); ui.add_space(8.); }
                         if account_caps.manual_import {
                             let busy=self.account_busy.contains(&source)||state.as_ref().is_some_and(|s|s.state=="running");
                             let current=self.account_progress.get(&source).cloned();
@@ -42,7 +43,7 @@ impl App {
                                 if ui.add_enabled((!busy||self.account_busy.contains(&source)) && (account.is_some()||source==Source::Gog),egui::Button::new("Disconnect from BOHCA")).clicked(){self.send(Command::DisconnectAccount(source));}
                             });
                             if source==Source::Gog {
-                                ui.small("Sign in in BOHCA's GOG window. Verification starts on the official account return; Signed in — verify & sync is a fallback. Closing cancels. The session belongs only to BOHCA. Google redirects have protocol checks; live Google/MFA acceptance is pending. Apple and other unverified providers are unavailable.");
+                                ui.small("Sign in in BOHCA's GOG window. BOHCA checks its session automatically without navigating away from login/MFA. The window closes after identity verification; inventory sync continues in the background. Signed in — verify & sync remains a fallback. Closing cancels. The session belongs only to BOHCA. Google redirects have protocol checks; live Google/MFA acceptance is pending. Apple and other unverified providers are unavailable.");
                                 if let Some(coverage)=self.data.history.iter().find(|r|r.source==source.key() && r.scope=="Account" && r.error.as_ref().is_some_and(|s|s.starts_with("GOG coverage:"))) {
                                     ui.label(format!("Last verified query coverage ({})",ago(coverage.finished)));
                                     if let Some(text)=&coverage.error {ui.small(text);}
@@ -76,9 +77,9 @@ impl App {
                                 Source::Xbox=>{ui.label("Select installed applications; game classification and ownership remain unknown.");if ui.button("Choose applications").clicked(){self.send(Command::Packages);}},
                                 _=>{if ui.add_enabled(state.as_ref().is_none_or(|s|s.state!="running"),egui::Button::new("Scan local installations")).clicked(){self.send(Command::Scan(source));}},
                             }
-                            if source==Source::Amazon {ui.label("No login/live sync or verified automatic launch. Cached ownership may be stale; add an EXE profile for installed games.");if ui.button("Import Amazon cached account library").clicked(){self.send(Command::AmazonCached);}}
+                            if source==Source::Amazon {ui.label("Live sync is available above. Legacy cache imports may be stale; add an EXE profile to launch installed Amazon games.");if ui.button("Import Amazon cached account library").clicked(){self.send(Command::AmazonCached);}}
                             if source==Source::Steam {if ui.button("Sync Steam account library").clicked(){self.send(Command::SteamOwned);}
-                            if let Some(account)=&account {ui.label(format!("Steam inventory scope: {} · API observation: {} · no OAuth login",account.label,ago(account.last_sync))); if ui.add_enabled(state.as_ref().is_none_or(|s|s.state!="running"),egui::Button::new("Forget Steam inventory scope")).clicked(){self.send(Command::DisconnectAccount(source));}}}
+                            if let Some(account)=&account {ui.label(format!("Steam inventory scope: {} · API observation: {} · API inventory",account.label,ago(account.last_sync))); if ui.add_enabled(state.as_ref().is_none_or(|s|s.state!="running"),egui::Button::new("Forget Steam inventory scope")).clicked(){self.send(Command::DisconnectAccount(source));}}}
                             if let Some(run)=&last && ui.button("Inspect last operation").clicked(){self.select_sync(run.id);}
                         });
                     });ui.add_space(8.);

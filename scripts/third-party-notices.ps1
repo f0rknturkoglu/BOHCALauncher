@@ -5,6 +5,13 @@ $metadata=& cargo metadata --locked --format-version 1 --filter-platform x86_64-
 if($LASTEXITCODE -ne 0){throw 'cargo metadata failed'}
 $text=[Text.StringBuilder]::new()
 [void]$text.AppendLine('BOHCA third-party notices. Includes build/dev/platform dependencies conservatively; not all are shipped in the binary.')
+$providerAssets=Join-Path $PSScriptRoot '..\crates\bohca-app\assets\providers'
+[void]$text.AppendLine("`n========================================`nBundled provider marks (PlayniteExtensions, MIT)")
+foreach($notice in 'README.md','LICENSE-PlayniteExtensions.md'){
+    $noticePath=Join-Path $providerAssets $notice
+    if(!(Test-Path -LiteralPath $noticePath)){throw "Required bundled-asset notice missing: $notice"}
+    [void]$text.AppendLine([IO.File]::ReadAllText($noticePath))
+}
 foreach($package in $metadata.packages | Where-Object source | Sort-Object name,version){
     [void]$text.AppendLine("`n========================================`n$($package.name) $($package.version)`nLicense: $($package.license)`nSource: $($package.repository)")
     $directory=Split-Path $package.manifest_path -Parent

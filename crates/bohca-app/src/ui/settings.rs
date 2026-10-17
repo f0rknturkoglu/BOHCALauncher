@@ -1,0 +1,143 @@
+use super::branding::{group, provider_heading};
+use super::*;
+
+impl App {
+    pub(super) fn settings_page(&mut self, ui: &mut egui::Ui) {
+        egui::CentralPanel::default().show(ui,|ui| {
+            ui.add_space(8.);
+            ui.label(RichText::new("Settings").heading().size(30.));
+            ui.label(RichText::new("Your accounts, your library, your workspace.").weak());
+            ui.add_space(16.);
+            ui.horizontal_wrapped(|ui| {
+                for (index,label) in ["Setup","Accounts","General","Metadata & keys","Library & storage","Background jobs"].into_iter().enumerate() {
+                    ui.selectable_value(&mut self.settings_section,index,label);
+                }
+            });
+            ui.add_space(16.);
+            if self.settings_section==0 {egui::Panel::bottom("setup-actions").show(ui,|ui|self.setup_navigation(ui));}
+            egui::ScrollArea::vertical().id_salt("settings-content").show(ui,|ui| {
+                ui.set_max_width(960.);
+                match self.settings_section {
+                    0=>self.setup_page(ui),
+                    1=>{
+                        ui.label("Sign in on each provider's official page inside a separate BOHCA window.");
+                        ui.small("Sessions are isolated from other applications. Passwords and MFA stay on the provider page. A restored library never verifies a login.");
+                        if self.settings.offline {ui.colored_label(GOLD,"Offline mode is enabled. Disable it in General and save to sign in.");}
+                        ui.add_space(12.);
+                        for source in [Source::Steam,Source::Epic,Source::Gog,Source::Xbox,Source::Amazon] {
+                            egui::Frame::group(ui.style()).corner_radius(14).inner_margin(18).show(ui,|ui| {
+                                ui.set_width(ui.available_width());
+                                provider_heading(ui,source,match source {Source::Epic|Source::Gog|Source::Xbox|Source::Amazon=>"Account connection & library sync",_=>"Native account sign-in"});
+                                ui.add_space(12.);
+                                self.account_access(ui,source);
+                            });
+                            ui.add_space(12.);
+                        }
+                        if ui.button("Open Sources & library synchronization").clicked(){self.surface=Surface::Sources;}
+                    },
+                    2=>{
+                        group(ui,"Appearance","Tune BOHCA for your display.",|ui| {
+                            if ui.checkbox(&mut self.settings.dark_mode,"Dark appearance").changed(){super::branding::apply_theme(ui.ctx(),self.settings.dark_mode);}
+                            ui.horizontal(|ui| {
+                                ui.label("Maximum frame rate");
+                                egui::ComboBox::from_id_salt("frame-rate").selected_text(format!("{} FPS",self.settings.frame_rate.fps())).show_ui(ui,|ui| {for rate in FrameRate::ALL{ui.selectable_value(&mut self.settings.frame_rate,rate,format!("{} FPS",rate.fps()));}});
+                            });
+                            ui.small("VSync stays enabled; idle windows redraw only when needed. Your monitor and GPU determine the actual display rate.");
+                        });
+                        group(ui,"Startup & connectivity","Choose when BOHCA contacts your services.",|ui| {
+                            super::setup::store_market(ui,&mut self.settings.store_market);
+                            ui.checkbox(&mut self.settings.sync_on_start,"Scan local Steam installations on startup");
+                            ui.checkbox(&mut self.settings.offline,"Offline mode — pause provider requests");
+                        });
+                        group(ui,"Steam library","Optional account inventory and additional installation locations.",|ui| {
+                            ui.label("SteamID64");ui.add(egui::TextEdit::singleline(&mut self.settings.steam_id).hint_text("17-digit SteamID64").desired_width(320.));
+                            ui.add_space(6.);ui.label("Additional Steam roots");
+                            ui.add(egui::TextEdit::multiline(&mut self.steam_roots_edit).hint_text("One absolute folder path per line").desired_rows(3).desired_width(f32::INFINITY));
+                        });
+                        if ui.button("Save general settings").clicked(){self.save_general_settings();}
+                    },
+                    3=>{
+                        group(ui,"Provider credentials","Saved in Windows Credential Manager, never in the library database or logs.",|ui| {
+                            egui::Grid::new("credential-status").num_columns(3).spacing([24.,12.]).show(ui,|ui| {
+                                for slot in ["steamgriddb","igdb_client_id","igdb_token","steam_key"] {
+                                    ui.label(credential_label(slot));
+                                    let configured=self.credentials.get(slot)==Some(&true);
+                                    ui.label(RichText::new(if configured{"Configured"}else{"Not configured"}).color(if configured{Color32::from_rgb(64,176,125)}else{ui.visuals().weak_text_color()}));
+                                    if ui.add_enabled(configured,egui::Button::new("Remove")).clicked(){self.send(Command::RemoveSecret(slot.into()));} ui.end_row();
+                                }
+                            });
+                            ui.add_space(16.);ui.separator();ui.add_space(8.);
+                            egui::ComboBox::from_id_salt("credential-slot").selected_text(credential_label(&self.secret_slot)).show_ui(ui,|ui| {for slot in ["steamgriddb","igdb_client_id","igdb_token","steam_key"]{ui.selectable_value(&mut self.secret_slot,slot.into(),credential_label(slot));}});
+                            ui.add(egui::TextEdit::singleline(&mut self.secret_value).password(true).hint_text("Paste your own key or access token").desired_width(ui.available_width()));
+                            if ui.add_enabled(!self.secret_value.trim().is_empty(),egui::Button::new("Save credential")).clicked(){let value=std::mem::take(&mut self.secret_value);self.send(Command::Secret{slot:self.secret_slot.clone(),value});}
+                        });
+                        group(ui,"How metadata works","Your locked edits always take priority.",|ui| {
+                            ui.label("Locked user fields → IGDB metadata → store title. Artwork is selected separately.");
+                            ui.small("IGDB requires your Twitch Client ID and app access token. Steam owned-library access requires an API key and visible game details. Account sign-in does not create these keys.");
+                        });
+                    },
+                    4=>{
+                        group(ui,"Library files","Your local data stays under your Windows account.",|ui| {
+                            for (name,path) in [("Database",&self.paths.database),("Artwork",&self.paths.artwork),("Logs",&self.paths.logs)] {ui.label(RichText::new(name).strong());ui.label(path.display().to_string());ui.add_space(4.);}
+                            ui.horizontal_wrapped(|ui| {for (label,command) in [("Export JSON",Command::ExportJson),("Import JSON",Command::ImportJson),("Create SQLite backup",Command::Backup),("Restore hidden games",Command::RestoreHidden)]{if ui.button(label).clicked(){self.send(command);}}});
+                        });
+                        group(ui,"Restore a library","Restoring replaces the current library. BOHCA creates a recovery backup first.",|ui| {
+                            ui.checkbox(&mut self.restore_confirm,"I want to replace this library from a backup");
+                            if ui.add_enabled(self.restore_confirm,egui::Button::new("Choose backup to restore")).clicked(){self.send(Command::Restore);self.restore_confirm=false;}
+                        });
+                        group(ui,"Saved smart views","Keep your current search and library preset together.",|ui| {
+                            ui.horizontal_wrapped(|ui| {ui.add(egui::TextEdit::singleline(&mut self.filter_name).hint_text("Name this view"));if ui.add_enabled(!self.filter_name.trim().is_empty(),egui::Button::new("Save current view")).clicked(){self.settings.saved_filters.push(SavedFilter{name:std::mem::take(&mut self.filter_name),query:self.query.clone(),preset:self.preset});self.send(Command::Settings(self.settings.clone()));}});
+                            let mut remove=None;
+                            for (index,saved) in self.settings.saved_filters.iter().enumerate(){ui.horizontal_wrapped(|ui| {ui.label(RichText::new(&saved.name).strong());ui.label(format!("{} / {}",saved.preset.label(),saved.query));if ui.small_button("Delete view").clicked(){remove=Some(index);}});}
+                            if let Some(index)=remove{self.settings.saved_filters.remove(index);self.send(Command::Settings(self.settings.clone()));}
+                        });
+                        group(ui,"Artwork cache","Selected artwork is always protected.",|ui| {
+                            ui.horizontal_wrapped(|ui| {ui.label("Soft disk limit");ui.add(egui::DragValue::new(&mut self.settings.cache_limit_mib).range(64..=16384).suffix(" MiB"));if ui.button("Save limit").clicked(){self.send(Command::Settings(self.settings.clone()));}
+if ui.button("Clean unused artwork").clicked(){self.send(Command::CleanCache);}});
+                            if let Some(report)=&self.cache_report{ui.label(format!("{:.1} MiB cached · {:.1} MiB protected · {} files removed",report.bytes as f64/1048576.,report.protected_bytes as f64/1048576.,report.removed));}
+                            ui.small("Only unused BOHCA artwork older than five minutes can be removed. Selected assets stay protected above the limit.");
+                        });
+                    },
+                    _=>{
+                        group(ui,"Background jobs","Control metadata requests without blocking your library.",|ui| {
+                            let count=|state:&str|self.data.jobs.iter().filter(|j|j.state==state).count();
+                            let completed=count("completed");let cancelled=count("cancelled");let total=self.data.jobs.len().saturating_sub(cancelled);
+                            ui.label(format!("{} pending · {} running · {completed} completed · {} failed · {cancelled} cancelled",count("pending"),count("running"),count("failed")));
+                            if total>0{ui.add(egui::ProgressBar::new(completed as f32/total as f32).text(format!("{completed}/{total} tasks")));}
+                            ui.horizontal_wrapped(|ui| {if ui.button(if self.settings.jobs_paused{"Resume queue"}else{"Pause queue"}).clicked(){self.send(Command::PauseJobs(!self.settings.jobs_paused));}
+if ui.button("Retry failed").clicked(){self.send(Command::RetryFailed);}
+if ui.button("Resume cancelled").clicked(){self.send(Command::ResumeJobs(None));}
+if ui.button("Cancel scans & jobs").clicked(){self.send(Command::Cancel);}});
+                            for job in self.data.jobs.iter().take(40){let title=self.data.games.iter().find(|g|g.id==job.game_id).map(|g|g.title.as_str()).unwrap_or("Hidden game");ui.label(format!("{title} · {} {} · {} · attempt {}",job.provider,job.asset_kind.key(),job.state,job.attempts)).on_hover_text(job.error.as_deref().unwrap_or(""));}
+                        });
+                    }
+                }
+            });
+        });
+    }
+
+    fn save_general_settings(&mut self) {
+        self.settings.steam_roots = self
+            .steam_roots_edit
+            .lines()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+            .collect();
+        if self.settings.steam_roots.iter().all(|p| p.is_absolute()) {
+            self.send(Command::Settings(self.settings.clone()));
+        } else {
+            self.error = Some("Steam roots must be absolute paths".into());
+        }
+    }
+}
+
+fn credential_label(slot: &str) -> &str {
+    match slot {
+        "steamgriddb" => "SteamGridDB API key",
+        "igdb_client_id" => "IGDB / Twitch Client ID",
+        "igdb_token" => "IGDB access token",
+        "steam_key" => "Steam Web API key",
+        _ => slot,
+    }
+}

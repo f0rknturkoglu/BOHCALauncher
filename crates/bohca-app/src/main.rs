@@ -124,6 +124,18 @@ fn start() -> Result<()> {
             .with_app_id("org.bohca.launcher"),
         ..Default::default()
     };
+    #[cfg(windows)]
+    {
+        // Use the same project ICO as the executable and all sign-in HWNDs.
+        let icon = image::load_from_memory(include_bytes!(concat!(env!("OUT_DIR"), "/bohca.ico")))
+            .context("Decode BOHCA window icon")?
+            .to_rgba8();
+        options.viewport = options.viewport.with_icon(eframe::egui::IconData {
+            width: icon.width(),
+            height: icon.height(),
+            rgba: icon.into_raw(),
+        });
+    }
     if let Some(latency) = frame_latency {
         options.wgpu_options.surface.desired_maximum_frame_latency = Some(latency);
     }

@@ -19,6 +19,7 @@ use tokio::{
     sync::{Semaphore, mpsc as async_mpsc},
     task::{AbortHandle, JoinSet},
 };
+mod auto_metadata;
 
 pub struct LibraryData {
     pub games: Vec<Game>,
@@ -31,6 +32,7 @@ pub struct LibraryData {
     pub counts: HashMap<String, (usize, usize, usize)>,
 }
 pub enum Event {
+    MetadataActivity(bool),
     AccountProgress(AccountProgress),
     AccountActivity {
         source: Source,
@@ -69,6 +71,11 @@ pub enum Event {
     },
 }
 pub enum Command {
+    AutoMetadata,
+    NativeAccount {
+        source: Source,
+        interactive: Option<bool>,
+    },
     ConnectAccount {
         source: Source,
         interactive: bool,
@@ -339,6 +346,15 @@ fn find_game(db: &Database, id: &str) -> Result<Game> {
 }
 
 enum Task {
+    AutoMatch {
+        generation: String,
+        request: auto_metadata::MatchRequest,
+        result: Result<Vec<ProviderMatch>>,
+    },
+    NativeAccount {
+        source: Source,
+        result: Result<Option<NativeAccountIdentity>>,
+    },
     AccountSync {
         run: i64,
         source: Source,
@@ -415,6 +431,7 @@ async fn run(
     let mut settings = db.settings()?;
     let providers = Providers::new()?;
     let mut tasks = JoinSet::new();
+    let mut metadata_plan: Option<auto_metadata::Plan> = None;
     let mut scans: HashMap<Source, Arc<AtomicBool>> = HashMap::new();
     let mut gog_verify: Option<Arc<AtomicBool>> = None;
     let mut active_accounts = HashSet::new();
@@ -422,6 +439,7 @@ async fn run(
     let mut jobs: HashMap<i64, (Job, AbortHandle)> = HashMap::new();
     let mut cache_running = false;
     let mut last_cache = Instant::now();
+    let mut last_access_refresh = Instant::now();
     let images = Arc::new(Semaphore::new(4));
     let network = Arc::new(Semaphore::new(2));
     emit(&events, &ctx, Event::Settings(settings.clone()));
@@ -439,13 +457,29 @@ async fn run(
                     command=commands.recv()=>{
                         let Some(command)=command else {break};
                         let result=(||->Result<bool>{
-                            if settings.offline && matches!(&command, Command::ConnectAccount{..} | Command::SteamOwned | Command::Search{..} | Command::ApproveMatch{..} | Command::Preview{..}) { anyhow::bail!("Offline mode: disable it in Settings to contact providers"); }
+                            if settings.offline && matches!(&command, Command::AutoMetadata | Command::ConnectAccount{..} | Command::SteamOwned | Command::Search{..} | Command::ApproveMatch{..} | Command::Preview{..}) { anyhow::bail!("Offline mode: disable it in Settings to contact providers"); }
                             match command {
+                                Command::NativeAccount{source,interactive}=>{
+                                    ensure!(matches!(source,Source::Steam|Source::Xbox|Source::Amazon),"Unsupported native account");
+                                    ensure!(interactive.is_none()||!settings.offline,"Offline mode: disable it to sign in");
+                                    ensure!(!scans.contains_key(&source),"A source operation is already running");
+                                    let cancel=Arc::new(AtomicBool::new(false)); scans.insert(source,cancel.clone());
+                                    emit(&events,&ctx,Event::AccountActivity{source,busy:true});
+                                    emit(&events,&ctx,Event::AccountProgress(AccountProgress{source,state:AccountState::Connecting,message:if interactive.is_none(){"Clearing only BOHCA's provider session".into()}else{"Verifying provider identity. Sign in on the official page in BOHCA's window; closing cancels.".into()}}));
+                                    let profile=paths.root.join("auth").join(source.key());
+                                    tasks.spawn_blocking(move||{
+                                        #[cfg(windows)]
+                                        let result=if let Some(interactive)=interactive {bohca_connectors::native_accounts::connect(source,profile,interactive,cancel).map(Some)}else{bohca_connectors::native_accounts::disconnect(source,profile,cancel).map(|()|None)};
+                                        #[cfg(not(windows))]
+                                        let result=Err(anyhow::anyhow!("Windows required"));
+                                        Task::NativeAccount{source,result}
+                                    });
+                                },
                                 Command::OpenStore(source)=>platform::open_store(source)?,
                                 Command::CancelSource(source)=>{if let Some(cancel)=scans.get(&source){cancel.store(true,Ordering::Relaxed);}},
                                 Command::VerifyGog=>{gog_verify.as_ref().context("Start GOG sign-in first")?.store(true,Ordering::Relaxed);return Ok(false);},
                                 Command::ConnectAccount{source,interactive}=>{
-                                    ensure!(matches!(source,Source::Epic|Source::Gog),"Account connection unavailable");
+                                    ensure!(matches!(source,Source::Epic|Source::Gog|Source::Amazon|Source::Xbox),"Account connection unavailable");
                                     ensure!(!scans.contains_key(&source),"A source operation is already running");
                                     let cancel=Arc::new(AtomicBool::new(false));
                                     let verify=Arc::new(AtomicBool::new(false));
@@ -458,9 +492,16 @@ async fn run(
                                     let tx=events.clone();let repaint=ctx.clone();
                                     let progress:bohca_connectors::accounts::Progress=Arc::new(move|p|{let _=tx.try_send(Event::AccountProgress(p));repaint.request_repaint();});
                                     let profile=paths.root.join("auth").join(source.key());
+                                    let market=settings.store_market.clone();
                                     tasks.spawn_blocking(move||{
                                         let result=if source==Source::Epic {bohca_connectors::epic::connect(profile,interactive,cancel,progress)}
-                                        else {bohca_connectors::accounts::gog(profile,interactive,verify,cancel,progress)};
+                                        else if source==Source::Gog {bohca_connectors::accounts::gog(profile,interactive,verify,cancel,progress)}
+                                        else {
+                                            #[cfg(windows)]
+                                            {bohca_connectors::native_accounts::sync(source,profile,interactive,market,cancel)}
+                                            #[cfg(not(windows))]
+                                            {Err(anyhow::anyhow!("Windows required"))}
+                                        };
                                         Task::AccountSync{run,source,result}
                                     });
                                 },
@@ -495,11 +536,20 @@ async fn run(
                                 Command::Reload=>{},
                                 Command::Scan(source)=>start_scan(source,&settings,&db,&mut scans,&mut tasks,false)?,
                                 Command::ScanConfirmed(source)=>start_scan(source,&settings,&db,&mut scans,&mut tasks,true)?,
-                                Command::Cancel=>{for cancel in scans.values(){cancel.store(true,Ordering::Relaxed);}abort_jobs(&mut jobs,None);db.cancel_jobs(None)?;emit(&events,&ctx,Event::Notice("Cancellation requested; existing library preserved".into()));},
+                                Command::Cancel=>{metadata_plan=None;emit(&events,&ctx,Event::MetadataActivity(false));for cancel in scans.values(){cancel.store(true,Ordering::Relaxed);}abort_jobs(&mut jobs,None);db.cancel_jobs(None)?;emit(&events,&ctx,Event::Notice("Cancellation requested; existing library preserved".into()));},
                                 Command::CancelGame(game)=>{abort_jobs(&mut jobs,Some(&game));db.cancel_jobs(Some(&game))?;},
-                                Command::PauseJobs(paused)=>{settings.jobs_paused=paused;if paused{abort_jobs(&mut jobs,None);db.pause_jobs()?;}db.save_settings(&settings)?;emit(&events,&ctx,Event::Settings(settings.clone()));},
+                                Command::PauseJobs(paused)=>{if paused{metadata_plan=None;emit(&events,&ctx,Event::MetadataActivity(false));}settings.jobs_paused=paused;if paused{abort_jobs(&mut jobs,None);db.pause_jobs()?;}db.save_settings(&settings)?;emit(&events,&ctx,Event::Settings(settings.clone()));},
                                 Command::ResumeJobs(game)=>db.resume_cancelled(game.as_deref())?,
                                 Command::CleanCache=>{ensure!(!cache_running,"Cache maintenance is already running");start_cache(&paths,&db,settings.cache_limit_mib,true,&mut tasks)?;cache_running=true;last_cache=Instant::now();},
+                                Command::AutoMetadata=>{
+                                    ensure!(metadata_plan.is_none(),"Metadata matching is already running");
+                                    let artwork=platform::read_secret("steamgriddb")?.is_some();
+                                    let information=platform::read_secret("igdb_client_id")?.is_some()&&platform::read_secret("igdb_token")?.is_some();
+                                    ensure!(artwork||information,"Add metadata keys in Setup first");
+                                    let (plan,queued)=auto_metadata::prepare(&mut db,artwork,information)?;
+                                    emit(&events,&ctx,Event::Notice(format!("Queued {queued} missing metadata tasks; checking {} titles for unique exact matches",plan.pending.len())));
+                                    emit(&events,&ctx,Event::MetadataActivity(true));metadata_plan=Some(plan);
+                                },
                                 Command::Batch{games,provider,kinds,missing_only}=>{
                                     ensure!(games.len()<=100000 && kinds.len()<=4,"Batch is too large");
                                     let existing_jobs=db.jobs()?;let existing:std::collections::HashSet<_>=existing_jobs.iter().filter(|j|matches!(j.state.as_str(),"pending"|"running")).map(|j|(j.game_id.as_str(),j.provider.as_str(),j.asset_kind)).collect();let library:HashMap<_,_>=db.library()?.into_iter().map(|g|(g.id.clone(),g)).collect();
@@ -538,7 +588,8 @@ async fn run(
                                     ensure!(jobs.is_empty(),"Wait for metadata work or cancel it before merging");db.merge(&into,&other)?;
                                 },
                                 Command::Split(catalog)=>{ensure!(jobs.is_empty(),"Wait for metadata work or cancel it before splitting");db.split(&catalog)?;},
-                                Command::Settings(value)=>{if value.offline && !settings.offline {for source in [Source::Epic,Source::Gog] {if let Some(cancel)=scans.get(&source){cancel.store(true,Ordering::Relaxed);}}}db.save_settings(&value)?;if (value.jobs_paused && !settings.jobs_paused) || (value.offline && !settings.offline){abort_jobs(&mut jobs,None);db.pause_jobs()?;}settings=value;emit(&events,&ctx,Event::Notice("Settings saved".into()));},
+                                Command::Settings(value)=>{if value.offline {metadata_plan=None;emit(&events,&ctx,Event::MetadataActivity(false));}
+                                    if value.offline && !settings.offline {for source in [Source::Steam,Source::Epic,Source::Gog,Source::Amazon,Source::Xbox] {if let Some(cancel)=scans.get(&source){cancel.store(true,Ordering::Relaxed);}}}db.save_settings(&value)?;if (value.jobs_paused && !settings.jobs_paused) || (value.offline && !settings.offline){abort_jobs(&mut jobs,None);db.pause_jobs()?;}settings=value;emit(&events,&ctx,Event::Notice("Settings saved".into()));},
                                 Command::Secret{slot,value}=>{platform::save_secret(&slot,&value)?;credentials(&events,&ctx);emit(&events,&ctx,Event::Notice("Credential saved in Windows Credential Manager".into()));return Ok(false);},
                                 Command::RemoveSecret(slot)=>{platform::remove_secret(&slot)?;credentials(&events,&ctx);return Ok(false);},
                                 Command::Search{game,provider,kind}=>{
@@ -585,6 +636,20 @@ async fn run(
                     task=tasks.join_next(),if !tasks.is_empty()=>{
                         let Some(Ok(task))=task else {continue};
                         let result=(||->Result<bool>{match task {
+                            Task::NativeAccount{source,result}=>{
+                                let cancelled=scans.remove(&source).is_some_and(|c|c.load(Ordering::Relaxed));
+                                emit(&events,&ctx,Event::AccountActivity{source,busy:false});
+                                let result=if cancelled{Err(AccountFailure::Cancelled.into())}else{result};
+                                let (state,message)=match result {
+                                    Ok(Some(identity))=>{
+                                        if source==Source::Steam && settings.steam_id.is_empty(){settings.steam_id=identity.id.clone();db.save_settings(&settings)?;emit(&events,&ctx,Event::Settings(settings.clone()));}
+                                        (AccountState::AuthenticatedLimited,format!("Signed in as {} · verified provider ID {}. This verifies identity; game ownership and subscriptions are separate. Existing library unchanged.",identity.label,identity.id))},
+                                    Ok(None)=>(AccountState::NotConnected,"BOHCA session cleared. Other applications and saved games unchanged.".into()),
+                                    Err(error)=>(match error.downcast_ref::<AccountFailure>(){Some(AccountFailure::Expired)=>AccountState::Expired,Some(AccountFailure::Cancelled)=>AccountState::NeedsUserAction,_=>AccountState::TemporarilyUnavailable},format!("{error:#}")),
+                                };
+                                emit(&events,&ctx,Event::AccountProgress(AccountProgress{source,state,message}));
+                                return Ok(false);
+                            },
                             Task::AccountDisconnected{source,result}=>{
                                 scans.remove(&source);emit(&events,&ctx,Event::AccountActivity{source,busy:false});
                                 db.disconnect_snapshot(source)?;
@@ -602,11 +667,11 @@ async fn run(
                                 let result=if cancelled {Err(AccountFailure::Cancelled.into())} else {result};
                                 let applied=result.and_then(|inventory| {
                                     db.apply_connected_inventory(run,&inventory)?;
-                                    Ok((inventory.inventory.snapshot.games.len(),inventory.pages,inventory.complete))
+                                    Ok((inventory.inventory.snapshot.games.len(),inventory.pages,inventory.complete,inventory.inventory.snapshot.warnings.iter().find(|w|w.starts_with("Xbox catalog coverage is partial:")).cloned()))
                                 });
                                 match applied {
-                                    Ok((count,pages,complete))=>{
-                                        emit(&events,&ctx,Event::AccountProgress(AccountProgress{source,state:AccountState::Connected,message:format!("Verified and reconciled {count} positive observations · {pages} directly validated pages · completeness: {}. No automatic artwork jobs.",if complete {"requested provider inventory"}else{"partial query coverage; previous positives retained"})}));
+                                    Ok((count,pages,complete,coverage))=>{
+                                        emit(&events,&ctx,Event::AccountProgress(AccountProgress{source,state:if source==Source::Xbox&&!complete{AccountState::AuthenticatedLimited}else{AccountState::Connected},message:format!("Verified and reconciled {count} positive observations · {pages} directly validated pages · completeness: {}. {}",if complete {"requested provider inventory"}else{"partial query coverage; previous positives retained"},coverage.as_deref().unwrap_or("No automatic artwork jobs."))}));
                                     },
                                     Err(e)=>{
                                         let state=match e.downcast_ref::<AccountFailure>() {Some(AccountFailure::Expired)=>AccountState::Expired,Some(AccountFailure::Cancelled)=>AccountState::NeedsUserAction,Some(AccountFailure::LibraryUnavailable)=>AccountState::AuthenticatedLimited,_=>AccountState::TemporarilyUnavailable};
@@ -639,6 +704,18 @@ async fn run(
                             },
                             Task::Job{job,result}=>{if jobs.get(&job.id).is_some_and(|(active,_)|active.generation==job.generation){jobs.remove(&job.id);}
         if !db.job_current(&job)?{return Ok(false);}let result=result.and_then(|result|db.apply_metadata_kind(&job.game_id,&result,job.selected_url.is_some(),job.asset_kind));match result{Ok(())=>db.finish_job(&job,None)?,Err(e)=>{let unauthorized=e.downcast_ref::<bohca_metadata::AuthorizationError>().is_some();db.finish_job(&job,Some(&format!("{e:#}")))?;if unauthorized{settings.jobs_paused=true;abort_jobs(&mut jobs,None);db.pause_jobs()?;db.save_settings(&settings)?;emit(&events,&ctx,Event::Settings(settings.clone()));emit(&events,&ctx,Event::Error("Provider authorization expired or was rejected. Queue paused; update credentials and resume.".into()));}}}},
+                            Task::AutoMatch{generation,request,result}=>{
+                                let Some(plan)=metadata_plan.as_mut().filter(|p|p.generation==generation) else{return Ok(false);};
+                                plan.active=false;plan.handle=None;
+                                match result {
+                                    Ok(matches)=>if let Some(id)=auto_metadata::unique_exact(&request.title,&matches)
+                                        && let Ok(game)=find_game(&db,&request.game) && game.title==request.title {
+                                            db.save_automatic_identity(&game.id,&request.provider,id)?;
+                                            auto_metadata::enqueue_missing(&mut db,&game,&request.provider)?;
+                                    },
+                                    Err(error)=>{plan.pending.retain(|r|r.provider!=request.provider);emit(&events,&ctx,Event::Error(format!("{} matching paused: {error:#}. Update the key or retry from the library.",request.provider)));}
+                                }
+                            },
                             Task::Search{game,provider,kind,result}=>{emit(&events,&ctx,Event::Matches{game,provider,kind,matches:result?});return Ok(false);},
                             Task::Artwork{game,kind,result}=>{emit(&events,&ctx,Event::Artwork{game,kind,choices:result?});return Ok(false);},
                             Task::Cache(result)=>{cache_running=false;let report=result?;emit(&events,&ctx,Event::Cache(report));return Ok(false);},
@@ -646,11 +723,36 @@ async fn run(
                             Task::PickExecutable{editing,path}=>{if let Some(path)=path{emit(&events,&ctx,Event::Executable{editing,path});}return Ok(false);},
                             Task::Session{session,result}=>{match result{Ok(seconds)=>db.end_session(&session,Some(seconds))?,Err(e)=>{db.end_session(&session,None)?;return Err(e);}}},
                             Task::Thumbnail{path,result}=>{emit(&events,&ctx,Event::Thumbnail{path,result:result.map_err(|e|format!("{e:#}"))});return Ok(false);},
-                            Task::File{action,path}=>{if let Some(path)=path {if matches!(action,FileAction::Import|FileAction::Restore){ensure!(!cache_running,"Wait for cache maintenance before importing or restoring");}match action{FileAction::Export=>db.export_json(&path)?,FileAction::Import=>{db.import_json(&path)?;},FileAction::Backup=>db.backup(&path)?,FileAction::Restore=>{ensure!(jobs.is_empty()&&scans.is_empty(),"Cancel active operations before restoring");let recovery=paths.backups.join(format!("before-restore-{}-{}.sqlite3",now(),Uuid::new_v4()));db.restore(&path,&recovery)?;settings=db.settings()?;emit(&events,&ctx,Event::Settings(settings.clone()));}}emit(&events,&ctx,Event::Notice(format!("Completed: {}",path.display())));}},
+                            Task::File{action,path}=>{if let Some(path)=path {if matches!(action,FileAction::Import|FileAction::Restore){metadata_plan=None;emit(&events,&ctx,Event::MetadataActivity(false));ensure!(!cache_running,"Wait for cache maintenance before importing or restoring");}match action{FileAction::Export=>db.export_json(&path)?,FileAction::Import=>{db.import_json(&path)?;},FileAction::Backup=>db.backup(&path)?,FileAction::Restore=>{ensure!(jobs.is_empty()&&scans.is_empty(),"Cancel active operations before restoring");let recovery=paths.backups.join(format!("before-restore-{}-{}.sqlite3",now(),Uuid::new_v4()));db.restore(&path,&recovery)?;settings=db.settings()?;emit(&events,&ctx,Event::Settings(settings.clone()));}}emit(&events,&ctx,Event::Notice(format!("Completed: {}",path.display())));}},
                         }Ok(true)})();
                         match result {Ok(true)=>{if let Err(e)=refresh(&db,&events,&ctx){emit(&events,&ctx,Event::Error(format!("{e:#}")));}},Ok(false)=>{},Err(e)=>emit(&events,&ctx,Event::Error(format!("{e:#}")))}
                     },
                     _=interval.tick()=>{
+                        if last_access_refresh.elapsed()>=Duration::from_secs(60) {
+                            // Re-evaluate local Game Pass expiry even if the user
+                            // leaves the same library view open overnight.
+                            if db.store_accounts()?.iter().any(|a|a.source==Source::Xbox){refresh(&db,&events,&ctx)?;}
+                            last_access_refresh=Instant::now();
+                        }
+                        if !settings.offline && !settings.jobs_paused
+                            && let Some(plan)=metadata_plan.as_mut() && !plan.active {
+                                if let Some(request)=plan.pending.pop_front() {
+                                    plan.active=true;let generation=plan.generation.clone();
+                                    let client=providers.clone();let permit=network.clone();
+                                    let keys=if request.provider=="steamgriddb" {secret("steamgriddb").map(|key|(key,String::new()))}else{secret("igdb_client_id").and_then(|id|secret("igdb_token").map(|token|(id,token)))};
+                                    plan.handle=Some(tasks.spawn(async move {
+                                        let result=async {
+                                            let (first,second)=keys?;let _permit=permit.acquire_owned().await;
+                                            if request.provider=="steamgriddb"{client.search_sgdb(&first,&request.title).await}else{client.search_igdb(&first,&second,&request.title).await}
+                                        }.await;
+                                        Task::AutoMatch{generation,request,result}
+                                    }));
+                                } else {
+                                    metadata_plan=None;emit(&events,&ctx,Event::MetadataActivity(false));
+                                    emit(&events,&ctx,Event::Notice("Automatic matching finished. Downloads continue in the background; ambiguous titles can be matched in game details.".into()));
+                                }
+                        }
+
                         if last_cache.elapsed()>=Duration::from_secs(60) && !cache_running {
                             start_cache(&paths,&db,settings.cache_limit_mib,false,&mut tasks)?;cache_running=true;last_cache=Instant::now();
                         }
@@ -690,7 +792,10 @@ fn disconnect_account(
     events: &SyncSender<Event>,
     ctx: &egui::Context,
 ) -> Result<()> {
-    if matches!(source, Source::Epic | Source::Gog) {
+    if matches!(
+        source,
+        Source::Epic | Source::Gog | Source::Amazon | Source::Xbox
+    ) {
         let profile = paths.root.join("auth").join(source.key());
         let cancel = Arc::new(AtomicBool::new(false));
         scans.insert(source, cancel.clone());
@@ -699,6 +804,8 @@ fn disconnect_account(
             #[cfg(windows)]
             let result = if source == Source::Epic {
                 platform::epic_auth::clear(profile, cancel)
+            } else if matches!(source, Source::Amazon | Source::Xbox) {
+                bohca_connectors::native_accounts::disconnect(source, profile, cancel)
             } else if profile.exists() {
                 platform::gog_browser::run(
                     profile,

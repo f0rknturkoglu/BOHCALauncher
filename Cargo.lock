@@ -512,6 +512,7 @@ dependencies = [
  "bohca-metadata",
  "bohca-platform-windows",
  "eframe",
+ "image",
  "rfd",
  "tempfile",
  "tokio",
