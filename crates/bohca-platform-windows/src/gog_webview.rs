@@ -97,6 +97,12 @@ impl Environment {
 }
 pub struct Controller(ICoreWebView2Controller);
 impl Controller {
+    pub fn set_visible(&self, visible: bool) -> Result<()> {
+        unsafe {
+            self.0.SetIsVisible(visible)?;
+        }
+        Ok(())
+    }
     pub fn close(&self) -> Result<()> {
         unsafe {
             self.0.Close()?;

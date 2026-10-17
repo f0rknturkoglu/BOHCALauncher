@@ -62,6 +62,29 @@ impl Drop for CloseController {
     }
 }
 pub type Progress = Arc<dyn Fn(AccountProgress) + Send + Sync>;
+struct LoginWatch {
+    waiting: bool,
+    next_probe: Instant,
+}
+impl LoginWatch {
+    fn new(interactive: bool) -> Self {
+        Self {
+            waiting: interactive,
+            next_probe: Instant::now(),
+        }
+    }
+    fn probe_due(&mut self, at: Instant, busy: bool) -> bool {
+        if self.waiting && !busy && at >= self.next_probe {
+            self.next_probe = at + Duration::from_secs(5);
+            true
+        } else {
+            false
+        }
+    }
+    fn verified(&mut self) {
+        self.waiting = false;
+    }
+}
 pub fn run<F>(
     profile: PathBuf,
     interactive: bool,
@@ -115,7 +138,7 @@ where
     let resize = Rc::new(RefCell::new(None::<Rc<Controller>>));
     let on_resize = resize.clone();
     let window = Window::new(if interactive {
-        "BOHCA — GOG sign-in (automatic verification on return)"
+        "BOHCA — GOG sign-in (automatic session verification)"
     } else {
         "BOHCA — verifying GOG library"
     })
@@ -134,6 +157,7 @@ where
         }
     })
     .create()?;
+    crate::auth_window::set_icon(&window)?;
     if !interactive {
         unsafe {
             let _ = windows::Win32::UI::WindowsAndMessaging::ShowWindow(
@@ -156,8 +180,6 @@ where
         interactive,
     )));
     let navigation_policy = policy.clone();
-    let sign_in_seen = Rc::new(Cell::new(false));
-    let navigating_sign_in = sign_in_seen.clone();
     let nav_failure = failure.clone();
     let popup_policy = policy.clone();
     let popup_failure = failure.clone();
@@ -167,8 +189,6 @@ where
             if !navigation_policy.borrow_mut().allow(&args.uri()) {
                 let _ = args.set_cancel(true);
                 *nav_failure.borrow_mut()=Some(anyhow::anyhow!("GOG sign-in redirect blocked. Use GOG email sign-in or the supported Google flow; this destination/provider is not verified."));
-            }else if url::Url::parse(&args.uri()).is_ok_and(|u|matches!(u.host_str(),Some("auth.gog.com"|"login.gog.com"|"external-accounts.gog.com"))) {
-                navigating_sign_in.set(true);
             }
         })?,
         browser.on_new_window_requested(move |args| {
@@ -192,27 +212,46 @@ where
             done.set(true);
         })?;
     } else {
+        // A second, invisible view shares ONLY this BOHCA environment's cookie
+        // jar. Probing it never navigates away from an inline login/MFA form.
+        let probe_controller = if interactive {
+            Some(Rc::new(environment.create_controller(&window, &cancel)?))
+        } else {
+            None
+        };
+        let _probe_close = probe_controller
+            .as_ref()
+            .map(|c| CloseController(c.clone()));
+        let transport = if let Some(probe) = &probe_controller {
+            probe.set_bounds(0, 0, width, height)?;
+            let view = probe.webview()?;
+            probe.set_visible(false)?;
+            probe.set_allow_external_drop(false)?;
+            view.secure_settings()?;
+            registrations.push(view.on_navigation_starting(|args| {
+                if !allowed_navigation(&args.uri()) {
+                    let _ = args.set_cancel(true);
+                }
+            })?);
+            registrations.push(view.block_downloads()?);
+            registrations.push(view.on_permission_requested(|args| {
+                let _ = args.deny();
+            })?);
+            registrations.push(view.on_new_window_requested(|args| {
+                let _ = args.set_handled(true);
+            })?);
+            view
+        } else {
+            browser.clone()
+        };
         let request = Rc::new(Cell::new(None::<Request>));
         let response = Rc::new(RefCell::new(None::<(Request, String)>));
         let requested = request.clone();
         let received = response.clone();
-        let web = browser.clone();
+        let web = transport.clone();
         let error = failure.clone();
-        let auto_verify = verify.clone();
-        let returned_sign_in = sign_in_seen.clone();
-        registrations.push(browser.on_navigation_completed(move |args| {
+        registrations.push(transport.on_navigation_completed(move |args| {
             let Some(current) = requested.get() else {
-                if interactive
-                    && args.is_success()
-                    && url::Url::parse(&web.source()).is_ok_and(|u| {
-                        u.host_str() == Some("www.gog.com")
-                            && !u.path().contains("login")
-                            && (u.path().starts_with("/account/") || returned_sign_in.get())
-                    })
-                {
-                    returned_sign_in.set(false);
-                    auto_verify.store(true, Ordering::Relaxed);
-                }
                 return;
             };
             let status = args.status();
@@ -233,7 +272,9 @@ where
                 return;
             }
             if web.source() != current.url() {
-                if matches!(current, Request::HiddenProducts(_)) {
+                if matches!(current, Request::HiddenProducts(_))
+                    || (interactive && current == Request::Account)
+                {
                     requested.set(None);
                     *received.borrow_mut() =
                         Some((current, serde_json::json!({"status":401}).to_string()));
@@ -272,7 +313,7 @@ where
         })?);
         if interactive {
             browser.navigate("https://www.gog.com/account/")?;
-            progress(AccountProgress{source:Source::Gog,state:AccountState::NeedsUserAction,message:"Sign in on GOG. Returning to the account page starts verification automatically; the Sources verify button remains a fallback. Closing cancels.".into()});
+            progress(AccountProgress{source:Source::Gog,state:AccountState::NeedsUserAction,message:"Sign in on GOG. BOHCA checks the session automatically without interrupting login. The sign-in window closes once your account is verified.".into()});
         } else {
             verify.store(true, Ordering::Relaxed);
         }
@@ -280,6 +321,7 @@ where
         let mut retry = None::<(Request, Instant)>;
         let mut retries = 0u32;
         let mut requested_at = Instant::now();
+        let mut login = LoginWatch::new(interactive);
         let deadline = Instant::now() + Duration::from_secs(if interactive { 600 } else { 300 });
         while !complete.get() {
             ensure!(
@@ -301,10 +343,20 @@ where
                     return Err(AccountFailure::Unavailable.into());
                 }
             }
-            if verify.swap(false, Ordering::Relaxed) && request.get().is_none() {
+            if login.probe_due(
+                Instant::now(),
+                request.get().is_some() || response.borrow().is_some() || retry.is_some(),
+            ) {
+                verify.store(true, Ordering::Relaxed);
+            }
+            if request.get().is_none()
+                && response.borrow().is_none()
+                && retry.is_none()
+                && verify.swap(false, Ordering::Relaxed)
+            {
                 request.set(Some(Request::Account));
                 requested_at = Instant::now();
-                browser.navigate(&Request::Account.url())?;
+                transport.navigate(&Request::Account.url())?;
             }
             let next_response = response.borrow_mut().take();
             if let Some((current, json)) = next_response {
@@ -322,6 +374,12 @@ where
                     retries += 1;
                     retry = Some((current, Instant::now() + Duration::from_secs(60)));
                     progress(AccountProgress{source:Source::Gog,state:AccountState::TemporarilyUnavailable,message:"GOG requested a delayed retry; waiting 60 seconds. Cancel remains available.".into()});
+                } else if login.waiting
+                    && current == Request::Account
+                    && matches!(status.status, 401 | 403)
+                {
+                    // Not signed in yet. Keep the visible login/MFA page intact.
+                    continue;
                 } else if matches!(status.status, 401 | 403)
                     && !matches!(current, Request::HiddenProducts(_))
                 {
@@ -329,7 +387,7 @@ where
                 } else {
                     retries = 0;
                     let handled = handler(current, &json);
-                    if interactive
+                    if login.waiting
                         && matches!(current, Request::Account)
                         && handled
                             .as_ref()
@@ -339,15 +397,24 @@ where
                     {
                         // The account page may show an inline login before authentication.
                         // A failed probe is never success; leave the user-controlled flow open.
-                        progress(AccountProgress{source:Source::Gog,state:AccountState::NeedsUserAction,message:"GOG has not verified a signed-in account yet. Finish signing in, then use Verify & sync if needed.".into()});
-                        browser.navigate("https://www.gog.com/")?;
                         continue;
                     }
                     match handled? {
                         Some(next) => {
+                            if current == Request::Account && login.waiting {
+                                login.verified();
+                                // Identity has been validated by the collector;
+                                // inventory/final identity checks continue hidden.
+                                unsafe {
+                                    let _ = windows::Win32::UI::WindowsAndMessaging::ShowWindow(
+                                        windows::Win32::Foundation::HWND(window.hwnd()),
+                                        windows::Win32::UI::WindowsAndMessaging::SW_HIDE,
+                                    );
+                                }
+                            }
                             request.set(Some(next));
                             requested_at = Instant::now();
-                            browser.navigate(&next.url())?;
+                            transport.navigate(&next.url())?;
                         }
                         None => complete.set(true),
                     }
@@ -358,7 +425,7 @@ where
             {
                 request.set(Some(next));
                 requested_at = Instant::now();
-                browser.navigate(&next.url())?;
+                transport.navigate(&next.url())?;
             }
             std::thread::sleep(Duration::from_millis(20));
         }
@@ -382,6 +449,18 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn inline_login_is_probed_without_a_navigation_return_and_stops_after_verification() {
+        let mut login = LoginWatch::new(true);
+        let at = Instant::now();
+        assert!(login.probe_due(at, false));
+        assert!(!login.probe_due(at + Duration::from_secs(1), false));
+        assert!(!login.probe_due(at + Duration::from_secs(5), true));
+        assert!(login.probe_due(at + Duration::from_secs(5), false));
+        login.verified();
+        assert!(!login.probe_due(at + Duration::from_secs(20), false));
+        assert!(!LoginWatch::new(false).probe_due(at + Duration::from_secs(20), false));
+    }
     #[test]
     fn authentication_navigation_is_strictly_scoped() {
         for good in [
