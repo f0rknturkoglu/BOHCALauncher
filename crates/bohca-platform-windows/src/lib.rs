@@ -6,6 +6,8 @@ use std::{
     process::{Child, Command},
 };
 #[cfg(windows)]
+mod auth_window;
+#[cfg(windows)]
 mod credentials;
 #[cfg(windows)]
 mod entitlement_data;
@@ -17,6 +19,8 @@ pub mod gog_browser;
 pub mod gog_navigation;
 #[cfg(windows)]
 mod gog_webview;
+#[cfg(windows)]
+pub mod native_auth;
 #[cfg(windows)]
 pub use entitlement_data::unprotect_amazon_entitlement;
 #[cfg(not(windows))]

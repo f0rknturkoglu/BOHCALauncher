@@ -181,6 +181,13 @@ impl Database {
             "Invalid account label"
         );
         match result.mode {
+            ConnectionMode::AmazonNative | ConnectionMode::XboxStore => ensure!(
+                result.identity_kind == "provider_id"
+                    && result
+                        .mode
+                        .valid_inventory_key(inventory.snapshot.source, &result.account_key),
+                "Invalid native inventory scope"
+            ),
             ConnectionMode::EpicNative => ensure!(
                 inventory.snapshot.source == Source::Epic
                     && result.identity_kind == "provider_id"
@@ -215,8 +222,8 @@ impl Database {
         );
         for record in &inventory.snapshot.games {
             ensure!(
-                record.owned
-                    && !record.subscription
+                (record.owned || (result.mode == ConnectionMode::XboxStore && record.subscription))
+                    && (!record.subscription || result.mode == ConnectionMode::XboxStore)
                     && record.launch.is_none()
                     && record.install_path.is_none()
                     && record.executable.is_none()
@@ -227,6 +234,17 @@ impl Database {
                 record.identities.contains_key("content_type"),
                 "Missing content type"
             );
+            if record.subscription {
+                ensure!(
+                    record.identities.get("subscription_account") == Some(&result.account_key)
+                        && record
+                            .identities
+                            .get("subscription_valid_until")
+                            .and_then(|v| v.parse::<i64>().ok())
+                            .is_some_and(|end| end > now() && end <= now() + 86400),
+                    "Invalid subscription validity"
+                );
+            }
             if matches!(
                 result.mode,
                 ConnectionMode::Legendary | ConnectionMode::EpicNative
@@ -239,7 +257,7 @@ impl Database {
             } else {
                 ensure!(
                     record.identities.get("product_id") == Some(&record.source_id),
-                    "Invalid GOG product identity"
+                    "Invalid provider product identity"
                 );
             }
         }
@@ -267,7 +285,8 @@ impl Database {
             SnapshotScope::Account | SnapshotScope::CachedAccount | SnapshotScope::ImportedAccount
         ) {
             ensure!(
-                !snapshot.games.is_empty(),
+                !snapshot.games.is_empty()
+                    || connected.is_some_and(|c| c.mode == ConnectionMode::XboxStore && c.complete),
                 "Empty account response is not evidence of an empty owned library; previous records preserved"
             );
         }
@@ -330,7 +349,17 @@ impl Database {
             tx.execute("INSERT INTO store_accounts(source,account_key,label,state,last_sync,error) VALUES(?1,?2,?3,'Unsupported',?4,NULL) ON CONFLICT(source) DO UPDATE SET account_key=excluded.account_key,label=excluded.label,state='Unsupported',last_sync=excluded.last_sync,error=NULL",params![snapshot.source.key(),account_key,label,now()])?;
         }
         if let Some(c) = connected {
-            tx.execute("UPDATE store_accounts SET state='Connected',connection_mode=?2,identity_kind=?3,verified_at=?4,complete=?5 WHERE source=?1",params![snapshot.source.key(),c.mode.key(),c.identity_kind,now(),c.complete])?;
+            let state = if c.mode == ConnectionMode::XboxStore && !c.complete {
+                "AuthenticatedLimited"
+            } else {
+                "Connected"
+            };
+            tx.execute("UPDATE store_accounts SET state=?6,connection_mode=?2,identity_kind=?3,verified_at=?4,complete=?5 WHERE source=?1",params![snapshot.source.key(),c.mode.key(),c.identity_kind,now(),c.complete,state])?;
+            if c.mode == ConnectionMode::XboxStore && c.complete {
+                // Only a fully staged query can invalidate previous Game Pass
+                // access. Historical ownership observations are retained.
+                tx.execute("UPDATE catalog_identity SET value='0' WHERE field='subscription_valid_until' AND catalog_id IN(SELECT id FROM catalog_entries WHERE source='xbox')",[])?;
+            }
         } else if steam_id.is_some() {
             tx.execute("UPDATE store_accounts SET connection_mode='steam_api',identity_kind='provider_id',verified_at=?2 WHERE source=?1",params![snapshot.source.key(),now()])?;
         } else if imported.is_some() {
@@ -369,7 +398,12 @@ impl Database {
                     ensure!(
                         matches!(
                             key.as_str(),
-                            "namespace" | "catalog_id" | "product_id" | "content_type"
+                            "namespace"
+                                | "catalog_id"
+                                | "product_id"
+                                | "content_type"
+                                | "subscription_valid_until"
+                                | "subscription_account"
                         ) && !value.is_empty()
                             && value.len() <= 256
                             && !value.chars().any(char::is_control),
@@ -393,8 +427,12 @@ impl Database {
                     // Content classification is provider metadata. Native Epic
                     // may correct a legacy helper fallback after matching the
                     // immutable namespace/catalog ID in this same transaction.
-                    let classification = key == "content_type"
-                        && connected.is_some_and(|c| c.mode == ConnectionMode::EpicNative);
+                    let classification = (key == "content_type"
+                        && connected.is_some_and(|c| c.mode == ConnectionMode::EpicNative))
+                        || (matches!(
+                            key.as_str(),
+                            "subscription_valid_until" | "subscription_account"
+                        ) && connected.is_some_and(|c| c.mode == ConnectionMode::XboxStore));
                     ensure!(
                         old.as_ref().is_none_or(|v| v == value) || classification,
                         "Catalog identity conflict in {key}; no inventory changes committed. Review source mapping."

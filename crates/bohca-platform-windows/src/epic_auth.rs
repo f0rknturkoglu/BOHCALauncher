@@ -134,6 +134,7 @@ fn surface(
             }
         })
         .create()?;
+    crate::auth_window::set_icon(&window)?;
     if clear {
         unsafe {
             let _ = windows::Win32::UI::WindowsAndMessaging::ShowWindow(

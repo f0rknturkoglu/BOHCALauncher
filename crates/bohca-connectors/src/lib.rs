@@ -3,6 +3,8 @@ pub mod account_import;
 pub mod accounts;
 mod amazon;
 pub mod epic;
+#[cfg(windows)]
+pub mod native_accounts;
 pub mod vdf;
 pub use amazon::Amazon;
 use anyhow::{Context, Result, bail, ensure};
@@ -31,18 +33,24 @@ pub fn capabilities(source: Source) -> Capabilities {
                 | Source::Amazon
                 | Source::Xbox
         ),
-        owned: matches!(source, Source::Steam | Source::Amazon),
-        subscription: false,
+        owned: matches!(
+            source,
+            Source::Steam | Source::Epic | Source::Gog | Source::Amazon | Source::Xbox
+        ),
+        subscription: source == Source::Xbox,
         launch: source != Source::Amazon,
         metadata: source == Source::Steam,
     }
 }
 pub fn account_capabilities(source: Source) -> AccountCapabilities {
     AccountCapabilities {
-        live_owned: matches!(source, Source::Steam | Source::Epic | Source::Gog),
+        live_owned: matches!(
+            source,
+            Source::Steam | Source::Epic | Source::Gog | Source::Amazon | Source::Xbox
+        ),
         cached: source == Source::Amazon,
         manual_import: matches!(source, Source::Epic | Source::Gog),
-        login: matches!(source, Source::Epic | Source::Gog),
+        login: source != Source::Manual,
         limitation: match source {
             Source::Epic => {
                 "BOHCA sign-in window; session protected by Windows Credential Manager. Native account ID and paginated game inventory; unofficial service compatibility may change."
@@ -51,10 +59,13 @@ pub fn account_capabilities(source: Source) -> AccountCapabilities {
                 "BOHCA-owned GOG WebView2 session; official login, verified account ID and paginated owned-product query."
             }
             Source::Amazon => {
-                "Cached positive observations only; account identity/current license unverified."
+                "Native Amazon sign-in and paginated live game library. Cached import remains a separate historical observation."
             }
             Source::Steam => {
-                "User-key inventory API; no Steam account authentication or OAuth login."
+                "Native Steam OpenID sign-in verifies SteamID; library sync uses the user's Steam Web API key separately."
+            }
+            Source::Xbox => {
+                "Native Microsoft Store license collection. Direct perpetual Full licenses and verified PC Game Pass / Ultimate catalog access are separate; access expires locally after 24 hours without refresh."
             }
             _ => "Account ownership/subscription service unavailable.",
         },

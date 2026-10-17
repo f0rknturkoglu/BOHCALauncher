@@ -13,7 +13,7 @@ use std::{
 mod accounts;
 mod identity;
 mod sync;
-const VERSION: i64 = 6;
+const VERSION: i64 = 7;
 const APP_ID: i64 = 0x424F4843;
 const ENQUEUE_SQL: &str = "INSERT INTO jobs(game_id,provider,state,available_at,asset_kind,selected_url) VALUES(?1,?2,'pending',?3,?4,?5) ON CONFLICT(game_id,provider,asset_kind) DO UPDATE SET state='pending',attempts=0,error=NULL,available_at=excluded.available_at,generation=jobs.generation+1,selected_url=excluded.selected_url WHERE jobs.state<>'running'";
 const EXPORT_TABLES: &[&str] = &[
@@ -79,6 +79,7 @@ impl Database {
             tx.execute_batch(include_str!("migrate_v4.sql"))?;
             tx.execute_batch(include_str!("migrate_v5.sql"))?;
             tx.execute_batch(include_str!("migrate_v6.sql"))?;
+            tx.execute_batch(include_str!("migrate_v7.sql"))?;
             tx.pragma_update(None, "user_version", VERSION)?;
             tx.pragma_update(None, "application_id", APP_ID)?;
             tx.commit()?;
@@ -115,7 +116,13 @@ impl Database {
             conn.backup(rusqlite::MAIN_DB, &recovery, None)?;
             migrate_v6(&mut conn)?;
         }
-        conn.execute("UPDATE store_accounts SET state='NeedsUserAction' WHERE connection_mode IN('legendary','gog_web','epic_native') AND state IN('Connected','Connecting','Refreshing')",[])?;
+        if (1..7).contains(&version) {
+            let recovery =
+                path.with_file_name(format!("before-schema-7-{}.sqlite3", Uuid::new_v4()));
+            conn.backup(rusqlite::MAIN_DB, &recovery, None)?;
+            migrate_v7(&mut conn)?;
+        }
+        conn.execute("UPDATE store_accounts SET state='NeedsUserAction' WHERE connection_mode IN('legendary','gog_web','epic_native','amazon_native','xbox_store') AND state IN('Connected','Connecting','Refreshing')",[])?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         // Never count downtime as playtime. Interrupted sessions remain visible in exports.
@@ -146,6 +153,15 @@ impl Database {
         })
     }
     pub fn save_settings(&self, settings: &Settings) -> Result<()> {
+        ensure!(
+            settings.store_market.len() == 2
+                && settings
+                    .store_market
+                    .bytes()
+                    .all(|b| b.is_ascii_uppercase()),
+            "Microsoft Store region must be a two-letter country code"
+        );
+        ensure!(settings.setup_step <= 10, "Invalid setup step");
         ensure!(
             (64..=16384).contains(&settings.cache_limit_mib),
             "Cache limit must be 64–16384 MiB"
@@ -328,6 +344,22 @@ impl Database {
             .map(|a| (a.source.key(), a.account_key))
             .collect();
         for record in games.iter_mut().flat_map(|g| &mut g.records) {
+            if record.source == Source::Xbox {
+                record.subscription = record
+                    .identities
+                    .get("subscription_valid_until")
+                    .and_then(|v| v.parse::<i64>().ok())
+                    .is_some_and(|end| end > now())
+                    && record
+                        .identities
+                        .get("subscription_account")
+                        .is_some_and(|key| account_keys.get("xbox") == Some(key))
+                    && record.observations.iter().any(|o| {
+                        o.kind == "subscription"
+                            && o.origin == "native"
+                            && record.identities.get("subscription_account") == Some(&o.account_key)
+                    });
+            }
             record.active_owned = record.observations.iter().any(|o| {
                 o.kind == "owned"
                     && account_keys
@@ -822,6 +854,18 @@ impl Database {
         self.conn.execute("INSERT INTO external_ids VALUES(?1,?2,?3,1) ON CONFLICT(game_id,provider) DO UPDATE SET external_id=excluded.external_id,user_approved=1",params![game,provider,id])?;
         Ok(())
     }
+    /// An exact automatic match never replaces an existing or user-approved ID.
+    pub fn save_automatic_identity(&self, game: &str, provider: &str, id: u64) -> Result<()> {
+        ensure!(
+            ["steamgriddb", "igdb"].contains(&provider),
+            "Unknown metadata provider"
+        );
+        self.conn.execute(
+            "INSERT INTO external_ids VALUES(?1,?2,?3,0) ON CONFLICT(game_id,provider) DO NOTHING",
+            params![game, provider, id.to_string()],
+        )?;
+        Ok(())
+    }
     pub fn apply_metadata(
         &mut self,
         game: &str,
@@ -938,6 +982,9 @@ impl Database {
             }
             if conn.pragma_query_value::<i64, _>(None, "user_version", |r| r.get(0))? == 5 {
                 migrate_v6(&mut conn)?;
+            }
+            if conn.pragma_query_value::<i64, _>(None, "user_version", |r| r.get(0))? == 6 {
+                migrate_v7(&mut conn)?;
             }
         }
         self.conn
@@ -1166,7 +1213,7 @@ impl Database {
         }
         // Older JSON exports have no provenance table. Preserve evidence without inventing verification.
         tx.execute("INSERT OR IGNORE INTO entitlement_observations SELECT e.catalog_id,e.kind,'unknown',CASE WHEN c.source='amazon' THEN 'cached' ELSE 'legacy' END,e.observed_at,e.observed_at FROM entitlements e JOIN catalog_entries c ON c.id=e.catalog_id WHERE e.active=1 AND NOT EXISTS(SELECT 1 FROM entitlement_observations o WHERE o.catalog_id=e.catalog_id AND o.kind=e.kind)",[])?;
-        tx.execute("UPDATE store_accounts SET state='NeedsUserAction' WHERE connection_mode IN('legendary','gog_web','epic_native') AND state<>'NotConnected'",[])?;
+        tx.execute("UPDATE store_accounts SET state='NeedsUserAction' WHERE connection_mode IN('legendary','gog_web','epic_native','amazon_native','xbox_store') AND state<>'NotConnected'",[])?;
         validate_domain_rows(&tx)?;
         tx.execute(
             "UPDATE play_sessions SET state='interrupted' WHERE state='running'",
@@ -1259,7 +1306,10 @@ fn validate_domain_rows(conn: &Connection) -> Result<()> {
         })? {
             let (source, key, label, state) = row?;
             ensure!(
-                matches!(source.as_str(), "epic" | "gog" | "steam"),
+                matches!(
+                    source.as_str(),
+                    "epic" | "gog" | "steam" | "amazon" | "xbox"
+                ),
                 "Invalid account source"
             );
             let mode: String =
@@ -1274,15 +1324,24 @@ fn validate_domain_rows(conn: &Connection) -> Result<()> {
                 } else {
                     "manual".into()
                 };
-            if matches!(mode.as_str(), "legendary" | "gog_web" | "epic_native") {
+            if matches!(
+                mode.as_str(),
+                "legendary" | "gog_web" | "epic_native" | "amazon_native" | "xbox_store"
+            ) {
                 ensure!(
                     !label.is_empty() && label.len() <= 128 && !label.chars().any(char::is_control),
                     "Invalid verified account label"
                 );
                 ensure!(
-                    (mode == "legendary"
-                        && source == "epic"
-                        && key == format!("epic-helper:{label}"))
+                    (ConnectionMode::AmazonNative
+                        .valid_inventory_key(Source::parse(&source)?, &key)
+                        && mode == "amazon_native")
+                        || (ConnectionMode::XboxStore
+                            .valid_inventory_key(Source::parse(&source)?, &key)
+                            && mode == "xbox_store")
+                        || (mode == "legendary"
+                            && source == "epic"
+                            && key == format!("epic-helper:{label}"))
                         || (mode == "epic_native"
                             && source == "epic"
                             && key.strip_prefix("epic:").is_some_and(
@@ -1320,7 +1379,7 @@ fn validate_domain_rows(conn: &Connection) -> Result<()> {
         }
         let bad:i64=conn.query_row("SELECT count(*) FROM entitlement_observations WHERE first_observed<0 OR last_observed<first_observed OR length(account_key)>256",[],|r|r.get(0))?;
         ensure!(bad == 0, "Invalid entitlement observation");
-        let bad:i64=conn.query_row("SELECT count(*) FROM catalog_identity WHERE field NOT IN('namespace','catalog_id','product_id','content_type') OR length(value)=0 OR length(value)>256",[],|r|r.get(0))?;
+        let bad:i64=conn.query_row("SELECT count(*) FROM catalog_identity WHERE field NOT IN('namespace','catalog_id','product_id','content_type','subscription_valid_until','subscription_account') OR length(value)=0 OR length(value)>256",[],|r|r.get(0))?;
         ensure!(bad == 0, "Invalid catalog identity");
     }
     Ok(())
@@ -1437,6 +1496,12 @@ fn migrate_v5(conn: &mut Connection) -> Result<()> {
 fn migrate_v6(conn: &mut Connection) -> Result<()> {
     let tx = conn.transaction()?;
     tx.execute_batch(include_str!("migrate_v6.sql"))?;
+    tx.commit()?;
+    Ok(())
+}
+fn migrate_v7(conn: &mut Connection) -> Result<()> {
+    let tx = conn.transaction()?;
+    tx.execute_batch(include_str!("migrate_v7.sql"))?;
     tx.commit()?;
     Ok(())
 }

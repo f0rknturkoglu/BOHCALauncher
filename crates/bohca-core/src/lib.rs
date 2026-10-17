@@ -375,6 +375,8 @@ pub enum ConnectionMode {
     Legendary,
     GogWeb,
     EpicNative,
+    AmazonNative,
+    XboxStore,
 }
 impl ConnectionMode {
     pub fn key(self) -> &'static str {
@@ -384,7 +386,26 @@ impl ConnectionMode {
             Self::Legendary => "legendary",
             Self::GogWeb => "gog_web",
             Self::EpicNative => "epic_native",
+            Self::AmazonNative => "amazon_native",
+            Self::XboxStore => "xbox_store",
         }
+    }
+    pub fn valid_inventory_key(self, source: Source, key: &str) -> bool {
+        let expected = match self {
+            Self::AmazonNative => Source::Amazon,
+            Self::XboxStore => Source::Xbox,
+            _ => return false,
+        };
+        source == expected
+            && key
+                .strip_prefix(&format!("{}:", source.key()))
+                .is_some_and(|id| {
+                    !id.is_empty()
+                        && id.len() <= 128
+                        && id
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+                })
     }
 }
 #[derive(Clone, Debug)]
@@ -402,6 +423,11 @@ pub struct AccountProgress {
     pub source: Source,
     pub state: AccountState,
     pub message: String,
+}
+/// Verified provider identity, deliberately carrying no ownership or token data.
+pub struct NativeAccountIdentity {
+    pub id: String,
+    pub label: String,
 }
 #[derive(Debug, Clone, Copy)]
 pub enum AccountFailure {
@@ -472,13 +498,15 @@ pub enum Preset {
     SteamOwned,
     EpicOwned,
     GogOwned,
+    AmazonOwned,
+    XboxOwned,
     AmazonCached,
     OwnedUninstalled,
     Subscription,
     DuplicateCandidates,
 }
 impl Preset {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 17] = [
         Self::All,
         Self::Installed,
         Self::NotInstalled,
@@ -490,6 +518,8 @@ impl Preset {
         Self::SteamOwned,
         Self::EpicOwned,
         Self::GogOwned,
+        Self::AmazonOwned,
+        Self::XboxOwned,
         Self::AmazonCached,
         Self::OwnedUninstalled,
         Self::Subscription,
@@ -505,12 +535,14 @@ impl Preset {
             Self::Favorites => "Favorites",
             Self::Duplicates => "Multiple copies",
             Self::MissingArtwork => "Missing artwork",
-            Self::SteamOwned => "Owned on Steam (observed)",
-            Self::EpicOwned => "Observed owned on Epic",
-            Self::GogOwned => "Observed owned on GOG",
-            Self::AmazonCached => "Observed in Amazon cache",
+            Self::SteamOwned => "Steam library",
+            Self::EpicOwned => "Epic library",
+            Self::GogOwned => "GOG library",
+            Self::AmazonOwned => "Amazon library",
+            Self::XboxOwned => "Xbox owned games",
+            Self::AmazonCached => "Amazon cached games",
             Self::OwnedUninstalled => "Owned but not installed",
-            Self::Subscription => "Subscription observations",
+            Self::Subscription => "Game Pass access",
             Self::DuplicateCandidates => "Duplicate candidates",
         }
     }
@@ -545,6 +577,14 @@ impl Preset {
             Self::AmazonCached => g.records.iter().any(|r| {
                 r.source == Source::Amazon && r.observations.iter().any(|o| o.origin == "cached")
             }),
+            Self::AmazonOwned => g
+                .records
+                .iter()
+                .any(|r| r.source == Source::Amazon && r.active_owned),
+            Self::XboxOwned => g
+                .records
+                .iter()
+                .any(|r| r.source == Source::Xbox && r.active_owned),
             Self::OwnedUninstalled => !g.installed() && g.records.iter().any(|r| r.active_owned),
             Self::Subscription => g.records.iter().any(|r| r.subscription),
             // UI intersects with its already computed indexed candidate set.
@@ -563,6 +603,9 @@ pub struct SavedFilter {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    pub setup_step: usize,
+    pub setup_complete: bool,
+    pub store_market: String,
     pub dark_mode: bool,
     pub grid: bool,
     pub steam_roots: Vec<PathBuf>,
@@ -577,6 +620,9 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            setup_step: 0,
+            setup_complete: false,
+            store_market: "US".into(),
             dark_mode: true,
             grid: true,
             steam_roots: vec![],

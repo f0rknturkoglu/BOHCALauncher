@@ -51,7 +51,7 @@ impl Database {
         Ok(result)
     }
     pub fn invalidate_account_sessions(&self) -> Result<()> {
-        self.conn.execute("UPDATE store_accounts SET state='NeedsUserAction' WHERE connection_mode IN('legendary','gog_web','epic_native') AND state IN('Connected','Connecting','Refreshing')",[])?;
+        self.conn.execute("UPDATE store_accounts SET state='NeedsUserAction' WHERE connection_mode IN('legendary','gog_web','epic_native','amazon_native','xbox_store') AND state IN('Connected','Connecting','Refreshing')",[])?;
         Ok(())
     }
     pub fn account_failure(
@@ -70,12 +70,15 @@ impl Database {
             ),
             "Invalid failure state"
         );
-        self.conn.execute("UPDATE store_accounts SET state=?2,error=?3 WHERE source=?1 AND connection_mode IN('legendary','gog_web','epic_native')",params![source.key(),format!("{state:?}"),message])?;
+        self.conn.execute("UPDATE store_accounts SET state=?2,error=?3 WHERE source=?1 AND connection_mode IN('legendary','gog_web','epic_native','amazon_native','xbox_store')",params![source.key(),format!("{state:?}"),message])?;
         Ok(())
     }
     pub fn disconnect_snapshot(&self, source: Source) -> Result<()> {
         ensure!(
-            matches!(source, Source::Epic | Source::Gog | Source::Steam),
+            matches!(
+                source,
+                Source::Epic | Source::Gog | Source::Steam | Source::Amazon | Source::Xbox
+            ),
             "No snapshot account for this source"
         );
         self.conn.execute(
