@@ -1,8 +1,8 @@
 # Implementation status — 2026-10-17
 
-Current development build: **0.4.2-alpha**, **schema 7**. Native Windows
-Rust/egui/wgpu library. The 0.4.2 release notes and prior binaries remain
-historical; these source changes do not publish a new tagged/binary release.
+Current development build: **0.5.0**, **schema 8**. Native Windows
+Rust/egui/wgpu library. Prior release notes and binaries remain historical;
+these source changes do not publish a new tagged/binary release.
 
 | Area | Status | Evidence / limit |
 |---|---|---|
@@ -15,9 +15,12 @@ historical; these source changes do not publish a new tagged/binary release.
 | Guided setup | Implemented | Eleven optional persisted steps, separate account/key inputs, Store region, local discovery and metadata action; Back/Continue remain accessible |
 | UI and branding | Implemented | Larger Segoe UI, bold headings/buttons, contrast/spacing changes, scrollable sidebar, local provider logos and shared ICO; 519-game offline backup-copy visual check |
 | Whole-library metadata | Implemented | Existing IDs or unique exact title matches, no fuzzy merge/edition stripping, locks/usable assets/active jobs preserved, cancellation/pause/offline abort matching |
-| Database preservation | Implemented | Schema 1–7 backup/restore, scope validation, partial result transaction, expiry, edits and export/import tests. No credentials stored in SQLite |
-| Distribution | Source only for this update | Build and tests recorded in UPDATE-2026-10-17.md. Existing release artifacts were not replaced; signing/clean-machine acceptance remain open |
-| Next work | Not implemented | HowLongToBeat integration and redesigned game page; broader Playnite features/import, additional subscription tiers, remote revocation and release performance gates |
+| Amazon entitlement state | Fixed (0.4.3) | Explicit `LIVE` only; missing/null/non-string state rejected; known tombstones skipped; malformed results preserve history |
+| Game page & completion times | Implemented | Redesigned native page; per-copy ownership provenance; `completion_times` local model with manual entry and Open HowLongToBeat. No automated HLTB retrieval |
+| Playnite import | Implemented | Read-only JSON file/folder import, lookup-table name resolution, preview, recovery backup, single-transaction apply, idempotent re-import |
+| Database preservation | Implemented | Schema 1–8 backup/restore, scope validation, partial result transaction, expiry, edits and export/import tests, completion_times round-trip. No credentials stored in SQLite |
+| Distribution | Source only for this update | Build and tests recorded in RELEASE-0.5.0.md. Existing release artifacts were not replaced; signing/clean-machine acceptance remain open |
+| Next work | Not implemented | New authenticated account connectors (Ubisoft/Battle.net/EA/itch.io/Rockstar), additional subscription tiers, remote revocation and release performance gates. See SOURCES-ROADMAP.md |
 
 Published upstream-compatible public-client Microsoft/Amazon flows were explicitly
 authorized by the user. They are unofficial compatibility, not provider endorsement.

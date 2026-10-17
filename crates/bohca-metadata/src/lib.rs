@@ -482,6 +482,17 @@ fn decode(bytes: &[u8]) -> Result<image::DynamicImage> {
         .decode()
         .context("Artwork is not a supported, safely sized PNG/JPEG/WebP/ICO")
 }
+/// Store an already-obtained local image (for example a user-selected Playnite
+/// artwork file) using the same bounded decode and atomic write path as provider
+/// downloads. Returns the original and thumbnail cache paths.
+pub fn store_local_asset(
+    bytes: &[u8],
+    root: &Path,
+    game: &str,
+    kind: ArtworkKind,
+) -> Result<(PathBuf, PathBuf)> {
+    store_asset(bytes, root, game, kind)
+}
 #[cfg(test)]
 fn store_artwork(bytes: &[u8], root: &Path, game: &str) -> Result<(PathBuf, PathBuf)> {
     store_asset(bytes, root, game, ArtworkKind::Grid)

@@ -7,7 +7,7 @@ use bohca_platform_windows::{self as platform, DataPaths, PackagedApp};
 use eframe::egui;
 use std::{
     collections::{HashMap, HashSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -65,6 +65,7 @@ pub enum Event {
         choices: Vec<ArtworkCandidate>,
     },
     Packages(Vec<PackagedApp>),
+    PlaynitePreview(bohca_core::playnite::PlaynitePreview),
     Thumbnail {
         path: PathBuf,
         result: Result<(usize, usize, Vec<u8>), String>,
@@ -194,6 +195,21 @@ pub enum Command {
     ImportJson,
     Backup,
     Restore,
+    SetCompletion {
+        game: String,
+        style: CompletionStyle,
+        seconds: i64,
+        source: String,
+        url: Option<String>,
+        confidence: String,
+    },
+    ClearCompletion {
+        game: String,
+        style: CompletionStyle,
+    },
+    ImportPlayniteFile,
+    ImportPlayniteFolder,
+    ApplyPlaynite(bohca_core::playnite::PlayniteImportOptions),
     Thumbnail(PathBuf),
 }
 pub struct Worker {
@@ -393,6 +409,7 @@ enum Task {
         result: Result<Vec<ArtworkCandidate>>,
     },
     Packages(Result<Vec<PackagedApp>>),
+    Playnite(Result<Option<bohca_core::playnite::PlayniteLibrary>>),
     PickExecutable {
         editing: Option<String>,
         path: Option<PathBuf>,
@@ -432,6 +449,7 @@ async fn run(
     let providers = Providers::new()?;
     let mut tasks = JoinSet::new();
     let mut metadata_plan: Option<auto_metadata::Plan> = None;
+    let mut pending_playnite: Option<bohca_core::playnite::PlayniteLibrary> = None;
     let mut scans: HashMap<Source, Arc<AtomicBool>> = HashMap::new();
     let mut gog_verify: Option<Arc<AtomicBool>> = None;
     let mut active_accounts = HashSet::new();
@@ -622,6 +640,48 @@ async fn run(
                                     let run=db.begin_sync(Source::Amazon,SnapshotScope::CachedAccount)?;let cancel=Arc::new(AtomicBool::new(false));scans.insert(Source::Amazon,cancel.clone());
                                     tasks.spawn_blocking(move||Task::Scan{run,source:Source::Amazon,allow_large_removals:false,steam_id:None,result:amazon.cached_library(&cancel)});
                                 },
+                                Command::SetCompletion{game,style,seconds,source,url,confidence}=>{
+                                    let entry=CompletionTime{style,seconds,source,source_url:url,confidence,provided_by:"user".into(),updated_at:now()};
+                                    db.set_completion_time(&game,&entry)?;
+                                },
+                                Command::ClearCompletion{game,style}=>db.clear_completion_time(&game,style)?,
+                                Command::ImportPlayniteFile=>{
+                                    ensure!(!scans.contains_key(&Source::Manual),"Wait for the local scan before importing Playnite records");
+                                    tasks.spawn_blocking(move||Task::Playnite((||->Result<Option<bohca_core::playnite::PlayniteLibrary>>{
+                                        let Some(path)=rfd::FileDialog::new().set_title("Choose a Playnite JSON export file").add_filter("JSON",&["json"]).pick_file() else{return Ok(None);};
+                                        Ok(Some(bohca_connectors::playnite::read(&path,&AtomicBool::new(false))?))
+                                    })()));
+                                    return Ok(false);
+                                },
+                                Command::ImportPlayniteFolder=>{
+                                    ensure!(!scans.contains_key(&Source::Manual),"Wait for the local scan before importing Playnite records");
+                                    tasks.spawn_blocking(move||Task::Playnite((||->Result<Option<bohca_core::playnite::PlayniteLibrary>>{
+                                        let Some(path)=rfd::FileDialog::new().set_title("Choose your Playnite library folder").pick_folder() else{return Ok(None);};
+                                        Ok(Some(bohca_connectors::playnite::read(&path,&AtomicBool::new(false))?))
+                                    })()));
+                                    return Ok(false);
+                                },
+                                Command::ApplyPlaynite(options)=>{
+                                    let library=pending_playnite.take().context("Choose a Playnite export first")?;
+                                    let recovery=paths.backups.join(format!("before-playnite-{}-{}.sqlite3",now(),Uuid::new_v4()));
+                                    db.backup(&recovery)?;
+                                    let report=db.apply_playnite(&library,options)?;
+                                    let mut artwork_errors=0;
+                                    if options.artwork {
+                                        for game in &library.games {
+                                            let Some(game_id)=report.games.get(&game.playnite_id) else{continue;};
+                                            for (path,kind) in [(&game.cover,ArtworkKind::Grid),(&game.background,ArtworkKind::Hero),(&game.icon,ArtworkKind::Icon)] {
+                                                let Some(path)=path else{continue;};
+                                                if db.artwork_locked(game_id,kind)?{continue;}
+                                                match import_artwork(&paths.artwork,path,game_id,kind) {
+                                                    Ok(result)=>db.apply_metadata_kind(game_id,&result,false,kind)?,
+                                                    Err(_)=>{artwork_errors+=1;}
+                                                }
+                                            }
+                                        }
+                                    }
+                                    emit(&events,&ctx,Event::Notice(format!("Playnite import: {} new · {} updated · {} linked · {} artwork files skipped. Recovery backup: {}",report.created,report.updated,report.linked,artwork_errors,recovery.display())));
+                                },
                                 Command::ExportJson|Command::ImportJson|Command::Backup|Command::Restore=>{
                                     let action=match command{Command::ExportJson=>FileAction::Export,Command::ImportJson=>FileAction::Import,Command::Backup=>FileAction::Backup,_=>FileAction::Restore};
                                     tasks.spawn_blocking(move||{
@@ -720,6 +780,18 @@ async fn run(
                             Task::Artwork{game,kind,result}=>{emit(&events,&ctx,Event::Artwork{game,kind,choices:result?});return Ok(false);},
                             Task::Cache(result)=>{cache_running=false;let report=result?;emit(&events,&ctx,Event::Cache(report));return Ok(false);},
                             Task::Packages(result)=>{emit(&events,&ctx,Event::Packages(result?));return Ok(false);},
+                            Task::Playnite(result)=>{
+                                let result=result?;
+                                if let Some(library)=result {
+                                    let preview=db.playnite_preview(&library)?;
+                                    emit(&events,&ctx,Event::Notice(format!("Playnite preview ready: {} games · {} new · {} linked · {} already imported · {} with playtime · {} with artwork",preview.total,preview.new_games,preview.linked,preview.already_imported,preview.with_playtime,preview.with_artwork)));
+                                    emit(&events,&ctx,Event::PlaynitePreview(preview));
+                                    pending_playnite=Some(library);
+                                } else {
+                                    emit(&events,&ctx,Event::Notice("No Playnite input selected. Your library is unchanged.".into()));
+                                }
+                                return Ok(false);
+                            },
                             Task::PickExecutable{editing,path}=>{if let Some(path)=path{emit(&events,&ctx,Event::Executable{editing,path});}return Ok(false);},
                             Task::Session{session,result}=>{match result{Ok(seconds)=>db.end_session(&session,Some(seconds))?,Err(e)=>{db.end_session(&session,None)?;return Err(e);}}},
                             Task::Thumbnail{path,result}=>{emit(&events,&ctx,Event::Thumbnail{path,result:result.map_err(|e|format!("{e:#}"))});return Ok(false);},
@@ -926,6 +998,30 @@ async fn process_job(
         }
     }
     Err(error)
+}
+/// Copy a user-selected Playnite artwork file into BOHCA's own cache and
+/// produce a bounded thumbnail. Playnite's own files are only ever read.
+fn import_artwork(
+    root: &Path,
+    source: &Path,
+    game: &str,
+    kind: ArtworkKind,
+) -> Result<MetadataResult> {
+    let metadata = std::fs::metadata(source)?;
+    ensure!(
+        metadata.len() <= 20 * 1024 * 1024,
+        "Playnite artwork exceeds the 20 MiB limit"
+    );
+    let bytes = std::fs::read(source)?;
+    let (path, thumbnail) = bohca_metadata::store_local_asset(&bytes, root, game, kind)?;
+    Ok(MetadataResult {
+        provider: "playnite".into(),
+        title: None,
+        description: None,
+        external_id: None,
+        artwork: Some((path, thumbnail, source.to_string_lossy().into_owned())),
+        fields: Default::default(),
+    })
 }
 fn start_scan(
     source: Source,

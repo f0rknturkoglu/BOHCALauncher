@@ -238,16 +238,40 @@ impl App {
         if !configured {
             ui.label("Add a SteamGridDB or IGDB key in Setup to enable metadata downloads.");
         }
-        let pending = self
+        let missing_artwork = self
             .data
-            .jobs
+            .games
             .iter()
-            .filter(|j| matches!(j.state.as_str(), "pending" | "running"))
+            .filter(|game| {
+                ArtworkKind::ALL.iter().any(|kind| {
+                    !game
+                        .assets
+                        .iter()
+                        .any(|asset| asset.kind == *kind && asset.path.is_file())
+                })
+            })
             .count();
-        if self.metadata_busy || pending > 0 {
+        let need_information = self
+            .data
+            .games
+            .iter()
+            .filter(|game| game.metadata.is_empty())
+            .count();
+        ui.small(format!(
+            "{missing_artwork} of {} games miss at least one artwork kind · {need_information} have no structured information",
+            self.data.games.len()
+        ));
+        let count = |state: &str| self.data.jobs.iter().filter(|j| j.state == state).count();
+        let pending = count("pending") + count("running");
+        let failed = count("failed");
+        let cancelled = count("cancelled");
+        if self.metadata_busy || pending > 0 || failed > 0 {
             ui.horizontal_wrapped(|ui| {
                 ui.spinner();
-                ui.label(format!("{} downloads queued or running", pending));
+                ui.label(format!(
+                    "{pending} queued or running · {} completed · {failed} failed · {cancelled} cancelled",
+                    count("completed")
+                ));
                 if ui.button("View progress").clicked() {
                     self.surface = Surface::Settings;
                     self.settings_section = 5;

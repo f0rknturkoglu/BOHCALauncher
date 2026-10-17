@@ -5,6 +5,7 @@ mod amazon;
 pub mod epic;
 #[cfg(windows)]
 pub mod native_accounts;
+pub mod playnite;
 pub mod vdf;
 pub use amazon::Amazon;
 use anyhow::{Context, Result, bail, ensure};

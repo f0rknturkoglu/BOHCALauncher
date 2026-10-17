@@ -1,4 +1,4 @@
-# Using BOHCA 0.4.2-alpha
+# Using BOHCA 0.5.0
 
 Run `bohca.exe`. No provider login or internet connection is required to open
 your saved library. Library files live in the current user's Windows local app
@@ -85,6 +85,43 @@ Unlock title to return to provider/store values. Add/repair an EXE profile with
 its own working directory and argv entries; choose a preferred copy. No command
 shell is used for ordinary EXE launching.
 
+## The game page
+
+Selecting a game opens the redesigned native game page: hero and cover artwork
+(with a typographic fallback when images are missing), the title, source badges,
+an accurate state line, a favourite control and a Play button. Uninstalled games
+never show a fake Play button — they offer an honest **Open store** action
+instead. Below the hero are an overview table, completion estimates, the
+description, per-store-copy ownership and installation status (with provenance),
+launch profiles, metadata/artwork controls, and personal tags, title/description
+overrides, hide and merge/split. The page performs no blocking work on the render
+thread and keeps your search context and scroll position.
+
+Ownership is shown honestly: installed, verified ownership, historical ownership,
+cached Amazon observation and Game Pass subscription access are labelled
+separately and never merged into a single "owned" claim.
+
+## Completion estimates
+
+Each game page can store Main Story, Main + Extras, Completionist and All Styles
+estimates separately from BOHCA-tracked playtime. **Set <style>** records your
+own hours; **Open HowLongToBeat** opens a title search in your browser. BOHCA does
+not fabricate values and does not ship a brittle scraper, so estimates are always
+something you entered or explicitly confirmed. See
+[completion times](COMPLETION-TIMES.md).
+
+## Migrate from Playnite
+
+In **Settings → Library & storage → Migrate from Playnite**, choose a Playnite
+JSON export file or your Playnite library folder. BOHCA reads it read-only and
+shows a preview of new, linked and already-imported records before writing
+anything. On **Apply import**, BOHCA creates a recovery backup and applies the
+records in one transaction. Existing canonical games, favourites, locks, artwork
+and play history are preserved, and re-importing the same export does not create
+duplicates. Playnite credentials, cookies and authentication data are never
+imported. If your Playnite build stores games in an internal database, export the
+library to JSON first.
+
 Manual merge requires explicit confirmation of the same game and edition.
 Split separates one source copy. Similar names are never merged automatically.
 Hide from library keeps installation files and history; restore hidden games in
@@ -159,7 +196,9 @@ scrolling sample. These developer modes never seed production sample games.
 `--fps 60|120|144|240` overrides the frame cap for a developer run without saving it.
 `--frame-latency 1|2|3` is an optional swapchain measurement override (default 2).
 
-This is an unsigned alpha. Subscription ownership, Playnite import and shortcut import remain unimplemented. Epic/GOG account scope limits are described below.
+This is an unsigned alpha. Subscription ownership semantics, additional
+authenticated store connectors (see the [source roadmap](SOURCES-ROADMAP.md)) and
+shortcut import remain unimplemented. Epic/GOG account scope limits are described below.
 Full v1 performance gates are still
 under measurement. See IMPLEMENTATION-STATUS.md for precise delivery state.
 

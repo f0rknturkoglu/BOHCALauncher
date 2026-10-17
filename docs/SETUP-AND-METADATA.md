@@ -35,4 +35,6 @@ the user enables. Authentication failures are visible and do not alter the libra
 The native UI uses installed Segoe UI with bold headings/buttons, larger body text
 and touch-friendly controls, a scrollable collection sidebar and grouped settings.
 No Apple font files are bundled. Account logos and the application ICO remain local
-assets. HowLongToBeat and a redesigned game page are subsequent work.
+assets. Whole-library progress now reports missing artwork/information counts
+alongside job states, and the redesigned game page plus completion-time storage
+and Playnite migration are delivered in 0.5.0 (see RELEASE-0.5.0.md).

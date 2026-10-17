@@ -240,6 +240,8 @@ fn v5_native_cutover_preserves_helper_evidence_without_aliasing_display_name() -
         "INSERT OR REPLACE INTO settings VALUES('application',?1)",
         [settings.to_string()],
     )?;
+    // Simulate a genuine v5 database: later additive tables do not yet exist.
+    conn.execute("DROP TABLE completion_times", [])?;
     conn.pragma_update(None, "user_version", 5)?;
     drop(conn);
     let mut db = Database::open(&path)?;

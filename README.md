@@ -7,11 +7,13 @@ GOG, Amazon and Microsoft Store accounts. Xbox permanent licenses and supported
 PC Game Pass / Ultimate access remain separate. Built with **Rust 2024,
 egui/eframe, wgpu and SQLite**, with an offline-first library and optional metadata.
 
-The current development build adds native account windows, guided Setup and
-whole-library metadata. See the [2026-10-17 development update](docs/UPDATE-2026-10-17.md)
-for validation and limits; no new binary release or version tag is implied.
+The 0.5.0 development build adds a redesigned native game page, HowLongToBeat-style
+completion-time storage, richer metadata/artwork controls and a safe Playnite
+library import. See the [0.5.0 release notes](docs/RELEASE-0.5.0.md) for details;
+no binary release or version tag is implied. See the
+[2026-10-17 development update](docs/UPDATE-2026-10-17.md) for the preceding account baseline.
 
-> **0.4.2-alpha · Engineering alpha**
+> **0.5.0 · Engineering alpha**
 > The launcher runs and the workflows below are implemented. This is an early,
 > unsigned build; v1.0 acceptance is still in progress. See the
 > [implementation status](docs/IMPLEMENTATION-STATUS.md) for delivery details.
@@ -41,6 +43,15 @@ for validation and limits; no new binary release or version tag is implied.
 - **Enrich the details:** confirm an IGDB match for descriptions, genres,
   platforms, developers, publishers, release dates and ratings. Lock edits so
   later refreshes preserve your choices.
+- **Explore a rich native game page:** hero/cover artwork, an overview, accurate
+  per-copy ownership and installation status, launch profiles, tabs/tags and a
+  favourite control — no web page or browser process.
+- **Track completion times:** store Main Story / Main + Extras / Completionist /
+  All Styles estimates separately from tracked playtime, and open HowLongToBeat
+  in your browser. BOHCA never fabricates a value.
+- **Migrate from Playnite:** preview a Playnite JSON export or library folder,
+  create a recovery backup and apply records transactionally. User edits and
+  locks are preserved and re-imports are idempotent.
 - **Inspect actual synchronization changes:** separate added, updated, unchanged
   and unavailable records, inspect paged field changes, and review large-removal proposals.
 - **Use offline mode:** pause provider requests while browsing saved games; missing
@@ -192,9 +203,10 @@ cargo deny check licenses sources
 cargo audit
 ```
 
-The 0.4.2 work passes **63 tests**. The optional live
-metadata-worker test is ignored by default and was not rerun for this milestone;
-it requires your own provider credentials. If nextest is unavailable, use `cargo test --locked --workspace`.
+The 0.5.0 work passes the full workspace suite; the optional live
+metadata-worker test is ignored by default and requires your own provider
+credentials. See the [0.5.0 release notes](docs/RELEASE-0.5.0.md) for what was
+verified. If nextest is unavailable, use `cargo test --locked --workspace`.
 
 ### Windows packaging
 
@@ -216,15 +228,19 @@ installer checks for it. Packaging does not publish a GitHub release.
 | Native shell and local library | Implemented | Continued usability and regression testing |
 | Unified sources | Implemented for supported formats | Broader client-format coverage and contextual matching evidence |
 | Metadata and artwork | Partial | Broader artwork-heavy measurements and provider priorities |
-| Accounts and migration | Partial | Broader live acceptance, additional subscription tiers, Playnite import |
+| Game page and completion times | Implemented | Redesigned native page; local HowLongToBeat-style estimates and manual entry |
+| Playnite migration | Implemented | JSON file/folder import with preview, backup and idempotent apply |
+| Accounts and migration | Partial | Broader live acceptance, additional subscription tiers |
 | Windows release | Partial | Performance gates, clean-machine installation checks, final security review and signing |
 
 The frame-limit settings are implemented; actual 120/144/240 FPS presentation
 has not been validated as sustained presentation. The historical 0.4.2 test-window display
 mode was 120 Hz; measured UI frame-start cadence was about 112/s.
-The 150 MB memory and sub-second startup targets are also still open. Current
-measurements and their limits are recorded in the
-[0.4.2-alpha performance report](docs/PERFORMANCE-0.4.2-alpha.md).
+The old strict 150 MB working-set target is no longer a product requirement; a
+working set of roughly 250 MiB is acceptable for ordinary browsing, and the
+priority is responsiveness, smooth scrolling and no unbounded growth. The
+sub-second startup target remains open. Current measurements and their limits are
+recorded in the [0.4.2-alpha performance report](docs/PERFORMANCE-0.4.2-alpha.md).
 
 See the [full roadmap](docs/ROADMAP.md) and
 [product contract](docs/PRODUCT-CONTRACT.md) for the v1.0 acceptance criteria.
@@ -233,6 +249,10 @@ See the [full roadmap](docs/ROADMAP.md) and
 
 | Guide | Contents |
 | --- | --- |
+| [0.5.0 release notes](docs/RELEASE-0.5.0.md) | Game page, completion times, metadata UX and Playnite migration |
+| [0.4.3 patch notes](docs/RELEASE-0.4.3.md) | Amazon entitlement-state correctness closure |
+| [Completion times](docs/COMPLETION-TIMES.md) | HowLongToBeat model, manual entry and matching rules |
+| [Source roadmap](docs/SOURCES-ROADMAP.md) | Ubisoft/EA/Battle.net/itch.io/Rockstar comparison and ranking |
 | [Development update](docs/UPDATE-2026-10-17.md) | Native accounts, schema 7, UI/setup and verified limits |
 | [Setup & metadata](docs/SETUP-AND-METADATA.md) | Guided integration setup and whole-library downloads |
 | [User guide](docs/USER-GUIDE.md) | Library, launch profiles, metadata, backups and diagnostics |

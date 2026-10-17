@@ -8,6 +8,7 @@ use std::{
 };
 pub use uuid::Uuid;
 pub mod identity;
+pub mod playnite;
 
 pub fn now() -> i64 {
     SystemTime::now()
@@ -197,6 +198,8 @@ pub struct Game {
     pub metadata: BTreeMap<String, String>,
     #[serde(default)]
     pub metadata_locked: Vec<String>,
+    #[serde(default)]
+    pub completion_times: Vec<CompletionTime>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq, Hash)]
@@ -248,6 +251,74 @@ pub struct ArtworkAsset {
     pub thumbnail: PathBuf,
     #[serde(default)]
     pub locked: bool,
+}
+
+/// Community completion estimates. These are never BOHCA-tracked playtime and
+/// are always presented with their provenance and confirmation state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CompletionStyle {
+    MainStory,
+    MainExtra,
+    Completionist,
+    AllStyles,
+}
+impl CompletionStyle {
+    pub const ALL: [Self; 4] = [
+        Self::MainStory,
+        Self::MainExtra,
+        Self::Completionist,
+        Self::AllStyles,
+    ];
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::MainStory => "main_story",
+            Self::MainExtra => "main_extra",
+            Self::Completionist => "completionist",
+            Self::AllStyles => "all_styles",
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::MainStory => "Main Story",
+            Self::MainExtra => "Main + Extras",
+            Self::Completionist => "Completionist",
+            Self::AllStyles => "All Styles",
+        }
+    }
+    pub fn parse(value: &str) -> Result<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|s| s.key() == value)
+            .ok_or_else(|| anyhow::anyhow!("Unknown completion style"))
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CompletionTime {
+    pub style: CompletionStyle,
+    pub seconds: i64,
+    /// `hltb` (community estimate the user confirmed), `manual` (user entry) or
+    /// `import` (carried from another library). Never fabricated.
+    pub source: String,
+    #[serde(default)]
+    pub source_url: Option<String>,
+    /// `confirmed`, `manual` or `unverified`.
+    pub confidence: String,
+    pub provided_by: String,
+    pub updated_at: i64,
+}
+impl CompletionTime {
+    pub fn hours(&self) -> f64 {
+        self.seconds as f64 / 3600.
+    }
+    pub fn origin_label(&self) -> &'static str {
+        match self.source.as_str() {
+            "hltb" => "HowLongToBeat (confirmed)",
+            "import" => "Imported estimate",
+            _ => "Your manual estimate",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]

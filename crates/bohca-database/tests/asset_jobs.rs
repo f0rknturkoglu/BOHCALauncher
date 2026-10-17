@@ -110,7 +110,7 @@ fn version_one_upgrade_and_restore_preserve_library_and_legacy_jobs() -> Result<
     db.enqueue(&id, "steamgriddb")?;
     drop(db);
     let conn = rusqlite::Connection::open(&path)?;
-    conn.execute_batch("DROP TABLE entitlement_observations; DROP TABLE store_accounts; DROP TABLE catalog_identity; DROP TABLE sync_fields; DROP TABLE identity_decisions; DROP INDEX sync_runs_source_scope;
+    conn.execute_batch("DROP TABLE entitlement_observations; DROP TABLE store_accounts; DROP TABLE catalog_identity; DROP TABLE sync_fields; DROP TABLE identity_decisions; DROP TABLE completion_times; DROP INDEX sync_runs_source_scope;
       ALTER TABLE sync_runs DROP COLUMN unchanged; ALTER TABLE sync_runs DROP COLUMN count_version;
       ALTER TABLE launch_profiles DROP COLUMN source_available;
       ALTER TABLE jobs RENAME TO new_jobs; DROP INDEX jobs_due;

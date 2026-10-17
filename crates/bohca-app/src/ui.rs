@@ -56,6 +56,10 @@ pub struct App {
     fps_override: Option<FrameRate>,
     cadence: Vec<f64>,
     metadata_editor: Option<(String, std::collections::BTreeMap<String, String>)>,
+    completion_edit: Option<(String, CompletionStyle, String)>,
+    playnite_preview: Option<bohca_core::playnite::PlaynitePreview>,
+    playnite_open: bool,
+    playnite_options: bohca_core::playnite::PlayniteImportOptions,
     packages: Option<Vec<PackagedApp>>,
     package_query: String,
     merge_target: String,
@@ -157,6 +161,10 @@ impl App {
             fps_override,
             cadence: vec![],
             metadata_editor: None,
+            completion_edit: None,
+            playnite_preview: None,
+            playnite_open: false,
+            playnite_options: Default::default(),
             packages: None,
             package_query: String::new(),
             merge_target: String::new(),
@@ -291,6 +299,10 @@ impl App {
                     choices,
                 } => self.artwork = Some((game, kind, choices)),
                 Event::Packages(apps) => self.packages = Some(apps),
+                Event::PlaynitePreview(preview) => {
+                    self.playnite_preview = Some(preview);
+                    self.playnite_open = true;
+                }
                 Event::Thumbnail { path, result } => {
                     self.pending.remove(&path);
                     match result {
@@ -521,8 +533,8 @@ impl App {
     fn library(&mut self, ui: &mut egui::Ui) {
         if self.selected.is_some() {
             egui::Panel::right("detail")
-                .default_size(320.)
-                .min_size(250.)
+                .default_size(440.)
+                .min_size(340.)
                 .show(ui, |ui| self.details(ui));
         }
         egui::CentralPanel::default().show(ui, |ui| {
@@ -859,301 +871,499 @@ impl App {
         else {
             return;
         };
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.heading("Game details");
-                if ui.small_button("×").clicked() {
-                    self.selected = None;
-                }
-            });
-            ui.add_space(8.);
-            ui.heading(&game.title);
-            ui.label(badges(&game));
-            if !game.has_launch_profile() {
-                ui.label("No installed store copy or explicit executable profile is available.");
-                for record in &game.records {
-                    if matches!(record.source, Source::Steam | Source::Epic | Source::Gog)
-                        && record.active_owned
-                        && ui
-                            .small_button(format!("Open {} store", record.source.name()))
-                            .clicked()
-                    {
-                        self.send(Command::OpenStore(record.source));
-                    }
-                }
-            }
-            ui.add_space(10.);
-            if game.has_launch_profile()
-                && ui
-                    .add_sized(
-                        [ui.available_width(), 38.],
-                        egui::Button::new(RichText::new("Launch").color(GOLD)),
-                    )
-                    .clicked()
-            {
-                self.launch_game(&game);
-            }
-            ui.label(format!(
-                "BOHCA observed: {} min",
-                game.observed_seconds / 60
-            ));
-            ui.label(
-                RichText::new("Store URI launches have unknown playtime.")
+        egui::ScrollArea::vertical()
+            .id_salt("game-details")
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Game").heading().size(22.));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button("Close ×").clicked() {
+                            self.selected = None;
+                        }
+                    });
+                });
+                self.game_hero(ui, &game);
+                ui.add_space(10.);
+                self.game_overview(ui, &game);
+                ui.add_space(6.);
+                self.game_completion(ui, &game);
+                ui.add_space(4.);
+                ui.separator();
+                ui.label(RichText::new("Launch").strong());
+                ui.label(
+                    RichText::new(format!(
+                        "BOHCA observed: {} min · store-reported playtime is shown separately",
+                        game.observed_seconds / 60
+                    ))
                     .small()
                     .weak(),
-            );
-            ui.separator();
-            ui.label("Launch profiles");
-            for profile in &game.profiles {
-                ui.horizontal(|ui| {
-                    if ui.radio(profile.preferred, &profile.label).clicked() {
-                        self.send(Command::Prefer {
-                            game: game.id.clone(),
-                            profile: profile.id.clone(),
-                        });
-                    }
-                    if game.launchable(profile) && ui.small_button("Launch").clicked() {
-                        self.send(Command::Launch {
-                            game: game.id.clone(),
-                            profile: profile.id.clone(),
-                        });
-                    }
-                });
+                );
                 ui.label(
-                    RichText::new(format!("{:?}", profile.target))
+                    RichText::new("Store URI launches have unknown playtime.")
                         .small()
                         .weak(),
                 );
-            }
-            if ui.button("Add / repair executable profile").clicked() {
-                self.send(Command::PickExecutable(Some(game.id.clone())));
-            }
-            ui.separator();
-            ui.label("Title override");
-            ui.text_edit_singleline(&mut self.title_edit);
-            if game.title_locked && ui.small_button("Unlock title").clicked() {
-                self.send(Command::UnlockTitle(game.id.clone()));
-            }
-            ui.label("Tags (comma separated)");
-            ui.text_edit_singleline(&mut self.tags_edit);
-            ui.label("Description override");
-            ui.add(
-                egui::TextEdit::multiline(&mut self.description_edit)
-                    .desired_rows(5)
-                    .desired_width(f32::INFINITY),
-            );
-            if ui.button("Save & lock fields").clicked() {
-                self.send(Command::SaveDetails {
-                    game: game.id.clone(),
-                    title: self.title_edit.clone(),
-                    description: self.description_edit.clone(),
-                    tags: self
-                        .tags_edit
-                        .split(',')
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_owned)
-                        .collect(),
-                });
-            }
-            ui.separator();
-            ui.label("Metadata & artwork");
-            egui::ComboBox::from_id_salt("artwork-kind")
-                .selected_text(self.asset_kind.key())
-                .show_ui(ui, |ui| {
-                    for kind in ArtworkKind::ALL {
-                        ui.selectable_value(&mut self.asset_kind, kind, kind.key());
-                    }
-                });
-            if let Some(asset) = game.assets.iter().find(|a| a.kind == self.asset_kind) {
-                if asset.locked {
+                for profile in &game.profiles {
+                    ui.horizontal(|ui| {
+                        if ui.radio(profile.preferred, &profile.label).clicked() {
+                            self.send(Command::Prefer {
+                                game: game.id.clone(),
+                                profile: profile.id.clone(),
+                            });
+                        }
+                        if game.launchable(profile) && ui.small_button("Launch").clicked() {
+                            self.send(Command::Launch {
+                                game: game.id.clone(),
+                                profile: profile.id.clone(),
+                            });
+                        }
+                    });
                     ui.label(
-                        RichText::new("User-selected artwork (locked)")
+                        RichText::new(format!("{:?}", profile.target))
                             .small()
                             .weak(),
                     );
-                    if ui.small_button("Allow automatic artwork updates").clicked() {
+                }
+                if ui.button("Add / repair executable profile").clicked() {
+                    self.send(Command::PickExecutable(Some(game.id.clone())));
+                }
+                ui.separator();
+                ui.label("Title override");
+                ui.text_edit_singleline(&mut self.title_edit);
+                if game.title_locked && ui.small_button("Unlock title").clicked() {
+                    self.send(Command::UnlockTitle(game.id.clone()));
+                }
+                ui.label("Tags (comma separated)");
+                ui.text_edit_singleline(&mut self.tags_edit);
+                ui.label("Description override");
+                ui.add(
+                    egui::TextEdit::multiline(&mut self.description_edit)
+                        .desired_rows(5)
+                        .desired_width(f32::INFINITY),
+                );
+                if ui.button("Save & lock fields").clicked() {
+                    self.send(Command::SaveDetails {
+                        game: game.id.clone(),
+                        title: self.title_edit.clone(),
+                        description: self.description_edit.clone(),
+                        tags: self
+                            .tags_edit
+                            .split(',')
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_owned)
+                            .collect(),
+                    });
+                }
+                ui.separator();
+                ui.label("Metadata & artwork");
+                egui::ComboBox::from_id_salt("artwork-kind")
+                    .selected_text(self.asset_kind.key())
+                    .show_ui(ui, |ui| {
+                        for kind in ArtworkKind::ALL {
+                            ui.selectable_value(&mut self.asset_kind, kind, kind.key());
+                        }
+                    });
+                if let Some(asset) = game.assets.iter().find(|a| a.kind == self.asset_kind) {
+                    if asset.locked {
+                        ui.label(
+                            RichText::new("User-selected artwork (locked)")
+                                .small()
+                                .weak(),
+                        );
+                        if ui.small_button("Allow automatic artwork updates").clicked() {
+                            self.send(Command::UnlockArtwork {
+                                game: game.id.clone(),
+                                kind: self.asset_kind,
+                            });
+                        }
+                    }
+                    let (width, height) = self.asset_kind.thumbnail_size();
+                    let w = ui.available_width().min(288.);
+                    let h = (w * height as f32 / width as f32).min(220.);
+                    let (rect, _) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::hover());
+                    if let Some(texture) = self.thumbnail(Some(&asset.thumbnail)) {
+                        self.paint_texture(ui, texture, rect);
+                    }
+                }
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("Choose artwork").clicked() {
+                        self.send(Command::Search {
+                            game: game.id.clone(),
+                            provider: "steamgriddb".into(),
+                            kind: self.asset_kind,
+                        });
+                    }
+                    if ui.button("Match IGDB").clicked() {
+                        self.send(Command::Search {
+                            game: game.id.clone(),
+                            provider: "igdb".into(),
+                            kind: ArtworkKind::Grid,
+                        });
+                    }
+                    if ui.button("Queue artwork").clicked() {
+                        self.send(Command::Enqueue {
+                            game: game.id.clone(),
+                            provider: "steamgriddb".into(),
+                            kind: self.asset_kind,
+                        });
+                    }
+                    if ui
+                        .button("Restore provider artwork")
+                        .on_hover_text("Unlock this artwork kind and download it again")
+                        .clicked()
+                    {
                         self.send(Command::UnlockArtwork {
                             game: game.id.clone(),
                             kind: self.asset_kind,
                         });
+                        self.send(Command::Enqueue {
+                            game: game.id.clone(),
+                            provider: "steamgriddb".into(),
+                            kind: self.asset_kind,
+                        });
                     }
-                }
-                let (width, height) = self.asset_kind.thumbnail_size();
-                let w = ui.available_width().min(288.);
-                let h = (w * height as f32 / width as f32).min(220.);
-                let (rect, _) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::hover());
-                if let Some(texture) = self.thumbnail(Some(&asset.thumbnail)) {
-                    self.paint_texture(ui, texture, rect);
-                }
-            }
-            ui.horizontal_wrapped(|ui| {
-                if ui.button("Choose artwork").clicked() {
-                    self.send(Command::Search {
-                        game: game.id.clone(),
-                        provider: "steamgriddb".into(),
-                        kind: self.asset_kind,
-                    });
-                }
-                if ui.button("Match IGDB").clicked() {
-                    self.send(Command::Search {
-                        game: game.id.clone(),
-                        provider: "igdb".into(),
-                        kind: ArtworkKind::Grid,
-                    });
-                }
-                if ui.button("Queue artwork").clicked() {
-                    self.send(Command::Enqueue {
-                        game: game.id.clone(),
-                        provider: "steamgriddb".into(),
-                        kind: self.asset_kind,
-                    });
-                }
-            });
-            for (field, value) in &game.metadata {
-                ui.label(RichText::new(field.replace('_', " ")).small().weak());
-                ui.label(value);
-                ui.label(
-                    RichText::new(if game.metadata_locked.contains(field) {
-                        "User override (locked)"
-                    } else {
-                        "IGDB"
-                    })
-                    .small()
-                    .weak(),
-                );
-            }
-            ui.horizontal_wrapped(|ui| {
-                if ui.small_button("Edit structured metadata").clicked() {
-                    let values = METADATA_FIELDS
-                        .into_iter()
-                        .map(|key| {
-                            (
-                                key.into(),
-                                game.metadata.get(key).cloned().unwrap_or_default(),
-                            )
-                        })
-                        .collect();
-                    self.metadata_editor = Some((game.id.clone(), values));
-                }
-                if ui.small_button("Use provider fields").clicked() {
-                    self.send(Command::MetadataOverrides {
-                        game: game.id.clone(),
-                        values: None,
-                    });
-                }
-            });
-            ui.horizontal_wrapped(|ui| {
-                if ui.small_button("Cancel this game's tasks").clicked() {
-                    self.send(Command::CancelGame(game.id.clone()));
-                }
-                if ui.small_button("Resume cancelled tasks").clicked() {
-                    self.send(Command::ResumeJobs(Some(game.id.clone())));
-                }
-            });
-            ui.separator();
-            ui.label("Source records");
-            if ui
-                .small_button("Hide from library (keep files & history)")
-                .clicked()
-            {
-                self.send(Command::Hide(game.id.clone()));
-                self.selected = None;
-            }
-            for record in &game.records {
-                if let Some(seconds) = record.imported_playtime_seconds {
-                    ui.label(format!(
-                        "{} reported playtime: {} h {} min",
-                        record.source.name(),
-                        seconds / 3600,
-                        (seconds % 3600) / 60
-                    ));
-                }
-                ui.label(format!("{} · {}", record.source.name(), record.source_id));
-                ui.label(
-                    RichText::new(format!(
-                        "Installed: {} · Ownership: {} · Subscription: {}",
-                        record.installed,
-                        if record.owned && record.source == Source::Amazon {
-                            "cached positive (may be stale)"
-                        } else if record.owned {
-                            "Positive historical observation"
-                        } else {
-                            "unknown"
-                        },
-                        if record.subscription {
-                            "Positive subscription observation"
-                        } else {
-                            "unknown"
-                        }
-                    ))
-                    .small(),
-                );
-                for observation in &record.observations {
+                });
+                for (field, value) in &game.metadata {
+                    ui.label(RichText::new(field.replace('_', " ")).small().weak());
+                    ui.label(value);
                     ui.label(
-                        RichText::new(format!(
-                            "{} / {} · {} · {}",
-                            observation.kind,
-                            observation.account_key,
-                            observation.label(),
-                            sources::ago(Some(observation.last_observed))
-                        ))
-                        .small(),
+                        RichText::new(if game.metadata_locked.contains(field) {
+                            "User override (locked)"
+                        } else {
+                            "IGDB"
+                        })
+                        .small()
+                        .weak(),
                     );
                 }
-                for (key, value) in &record.identities {
-                    ui.label(RichText::new(format!("{key}: {value}")).small());
+                ui.horizontal_wrapped(|ui| {
+                    if ui.small_button("Edit structured metadata").clicked() {
+                        let values = METADATA_FIELDS
+                            .into_iter()
+                            .map(|key| {
+                                (
+                                    key.into(),
+                                    game.metadata.get(key).cloned().unwrap_or_default(),
+                                )
+                            })
+                            .collect();
+                        self.metadata_editor = Some((game.id.clone(), values));
+                    }
+                    if ui.small_button("Use provider fields").clicked() {
+                        self.send(Command::MetadataOverrides {
+                            game: game.id.clone(),
+                            values: None,
+                        });
+                    }
+                });
+                ui.horizontal_wrapped(|ui| {
+                    if ui.small_button("Cancel this game's tasks").clicked() {
+                        self.send(Command::CancelGame(game.id.clone()));
+                    }
+                    if ui.small_button("Resume cancelled tasks").clicked() {
+                        self.send(Command::ResumeJobs(Some(game.id.clone())));
+                    }
+                });
+                ui.separator();
+                ui.label(RichText::new("Store copies & installations").strong());
+                for record in &game.records {
+                    if let Some(seconds) = record.imported_playtime_seconds {
+                        ui.label(format!(
+                            "{} reported playtime: {} h {} min",
+                            record.source.name(),
+                            seconds / 3600,
+                            (seconds % 3600) / 60
+                        ));
+                    }
+                    ui.label(format!("{} · {}", record.source.name(), record.source_id));
+                    ui.label(RichText::new(record_status(record)).small().weak());
+                    if let Some(action) = open_store_action(record)
+                        && ui.small_button(action).clicked()
+                    {
+                        self.send(Command::OpenStore(record.source));
+                    }
+                    for observation in &record.observations {
+                        ui.label(
+                            RichText::new(format!(
+                                "{} / {} · {} · {}",
+                                observation.kind,
+                                observation.account_key,
+                                observation.label(),
+                                sources::ago(Some(observation.last_observed))
+                            ))
+                            .small(),
+                        );
+                    }
+                    for (key, value) in &record.identities {
+                        ui.label(RichText::new(format!("{key}: {value}")).small());
+                    }
+                    for path in &record.installations {
+                        ui.label(RichText::new(path.display().to_string()).small());
+                    }
+                    if game.records.len() > 1
+                        && ui
+                            .small_button(format!("Split {} copy", record.source.name()))
+                            .clicked()
+                    {
+                        self.send(Command::Split(record.id.clone()));
+                    }
                 }
-                for path in &record.installations {
-                    ui.label(RichText::new(path.display().to_string()).small());
-                }
-                if game.records.len() > 1
-                    && ui
-                        .small_button(format!("Split {} copy", record.source.name()))
-                        .clicked()
-                {
-                    self.send(Command::Split(record.id.clone()));
-                }
-            }
-            egui::CollapsingHeader::new("Merge another canonical game").show(ui, |ui| {
-                egui::ComboBox::from_id_salt("merge-target")
-                    .selected_text(
-                        self.data
-                            .games
-                            .iter()
-                            .find(|g| g.id == self.merge_target)
-                            .map(|g| g.title.as_str())
-                            .unwrap_or("Choose a game"),
-                    )
-                    .show_ui(ui, |ui| {
-                        for other in &self.data.games {
-                            if other.id != game.id {
-                                ui.selectable_value(
-                                    &mut self.merge_target,
-                                    other.id.clone(),
-                                    &other.title,
-                                );
-                            }
-                        }
-                    });
-                ui.checkbox(
-                    &mut self.merge_confirm,
-                    "I verified these are the same game / edition",
-                );
+                ui.separator();
                 if ui
-                    .add_enabled(
-                        self.merge_confirm && !self.merge_target.is_empty(),
-                        egui::Button::new("Merge into this game"),
-                    )
+                    .small_button("Hide from library (keep files & history)")
                     .clicked()
                 {
-                    self.send(Command::Merge {
-                        into: game.id.clone(),
-                        other: self.merge_target.clone(),
-                    });
-                    self.merge_confirm = false;
+                    self.send(Command::Hide(game.id.clone()));
+                    self.selected = None;
+                }
+                ui.add_space(4.);
+                egui::CollapsingHeader::new("Merge another canonical game").show(ui, |ui| {
+                    egui::ComboBox::from_id_salt("merge-target")
+                        .selected_text(
+                            self.data
+                                .games
+                                .iter()
+                                .find(|g| g.id == self.merge_target)
+                                .map(|g| g.title.as_str())
+                                .unwrap_or("Choose a game"),
+                        )
+                        .show_ui(ui, |ui| {
+                            for other in &self.data.games {
+                                if other.id != game.id {
+                                    ui.selectable_value(
+                                        &mut self.merge_target,
+                                        other.id.clone(),
+                                        &other.title,
+                                    );
+                                }
+                            }
+                        });
+                    ui.checkbox(
+                        &mut self.merge_confirm,
+                        "I verified these are the same game / edition",
+                    );
+                    if ui
+                        .add_enabled(
+                            self.merge_confirm && !self.merge_target.is_empty(),
+                            egui::Button::new("Merge into this game"),
+                        )
+                        .clicked()
+                    {
+                        self.send(Command::Merge {
+                            into: game.id.clone(),
+                            other: self.merge_target.clone(),
+                        });
+                        self.merge_confirm = false;
+                    }
+                });
+            });
+    }
+    fn game_hero(&mut self, ui: &mut egui::Ui, game: &Game) {
+        let hero = game
+            .assets
+            .iter()
+            .find(|a| a.kind == ArtworkKind::Hero && a.thumbnail.is_file())
+            .map(|a| a.thumbnail.clone())
+            .or_else(|| {
+                game.assets
+                    .iter()
+                    .find(|a| a.kind == ArtworkKind::Grid && a.thumbnail.is_file())
+                    .map(|a| a.thumbnail.clone())
+            });
+        let (rect, _) =
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), 132.), egui::Sense::hover());
+        match hero.as_ref().and_then(|path| self.thumbnail(Some(path))) {
+            Some(texture) => self.paint_texture(ui, texture, rect),
+            None => {
+                ui.painter()
+                    .rect_filled(rect, 10., Color32::from_rgb(30, 35, 44));
+            }
+        }
+        ui.add_space(8.);
+        ui.horizontal_top(|ui| {
+            let cover = game
+                .assets
+                .iter()
+                .find(|a| a.kind == ArtworkKind::Grid && a.thumbnail.is_file())
+                .map(|a| a.thumbnail.clone());
+            let (cover_rect, _) =
+                ui.allocate_exact_size(Vec2::new(104., 156.), egui::Sense::hover());
+            match cover.as_ref().and_then(|path| self.thumbnail(Some(path))) {
+                Some(texture) => self.paint_texture(ui, texture, cover_rect),
+                None => {
+                    ui.painter()
+                        .rect_filled(cover_rect, 6., Color32::from_rgb(35, 40, 47));
+                    let initials = game
+                        .title
+                        .split_whitespace()
+                        .take(2)
+                        .filter_map(|word| word.chars().next())
+                        .collect::<String>();
+                    ui.painter().text(
+                        cover_rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        initials,
+                        egui::FontId::proportional(30.),
+                        Color32::from_rgb(115, 123, 130),
+                    );
+                }
+            }
+            ui.add_space(8.);
+            ui.vertical(|ui| {
+                ui.add_sized(
+                    [ui.available_width(), 30.],
+                    egui::Label::new(RichText::new(&game.title).heading().size(22.)).truncate(),
+                )
+                .on_hover_text(&game.title);
+                ui.label(RichText::new(badges(game)).size(14.).weak());
+                ui.label(RichText::new(game_state_line(game)).size(14.));
+                ui.add_space(6.);
+                ui.horizontal_wrapped(|ui| {
+                    if game.has_launch_profile() {
+                        if ui
+                            .add_sized(
+                                [110., 36.],
+                                egui::Button::new(RichText::new("Play").color(GOLD)),
+                            )
+                            .clicked()
+                        {
+                            self.launch_game(game);
+                        }
+                    } else {
+                        ui.label(RichText::new("Not installed").weak());
+                        for record in &game.records {
+                            if let Some(action) = open_store_action(record)
+                                && ui.small_button(action).clicked()
+                            {
+                                self.send(Command::OpenStore(record.source));
+                            }
+                        }
+                    }
+                    if favorite_button(ui, game.favorite).clicked() {
+                        self.send(Command::Favorite {
+                            game: game.id.clone(),
+                            value: !game.favorite,
+                        });
+                    }
+                });
+            });
+        });
+    }
+    fn game_overview(&mut self, ui: &mut egui::Ui, game: &Game) {
+        ui.label(RichText::new("Overview").strong());
+        egui::Grid::new("game-overview")
+            .num_columns(2)
+            .spacing([18., 6.])
+            .show(ui, |ui| {
+                let value = |key: &str| {
+                    game.metadata
+                        .get(key)
+                        .cloned()
+                        .unwrap_or_else(|| "Unknown".into())
+                };
+                for (label, value) in [
+                    ("Release date", value("release_date")),
+                    ("Genres", value("genres")),
+                    ("Developer", value("developers")),
+                    ("Publisher", value("publishers")),
+                    ("Platforms", value("platforms")),
+                    ("Rating", value("rating")),
+                    (
+                        "BOHCA playtime",
+                        format!("{} min", game.observed_seconds / 60),
+                    ),
+                    (
+                        "Store-reported playtime",
+                        game.records
+                            .iter()
+                            .filter_map(|r| r.imported_playtime_seconds)
+                            .max()
+                            .map_or_else(
+                                || "Unknown".into(),
+                                |s| format!("{} h {} min", s / 3600, (s % 3600) / 60),
+                            ),
+                    ),
+                    (
+                        "Last played",
+                        game.last_played
+                            .map(|t| sources::ago(Some(t)))
+                            .unwrap_or_else(|| "Never".into()),
+                    ),
+                ] {
+                    ui.label(RichText::new(label).small().weak());
+                    ui.label(value);
+                    ui.end_row();
                 }
             });
+        ui.horizontal_wrapped(|ui| {
+            if ui.small_button("Find missing metadata").clicked() {
+                self.send(Command::Enqueue {
+                    game: game.id.clone(),
+                    provider: "steamgriddb".into(),
+                    kind: self.asset_kind,
+                });
+            }
+            if ui.small_button("Refresh information").clicked() {
+                self.send(Command::Enqueue {
+                    game: game.id.clone(),
+                    provider: "igdb".into(),
+                    kind: ArtworkKind::Grid,
+                });
+            }
+            if ui.small_button("Inspect / correct match").clicked() {
+                self.send(Command::Search {
+                    game: game.id.clone(),
+                    provider: "igdb".into(),
+                    kind: ArtworkKind::Grid,
+                });
+            }
+        });
+    }
+    fn game_completion(&mut self, ui: &mut egui::Ui, game: &Game) {
+        ui.label(RichText::new("Completion estimates").strong());
+        if game.completion_times.is_empty() {
+            ui.label(
+                RichText::new(
+                    "No community completion time is stored. Add your own estimate or open HowLongToBeat; BOHCA never fabricates values.",
+                )
+                .small()
+                .weak(),
+            );
+        } else {
+            for style in CompletionStyle::ALL {
+                if let Some(time) = game.completion_times.iter().find(|t| t.style == style) {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new(format!("{} —", style.label())).strong());
+                        ui.label(format!("{:.0} h", time.hours()));
+                        ui.label(RichText::new(time.origin_label()).small().weak());
+                        if ui.small_button("Clear").clicked() {
+                            self.send(Command::ClearCompletion {
+                                game: game.id.clone(),
+                                style,
+                            });
+                        }
+                    });
+                    if let Some(url) = &time.source_url {
+                        ui.hyperlink_to("Source", url);
+                    }
+                }
+            }
+        }
+        ui.horizontal_wrapped(|ui| {
+            for style in CompletionStyle::ALL {
+                if ui.small_button(format!("Set {}", style.label())).clicked() {
+                    self.completion_edit = Some((game.id.clone(), style, String::new()));
+                }
+            }
+            if ui
+                .button("Open HowLongToBeat")
+                .on_hover_text("Opens a title search in your browser")
+                .clicked()
+            {
+                let url = howlongtobeat_url(&game.title);
+                ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+            }
         });
     }
     fn health(&mut self, ui: &mut egui::Ui) {
@@ -1311,6 +1521,87 @@ impl App {
                 });
             } else if open {
                 self.metadata_editor = Some((game, values));
+            }
+        }
+        if let Some((game, style, mut hours)) = self.completion_edit.take() {
+            let mut open = true;
+            let mut save = false;
+            egui::Window::new(format!("{} estimate", style.label()))
+                .open(&mut open)
+                .default_width(360.)
+                .show(ctx, |ui| {
+                    ui.label("Enter hours. This estimate is stored separately from BOHCA-tracked playtime and is never presented as own play data.");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut hours)
+                            .hint_text("e.g. 12.5")
+                            .desired_width(160.),
+                    );
+                    save = ui.button("Save estimate").clicked();
+                });
+            if save {
+                match hours.trim().parse::<f64>() {
+                    Ok(value) if value.is_finite() && (0.0..=100_000.0).contains(&value) => {
+                        self.send(Command::SetCompletion {
+                            game,
+                            style,
+                            seconds: (value * 3600.0).round() as i64,
+                            source: "manual".into(),
+                            url: None,
+                            confidence: "manual".into(),
+                        });
+                    }
+                    _ => self.error = Some("Enter a valid number of hours".into()),
+                }
+            } else if open {
+                self.completion_edit = Some((game, style, hours));
+            }
+        }
+        if self.playnite_open {
+            if let Some(preview) = self.playnite_preview.clone() {
+                let mut open = true;
+                let mut apply = false;
+                egui::Window::new("Playnite library import")
+                    .open(&mut open)
+                    .default_width(520.)
+                    .show(ctx, |ui| {
+                        ui.label(format!("{} records found in the selected Playnite input.", preview.total));
+                        ui.label(format!(
+                            "{} new · {} linked to an existing store copy · {} already imported",
+                            preview.new_games, preview.linked, preview.already_imported
+                        ));
+                        ui.label(format!(
+                            "{} with playtime · {} with artwork · {} with custom executables",
+                            preview.with_playtime, preview.with_artwork, preview.custom_executables
+                        ));
+                        for warning in preview.warnings.iter().take(5) {
+                            ui.label(RichText::new(warning).small().weak());
+                        }
+                        ui.separator();
+                        ui.label(RichText::new("Import options").strong());
+                        ui.checkbox(&mut self.playnite_options.favorites, "Favorites (never removes existing)");
+                        ui.checkbox(&mut self.playnite_options.playtime, "Imported playtime (only when empty)");
+                        ui.checkbox(&mut self.playnite_options.last_played, "Last played (stored as untracked history)");
+                        ui.checkbox(&mut self.playnite_options.artwork, "Copy cover, background and icon artwork");
+                        ui.checkbox(&mut self.playnite_options.description, "Descriptions");
+                        ui.checkbox(&mut self.playnite_options.tags, "Tags and categories");
+                        ui.checkbox(&mut self.playnite_options.custom_executables, "Custom executables when none exist");
+                        ui.checkbox(&mut self.playnite_options.hidden, "Hidden status");
+                        ui.small("A recovery backup is created before applying. Existing canonical games, locks and history are never deleted.");
+                        apply = ui
+                            .add_enabled(preview.total > 0, egui::Button::new("Apply import"))
+                            .clicked();
+                    });
+                if apply {
+                    let options = self.playnite_options;
+                    self.send(Command::ApplyPlaynite(options));
+                    self.playnite_open = false;
+                    self.playnite_preview = None;
+                } else if !open {
+                    self.playnite_open = false;
+                    self.playnite_preview = None;
+                }
+            } else {
+                self.playnite_open = false;
             }
         }
         if let Some(mut form) = self.manual.take() {
@@ -1626,4 +1917,60 @@ fn badges(game: &Game) -> String {
         sources.push("Game Pass");
     }
     sources.join(" · ")
+}
+
+/// Accurate per-copy ownership and installation status with provenance.
+fn record_status(record: &CatalogRecord) -> String {
+    let mut parts = Vec::new();
+    if record.installed {
+        parts.push("Installed locally".to_owned());
+    }
+    if record.active_owned {
+        parts.push(if record.source == Source::Amazon {
+            "Owned — live Amazon entitlement".to_owned()
+        } else {
+            "Owned — verified observation".to_owned()
+        });
+    } else if record.owned {
+        parts.push("Ownership observed historically".to_owned());
+    }
+    if record.source == Source::Amazon && record.observations.iter().any(|o| o.origin == "cached") {
+        parts.push("Cached historical observation (may be stale)".to_owned());
+    }
+    if record.subscription {
+        parts.push("Game Pass access (subscription, not ownership)".to_owned());
+    }
+    if parts.is_empty() {
+        parts.push("Ownership unknown".to_owned());
+    }
+    parts.join(" · ")
+}
+fn game_state_line(game: &Game) -> &'static str {
+    if game.installed() {
+        "Installed and launchable"
+    } else if game.records.iter().any(|r| r.active_owned) {
+        "Owned but not installed"
+    } else if game.records.iter().any(|r| r.subscription) {
+        "Available through subscription"
+    } else {
+        "Not installed"
+    }
+}
+fn open_store_action(record: &CatalogRecord) -> Option<String> {
+    matches!(record.source, Source::Steam | Source::Epic | Source::Gog)
+        .then(|| format!("Open {} store", record.source.name()))
+}
+fn howlongtobeat_url(title: &str) -> String {
+    format!("https://howlongtobeat.com/?q={}", encode_query(title))
+}
+fn encode_query(value: &str) -> String {
+    let mut out = String::new();
+    for byte in value.as_bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.~".contains(byte) {
+            out.push(*byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
 }

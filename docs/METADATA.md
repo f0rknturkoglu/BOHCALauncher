@@ -99,6 +99,28 @@ bounded and the existing texture/pending/decode limits remain. Offline preferenc
 prevents dispatch and pauses jobs; restart preserves queued/completed work and
 user locks. Account snapshot imports queue no enrichment automatically.
 
+## 0.5.0 game page, completion times and artwork
+
+The game page surfaces provider fields, per-kind artwork with lock state, and a
+**Restore provider artwork** action that clears that kind's lock and re-queues the
+download. **Find missing metadata**, **Refresh information** and **Inspect /
+correct match** reuse the existing provider clients and queue; no provider engine
+was rewritten. A failed match never overwrites the existing game.
+
+Whole-library progress now reports how many games miss at least one artwork kind
+and how many lack structured information, alongside queued/running/completed/
+failed/cancelled job counts. Existing IDs, unique exact-title matches, locks,
+usable assets and active jobs still win, and restart does not re-enqueue
+duplicate jobs.
+
+Completion estimates are stored in `completion_times` and shown separately from
+BOHCA playtime; see [completion times](COMPLETION-TIMES.md). Playnite artwork is
+imported through the same bounded decode and atomic-write path as provider
+downloads (`store_local_asset`), with `provider='playnite'` and the original file
+path as provenance; locked artwork is never replaced. IGDB access tokens remain
+user-supplied and manually replaced when they expire; no automatic token backend
+is added.
+
 ## Home-page whole-library action
 
 Download missing metadata scans all games independently of the current view.

@@ -92,6 +92,14 @@ impl App {
                             for (index,saved) in self.settings.saved_filters.iter().enumerate(){ui.horizontal_wrapped(|ui| {ui.label(RichText::new(&saved.name).strong());ui.label(format!("{} / {}",saved.preset.label(),saved.query));if ui.small_button("Delete view").clicked(){remove=Some(index);}});}
                             if let Some(index)=remove{self.settings.saved_filters.remove(index);self.send(Command::Settings(self.settings.clone()));}
                         });
+                        group(ui,"Migrate from Playnite","Bring an existing Playnite library into BOHCA without touching Playnite's files.",|ui| {
+                            ui.label("Choose a Playnite JSON export file or your Playnite library folder. BOHCA reads it read-only; credentials, cookies and authentication data are never imported.");
+                            ui.horizontal_wrapped(|ui| {
+                                if ui.button("Import Playnite JSON file…").clicked(){self.send(Command::ImportPlayniteFile);}
+                                if ui.button("Import Playnite library folder…").clicked(){self.send(Command::ImportPlayniteFolder);}
+                            });
+                            ui.small("If your Playnite build stores games in an internal database, export the library to JSON first. A preview of new, linked and already-imported records is shown before anything is written.");
+                        });
                         group(ui,"Artwork cache","Selected artwork is always protected.",|ui| {
                             ui.horizontal_wrapped(|ui| {ui.label("Soft disk limit");ui.add(egui::DragValue::new(&mut self.settings.cache_limit_mib).range(64..=16384).suffix(" MiB"));if ui.button("Save limit").clicked(){self.send(Command::Settings(self.settings.clone()));}
 if ui.button("Clean unused artwork").clicked(){self.send(Command::CleanCache);}});

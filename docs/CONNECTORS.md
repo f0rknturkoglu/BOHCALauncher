@@ -322,3 +322,39 @@ license classification, scoped transactional storage, failed-sync preservation,
 subscription expiry and successful empty collections, identity conflicts, edits,
 export/import and restore. Authenticated Amazon/Store responses and regional/MFA
 behavior still require the user's live account acceptance.
+
+## Amazon entitlement-state correctness (0.4.3)
+
+Amazon entitlement rows are only treated as positive ownership when the provider
+explicitly reports `state = "LIVE"`. Missing, `null` or non-string state is
+rejected as invalid provider data, and any unknown string state fails
+conservatively. Known non-live tombstones (`CANCELLED`, `EXPIRED`, `PENDING`, …)
+are skipped and never become ownership. Because validation aborts the whole
+staged snapshot, a malformed response never commits and never revokes historical
+ownership; the cached Amazon observation path stays separate.
+
+## Playnite library import (0.5.0)
+
+Playnite stores each game as a plain JSON document (one object, an array, or a
+`{ "Games": [...] }` wrapper) alongside lookup tables (`genres.json`,
+`companies.json`, `tags.json`, `sources.json`, …). BOHCA reads a single export
+file or a library folder **read-only**, resolving lookup-table GUIDs to names
+when present. Playnite's own files are never modified, and credentials, cookies
+and authentication state are never imported.
+
+Mapping rules: a Playnite Steam record whose `GameId` matches an existing BOHCA
+Steam source copy links to that canonical game; otherwise a BOHCA-owned copy is
+created with `source='manual'`, `source_id='playnite:<id>'` and the stable
+`playnite_id` catalog identity. This makes re-import idempotent. Title similarity
+never triggers a merge. Imported playtime is stored as store-reported playtime
+and imported last-played dates as `untracked` sessions, so neither is counted as
+BOHCA-tracked play. Favourites, tags, descriptions, release dates,
+developer/publisher, custom executables and cover/background/icon artwork can be
+imported; existing user edits, locks and artwork are never overwritten. A
+recovery backup precedes the single-transaction apply.
+
+Known limit: some very new Playnite builds keep the library in an internal
+database instead of JSON. In that case, export to JSON and select the folder;
+BOHCA reports the limitation instead of importing placeholder data.
+
+Reference: https://github.com/JosefNemec/Playnite (game model and library layout).

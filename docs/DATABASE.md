@@ -1,6 +1,6 @@
-# Database contract (schema v7)
+# Database contract (schema v8)
 
-SQLite uses application_id 0x424F4843, user_version 7, foreign keys,
+SQLite uses application_id 0x424F4843, user_version 8, foreign keys,
 trusted_schema=OFF, WAL and synchronous=NORMAL. One background owner holds an
 exclusive OS lock on <database>.lock before opening/recovering SQLite. The
 five-second busy timeout and ownership rules from 0.2 are preserved.
@@ -189,3 +189,30 @@ it cannot expire previous access. Failed validation commits no inventory changes
 Settings additionally store setup step/completion and the two-letter Store market.
 Automatic metadata matches enter external_ids with user_approved=0 and cannot
 replace an existing provider ID. User-confirmed choices retain precedence.
+
+## Schema 8 completion times and Playnite provenance
+
+Schema 1–7 upgrades create a before-schema-8 SQLite online backup, then advance
+the version in one transaction. The only new object is the additive
+`completion_times(game_id, style, seconds, source, source_url, confidence,
+provided_by, updated_at)` table. Styles are `main_story`, `main_extra`,
+`completionist`, `all_styles`; sources are `hltb`, `manual`, `import`;
+confidence is `confirmed`, `manual` or `unverified`. No existing table or row is
+altered. Estimates are never BOHCA-tracked playtime and are always separate from
+`play_sessions`.
+
+`completion_times` is additive to portable JSON v1; old exports without the table
+remain valid, and new exports include it. Row/column validation on import/restore
+requires non-negative seconds, known style/source/confidence values, a bounded
+author and a bounded optional source URL.
+
+Playnite imports reuse `catalog_entries` with `source='manual'` and the stable
+`catalog_identity` field `playnite_id`. A Playnite Steam record with a matching
+BOHCA Steam source copy links to that existing canonical game instead of
+creating a duplicate. Imported playtime is stored in the existing
+`imported_playtime_seconds` column (displayed as store-reported playtime) and
+never as BOHCA-tracked sessions; imported last-played dates are stored as
+`state='untracked'` sessions so they affect only the "last played" display.
+`playnite_id` is added to the accepted `catalog_identity` field set. A recovery
+backup is created before the single-transaction apply, and re-import is
+idempotent.

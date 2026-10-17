@@ -12,8 +12,9 @@ use std::{
 
 mod accounts;
 mod identity;
+mod playnite;
 mod sync;
-const VERSION: i64 = 7;
+const VERSION: i64 = 8;
 const APP_ID: i64 = 0x424F4843;
 const ENQUEUE_SQL: &str = "INSERT INTO jobs(game_id,provider,state,available_at,asset_kind,selected_url) VALUES(?1,?2,'pending',?3,?4,?5) ON CONFLICT(game_id,provider,asset_kind) DO UPDATE SET state='pending',attempts=0,error=NULL,available_at=excluded.available_at,generation=jobs.generation+1,selected_url=excluded.selected_url WHERE jobs.state<>'running'";
 const EXPORT_TABLES: &[&str] = &[
@@ -34,6 +35,7 @@ const EXPORT_TABLES: &[&str] = &[
     "play_sessions",
     "identity_overrides",
     "identity_decisions",
+    "completion_times",
     "settings",
 ];
 
@@ -80,6 +82,7 @@ impl Database {
             tx.execute_batch(include_str!("migrate_v5.sql"))?;
             tx.execute_batch(include_str!("migrate_v6.sql"))?;
             tx.execute_batch(include_str!("migrate_v7.sql"))?;
+            tx.execute_batch(include_str!("migrate_v8.sql"))?;
             tx.pragma_update(None, "user_version", VERSION)?;
             tx.pragma_update(None, "application_id", APP_ID)?;
             tx.commit()?;
@@ -121,6 +124,12 @@ impl Database {
                 path.with_file_name(format!("before-schema-7-{}.sqlite3", Uuid::new_v4()));
             conn.backup(rusqlite::MAIN_DB, &recovery, None)?;
             migrate_v7(&mut conn)?;
+        }
+        if (1..8).contains(&version) {
+            let recovery =
+                path.with_file_name(format!("before-schema-8-{}.sqlite3", Uuid::new_v4()));
+            conn.backup(rusqlite::MAIN_DB, &recovery, None)?;
+            migrate_v8(&mut conn)?;
         }
         conn.execute("UPDATE store_accounts SET state='NeedsUserAction' WHERE connection_mode IN('legendary','gog_web','epic_native','amazon_native','xbox_store') AND state IN('Connected','Connecting','Refreshing')",[])?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
@@ -236,6 +245,7 @@ impl Database {
                     assets: vec![],
                     metadata: BTreeMap::new(),
                     metadata_locked: vec![],
+                    completion_times: vec![],
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -438,6 +448,23 @@ impl Database {
                 games[i].metadata.insert(field, value);
             }
         }
+        let mut imported = self
+            .conn
+            .prepare("SELECT game_id,field,value FROM metadata_values WHERE provider='playnite'")?;
+        for row in imported.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })? {
+            let (game, field, value) = row?;
+            if METADATA_FIELDS.contains(&field.as_str())
+                && let Some(&i) = indices.get(&game)
+            {
+                games[i].metadata.entry(field).or_insert(value);
+            }
+        }
         let mut fields = self
             .conn
             .prepare("SELECT game_id,field,value FROM user_overrides")?;
@@ -454,6 +481,35 @@ impl Database {
             {
                 games[i].metadata_locked.push(field.clone());
                 games[i].metadata.insert(field, value);
+            }
+        }
+        let mut completion = self.conn.prepare(
+            "SELECT game_id,style,seconds,source,source_url,confidence,provided_by,updated_at FROM completion_times",
+        )?;
+        for row in completion.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, Option<String>>(4)?,
+                r.get::<_, String>(5)?,
+                r.get::<_, String>(6)?,
+                r.get::<_, i64>(7)?,
+            ))
+        })? {
+            let (game, style, seconds, source, source_url, confidence, provided_by, updated_at) =
+                row?;
+            if let Some(&i) = indices.get(&game) {
+                games[i].completion_times.push(CompletionTime {
+                    style: CompletionStyle::parse(&style)?,
+                    seconds,
+                    source,
+                    source_url,
+                    confidence,
+                    provided_by,
+                    updated_at,
+                });
             }
         }
         Ok(games)
@@ -520,6 +576,48 @@ impl Database {
             }
         }
         tx.commit()?;
+        Ok(())
+    }
+    /// Store a completion estimate. Values are only ever written from an
+    /// explicit user action, a user-confirmed provider match or an imported
+    /// export; `source` records which. Replaces the same style in place.
+    pub fn set_completion_time(&self, game: &str, entry: &CompletionTime) -> Result<()> {
+        ensure!(
+            (0..=100_000 * 3600).contains(&entry.seconds),
+            "Completion estimate is out of range"
+        );
+        ensure!(
+            matches!(entry.source.as_str(), "hltb" | "manual" | "import"),
+            "Unknown completion source"
+        );
+        ensure!(
+            matches!(
+                entry.confidence.as_str(),
+                "confirmed" | "manual" | "unverified"
+            ),
+            "Unknown completion confidence"
+        );
+        ensure!(
+            !entry.provided_by.is_empty()
+                && entry.provided_by.len() <= 64
+                && !entry.provided_by.chars().any(char::is_control),
+            "Invalid completion author"
+        );
+        ensure!(
+            entry
+                .source_url
+                .as_ref()
+                .is_none_or(|url| url.len() <= 4096 && !url.chars().any(char::is_control)),
+            "Invalid completion source URL"
+        );
+        self.conn.execute("INSERT INTO completion_times(game_id,style,seconds,source,source_url,confidence,provided_by,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8) ON CONFLICT(game_id,style) DO UPDATE SET seconds=excluded.seconds,source=excluded.source,source_url=excluded.source_url,confidence=excluded.confidence,provided_by=excluded.provided_by,updated_at=excluded.updated_at",params![game,entry.style.key(),entry.seconds,entry.source,entry.source_url,entry.confidence,entry.provided_by,now()])?;
+        Ok(())
+    }
+    pub fn clear_completion_time(&self, game: &str, style: CompletionStyle) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM completion_times WHERE game_id=?1 AND style=?2",
+            params![game, style.key()],
+        )?;
         Ok(())
     }
     pub fn set_tags(&mut self, id: &str, tags: &[String]) -> Result<()> {
@@ -986,6 +1084,9 @@ impl Database {
             if conn.pragma_query_value::<i64, _>(None, "user_version", |r| r.get(0))? == 6 {
                 migrate_v7(&mut conn)?;
             }
+            if conn.pragma_query_value::<i64, _>(None, "user_version", |r| r.get(0))? == 7 {
+                migrate_v8(&mut conn)?;
+            }
         }
         self.conn
             .restore(
@@ -1379,8 +1480,12 @@ fn validate_domain_rows(conn: &Connection) -> Result<()> {
         }
         let bad:i64=conn.query_row("SELECT count(*) FROM entitlement_observations WHERE first_observed<0 OR last_observed<first_observed OR length(account_key)>256",[],|r|r.get(0))?;
         ensure!(bad == 0, "Invalid entitlement observation");
-        let bad:i64=conn.query_row("SELECT count(*) FROM catalog_identity WHERE field NOT IN('namespace','catalog_id','product_id','content_type','subscription_valid_until','subscription_account') OR length(value)=0 OR length(value)>256",[],|r|r.get(0))?;
+        let bad:i64=conn.query_row("SELECT count(*) FROM catalog_identity WHERE field NOT IN('namespace','catalog_id','product_id','content_type','subscription_valid_until','subscription_account','playnite_id') OR length(value)=0 OR length(value)>256",[],|r|r.get(0))?;
         ensure!(bad == 0, "Invalid catalog identity");
+    }
+    if conn.pragma_query_value::<i64, _>(None, "user_version", |r| r.get(0))? >= 8 {
+        let bad:i64=conn.query_row("SELECT count(*) FROM completion_times WHERE seconds<0 OR style NOT IN('main_story','main_extra','completionist','all_styles') OR source NOT IN('hltb','manual','import') OR confidence NOT IN('confirmed','manual','unverified') OR length(provided_by)=0 OR length(provided_by)>64 OR (source_url IS NOT NULL AND length(source_url)>4096)",[],|r|r.get(0))?;
+        ensure!(bad == 0, "Invalid completion-time record");
     }
     Ok(())
 }
@@ -1502,6 +1607,12 @@ fn migrate_v6(conn: &mut Connection) -> Result<()> {
 fn migrate_v7(conn: &mut Connection) -> Result<()> {
     let tx = conn.transaction()?;
     tx.execute_batch(include_str!("migrate_v7.sql"))?;
+    tx.commit()?;
+    Ok(())
+}
+fn migrate_v8(conn: &mut Connection) -> Result<()> {
+    let tx = conn.transaction()?;
+    tx.execute_batch(include_str!("migrate_v8.sql"))?;
     tx.commit()?;
     Ok(())
 }
