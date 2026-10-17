@@ -1,7 +1,7 @@
 //! Provider identity verification is separate from game ownership reconciliation.
 //! Upstream compatibility authorized by the user on 2026-10-17. No launcher
 //! credential files, device identifiers, passwords or unrelated profiles are read.
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use bohca_core::{AccountFailure, NativeAccountIdentity as Identity, Source, Uuid};
 use bohca_platform_windows::{self as platform, native_auth};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -22,7 +22,8 @@ const XBOX_CLIENT: &str = "38cd2fa8-66fd-4760-afb2-405eb65d5b0c";
 const XBOX_RETURN: &str = "https://login.live.com/oauth20_desktop.srf";
 const XBOX_SCOPE: &str = "Xboxlive.signin Xboxlive.offline_access";
 const AMAZON_DEVICE: &str = "A2UMVHOX7UP4V7";
-const AMAZON_CLIENT: &str = "3733646238643238366332613932346432653737653161663637373636363435234132554d56484f58375550345637";
+const AMAZON_AUTH_AGENT: &str = "AGSLauncher/1.0.0";
+const AMAZON_LIBRARY_AGENT: &str = "com.amazon.agslauncher.win/3.0.9495.3";
 const STEAM_RETURN: &str = "http://127.0.0.1:43821/bohca/steam";
 mod inventory;
 pub use inventory::sync;
@@ -43,6 +44,25 @@ struct AmazonSession {
 
 fn nonce() -> String {
     format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
+}
+fn amazon_client_id(serial: &str) -> String {
+    use std::fmt::Write;
+    let mut encoded = String::new();
+    for byte in format!("{serial}#{AMAZON_DEVICE}").bytes() {
+        let _ = write!(&mut encoded, "{byte:02x}");
+    }
+    encoded
+}
+fn check_status(status: u16) -> Result<()> {
+    if (200..300).contains(&status) {
+        return Ok(());
+    }
+    let failure = if matches!(status, 401 | 403) {
+        AccountFailure::Expired
+    } else {
+        AccountFailure::Unavailable
+    };
+    Err(anyhow::Error::new(failure).context(format!("Provider HTTP {status}")))
 }
 fn challenge(verifier: &str) -> String {
     const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
@@ -118,19 +138,15 @@ impl Client {
                 !self.cancel.load(Ordering::Relaxed),
                 AccountFailure::Cancelled
             );
-            tokio::select! { result = &mut future => return result.map_err(|_| AccountFailure::Unavailable.into()), _ = tokio::time::sleep(Duration::from_millis(100)) => {} }
+            tokio::select! { result = &mut future => return result.map_err(|error| {
+                let category=if error.is_timeout(){"Provider request timed out"}else if error.is_connect(){"Provider connection failed"}else{"Provider transport failed"};
+                anyhow::Error::new(AccountFailure::Unavailable).context(category)
+            }), _ = tokio::time::sleep(Duration::from_millis(100)) => {} }
         }
     }
     async fn bytes(&self, request: reqwest::RequestBuilder) -> Result<Vec<u8>> {
         let mut response = self.wait(request.send()).await?;
-        ensure!(
-            response.status().is_success(),
-            if matches!(response.status().as_u16(), 401 | 403) {
-                AccountFailure::Expired
-            } else {
-                AccountFailure::Unavailable
-            }
-        );
+        check_status(response.status().as_u16())?;
         ensure!(
             response
                 .content_length()
@@ -157,6 +173,15 @@ impl Client {
                 .post(endpoint)
                 .header("Content-Type", "application/json")
                 .body(serde_json::to_vec(&value)?),
+        )
+        .await
+    }
+    async fn amazon_post(&self, endpoint: &str, value: Value) -> Result<Value> {
+        self.json(
+            self.http
+                .post(endpoint)
+                .header(reqwest::header::USER_AGENT, AMAZON_AUTH_AGENT)
+                .json(&value),
         )
         .await
     }
@@ -363,10 +388,14 @@ async fn xbox(
 
 async fn amazon(client: &Client, profile: PathBuf, saved: Option<&Saved>) -> Result<AmazonSession> {
     let (tokens, expected_id, serial) = if let Some(saved) = saved {
-        (client.post("https://api.amazon.com/auth/token",json!({"app_name":"AGSLauncher","app_version":"3.0.9495.3","source_token":saved.refresh,"requested_token_type":"access_token","source_token_type":"refresh_token"})).await?,Some(saved.id.clone()),saved.serial.clone())
+        (client.amazon_post("https://api.amazon.com/auth/token",json!({"app_name":"AGSLauncher","app_version":"3.0.9495.3","source_token":saved.refresh,"requested_token_type":"access_token","source_token_type":"refresh_token"})).await.context("Amazon saved-session refresh failed")?,Some(saved.id.clone()),saved.serial.clone())
     } else {
         let state = nonce();
         let verifier = nonce();
+        // The OAuth client encodes this registration's random 32-hex device
+        // serial. Keep it identical in sign-in and registration; no machine ID.
+        let serial = Uuid::new_v4().simple().to_string().to_ascii_uppercase();
+        let device_client = amazon_client_id(&serial);
         let return_to = format!("https://www.amazon.com/?bohca_state={state}");
         let mut start = Url::parse("https://www.amazon.com/ap/signin")?;
         start.query_pairs_mut().extend_pairs([
@@ -384,7 +413,7 @@ async fn amazon(client: &Client, profile: PathBuf, saved: Option<&Saved>) -> Res
             ("openid.ns.oa2", "http://www.amazon.com/ap/ext/oauth/2"),
             ("openid.oa2.response_type", "code"),
             ("openid.oa2.code_challenge_method", "S256"),
-            ("openid.oa2.client_id", &format!("device:{AMAZON_CLIENT}")),
+            ("openid.oa2.client_id", &format!("device:{device_client}")),
             ("openid.return_to", &return_to),
             ("openid.pape.max_auth_age", "0"),
             ("openid.assoc_handle", "amzn_sonic_games_launcher"),
@@ -397,7 +426,8 @@ async fn amazon(client: &Client, profile: PathBuf, saved: Option<&Saved>) -> Res
             profile,
             Some(start.into()),
             client.cancel.clone(),
-        )?;
+        )
+        .context("Amazon sign-in window failed")?;
         ensure!(
             native_auth::is_callback(Source::Amazon, &uri),
             AccountFailure::InvalidData
@@ -410,12 +440,11 @@ async fn amazon(client: &Client, profile: PathBuf, saved: Option<&Saved>) -> Res
         let code = q
             .get("openid.oa2.authorization_code")
             .ok_or(AccountFailure::Cancelled)?;
-        let serial = nonce();
-        let response=client.post("https://api.amazon.com/auth/register",json!({"auth_data":{"use_global_authentication":false,"authorization_code":code,"code_verifier":verifier,"code_algorithm":"SHA-256","client_id":AMAZON_CLIENT,"client_domain":"DeviceLegacy"},"registration_data":{"app_name":"AGSLauncher for Windows","app_version":"1.0.0","device_model":"Windows","device_serial":serial,"device_type":AMAZON_DEVICE,"domain":"Device","os_version":"10.0"},"requested_extensions":["customer_info","device_info"],"requested_token_type":["bearer"]})).await?;
+        let response=client.amazon_post("https://api.amazon.com/auth/register",json!({"auth_data":{"use_global_authentication":false,"authorization_code":code,"code_verifier":verifier,"code_algorithm":"SHA-256","client_id":device_client,"client_domain":"DeviceLegacy"},"registration_data":{"app_name":"AGSLauncher for Windows","app_version":"1.0.0","device_model":"Windows","device_serial":serial,"device_type":AMAZON_DEVICE,"domain":"Device","os_version":"10.0.19044.0"},"requested_extensions":["customer_info","device_info"],"requested_token_type":["bearer"]})).await.context("Amazon device registration failed")?;
         (
             response
                 .pointer("/response/success/tokens/bearer")
-                .ok_or(AccountFailure::InvalidData)?
+                .context("Amazon device registration did not return bearer credentials")?
                 .clone(),
             None,
             serial,
@@ -429,7 +458,8 @@ async fn amazon(client: &Client, profile: PathBuf, saved: Option<&Saved>) -> Res
                 .get("https://api.amazon.com/user/profile")
                 .bearer_auth(&access),
         )
-        .await?;
+        .await
+        .context("Amazon account profile verification failed")?;
     let id = field(&profile, "/user_id")?;
     if let Some(expected) = expected_id {
         ensure!(expected == id, AccountFailure::InvalidData);
@@ -544,6 +574,47 @@ fn steam_assertion(q: &BTreeMap<String, String>, state: &str, return_to: &str) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn amazon_device_client_encodes_only_its_own_serial_and_public_device_type() -> Result<()> {
+        let serial = "0123456789ABCDEF0123456789ABCDEF";
+        let id = amazon_client_id(serial);
+        let decoded = id
+            .as_bytes()
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|b| {
+                std::str::from_utf8(b)
+                    .map_err(anyhow::Error::from)
+                    .and_then(|s| u8::from_str_radix(s, 16).map_err(anyhow::Error::from))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        assert_eq!(
+            String::from_utf8(decoded)?,
+            format!("{serial}#{AMAZON_DEVICE}")
+        );
+        assert_ne!(
+            amazon_client_id(serial),
+            amazon_client_id("FEDCBA9876543210FEDCBA9876543210")
+        );
+        Ok(())
+    }
+    #[test]
+    fn provider_status_diagnostics_are_bounded_and_keep_failure_types() -> Result<()> {
+        check_status(200)?;
+        let denied = check_status(403).err().context("403 fixture should fail")?;
+        assert!(matches!(
+            denied.downcast_ref::<AccountFailure>(),
+            Some(AccountFailure::Expired)
+        ));
+        let bad = check_status(400).err().context("400 fixture should fail")?;
+        assert!(format!("{bad:#}").contains("HTTP 400"));
+        assert!(matches!(
+            bad.downcast_ref::<AccountFailure>(),
+            Some(AccountFailure::Unavailable)
+        ));
+        Ok(())
+    }
     #[test]
     fn steam_assertion_binds_signed_identity_return_and_state() -> Result<()> {
         let state = "fixture-state";

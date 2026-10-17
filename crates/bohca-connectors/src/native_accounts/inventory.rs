@@ -194,7 +194,9 @@ async fn amazon_library(
             .map_err(|_| AccountFailure::InvalidData)?,
         )
     };
-    let session = amazon(client, profile, saved.as_ref()).await?;
+    let session = amazon(client, profile, saved.as_ref())
+        .await
+        .context("Amazon account connection failed")?;
     ensure!(
         !session.serial.is_empty(),
         "Reconnect Amazon once to enable live library sync for this BOHCA session"
@@ -214,8 +216,13 @@ async fn amazon_library(
     let mut cursor = None::<String>;
     loop {
         let body = json!({"Operation":"GetEntitlements","clientId":"Sonic","syncPoint":null,"nextToken":cursor,"maxResults":50,"productIdFilter":null,"keyId":"d5dc8b8b-86c8-4fc4-ae93-18c0def5314d","hardwareHash":hardware});
-        let value:Value=client.json(client.http.post("https://gaming.amazon.com/api/distribution/entitlements").header("Content-Type","application/json").header("Content-Encoding","amz-1.0").header("X-Amz-Target","com.amazon.animusdistributionservice.entitlement.AnimusEntitlementsService.GetEntitlements").header("x-amzn-token",&session.access).body(serde_json::to_vec(&body)?)).await?;
-        cursor = collector.page(&value)?;
+        let value:Value=client.json(client.http.post("https://gaming.amazon.com/api/distribution/entitlements").header(reqwest::header::USER_AGENT,AMAZON_LIBRARY_AGENT).header("UserAgent",AMAZON_LIBRARY_AGENT).header("Content-Type","application/json").header("Content-Encoding","amz-1.0").header("X-Amz-Target","com.amazon.animusdistributionservice.entitlement.AnimusEntitlementsService.GetEntitlements").header("x-amzn-token",&session.access).body(serde_json::to_vec(&body)?)).await.with_context(||format!("Amazon live library request failed on page {}",collector.pages+1))?;
+        cursor = collector.page(&value).with_context(|| {
+            format!(
+                "Amazon live library validation failed on page {}",
+                collector.pages
+            )
+        })?;
         if cursor.is_none() {
             break;
         }
@@ -227,7 +234,8 @@ async fn amazon_library(
                 .get("https://api.amazon.com/user/profile")
                 .bearer_auth(&session.access),
         )
-        .await?;
+        .await
+        .context("Amazon final account verification failed")?;
     ensure!(
         field(&after, "/user_id")? == session.identity.id,
         AccountFailure::InvalidData
