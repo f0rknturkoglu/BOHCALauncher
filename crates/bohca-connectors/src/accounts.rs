@@ -1,10 +1,56 @@
-//! Explicit account operations. No automatic startup network or credential-store scraping.
+//! Explicit inventory operations and opt-in quiet startup identity checks.
+//! Only BOHCA-owned sessions are used; unrelated credential profiles are never read.
 use super::*;
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
 };
 pub type Progress = Arc<dyn Fn(AccountProgress) + Send + Sync>;
+/// Startup health probe: only BOHCA's existing session and the basic identity endpoint.
+pub fn probe_gog(
+    profile: PathBuf,
+    cancel: Arc<std::sync::atomic::AtomicBool>,
+) -> Result<NativeAccountIdentity> {
+    #[cfg(windows)]
+    {
+        let result = Arc::new(Mutex::new(None));
+        let sink = result.clone();
+        bohca_platform_windows::gog_browser::run(
+            profile,
+            false,
+            false,
+            Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            cancel,
+            Arc::new(|_| {}),
+            move |_, json| {
+                let value: Envelope<GogAccount> =
+                    serde_json::from_str(json).map_err(|_| AccountFailure::InvalidData)?;
+                ensure!(
+                    value.status == 0 || (200..300).contains(&value.status),
+                    AccountFailure::Unavailable
+                );
+                let user = value.data.ok_or(AccountFailure::Expired)?;
+                ensure!(user.is_logged_in, AccountFailure::Expired);
+                *sink.lock().map_err(|_| AccountFailure::Unavailable)? =
+                    Some(NativeAccountIdentity {
+                        id: user.user_id.ok_or(AccountFailure::InvalidData)?,
+                        label: user.username.ok_or(AccountFailure::InvalidData)?,
+                    });
+                Ok(None)
+            },
+        )?;
+        result
+            .lock()
+            .map_err(|_| AccountFailure::Unavailable)?
+            .take()
+            .ok_or_else(|| AccountFailure::Unavailable.into())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (profile, cancel);
+        Err(AccountFailure::Unavailable.into())
+    }
+}
 fn report(progress: &Progress, source: Source, state: AccountState, message: &str) {
     progress(AccountProgress {
         source,

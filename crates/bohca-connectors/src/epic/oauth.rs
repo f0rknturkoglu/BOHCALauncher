@@ -34,6 +34,54 @@ struct Client {
     http: reqwest::Client,
     cancel: Arc<AtomicBool>,
 }
+pub(super) fn probe(profile: PathBuf, cancel: Arc<AtomicBool>) -> Result<NativeAccountIdentity> {
+    use bohca_platform_windows::epic_auth;
+    let refresh = epic_auth::refresh(&profile)?.ok_or(AccountFailure::Expired)?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    runtime.block_on(async {
+        let client = Client {
+            http: reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .connect_timeout(Duration::from_secs(8))
+                .timeout(Duration::from_secs(20))
+                .build()?,
+            cancel: cancel.clone(),
+        };
+        let tokens: Tokens = client
+            .json(
+                client
+                    .http
+                    .post(format!("{ACCOUNT}/oauth/token"))
+                    .basic_auth(CLIENT_ID, Some(COMPATIBILITY_KEY))
+                    .form(&[
+                        ("grant_type", "refresh_token"),
+                        ("refresh_token", refresh.as_str()),
+                    ]),
+                false,
+            )
+            .await?;
+        ensure!(
+            tokens.client_id == CLIENT_ID
+                && tokens.account_id.len() == 32
+                && !tokens.refresh_token.is_empty()
+                && tokens.refresh_token.len() <= 2560,
+            AccountFailure::InvalidData
+        );
+        ensure!(!cancel.load(Ordering::Relaxed), AccountFailure::Cancelled);
+        epic_auth::save_refresh(&profile, &tokens.refresh_token)?;
+        let identity = client.verify(&tokens.access_token).await?;
+        ensure!(
+            identity.account_id == tokens.account_id,
+            AccountFailure::InvalidData
+        );
+        Ok(NativeAccountIdentity {
+            id: identity.account_id,
+            label: identity.display_name,
+        })
+    })
+}
 async fn cancelled(cancel: &AtomicBool) {
     while !cancel.load(Ordering::Relaxed) {
         tokio::time::sleep(Duration::from_millis(50)).await;

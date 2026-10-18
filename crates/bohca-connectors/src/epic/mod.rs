@@ -254,6 +254,9 @@ struct Parent {
     id: String,
 }
 mod oauth;
+pub fn probe(profile: PathBuf, cancel: Arc<AtomicBool>) -> Result<NativeAccountIdentity> {
+    oauth::probe(profile, cancel)
+}
 pub fn connect(
     profile: PathBuf,
     interactive: bool,

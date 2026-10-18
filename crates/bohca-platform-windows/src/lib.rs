@@ -1,10 +1,14 @@
 //! Native Windows integration boundary. All functions run on background workers.
 use anyhow::{Context, Result, ensure};
 use bohca_core::LaunchTarget;
+mod launch_state;
+mod storage_context;
+pub use launch_state::{cached_launch_availability, clear_launch_cache, launch_availability};
 use std::{
     path::PathBuf,
     process::{Child, Command},
 };
+pub use storage_context::{StorageContext, inspect_storage_context, open_desktop_library};
 #[cfg(windows)]
 mod auth_window;
 #[cfg(windows)]
@@ -106,6 +110,7 @@ pub fn launch(target: &LaunchTarget) -> Result<Option<Child>> {
             Ok(None)
         }
         LaunchTarget::BattleNet { product } => {
+            let product = bohca_core::battlenet_uri_product(product);
             launch_uri(&format!("battlenet://{product}"))?;
             Ok(None)
         }

@@ -101,9 +101,27 @@ impl Database {
             );
             preview.custom_executables +=
                 usize::from(game.executable.as_ref().is_some_and(|path| path.is_file()));
-            if self.playnite_existing(game)?.is_some() {
+            let existing = self.playnite_existing(game)?;
+            let source = self.playnite_source_link(game)?;
+            if let (Some((a, _)), Some((b, _))) = (&existing, &source)
+                && a != b
+            {
+                preview.warnings.push(format!("{}: Playnite identity conflicts with the provider copy; import will be rejected",game.name));
+                continue;
+            }
+            if let Some((catalog, _)) = &source {
+                let prior:Option<String>=self.conn.query_row("SELECT value FROM catalog_identity WHERE catalog_id=?1 AND field='playnite_id'",[catalog],|r|r.get(0)).optional()?;
+                if prior.is_some_and(|v| v != game.playnite_id) {
+                    preview.warnings.push(format!(
+                        "{}: provider copy has a different Playnite ID; import will be rejected",
+                        game.name
+                    ));
+                    continue;
+                }
+            }
+            if existing.is_some() {
                 preview.already_imported += 1;
-            } else if self.playnite_source_link(game)?.is_some() {
+            } else if source.is_some() {
                 preview.linked += 1;
             } else {
                 preview.new_games += 1;
@@ -162,6 +180,14 @@ impl Database {
             } else {
                 None
             };
+            if let (Some((existing_catalog, _)), Some((source_catalog, _))) =
+                (&existing, &source_link)
+            {
+                ensure!(
+                    existing_catalog == source_catalog,
+                    "Playnite identifier conflicts with the selected provider copy; no changes applied"
+                );
+            }
             let (catalog, canonical, mapping) = if let Some((catalog, canonical)) = existing {
                 (catalog, canonical, PlayniteMapping::AlreadyImported)
             } else if let Some((catalog, canonical)) = source_link {
@@ -174,12 +200,19 @@ impl Database {
                     params![game_id, game.name, normalize(&game.name), now()],
                 )?;
                 tx.execute("INSERT INTO catalog_entries(id,game_id,source,source_id,title) VALUES(?1,?2,'manual',?3,?4)",params![catalog,game_id,game.catalog_source_id(),game.name])?;
+                (catalog, game_id, PlayniteMapping::New)
+            };
+            let prior:Option<String>=tx.query_row("SELECT value FROM catalog_identity WHERE catalog_id=?1 AND field='playnite_id'",[&catalog],|r|r.get(0)).optional()?;
+            ensure!(
+                prior.as_ref().is_none_or(|v| v == &game.playnite_id),
+                "Provider copy already has a different Playnite identifier; no changes applied"
+            );
+            if prior.is_none() {
                 tx.execute(
                     "INSERT INTO catalog_identity VALUES(?1,'playnite_id',?2)",
                     params![catalog, game.playnite_id],
                 )?;
-                (catalog, game_id, PlayniteMapping::New)
-            };
+            }
             match mapping {
                 PlayniteMapping::New => report.created += 1,
                 PlayniteMapping::LinkExisting => report.linked += 1,
@@ -390,5 +423,59 @@ mod tests {
     fn strip_html_produces_bounded_plain_text() {
         let text = strip_html("<p>Hello <b>world</b> &amp; friends</p><br>Second line");
         assert_eq!(text, "Hello world & friends Second line");
+    }
+    #[test]
+    fn linked_import_persists_identity_and_rejects_remapping() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut db = Database::open(&dir.path().join("linked.db"))?;
+        let run = db.begin_sync(Source::Steam, SnapshotScope::Local)?;
+        db.apply_snapshot(
+            run,
+            &Snapshot {
+                source: Source::Steam,
+                scope: SnapshotScope::Local,
+                complete: true,
+                warnings: vec![],
+                games: vec![DiscoveredGame {
+                    identities: Default::default(),
+                    source_id: "440".into(),
+                    title: "Existing game".into(),
+                    install_path: None,
+                    executable: None,
+                    launch: None,
+                    owned: false,
+                    subscription: false,
+                    imported_playtime_seconds: None,
+                }],
+            },
+        )?;
+        let before = db.library()?.remove(0);
+        db.set_override(&before.id, "title", Some("Keep my title"))?;
+        db.set_tags(&before.id, &["Keep my tag".into()])?;
+        let mut import = library();
+        import.games[0].source = Some(Source::Steam);
+        import.games[0].game_id = Some("440".into());
+        assert_eq!(db.playnite_preview(&import)?.linked, 1);
+        assert_eq!(
+            db.apply_playnite(&import, PlayniteImportOptions::default())?
+                .linked,
+            1
+        );
+        assert_eq!(db.playnite_preview(&import)?.already_imported, 1);
+        let again = db.apply_playnite(&import, PlayniteImportOptions::default())?;
+        assert_eq!((again.created, again.linked, again.updated), (0, 0, 1));
+        let games = db.library()?;
+        assert_eq!(games.len(), 1);
+        assert_eq!(games[0].id, before.id);
+        assert_eq!(games[0].title, "Keep my title");
+        assert!(games[0].tags.iter().any(|t| t == "Keep my tag"));
+        import.games[0].playnite_id = "different-playnite-id".into();
+        assert!(!db.playnite_preview(&import)?.warnings.is_empty());
+        assert!(
+            db.apply_playnite(&import, PlayniteImportOptions::default())
+                .is_err()
+        );
+        assert_eq!(db.library()?.len(), 1);
+        Ok(())
     }
 }

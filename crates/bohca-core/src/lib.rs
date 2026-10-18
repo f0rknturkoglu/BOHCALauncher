@@ -7,6 +7,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 pub use uuid::Uuid;
+pub mod display;
 pub mod identity;
 pub mod playnite;
 
@@ -105,7 +106,57 @@ pub enum LaunchTarget {
         product: String,
     },
 }
+/// Keep legacy imported profile codes while handing the current product code to Battle.net.
+pub fn battlenet_uri_product(product: &str) -> &str {
+    if product.eq_ignore_ascii_case("D4") {
+        "Fen"
+    } else if product.eq_ignore_ascii_case("D2R") {
+        "OSI"
+    } else {
+        product
+    }
+}
 impl LaunchTarget {
+    pub fn matches_record(&self, r: &CatalogRecord) -> bool {
+        match self {
+            Self::Steam { app_id } => {
+                r.source == Source::Steam && r.source_id == app_id.to_string()
+            }
+            Self::Epic { app_name } => r.source == Source::Epic && r.source_id == *app_name,
+            Self::Ubisoft { game_id } => {
+                r.source == Source::Ubisoft && r.source_id == game_id.to_string()
+            }
+            Self::WindowsApp { aumid } => r.source == Source::Xbox && r.source_id == *aumid,
+            Self::BattleNet { product } => {
+                if r.source != Source::BattleNet {
+                    return false;
+                }
+                if r.source_id.eq_ignore_ascii_case(product) {
+                    return true;
+                }
+                // Legacy URI-only WoW profiles do not encode classic/beta branches.
+                // Keep them repairable, rather than silently launching the client default.
+                let uid = r.source_id.to_ascii_lowercase();
+                if product.eq_ignore_ascii_case("WoW")
+                    && ["classic", "beta", "ptr"].iter().any(|v| uid.contains(v))
+                {
+                    return false;
+                }
+                fn code(s: &str) -> String {
+                    match s.to_ascii_lowercase().as_str() {
+                        "d4" => "fen".into(),
+                        "d2r" => "osi".into(),
+                        other => other.into(),
+                    }
+                }
+                code(&r.source_id) == code(product)
+                    || r.identities
+                        .get("product_id")
+                        .is_some_and(|id| code(id) == code(product))
+            }
+            Self::Executable { .. } => true,
+        }
+    }
     /// Validate on import AND immediately before launch. No command shell is involved.
     pub fn validate(&self) -> Result<()> {
         match self {
@@ -160,6 +211,30 @@ impl LaunchTarget {
     }
 }
 
+/// Transient, worker-validated usability. Never persisted as ownership evidence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LaunchAvailability {
+    Ready,
+    NotInstalled,
+    MissingInstallation,
+    MissingExecutable,
+    MissingWorkingDirectory,
+    ClientUnavailable,
+    Invalid,
+}
+impl LaunchAvailability {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Ready => "Installed and launchable",
+            Self::NotInstalled => "Selected store copy is not installed",
+            Self::MissingInstallation => "Installation folder missing — repair launch target",
+            Self::MissingExecutable => "Manual path missing — repair executable",
+            Self::MissingWorkingDirectory => "Working directory missing — repair launch target",
+            Self::ClientUnavailable => "Provider/client unavailable",
+            Self::Invalid => "Launch target needs repair",
+        }
+    }
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct LaunchProfile {
     pub id: String,
@@ -331,7 +406,7 @@ impl CompletionStyle {
 pub struct CompletionTime {
     pub style: CompletionStyle,
     pub seconds: i64,
-    /// `hltb` (community estimate the user confirmed), `manual` (user entry) or
+    /// `hltb` (downloaded community estimate), `manual` (user entry) or
     /// `import` (carried from another library). Never fabricated.
     pub source: String,
     #[serde(default)]
@@ -347,7 +422,8 @@ impl CompletionTime {
     }
     pub fn origin_label(&self) -> &'static str {
         match self.source.as_str() {
-            "hltb" => "HowLongToBeat (confirmed)",
+            "hltb" if self.confidence == "confirmed" => "HowLongToBeat · selected match",
+            "hltb" => "HowLongToBeat · suggested match",
             "import" => "Imported estimate",
             _ => "Your manual estimate",
         }
@@ -383,6 +459,18 @@ impl FrameRate {
     }
 }
 impl Game {
+    pub fn needs_information(&self) -> bool {
+        self.description.trim().is_empty()
+            || ["genres", "developers", "publishers", "release_date"]
+                .into_iter()
+                .any(|key| {
+                    !self.metadata_locked.iter().any(|locked| locked == key)
+                        && self
+                            .metadata
+                            .get(key)
+                            .is_none_or(|value| value.trim().is_empty())
+                })
+    }
     /// User scores and media links do not substitute for provider game details.
     pub fn has_structured_information(&self) -> bool {
         self.metadata.iter().any(|(key, value)| {
@@ -394,24 +482,23 @@ impl Game {
         if profile.target.validate().is_err() {
             return false;
         }
-        match &profile.target {
-            LaunchTarget::Steam { app_id } => self.records.iter().any(|r| {
-                r.source == Source::Steam && r.installed && r.source_id == app_id.to_string()
-            }),
-            LaunchTarget::Epic { app_name } => self
+        if matches!(profile.target, LaunchTarget::BattleNet { .. })
+            && self
                 .records
                 .iter()
-                .any(|r| r.source == Source::Epic && r.installed && r.source_id == *app_name),
-            LaunchTarget::Ubisoft { game_id } => self.records.iter().any(|r| {
-                r.source == Source::Ubisoft && r.installed && r.source_id == game_id.to_string()
-            }),
-            LaunchTarget::BattleNet { .. } => self
-                .records
-                .iter()
-                .any(|r| r.source == Source::BattleNet && r.installed),
-            _ => true,
+                .filter(|r| r.installed && profile.target.matches_record(r))
+                .count()
+                > 1
+        {
+            return false;
         }
+        matches!(profile.target, LaunchTarget::Executable { .. })
+            || self
+                .records
+                .iter()
+                .any(|r| r.installed && profile.target.matches_record(r))
     }
+
     pub fn has_launch_profile(&self) -> bool {
         self.profiles.iter().any(|p| self.launchable(p))
     }
@@ -485,6 +572,24 @@ pub struct StoreAccount {
     pub verified_at: Option<i64>,
     pub complete: bool,
     pub error: Option<String>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConnectionStatus {
+    Checking,
+    Active,
+    NeedsLogin,
+    Unavailable,
+    Unchecked,
+    Offline,
+}
+#[derive(Clone, Debug)]
+pub struct ConnectionHealth {
+    pub id: String,
+    pub source: Option<Source>,
+    pub label: String,
+    pub status: ConnectionStatus,
+    pub message: String,
+    pub checked_at: i64,
 }
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -750,6 +855,8 @@ pub struct Settings {
     pub grid: bool,
     pub steam_roots: Vec<PathBuf>,
     pub sync_on_start: bool,
+    pub check_connections_on_start: bool,
+    pub hide_lower_priority_duplicates: bool,
     pub steam_id: String,
     pub itch_client_id: String,
     pub saved_filters: Vec<SavedFilter>,
@@ -769,6 +876,8 @@ impl Default for Settings {
             grid: true,
             steam_roots: vec![],
             sync_on_start: false,
+            check_connections_on_start: true,
+            hide_lower_priority_duplicates: true,
             steam_id: String::new(),
             itch_client_id: String::new(),
             saved_filters: vec![],

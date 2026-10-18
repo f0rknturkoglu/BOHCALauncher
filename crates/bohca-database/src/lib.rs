@@ -686,6 +686,34 @@ impl Database {
         self.conn.execute("INSERT INTO completion_times(game_id,style,seconds,source,source_url,confidence,provided_by,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8) ON CONFLICT(game_id,style) DO UPDATE SET seconds=excluded.seconds,source=excluded.source,source_url=excluded.source_url,confidence=excluded.confidence,provided_by=excluded.provided_by,updated_at=excluded.updated_at",params![game,entry.style.key(),entry.seconds,entry.source,entry.source_url,entry.confidence,entry.provided_by,now()])?;
         Ok(())
     }
+    /// One transaction; automated estimates never replace manual/imported values.
+    pub fn apply_hltb_times(
+        &self,
+        game: &str,
+        entries: &[CompletionTime],
+        refresh: bool,
+    ) -> Result<()> {
+        ensure!(
+            entries.len() <= 4 && entries.iter().all(|e| e.source == "hltb"),
+            "Invalid HLTB result"
+        );
+        let tx = self.conn.unchecked_transaction()?;
+        for entry in entries {
+            let old: Option<String> = self
+                .conn
+                .query_row(
+                    "SELECT source FROM completion_times WHERE game_id=?1 AND style=?2",
+                    params![game, entry.style.key()],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if old.is_none() || (refresh && old.as_deref() == Some("hltb")) {
+                self.set_completion_time(game, entry)?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
     pub fn clear_completion_time(&self, game: &str, style: CompletionStyle) -> Result<()> {
         self.conn.execute(
             "DELETE FROM completion_times WHERE game_id=?1 AND style=?2",
@@ -882,11 +910,12 @@ impl Database {
         selected_url: Option<&str>,
     ) -> Result<()> {
         ensure!(
-            ["steamgriddb", "igdb"].contains(&provider),
+            ["steamgriddb", "igdb", "artwork", "information", "hltb"].contains(&provider),
             "Unknown metadata provider"
         );
         ensure!(
-            provider == "steamgriddb" || (kind == ArtworkKind::Grid && selected_url.is_none()),
+            (provider == "steamgriddb" || provider == "artwork" || kind == ArtworkKind::Grid)
+                && (provider == "steamgriddb" || selected_url.is_none()),
             "IGDB jobs do not download selected artwork"
         );
         ensure!(
@@ -905,12 +934,12 @@ impl Database {
         requests: &[(String, ArtworkKind)],
     ) -> Result<usize> {
         ensure!(
-            ["steamgriddb", "igdb"].contains(&provider),
+            ["steamgriddb", "igdb", "artwork", "information", "hltb"].contains(&provider),
             "Unknown metadata provider"
         );
         ensure!(
             requests.len() <= 400000
-                && (provider == "steamgriddb"
+                && ((provider == "steamgriddb" || provider == "artwork")
                     || requests.iter().all(|(_, k)| *k == ArtworkKind::Grid)),
             "Invalid asset batch"
         );
@@ -932,6 +961,34 @@ impl Database {
     pub fn jobs(&self) -> Result<Vec<Job>> {
         let mut q=self.conn.prepare("SELECT id,game_id,provider,state,attempts,error,available_at,asset_kind,generation,selected_url FROM jobs ORDER BY id DESC")?;
         Ok(q.query_map([], map_job)?.collect::<rusqlite::Result<_>>()?)
+    }
+    /// Interleave cover/information/icon work without one transaction per game.
+    pub fn enqueue_metadata_tasks(
+        &mut self,
+        requests: &[(String, String, ArtworkKind)],
+    ) -> Result<usize> {
+        ensure!(
+            requests.len() <= 400_000
+                && requests.iter().all(|(_, p, k)| matches!(
+                    p.as_str(),
+                    "artwork" | "information" | "hltb"
+                ) && (p == "artwork"
+                    || *k == ArtworkKind::Grid)),
+            "Invalid metadata plan"
+        );
+        let tx = self.conn.transaction()?;
+        let mut written = 0;
+        let mut unique = HashSet::new();
+        for (game, provider, kind) in requests {
+            if unique.insert((game, provider, kind)) {
+                written += tx.execute(
+                    ENQUEUE_SQL,
+                    params![game, provider, now(), kind.key(), Option::<String>::None],
+                )?;
+            }
+        }
+        tx.commit()?;
+        Ok(written)
     }
     pub fn claim_job(&mut self) -> Result<Option<Job>> {
         let tx = self.conn.transaction()?;
@@ -975,6 +1032,22 @@ impl Database {
     }
     pub fn pause_jobs(&self) -> Result<()> {
         self.conn.execute("UPDATE jobs SET state='pending',attempts=MAX(0,attempts-1),generation=generation+1 WHERE state='running'",[])?;
+        Ok(())
+    }
+    /// A later provider completed the missing field. Retain the original failure
+    /// in history, but stop presenting it as an unresolved download problem.
+    pub fn resolve_metadata_failures(
+        &self,
+        game: &str,
+        purpose: &str,
+        kind: ArtworkKind,
+        provider: &str,
+    ) -> Result<()> {
+        ensure!(
+            matches!(purpose, "artwork" | "information" | "hltb"),
+            "Invalid metadata purpose"
+        );
+        self.conn.execute("UPDATE jobs SET state='cancelled',generation=generation+1,error='Resolved by ' || ?4 || '. Previous failure: ' || COALESCE(error,'') WHERE game_id=?1 AND state='failed' AND asset_kind=?3 AND ((?2='artwork' AND provider IN('artwork','steamgriddb')) OR (?2='information' AND provider IN('information','igdb')) OR (?2='hltb' AND provider='hltb'))",params![game,purpose,kind.key(),provider])?;
         Ok(())
     }
     pub fn resume_cancelled(&self, game: Option<&str>) -> Result<()> {
@@ -1461,7 +1534,7 @@ fn validate_domain_rows(conn: &Connection) -> Result<()> {
             "Steam roots must be absolute"
         );
     }
-    let bad_jobs:i64=conn.query_row("SELECT count(*) FROM jobs WHERE provider NOT IN('steamgriddb','igdb') OR attempts<0 OR attempts>5",[],|r|r.get(0))?;
+    let bad_jobs:i64=conn.query_row("SELECT count(*) FROM jobs WHERE provider NOT IN('steamgriddb','igdb','artwork','information','hltb') OR attempts<0 OR attempts>5",[],|r|r.get(0))?;
     ensure!(bad_jobs == 0, "Library contains invalid metadata jobs");
     if conn.pragma_query_value::<i64, _>(None, "user_version", |r| r.get(0))? >= 2 {
         let bad:i64=conn.query_row("SELECT count(*) FROM jobs WHERE generation<0 OR asset_kind NOT IN('grid','hero','logo','icon') OR (provider='igdb' AND (asset_kind<>'grid' OR selected_url IS NOT NULL)) OR length(selected_url)>4096",[],|r|r.get(0))?;

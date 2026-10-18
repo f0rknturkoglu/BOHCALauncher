@@ -11,6 +11,8 @@ use std::{
 };
 use tokio::sync::Mutex;
 pub mod cache;
+pub mod hltb;
+mod storefront;
 
 #[derive(Clone, Debug)]
 pub struct ProviderMatch {
@@ -29,6 +31,7 @@ impl std::error::Error for AuthorizationError {}
 pub struct Providers {
     client: Client,
     gate: Arc<Mutex<tokio::time::Instant>>,
+    hltb_auth: Arc<Mutex<Option<hltb::SearchAuth>>>,
 }
 impl Providers {
     pub fn new() -> Result<Self> {
@@ -41,6 +44,7 @@ impl Providers {
                 .user_agent(concat!("BOHCA/", env!("CARGO_PKG_VERSION")))
                 .build()?,
             gate: Arc::new(Mutex::new(tokio::time::Instant::now())),
+            hltb_auth: Arc::new(Mutex::new(None)),
         })
     }
     async fn throttle(&self) {
@@ -410,9 +414,18 @@ pub fn asset_url(input: &str) -> Result<Url> {
     ensure!(
         matches!(
             url.host_str(),
-            Some("cdn2.steamgriddb.com" | "cdn.steamgriddb.com")
+            Some(
+                "cdn2.steamgriddb.com"
+                    | "cdn.steamgriddb.com"
+                    | "shared.fastly.steamstatic.com"
+                    | "images.igdb.com"
+                    | "images-1.gog-statics.com"
+                    | "images-2.gog-statics.com"
+                    | "images-3.gog-statics.com"
+                    | "images-4.gog-statics.com"
+            )
         ),
-        "Artwork host is not an approved SteamGridDB CDN"
+        "Artwork host is not an approved artwork CDN"
     );
     Ok(url)
 }
@@ -439,6 +452,40 @@ pub fn decode_thumbnail(path: &Path) -> Result<(usize, usize, Vec<u8>)> {
         image.width() as usize,
         image.height() as usize,
         image.into_raw(),
+    ))
+}
+/// Selected-game detail derivative, decoded on the existing bounded artwork workers.
+/// The original is read once per cache miss; grid thumbnail behavior is unchanged.
+pub fn decode_detail_artwork(path: &Path) -> Result<(usize, usize, Vec<u8>)> {
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?
+        .take(20 * 1024 * 1024 + 1)
+        .read_to_end(&mut bytes)?;
+    ensure!(
+        bytes.len() <= 20 * 1024 * 1024,
+        "Artwork exceeds disk limit"
+    );
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default();
+    let (w, h) = if name.contains("-hero-") {
+        (1920, 1080)
+    } else if name.contains("-logo-") {
+        (960, 360)
+    } else {
+        (720, 1080)
+    };
+    let decoded = decode(&bytes)?;
+    let rgba = if decoded.width() <= w && decoded.height() <= h {
+        decoded.into_rgba8()
+    } else {
+        decoded.thumbnail(w, h).into_rgba8()
+    };
+    Ok((
+        rgba.width() as usize,
+        rgba.height() as usize,
+        rgba.into_raw(),
     ))
 }
 // Repair only BOHCA's paired local cache files; never fetch a missing thumbnail.
@@ -643,6 +690,12 @@ mod tests {
         assert!(original.is_file());
         let (w, h, rgba) = decode_thumbnail(&thumb)?;
         assert_eq!((w, h, rgba.len()), (320, 480, 320 * 480 * 4));
+        let (detail_w, detail_h, _) = decode_detail_artwork(&original)?;
+        assert_eq!(
+            (detail_w, detail_h),
+            (600, 900),
+            "Selected-game detail keeps the sharper original while grid stays 320x480"
+        );
         let before = std::fs::read(&original)?;
         std::fs::remove_file(&thumb)?;
         assert_eq!(decode_thumbnail(&thumb)?.0, 320);
