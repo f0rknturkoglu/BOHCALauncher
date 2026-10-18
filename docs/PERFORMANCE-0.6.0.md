@@ -39,4 +39,6 @@ Each `--smoke-scroll` run exercises a 7-second automated scroll trajectory acros
 | **Texture Cache Hits (`tex_hits`)** | — | **`2,784`** | — | **`3,580`** |
 | **Texture Uploads / Cached** | — | **`90 / 90`** (`52.73 MiB`, `0` evictions) | — | **`108 / 108`** (`63.28 MiB`, `0` evictions) |
 | **Mean Decode Time (`decode_mean_ms`)** | — | **`6.60 ms`** (max `11.40 ms`) | — | **`5.71 ms`** (max `14.28 ms`) |
-| **Cache Miss → Cover Visible (`miss_to_cover_mean_ms`)** | — | **`8.98 ms`** (max `31.49 ms`) | — | **`7.72 ms`** (max `27.61 ms`) |
+| **Request → Decode Complete (`request_to_decode_mean_ms`)** | — | **`8.98 ms`** (max `31.49 ms`) | — | **`7.72 ms`** (max `27.61 ms`) |
+
+> **Measurement Note (`0.6.1` clarification)**: `request_to_decode_mean_ms` (logged as `miss_to_cover_mean_ms` in initial `0.6.0` smoke output) measures the elapsed time from viewport thumbnail request enqueue to worker PNG decode completion (`requested_at.elapsed()`). Decoded `egui::ColorImage` buffers are uploaded on the next UI frame within the per-frame upload budget (`MAX_UPLOADS_PER_FRAME = 8`). In `0.6.1`, `App::events()` also removed unconditional `if !self.pending.is_empty() { ctx.request_repaint(); }` spinning so idle/settled viewports remain purely event-driven while background worker threads wake the UI via `repaint.request_repaint()` as each thumbnail decode finishes.

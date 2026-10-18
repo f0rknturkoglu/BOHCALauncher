@@ -7,13 +7,14 @@ GOG, Amazon and Microsoft Store accounts. Xbox permanent licenses and supported
 PC Game Pass / Ultimate access remain separate. Built with **Rust 2024,
 egui/eframe, wgpu and SQLite**, with an offline-first library and optional metadata.
 
-The 0.5.0 development build adds a redesigned native game page, HowLongToBeat-style
-completion-time storage, richer metadata/artwork controls and a safe Playnite
-library import. See the [0.5.0 release notes](docs/RELEASE-0.5.0.md) for details;
+The 0.6.1 development build adds collapsible navigation, library filters and tag
+management, personal ratings, clearer metadata jobs and setup, and hybrid-GPU
+scrolling fixes. It also improves itch.io account sync and Ubisoft/Battle.net
+local discovery. See the [0.6.1 release notes](docs/RELEASE-0.6.1.md) for details;
 no binary release or version tag is implied. See the
 [2026-10-17 development update](docs/UPDATE-2026-10-17.md) for the preceding account baseline.
 
-> **0.5.0 · Engineering alpha**
+> **0.6.1 · Engineering alpha**
 > The launcher runs and the workflows below are implemented. This is an early,
 > unsigned build; v1.0 acceptance is still in progress. See the
 > [implementation status](docs/IMPLEMENTATION-STATUS.md) for delivery details.
@@ -32,7 +33,8 @@ no binary release or version tag is implied. See the
 - **Set up step by step:** configure only the accounts and API keys you use;
   setup progress survives restart, with Back, Skip and a step picker.
 - **Find and launch games:** search titles and tags, switch between virtualized
-  grid/list views, use favorites and saved views, and choose a launch profile.
+  grid/list views, filter by service/install state/tag/personal score, manage tags,
+  use favorites and saved views, and choose a launch profile.
 - **Keep control of identity:** review source copies, explicitly merge or split
   records, repair launch targets, and hide games without deleting their files.
   Review indexed cross-store suggestions with evidence, conflicts and persistent rejections.
@@ -80,6 +82,9 @@ disk does not establish account ownership.
 | GOG | Windows registry, including 32/64-bit views | BOHCA-owned web session, verified user ID, paginated products; JSON fallback | Registered EXE |
 | Xbox / Microsoft Store | Installed applications selected by the user | Native Store license collection; separate PC Game Pass / Ultimate access, partial catalog coverage disclosed | Windows application activation |
 | Amazon Games | Read-only installed-game database | Native sign-in and paginated live library; legacy cache import remains separate | Manual EXE profile |
+| Ubisoft Connect | Registry/configuration with verified local executable | Uninstalled account inventory not implemented | Ubisoft protocol or EXE |
+| Battle.net | Local product database/uninstall records with installation evidence | Uninstalled account inventory not implemented | Battle.net protocol or EXE |
+| itch.io | Read-only butler database and validated Windows EXE manifests | Personal API key or configured OAuth Client ID with PKCE | Verified EXE |
 
 Store clients, DRM and license checks still apply. BOHCA tracks the directly
 launched process when possible; store-protocol launches have unknown session
@@ -203,9 +208,9 @@ cargo deny check licenses sources
 cargo audit
 ```
 
-The 0.5.0 work passes the full workspace suite; the optional live
+The 0.6.1 work passes the full workspace suite; the optional live
 metadata-worker test is ignored by default and requires your own provider
-credentials. See the [0.5.0 release notes](docs/RELEASE-0.5.0.md) for what was
+credentials. See the [0.6.1 release notes](docs/RELEASE-0.6.1.md) for what was
 verified. If nextest is unavailable, use `cargo test --locked --workspace`.
 
 ### Windows packaging

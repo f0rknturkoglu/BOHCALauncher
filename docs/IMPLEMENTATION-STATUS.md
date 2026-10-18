@@ -1,6 +1,6 @@
-# Implementation status — 2026-10-17
+# Implementation status — 2026-10-18
 
-Current development build: **0.5.0**, **schema 8**. Native Windows
+Current development build: **0.6.1**, **schema 9**. Native Windows
 Rust/egui/wgpu library. Prior release notes and binaries remain historical;
 these source changes do not publish a new tagged/binary release.
 
@@ -18,9 +18,13 @@ these source changes do not publish a new tagged/binary release.
 | Amazon entitlement state | Fixed (0.4.3) | Explicit `LIVE` only; missing/null/non-string state rejected; known tombstones skipped; malformed results preserve history |
 | Game page & completion times | Implemented | Redesigned native page; per-copy ownership provenance; `completion_times` local model with manual entry and Open HowLongToBeat. No automated HLTB retrieval |
 | Playnite import | Implemented | Read-only JSON file/folder import, lookup-table name resolution, preview, recovery backup, single-transaction apply, idempotent re-import |
-| Database preservation | Implemented | Schema 1–8 backup/restore, scope validation, partial result transaction, expiry, edits and export/import tests, completion_times round-trip. No credentials stored in SQLite |
-| Distribution | Source only for this update | Build and tests recorded in RELEASE-0.5.0.md. Existing release artifacts were not replaced; signing/clean-machine acceptance remain open |
-| Next work | Not implemented | New authenticated account connectors (Ubisoft/Battle.net/EA/itch.io/Rockstar), additional subscription tiers, remote revocation and release performance gates. See SOURCES-ROADMAP.md |
+| Library controls | Implemented | Collapsible sidebar, service/install/tag/score filters, transactional tag management, personal ratings and full searchable metadata job log |
+| Additional sources | Implemented with limits | Ubisoft/Battle.net local discovery; itch.io API-key or configured PKCE account flow. Protocol/fixture tests do not establish live account acceptance |
+| Hybrid-GPU scrolling | Fixed on measured system | Launcher prefers low-power GPU; remapped 779-game workload improved from 30 to about 118 UI frames/s with VSync. Not a displayed-frame or universal hardware guarantee |
+| Desktop library selection | Fixed launch workflow | start-windows.ps1 opens through Explorer to avoid inheriting Codex Store package virtualization; actual library artwork cache recovered without changing selections |
+| Database preservation | Implemented | Schema 1–9 backup/restore, scope validation, partial result transaction, expiry, edits and export/import tests, completion_times round-trip. No credentials stored in SQLite |
+| Distribution | Source only for this update | Build and tests recorded in RELEASE-0.6.1.md. Existing release artifacts were not replaced; signing/clean-machine acceptance remain open |
+| Next work | Not implemented | Ubisoft/Battle.net/EA/Rockstar authenticated account inventories, additional subscription tiers, automated HLTB retrieval, remote revocation and broader release performance gates. See SOURCES-ROADMAP.md |
 
 Published upstream-compatible public-client Microsoft/Amazon flows were explicitly
 authorized by the user. They are unofficial compatibility, not provider endorsement.
@@ -28,6 +32,6 @@ No launcher secrets, unrelated browser profiles or account passwords are copied.
 Refresh/session data is BOHCA-scoped and OS-protected; temporary Store tickets stay
 in memory. Live account acceptance is distinguished from fixture/protocol tests.
 
-See [current update](UPDATE-2026-10-17.md), [setup guide](SETUP-AND-METADATA.md),
+See [current release notes](RELEASE-0.6.1.md), [preceding update](UPDATE-2026-10-17.md), [setup guide](SETUP-AND-METADATA.md),
 [connectors](CONNECTORS.md), [database](DATABASE.md), and
 [historical release performance](PERFORMANCE-0.4.2-alpha.md).

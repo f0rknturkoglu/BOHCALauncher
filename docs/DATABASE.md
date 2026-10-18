@@ -1,6 +1,6 @@
 # Database contract (schema v8)
 
-SQLite uses application_id 0x424F4843, user_version 8, foreign keys,
+SQLite uses application_id 0x424F4843, user_version 9, foreign keys,
 trusted_schema=OFF, WAL and synchronous=NORMAL. One background owner holds an
 exclusive OS lock on <database>.lock before opening/recovering SQLite. The
 five-second busy timeout and ownership rules from 0.2 are preserved.

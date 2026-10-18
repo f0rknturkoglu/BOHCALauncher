@@ -1,8 +1,16 @@
-# Using BOHCA 0.5.0
+# Using BOHCA 0.6.1
 
 Run `bohca.exe`. No provider login or internet connection is required to open
 your saved library. Library files live in the current user's Windows local app
 data directory; Settings shows the exact database/artwork/log paths.
+
+When launching a development build from the Microsoft Store Codex host, use
+`scripts/start-windows.ps1` (or `-Configuration Release`) to open it through the
+normal Windows desktop shell. Direct child processes can inherit Codex's package
+identity and silently read a separate AppData database under its `LocalCache`.
+Identical-looking logical paths do not prove that the same library was opened.
+Do not replace either database to work around this; open the normal EXE from
+Explorer. Isolated acceptance still uses explicit `--data-dir` fixtures.
 
 The alpha binary uses the Microsoft Visual C++ x64 runtime (`VCRUNTIME140.dll`).
 If it is missing on a fresh Windows installation, install Microsoft's official
@@ -26,6 +34,13 @@ hides the login window after identity verification and synchronizes in the
 background. An older Amazon identity-only session may need one reconnect to
 register the device serial used by live inventory sync.
 
+itch.io owned-library synchronization supports either a personal API key (saved
+in Windows Credential Manager under **Settings → Metadata & keys → itch.io API
+key**) or official **OAuth 2.0 Authorization Code + PKCE S256** sign-in when
+your registered itch.io OAuth Client ID is entered in **Settings → General**.
+Both methods verify your itch.io profile and fetch all owned download keys
+until the terminal empty page is reached.
+
 Xbox uses Microsoft's official sign-in in BOHCA's separate window and reads
 Store license collections. Set your account's two-letter Store region in Setup
 or General. Direct perpetual Full licenses appear under **Xbox owned games**;
@@ -45,8 +60,12 @@ not mean that the omitted product was uninstalled or no longer owned.
   and arguments (one argument per line), then save. Import does not execute it.
 - **Scan Steam** discovers Steam's registry installation and every libraryfolder.
   Additional Steam root paths can be entered in Settings, one per line.
-- **Connections** rescans Epic/GOG/Amazon. **Choose installed applications** lists Windows
-  packages; select actual games yourself. Installed status is separate from ownership.
+- **Connections** rescans Steam, Epic, GOG, Amazon, Ubisoft Connect, Battle.net
+  and itch.io local installations. Ubisoft Connect and Battle.net require an
+  existing installation directory and a verified executable on disk; itch.io
+  reads `%APPDATA%\itch\db\butler.db` and `.itch.toml` manifests read-only.
+  **Choose installed applications** lists Windows packages; select actual games
+  yourself. Installed status is separate from ownership.
 - Games are stored immediately. Close/reopen BOHCA to use them offline.
 
 Search titles/tags with Ctrl+F. Switch Grid/List, select library presets, toggle
@@ -271,3 +290,21 @@ thumbnail regenerates from its original where available.
 Upgrade/recovery instructions: RELEASE-0.4.2.md. For explicitly isolated native
 acceptance, --smoke-review cycles grid/list/search/Sources/identity/details and
 closes after eight seconds; never use a production directory for acceptance.
+
+
+## Library usability follow-up
+
+The sidebar can collapse and keeps advanced collections under More collections.
+Use the library filter bar for service, installation, tags, favorites and personal
+score. Manage tags applies to the currently filtered games; removing a global tag
+requires confirmation in that section. Edit game contains personal rating,
+metadata, artwork and launch-profile controls, leaving the main game page focused
+on its description, media, activity and completion estimates.
+
+Metadata downloads on the home page can collapse. Use Failed or Full download log
+to search all stored tasks and open/copy complete failure details. See
+[the implementation and verification note](LIBRARY-UX-2026-10-17.md) for current
+limits and the hybrid-GPU scrolling fix. The launcher prefers the integrated GPU
+for its own interface; this does not change the GPU selected by launched games.
+For diagnostics, `WGPU_POWER_PREF=high` restores discrete-GPU preference and
+`WGPU_POWER_PREF=low` explicitly selects the default low-power preference.
