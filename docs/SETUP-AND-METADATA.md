@@ -16,21 +16,24 @@ registration and app-token instructions are separate, and Steam explains the
 key page plus public Game details requirement. BOHCA does not accept a Twitch
 Client Secret in place of an access token.
 
-The home library has a Download missing metadata action for the complete library,
-independent of the current search/filter. Existing provider IDs and Steam app IDs
-are used directly. Other titles are searched in the configured providers and only
-a unique full-title match (case/whitespace normalization) is accepted automatically.
-Editions/remasters are not stripped from the title. Ambiguous results require review.
-An automatic match never replaces an existing provider ID or marks itself as a
-user-approved choice. A title edit while a search is pending invalidates that result.
+The notification bell opens a field-aware metadata manager for the current
+filtered library view. Choose covers, descriptions/information and icons first;
+backgrounds, logos and HowLongToBeat are optional. Missing items can be inspected
+per game, with Retry / Fill missing and Edit match actions. The queue interleaves
+cover/information/icon work rather than leaving every description behind all
+artwork. Existing source IDs or the best suitable provider title match are used;
+metadata matching never merges game ownership. The advanced exact-only matcher
+remains available separately.
 
-Missing artwork is queued per kind; existing usable files, active jobs and locked
-artwork are skipped. Existing structured metadata is retained. User overrides take
-priority when metadata arrives. Network requests run off the UI thread under the
-existing two-request limit and provider throttling/backoff. The queue supports pause,
-retry and cancel; cancelling also discards pending automatic match work. Going offline
-discards the match plan and pauses network jobs. Keys are required only for providers
-the user enables. Authentication failures are visible and do not alter the library.
+Usable assets, active work and user locks/overrides are preserved. Covers can
+fall back from SteamGridDB to Steam and IGDB; descriptions use IGDB, Steam and
+GOG; GOG also supplies verified product icons/backgrounds. Missing files and
+missing text remain visible until resolved. Keys are stored securely, then
+checked online: only successful verification displays green Active. Startup and
+15-minute checks refresh BOHCA sessions where supported and report failures in
+the bell; no inventory is silently replaced by these probes. Offline mode pauses
+provider work. See [metadata and connection health](METADATA-AND-CONNECTION-HEALTH.md)
+for source order, HLTB caching, matching provenance and limits.
 
 The native UI uses installed Segoe UI with bold headings/buttons, larger body text
 and touch-friendly controls, a scrollable collection sidebar and grouped settings.

@@ -1,55 +1,34 @@
 # Completion times (HowLongToBeat)
 
-BOHCA stores community/personal completion estimates separately from its own
-tracked play time. They are informational and never presented as play data.
+Completion estimates remain separate from BOHCA-tracked playtime. The existing
+schema-8 model, retained in schema 9, stores Main Story, Main + Extras,
+Completionist and All Styles by `(game_id, style)`, with seconds, source URL,
+source, confidence, author and update time.
 
-## Data model
+## Native lookup
 
-`completion_times` (schema 8) keys on `(game_id, style)`:
+**Download estimates** queues a bounded native HowLongToBeat lookup. It follows
+the anonymous website search protocol, including a short-lived in-memory search
+token. This is website compatibility rather than a supported official developer
+API guarantee. No account login, user cookies or playtime/status uploads are used.
+The request implementation was informed by the MIT-licensed Playnite plugin at
+`809c1890b0ce27942fd92c9b50ae7e38a8c89e30`.
 
-| Style | Meaning |
-|---|---|
-| `main_story` | Main Story estimate |
-| `main_extra` | Main + Extras estimate |
-| `completionist` | Completionist estimate |
-| `all_styles` | Optional combined/All Styles estimate |
+The best suitable title match supplies only positive returned metrics. Missing
+or zero values are not turned into zero-hour estimates. Downloaded associations
+are labelled **suggested match** (`unverified`); **Search / change match** lets
+the user select a result, marking it **selected match** (`confirmed`). Source
+links remain visible. A recent download is reused for seven days; explicit search
+can select fresher data sooner. The website link and manual editor remain usable
+when the remote endpoint changes or is unavailable.
 
-Each row also stores `seconds`, `source` (`hltb` / `manual` / `import`),
-`source_url`, `confidence` (`confirmed` / `manual` / `unverified`), `provided_by`
-and `updated_at`. The game page shows only the styles that are actually present.
+## Preservation
 
-## How values are created
+Manual (`manual`) and imported (`import`) estimates are never overwritten by a
+provider download. HLTB entries can be refreshed explicitly; a multi-style apply
+is transactional and rolls back on invalid values. Queued requests obey existing
+pause/cancel/offline handling and job generation checks. No metadata association
+merges ownership or changes source product IDs.
 
-1. **Manual entry** — the user types hours for a style on the game page. Stored
-   as `source = manual`, `confidence = manual`.
-2. **User-confirmed provider match** — when a confirmed match exists, a value can
-   be recorded as `source = hltb`, `confidence = confirmed` with a source URL.
-3. **Imported estimate** — a value carried from another library export as
-   `source = import`.
-
-BOHCA never fabricates a value and never guesses a match.
-
-## Why there is no automated lookup
-
-HowLongToBeat has no supported, stable public API. Community scrapers depend on
-an internal endpoint, a computed request token and undocumented headers, and they
-break whenever the site changes. Automating that would be brittle and would not
-respect the site's usage expectations, so BOHCA does not ship a scraper.
-
-Instead:
-
-- **Open HowLongToBeat** opens a normal title search in the user's browser.
-- The user can paste a source link and enter the hours directly.
-- The complete local model means estimates are useful and durable without any
-  network dependency, keeping the library fully usable offline.
-
-If a compliant, maintained retrieval method becomes available, it can be added
-as an isolated provider behind the existing bounded-request, caching and
-rate-limit infrastructure without changing the data model.
-
-## Matching rules
-
-Because estimates are entered or explicitly confirmed by the user, there is no
-automatic title matching. This avoids the common failure where a remaster,
-definitive edition, regional release, DLC or same-name game receives the wrong
-estimate. Confirmed matches are persisted and shown with their source.
+See [metadata and connection health](METADATA-AND-CONNECTION-HEALTH.md) for source
+references, public protocol verification and acceptance limits.

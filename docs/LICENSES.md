@@ -31,3 +31,21 @@ The SteamGridDB and Twitch identification icons are unchanged files from their
 official sites. Their source URLs are listed in the provider asset README; they
 are not relicensed under the PlayniteExtensions MIT notice. Packaging includes
 this separate provenance in its bundled asset notices.
+
+## 0.6.2 interface icons and design references
+
+Lucide SVG paths and derived monochrome PNGs are bundled with their full ISC
+license and the upstream Feather MIT notice in
+`crates/bohca-app/assets/icons/LICENSE-Lucide.txt`; revision and source are recorded
+beside them. Packaging includes these notices. No SVG renderer/runtime dependency
+was added. Helium, Stardust and Harmony's actual MIT licenses were reviewed;
+only design principles were translated. No theme code, screenshots, Playnite marks
+or reference-game artwork is redistributed. See DESIGN-0.6.2.md.
+
+
+The native HLTB website protocol adapter was independently implemented after
+studying [Lacro59/playnite-howlongtobeat-plugin](https://github.com/Lacro59/playnite-howlongtobeat-plugin/tree/809c1890b0ce27942fd92c9b50ae7e38a8c89e30).
+Its actual LICENSE is MIT, copyright 2020 Lacro59. No plugin runtime or source
+files are bundled. Provider game artwork/description data is fetched on demand
+and remains provider/rights-holder content; the plugin's MIT license is not a
+license for that data.

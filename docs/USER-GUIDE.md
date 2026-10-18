@@ -1,4 +1,4 @@
-# Using BOHCA 0.6.1
+# Using BOHCA 0.6.2
 
 Run `bohca.exe`. No provider login or internet connection is required to open
 your saved library. Library files live in the current user's Windows local app
@@ -124,10 +124,12 @@ separately and never merged into a single "owned" claim.
 
 Each game page can store Main Story, Main + Extras, Completionist and All Styles
 estimates separately from BOHCA-tracked playtime. **Set <style>** records your
-own hours; **Open HowLongToBeat** opens a title search in your browser. BOHCA does
-not fabricate values and does not ship a brittle scraper, so estimates are always
-something you entered or explicitly confirmed. See
-[completion times](COMPLETION-TIMES.md).
+own hours. **Download estimates** fetches suggested community estimates; **Search /
+change match** selects a result explicitly. Native HLTB lookup uses the public
+website search protocol and caches recent estimates. Manual/imported values are
+preserved. Suggested and selected matches are labelled, and the source website
+remains available. See [completion times](COMPLETION-TIMES.md) and
+[metadata and connection health](METADATA-AND-CONNECTION-HEALTH.md).
 
 ## Migrate from Playnite
 
@@ -157,14 +159,14 @@ In Settings, save your SteamGridDB API key to Windows Credential Manager. Native
 Ctrl+V is enabled for text fields, including the masked credential field. Choose
 artwork from game details, confirm the exact title/edition, then click a preview.
 Queue artwork can use an exact Steam App ID or an existing provider match.
-The home-page **Download missing metadata** button covers the whole library,
-regardless of the current filter. It accepts only unique exact title matches
-automatically; ambiguous results require review. Existing usable artwork, active
-jobs and locked edits are preserved. Keys must be configured first.
+The notification bell’s metadata manager fills selected categories in the current
+filtered view and lists missing items by game. It tries suitable source fallbacks;
+manual choices/locks and existing useful assets remain intact. Keys are checked
+online before showing Active; saved credentials alone are not green. Library
+Health groups findings in collapsible sections and offers Retry / Fill missing.
 Select grid, hero, logo or icon in game details. Selected artwork is locked;
 Allow automatic artwork updates clears that kind's lock. Previews preserve aspect ratio.
-The Library's Metadata menu queues missing covers/all artwork or confirmed IGDB
-matches for the current filtered view. Settings shows progress and supports
+The bell also retains advanced provider-specific and exact-match actions. Settings shows progress and supports
 pause/resume, failed retries and cancelled-task resume. Details can cancel one
 game's tasks. Completed assets survive restart; selected URLs are also durable.
 
@@ -252,7 +254,7 @@ another launcher automatically. Verify & sync saved session reuses valid authori
 Expired sessions ask for reconnect. Disconnect stops account work, then clears only
 BOHCA's refresh token/browser profile while retaining imported games. Remote,
 account-wide session revocation is not claimed. Other browser/launcher sessions are
-untouched. Restart/import/restore shows NeedsUserAction until explicit online sync;
+untouched. Restart/import/restore does not prove access; quiet checks must verify the connection, while inventory sync remains explicit;
 stored timestamps describe historical observations. A different account requires
 disconnect first. Schema 6 retires old helper associations without aliasing a display
 name to a native Epic ID; the original helper observations stay historical.
@@ -296,15 +298,46 @@ closes after eight seconds; never use a production directory for acceptance.
 
 The sidebar can collapse and keeps advanced collections under More collections.
 Use the library filter bar for service, installation, tags, favorites and personal
-score. Manage tags applies to the currently filtered games; removing a global tag
-requires confirmation in that section. Edit game contains personal rating,
+score. Tags → Select games enables cover/list checkboxes. Apply targets only
+explicitly selected visible games; changing filters drops hidden selections.
+Single-game tags remain in Edit game. Renaming/removing library tags is a separate,
+labelled library-wide action; removal requires confirmation. Edit game contains personal rating,
 metadata, artwork and launch-profile controls, leaving the main game page focused
 on its description, media, activity and completion estimates.
 
-Metadata downloads on the home page can collapse. Use Failed or Full download log
-to search all stored tasks and open/copy complete failure details. See
+The bell opens Notifications & downloads; its badge reports failed or active tasks.
+Queue, pause, resume and retry metadata work there. Use Failed or Full download log
+to search stored tasks and open/copy complete failure details. See
 [the implementation and verification note](LIBRARY-UX-2026-10-17.md) for current
 limits and the hybrid-GPU scrolling fix. The launcher prefers the integrated GPU
 for its own interface; this does not change the GPU selected by launched games.
 For diagnostics, `WGPU_POWER_PREF=high` restores discrete-GPU preference and
 `WGPU_POWER_PREF=low` explicitly selects the default low-power preference.
+
+## 0.6.2 game details and diagnostics
+
+Open a game for the larger cover and cinematic header. Play uses the preferred
+profile; a stale path or missing client shows a repair/unavailable state. Alternate
+profiles remain in the secondary column. Each source has an (i) control for a
+compact modal with source IDs, observations and installation paths. Ownership
+details remain in that modal. The heart toggles immediately; Edit game
+contains title, description, metadata, artwork, tags, launch repair and advanced
+copy/identity management. HLTB estimates remain stored/manual and trailer links
+open in your browser.
+
+The sidebar panel icon shares the wordmark row; collapsed navigation uses icons
+and tooltips. Filters combine installation with the selected source: GOG +
+Installed requires an installed GOG copy, even if a Steam copy is installed.
+
+Settings → Library & storage and Library health display the final Windows database
+path. A package-virtualized context shows a warning and an Open normal desktop
+library action. It opens a separate normal session; no databases are moved or
+merged. Keep using `scripts/start-windows.ps1` from Store-hosted development tools.
+
+
+List view now lives in the sidebar, with game details in the main area; the grid
+icon returns to covers. Identical-title duplicates prefer Steam → Xbox → Epic →
+GOG. General → Hide duplicate entries by source priority can show all entries
+again; this preference never deletes records. Sources cards share a fixed layout,
+Refresh checks and reconnect/sync shortcuts. Connection alerts appear in the bell;
+General settings control startup and 15-minute checks.

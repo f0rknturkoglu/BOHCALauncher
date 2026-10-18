@@ -1,45 +1,34 @@
-# v1 roadmap — 0.5.0 development update
+# Roadmap — 0.6.2 development scope
 
-| Milestone | Status | Delivery / remaining gate |
-|---|---|---|
-| M0 native shell | Implemented | Native wgpu window, four destinations, SQLite, settings, logging |
-| M1 local library | Implemented | Manual/Steam library, launch profiles, virtualized search/grid/list |
-| M2 unified sources | Implemented for supported formats | Accurate transactional diffs, safe Amazon discovery, reviewed cross-store identity, Sources/Health integration |
-| M3 metadata/repair | Partial | Four artwork kinds, IGDB locks, persistent queues/cache, whole-library progress, restore-provider-artwork; broader artwork-heavy stress remains |
-| M4 accounts/workflow | Partial | Native Steam identity, Epic/GOG/Amazon libraries, Store licenses and bounded PC Game Pass/Ultimate access; guided Setup; redesigned game page, completion times and Playnite JSON import. Xbox live partial acceptance and Amazon/federated coverage remain |
-| M5 Windows release | Partial | Versioned alpha packaging; performance gates, clean-machine checks, final review/signing remain |
+| Area | Status | Decision / remaining acceptance |
+| --- | --- | --- |
+| 0.6.1 stabilization | Implemented | Connector validation, library controls, cache recovery and hybrid-GPU fix completed; historical evidence in RELEASE-0.6.1.md |
+| 0.6.2 visual maturity | Implemented; user acceptance pending | Cinematic full-page details, larger cover, shared Lucide/provider icons, compact animated sidebar, readable editing and provenance |
+| Metadata and connection health | Implemented; user acceptance pending | Field-aware fallback queue, per-game retry, live key status, startup/session checks, notifications and repair shortcuts; see METADATA-AND-CONNECTION-HEALTH.md |
+| Launch and import correctness | Implemented | Cached worker validation plus click-time checks, Battle.net product matching, persistent conflict-checked Playnite identity, source-scoped installation filters |
+| Storage context | Implemented | Final Windows database path and package-virtualization warning; desktop-shell launcher retained; no automatic data movement |
+| Responsiveness | Preserved architecture; new acceptance pending | User-confirmed 120 FPS-class baseline; unchanged low-power selection, frame pacing, bounded texture queue and visible-row rendering |
+| Memory budget | Revised | Old 150 MiB requirement retired. Around 250 MiB normal RAM is acceptable, with bounded temporary artwork overhead; not a newly measured guarantee |
+| Ubisoft / Battle.net / itch.io acceptance | Deferred to user | Real installations/accounts will be tested by the user; no live acceptance is required for this build |
+| Installer, signing, public binaries | Deferred | Existing packaging remains available; no installer/signing/public release is part of 0.6.2 |
+| Native HowLongToBeat | Implemented; user acceptance pending | Anonymous site search, suggested/selected match provenance, cached completion times, manual/import preservation; protocol changes may require maintenance |
+| Embedded video | Deferred | Validated trailer links open in the browser |
+| EA / Rockstar / further connectors | Deferred | No new connector or backend proxy in this milestone |
 
-M2 scope is bounded and explicit: no automatic fuzzy merges or guessed Amazon
-launch protocol. Native Amazon login/live inventory is implemented; broader live
-acceptance remains pending. Unsupported source formats fail safely and
-candidate reports disclose limits. Broader regional/edition mappings can add
-evidence later without changing human confirmation requirements.
+## Eight ecosystems and capability limits
 
-Next: M3 interactive/offline stress using the expanded real library, followed
-by measured artwork-heavy/cold/warm/active-queue performance. Keep 60/120/144/240
-controls and graphics defaults stable; higher-refresh presentation and the
-150 MB/sub-second startup targets remain unverified/unmet.
+| Ecosystem | Current capability | Limit |
+| --- | --- | --- |
+| Steam | Local discovery, native identity, owned-library API sync and launch | User key/profile visibility and client required |
+| Epic | Native account library and local discovery/launch | Provider permissions, MFA and region coverage still apply |
+| GOG | Native library and local discovery/EXE launch | Broader federated/MFA and extras acceptance remains open |
+| Amazon | Native live inventory and separate cache/local observations | No fabricated install/launch protocol; cached observations remain labelled |
+| Xbox / Microsoft Store | Direct perpetual licenses and bounded PC Game Pass/Ultimate observations | Partial catalog coverage disclosed; subscription is not permanent ownership |
+| Ubisoft Connect | Verified local installations and native launch | No uninstalled online account inventory |
+| Battle.net | Verified local product database/uninstall discovery and product-specific launch | No online account inventory; generic WoW URIs cannot safely select classic/beta branches and remain repairable |
+| itch.io | Local butler/manifests plus API-key or configured PKCE account sync | User acceptance pending; no unrelated client secrets copied |
 
-Source development and local alpha packages are separate from v1 publication.
-Source publication was authorized separately; no GitHub binary release is part
-of this milestone. A finished v1.0 label needs
-the complete acceptance contract and explicit publication authorization.
-
-0.4.2 replaces the helper runtime with native Rust Epic OAuth/Library/Catalog access,
-verified on 329 observations over four pages with immutable account identity and
-saved refresh. GOG adds separately validated hidden products (190 visible / zero
-hidden in real acceptance) and a narrow Google redirect policy. Schema 6 preserves
-historical helper evidence without aliasing display-name identities. Remaining
-account work: live federated/MFA/region acceptance, unverified Apple integration,
-nested GOG DLC/extras, provider permission maintenance, remote revocation contracts,
-additional subscription tiers and scheduling preferences. See the current
-UPDATE-2026-10-17.md for Store/Game Pass scope and user-reported acceptance.
-Source commit/push for this update was authorized on 2026-10-17; a new binary
-release/tag still requires a separate publication request.
-0.5.0 delivers the redesigned native game page, HowLongToBeat-style completion
-times (local model plus manual entry; no brittle scraper), richer artwork/metadata
-controls, whole-library progress reporting and a safe, idempotent Playnite JSON
-import. The next source architecture is ranked in SOURCES-ROADMAP.md (Ubisoft
-local discovery, Battle.net product.db, EA App installed-only, then itch.io).
-Performance/signing/clean-machine v1 gates remain open and are not implied by
-functional source acceptance. The old strict 150 MB target is retired.
+Future release gates include clean-machine installation, wider DPI/accessibility
+and provider/region acceptance. Earlier account observations and source formats
+remain documented in CONNECTORS.md; no broad completeness claim is inferred from
+a successful partial sync. Development delivery is separate from a tagged release.

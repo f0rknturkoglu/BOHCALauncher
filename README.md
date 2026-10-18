@@ -7,14 +7,14 @@ GOG, Amazon and Microsoft Store accounts. Xbox permanent licenses and supported
 PC Game Pass / Ultimate access remain separate. Built with **Rust 2024,
 egui/eframe, wgpu and SQLite**, with an offline-first library and optional metadata.
 
-The 0.6.1 development build adds collapsible navigation, library filters and tag
-management, personal ratings, clearer metadata jobs and setup, and hybrid-GPU
-scrolling fixes. It also improves itch.io account sync and Ubisoft/Battle.net
-local discovery. See the [0.6.1 release notes](docs/RELEASE-0.6.1.md) for details;
+The 0.6.2 development build adds a cinematic native game page, larger sharp covers,
+shared Lucide icons and refined sidebar navigation. It hardens launch usability,
+Playnite identity links, source-scoped filters and active-library diagnostics.
+See the [0.6.2 release notes](docs/RELEASE-0.6.2.md) for details;
 no binary release or version tag is implied. See the
 [2026-10-17 development update](docs/UPDATE-2026-10-17.md) for the preceding account baseline.
 
-> **0.6.1 · Engineering alpha**
+> **0.6.2 · Engineering alpha**
 > The launcher runs and the workflows below are implemented. This is an early,
 > unsigned build; v1.0 acceptance is still in progress. See the
 > [implementation status](docs/IMPLEMENTATION-STATUS.md) for delivery details.
@@ -39,7 +39,7 @@ no binary release or version tag is implied. See the
   records, repair launch targets, and hide games without deleting their files.
   Review indexed cross-store suggestions with evidence, conflicts and persistent rejections.
 - **Choose the artwork:** pick covers, heroes, logos and icons from SteamGridDB.
-  Download missing metadata for the whole library from the home page, or use
+  Download missing metadata for the whole library from the notification bell, or use
   the Metadata menu for the current filtered view. Automatic title matches must
   be unique and exact; ambiguous editions stay available for review.
 - **Enrich the details:** confirm an IGDB match for descriptions, genres,
@@ -49,8 +49,8 @@ no binary release or version tag is implied. See the
   per-copy ownership and installation status, launch profiles, tabs/tags and a
   favourite control — no web page or browser process.
 - **Track completion times:** store Main Story / Main + Extras / Completionist /
-  All Styles estimates separately from tracked playtime, and open HowLongToBeat
-  in your browser. BOHCA never fabricates a value.
+  All Styles estimates separately from tracked playtime, download community estimates,
+  select a HowLongToBeat match or open its source in your browser. BOHCA never fabricates a value.
 - **Migrate from Playnite:** preview a Playnite JSON export or library folder,
   create a recovery backup and apply records transactionally. User edits and
   locks are preserved and re-imports are idempotent.
@@ -153,7 +153,7 @@ dependencies.
 2. Connect the services you use, then add optional artwork/information API keys.
 3. Scan local installations or use **Add game** for an EXE. Connections also offers
    advanced local scans, account sync and historical cache imports.
-4. Use **Download missing metadata** on the home page for the entire library.
+4. Open the notification bell and use **Download missing metadata** for the entire library.
 5. Select a game to review ambiguous matches, lock edits or repair launch profiles.
 
 Importing a game never executes it. Failed or partial scans preserve the
@@ -198,6 +198,11 @@ metadata and UI work:
 Filesystem, database and network work run outside the UI thread. See
 [architecture](docs/ARCHITECTURE.md) and [AGENTS.md](AGENTS.md) before contributing.
 
+The notification bell now manages missing-field provider fallbacks, native HLTB
+lookup and live connection/key status. Sources offer uniform cards and repair
+shortcuts; list view lives in the sidebar. See
+[metadata and connection health](docs/METADATA-AND-CONNECTION-HEALTH.md).
+
 ### Checks
 
 ```powershell
@@ -208,10 +213,10 @@ cargo deny check licenses sources
 cargo audit
 ```
 
-The 0.6.1 work passes the full workspace suite; the optional live
+The 0.6.2 development build passes the workspace tests; the optional live
 metadata-worker test is ignored by default and requires your own provider
-credentials. See the [0.6.1 release notes](docs/RELEASE-0.6.1.md) for what was
-verified. If nextest is unavailable, use `cargo test --locked --workspace`.
+credentials. See the [0.6.2 release notes](docs/RELEASE-0.6.2.md) for validation
+and acceptance limits. If nextest is unavailable, use `cargo test --locked --workspace`.
 
 ### Windows packaging
 
@@ -233,7 +238,7 @@ installer checks for it. Packaging does not publish a GitHub release.
 | Native shell and local library | Implemented | Continued usability and regression testing |
 | Unified sources | Implemented for supported formats | Broader client-format coverage and contextual matching evidence |
 | Metadata and artwork | Partial | Broader artwork-heavy measurements and provider priorities |
-| Game page and completion times | Implemented | Redesigned native page; local HowLongToBeat-style estimates and manual entry |
+| Game page and completion times | Implemented | Redesigned native page; native HowLongToBeat lookup, cached community estimates and manual entry |
 | Playnite migration | Implemented | JSON file/folder import with preview, backup and idempotent apply |
 | Accounts and migration | Partial | Broader live acceptance, additional subscription tiers |
 | Windows release | Partial | Performance gates, clean-machine installation checks, final security review and signing |
@@ -256,7 +261,7 @@ See the [full roadmap](docs/ROADMAP.md) and
 | --- | --- |
 | [0.5.0 release notes](docs/RELEASE-0.5.0.md) | Game page, completion times, metadata UX and Playnite migration |
 | [0.4.3 patch notes](docs/RELEASE-0.4.3.md) | Amazon entitlement-state correctness closure |
-| [Completion times](docs/COMPLETION-TIMES.md) | HowLongToBeat model, manual entry and matching rules |
+| [Completion times](docs/COMPLETION-TIMES.md) | Native HowLongToBeat lookup, manual entry and matching rules |
 | [Source roadmap](docs/SOURCES-ROADMAP.md) | Ubisoft/EA/Battle.net/itch.io/Rockstar comparison and ranking |
 | [Development update](docs/UPDATE-2026-10-17.md) | Native accounts, schema 7, UI/setup and verified limits |
 | [Setup & metadata](docs/SETUP-AND-METADATA.md) | Guided integration setup and whole-library downloads |

@@ -75,7 +75,7 @@ needs the user's key, SteamID64 and visible game details. Request errors are
 sanitized without key-bearing URLs. An incomplete/empty response is an error.
 [Legendary's manifest model](https://github.com/legendary-gl/legendary/blob/master/legendary/models/egl.py)
 informs Epic local fields; no external CLI/runtime is bundled. GOG Galaxy SDK
-is not treated as an unrestricted account-library API. Account services below run only on explicit user requests. Broader edition evidence, GOG launch-argument parsing and shortcut import remain future work.
+is not treated as an unrestricted account-library API. Inventory synchronization below runs on explicit user requests. Quiet identity/key checks are enabled at startup and every 15 minutes by the user-authorized connection-health feature; see METADATA-AND-CONNECTION-HEALTH.md. Broader edition evidence, GOG launch-argument parsing and shortcut import remain future work.
 
 ## Native Epic account connection — 0.4.2, live verified 2026-10-16
 
@@ -221,7 +221,7 @@ only in Windows Credential Manager under a hash of provider and BOHCA profile
 path. Access tokens stay in memory. Saved verification checks the same identity;
 identity changes require explicit reconnect. Steam uses its isolated browser
 session and rechecks OpenID when asked to verify. Account identity progress is
-process-local: restarting the application requires explicit verification again.
+process-local: every application session requires online verification; quiet connection checks now perform that verification where supported.
 No ownership snapshot, sync run, account inventory scope or database schema is
 changed by these identity-only flows. Existing Epic/GOG inventory behavior stays
 separate. Disconnect clears only the requested BOHCA secret/profile session;
@@ -396,3 +396,15 @@ Reference: https://github.com/JosefNemec/Playnite (game model and library layout
   - Evaluates `.itch.toml` manifests (`[[actions]]` entries with `name = "play"`), requiring an existing `.exe` inside the installation root and rejecting `flavor = "script"` or non-executable targets.
   - Only imports fallback directories under `%APPDATA%\itch\apps\<folder>` when they contain a valid `.itch.toml` manifest with a verified `.exe` play action, using `local:<folder>` with `install_folder` identity rather than fabricating a numeric `product_id`.
 
+
+
+## Quiet connection checks — 2026-10-18 follow-up
+
+The user authorized startup/periodic validation and saved-session refresh using
+only BOHCA-owned profiles. No inventory is reconciled by these probes. Successful
+HTTP identity/API checks produce a session-local Active status; saved credentials
+alone do not. Failed checks retain library observations and distinguish rejected
+authorization from transient availability. Sources, Notifications and Settings
+share retry/reconnect/key-replacement actions. General settings can disable
+startup/15-minute checks; offline mode performs no probes. See
+[metadata and connection health](METADATA-AND-CONNECTION-HEALTH.md).
