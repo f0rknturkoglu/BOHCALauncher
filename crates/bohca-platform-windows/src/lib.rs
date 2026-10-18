@@ -402,8 +402,8 @@ pub fn ubisoft_installs() -> Result<Vec<UbisoftInstall>> {
     use std::collections::BTreeMap;
     use winreg::{RegKey, enums::*};
 
-    let mut uninstall_meta: BTreeMap<String, (Option<String>, Option<PathBuf>, Option<PathBuf>)> =
-        BTreeMap::new();
+    type UbisoftUninstallMeta = (Option<String>, Option<PathBuf>, Option<PathBuf>);
+    let mut uninstall_meta: BTreeMap<String, UbisoftUninstallMeta> = BTreeMap::new();
     for hive in [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER] {
         for flag in [KEY_WOW64_32KEY, KEY_WOW64_64KEY] {
             let Ok(uninstall) = RegKey::predef(hive).open_subkey_with_flags(

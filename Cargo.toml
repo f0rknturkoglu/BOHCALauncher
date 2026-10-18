@@ -3,18 +3,18 @@ members = ["crates/*"]
 resolver = "3"
 
 [workspace.package]
-version = "0.6.0"
+version = "0.6.1"
 edition = "2024"
 rust-version = "1.99"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/f0rknturkoglu/BOHCALauncher"
 
 [workspace.dependencies]
-bohca-core = { path = "crates/bohca-core", version = "0.6.0" }
-bohca-database = { path = "crates/bohca-database", version = "0.6.0" }
-bohca-connectors = { path = "crates/bohca-connectors", version = "0.6.0" }
-bohca-platform-windows = { path = "crates/bohca-platform-windows", version = "0.6.0" }
-bohca-metadata = { path = "crates/bohca-metadata", version = "0.6.0" }
+bohca-core = { path = "crates/bohca-core", version = "0.6.1" }
+bohca-database = { path = "crates/bohca-database", version = "0.6.1" }
+bohca-connectors = { path = "crates/bohca-connectors", version = "0.6.1" }
+bohca-platform-windows = { path = "crates/bohca-platform-windows", version = "0.6.1" }
+bohca-metadata = { path = "crates/bohca-metadata", version = "0.6.1" }
 anyhow = "1.0.104"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"

@@ -503,7 +503,7 @@ dependencies = [
 
 [[package]]
 name = "bohca-app"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "anyhow",
  "bohca-connectors",
@@ -524,7 +524,7 @@ dependencies = [
 
 [[package]]
 name = "bohca-connectors"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "anyhow",
  "bohca-core",
@@ -543,7 +543,7 @@ dependencies = [
 
 [[package]]
 name = "bohca-core"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "anyhow",
  "serde",
@@ -552,7 +552,7 @@ dependencies = [
 
 [[package]]
 name = "bohca-database"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "anyhow",
  "bohca-core",
@@ -565,7 +565,7 @@ dependencies = [
 
 [[package]]
 name = "bohca-metadata"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "anyhow",
  "bohca-core",
@@ -580,7 +580,7 @@ dependencies = [
 
 [[package]]
 name = "bohca-platform-windows"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "anyhow",
  "bohca-core",

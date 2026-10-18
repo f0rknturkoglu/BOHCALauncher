@@ -1,4 +1,4 @@
-# Source capabilities — 0.4.2-alpha
+# Source capabilities — 0.6.1
 
 | Source | Local discovery | Account library | Launch |
 |---|---|---|---|
@@ -8,6 +8,9 @@
 | GOG | HKLM/HKCU registry, 32/64-bit views | Isolated BOHCA web session; verified ID and paginated products | Registered EXE |
 | Xbox / Store | Explicit user selection of current-user packages | Native Store license collection; separate PC Game Pass / Ultimate access; partial coverage disclosed | AppListEntry activation |
 | Amazon | Read-only GameInstallInfo.sqlite | Native Amazon sign-in and paginated live library; historical cache import remains separate | Manual EXE profile required |
+| Ubisoft Connect | HKLM/HKCU `Ubisoft\Launcher\Installs\<id>` + `Uplay Install <id>` with verified `.exe` + read-only `configurations` enrichment | Unsupported (no public third-party API without private secrets) | `uplay://launch/<id>/0` or verified EXE |
+| Battle.net | Native Protobuf `product.db` / `.product.db` parser + Windows Uninstall registry with verified `.exe` | Unsupported (no public account inventory endpoint) | `battlenet://<code>` or verified EXE |
+| itch.io | Read-only `butler.db` (`caves`) + validated `.itch.toml` `.exe` actions | Official itch.io API (`/profile` + empty-page-terminated `/profile/owned-keys`) via OAuth 2.0 PKCE S256 or personal API key | Verified `.exe` action or itch.io store page |
 
 Discovery never executes games and never establishes ownership. Missing Steam
 drives, unreadable manifests and partial results do not authorize uninstall
@@ -359,37 +362,37 @@ BOHCA reports the limitation instead of importing placeholder data.
 
 Reference: https://github.com/JosefNemec/Playnite (game model and library layout).
 
-## Ubisoft Connect, Battle.net and itch.io integrations (0.6.0)
+## Ubisoft Connect, Battle.net and itch.io integrations (0.6.0 / 0.6.1)
 
 ### Ubisoft Connect (`Source::Ubisoft`)
 
-- **Local install discovery**: Scans Windows Registry keys under `HKLM\SOFTWARE\WOW6432Node\Ubisoft\Launcher\Installs\<id>` and `HKCU\Software\Ubisoft\Launcher\Installs\<id>`, reading `InstallDir` and verifying that the directory exists on disk.
-- **Read-only configuration cache enrichment**: Parses `%LOCALAPPDATA%\Ubisoft Game Launcher\cache\configuration\configurations` in read-only mode to extract game titles (`display_name`, `name`, `root.name`, `l1:` localization tables), relative executables, `space_id`, and `install_id` mappings without requiring any private Ubisoft OAuth client secret.
+- **Local install discovery**: Scans Windows Registry keys under `HKLM` and `HKCU` (`SOFTWARE\Ubisoft\Launcher\Installs\<id>` and `Uninstall\Uplay Install <id>` across 32-bit and 64-bit views), reading `InstallDir` and requiring both an existing directory on disk and a verified game `.exe` inside that installation directory. Stale registry keys pointing to removed or empty directories are never emitted as installed or launchable games and mark the scan partial (`snapshot.complete = false`).
+- **Read-only configuration cache enrichment**: Parses `%LOCALAPPDATA%\Ubisoft Game Launcher\cache\configuration\configurations` in bounded read-only mode to enrich already-installed game IDs with human-readable titles and relative executable paths. Global configuration cache entries are never treated as proof of account ownership or installation.
 - **Launch modes**:
-  - Primary launcher protocol: `uplay://launch/<id>/0` (`LaunchTarget::Ubisoft { id }`).
-  - Direct executable fallback: Verified installed `.exe` (`LaunchTarget::Exe`).
-- **Diagnostics & limitations**: Reports whether the Ubisoft Connect client, configuration cache, and install registry keys are detected. Full remote un-installed Ubisoft account ownership is not attempted without a clean public auth contract.
+  - Primary launcher protocol: `uplay://launch/<id>/0` (`LaunchTarget::Ubisoft { game_id }`).
+  - Direct executable fallback: Verified installed `.exe` (`LaunchTarget::Executable`).
+- **Diagnostics & limitations**: Full remote uninstalled Ubisoft account ownership is not claimed without an official public third-party API.
 
 ### Battle.net (`Source::BattleNet`)
 
-- **Local `product.db` Protobuf parser**: Parses `%ProgramData%\Battle.net\Agent\product.db` in read-only mode using a native Rust Protobuf wire-format parser (`crates/bohca-connectors/src/battlenet.rs`). Note: `product.db` is a binary Protobuf message stream (`ProductInstall` records containing `uid`, `product_code`, `CachedProductState.BaseProductState` with `installed`/`playable` flags, `install_path`, `active_tag`, and `region`), **not** a SQLite database.
-- **Registry fallback**: Scans 32-bit and 64-bit Windows Uninstall registry trees for Battle.net/Blizzard entries (`Battle.net.exe --game=...`, `InstallLocation`, `DisplayName`, `DisplayIcon`) to supplement or recover installs when `product.db` is absent.
-- **Product family mapping**: Maps internal UIDs and product codes (`fenris` -> `D4` Diablo IV, `osi` -> `D2R` Diablo II: Resurrected, `d3` -> `D3` Diablo III, `pro` -> `Pro` Overwatch 2, `wow`/`wow_classic` -> `WoW`, `wtcg` -> `WTCG` Hearthstone, `s2` -> `S2` StarCraft II, `s1` -> `S1` StarCraft: Remastered, `w3` -> `W3` Warcraft III: Reforged, `hero` -> `Hero` Heroes of the Storm, `viper`/`odin`/`zeus`/`lazr`/`fore`/`auks` -> Call of Duty titles, `rtro` -> Blizzard Arcade Collection, `wlby` -> Crash Bandicoot 4, `garfield` -> Sea of Thieves) with human-readable titles and official Battle.net URI switch codes.
+- **Local `product.db` Protobuf parser**: Parses `%ProgramData%\Battle.net\Agent\product.db` in read-only mode using a bounds-checked native Rust Protobuf wire-format parser (`crates/bohca-connectors/src/battlenet.rs`). Note: `product.db` is a binary Protobuf message stream (`ProductInstall` records containing `uid`, `product_code`, `CachedProductState.BaseProductState` with explicit `installed`/`playable` flags, `install_path`, `version_branch`, and `play_region`), **not** a SQLite database. `ProductInstallRecord::installed` defaults to `false` when `CachedProductState` is absent, and discovery requires explicit `installed || playable` state, an existing installation directory, and a verified `.exe` (or matching valid uninstall entry). Missing or unverified directories are never emitted as installed or launchable games and mark `snapshot.complete = false`.
+- **Registry fallback**: Scans 32-bit and 64-bit Windows Uninstall registry trees for Battle.net/Blizzard entries (`InstallLocation`, `DisplayName`, `DisplayIcon`, `UninstallString`), requiring both an existing directory and a verified executable on disk.
+- **Product family mapping**: Maps internal UIDs and product codes (`fenris` -> `Fen` Diablo IV, `osi` -> `OSI` Diablo II: Resurrected, `d3` -> `D3` Diablo III, `pro` -> `Pro` Overwatch 2, `wow`/`wow_classic` -> `WoW`, `wtcg` -> `WTCG` Hearthstone, `s2` -> `S2` StarCraft II, `s1` -> `S1` StarCraft: Remastered, `w3` -> `W3` Warcraft III: Reforged, `hero` -> `Hero` Heroes of the Storm, `viper`/`odin`/`zeus`/`lazr`/`fore`/`auks` -> Call of Duty titles, `rtro` -> Blizzard Arcade Collection, `wlby` -> Crash Bandicoot 4, `garfield` -> Sea of Thieves).
 - **Launch modes**:
-  - Primary launcher protocol: `battlenet://<product_code>` (`LaunchTarget::BattleNet { code }`).
-  - Direct executable fallback: Verified installed `.exe` (`LaunchTarget::Exe`).
-- **Diagnostics & limitations**: Reports Battle.net client presence, `product.db` availability, and installed product counts. Full remote Battle.net account ownership requires developer client credentials and is not fabricated.
+  - Primary launcher protocol: `battlenet://<product_code>` (`LaunchTarget::BattleNet { product }`).
+  - Direct executable fallback: Verified installed `.exe` (`LaunchTarget::Executable`).
 
 ### itch.io (`Source::Itch`)
 
 - **Official owned-library sync (`ConnectionMode::ItchApi`)**:
-  - Authenticates against the documented itch.io HTTP API (`https://itch.io/api/1/<key>/profile` or `https://api.itch.io/profile` with Bearer token) and fetches paginated owned download keys (`GET /profile/owned-keys?page=N`) up to a bounded 100-page safety limit.
-  - Deduplicates multiple download keys for the same `game.id` into a single canonical game ownership record while recording `itch_claim_type` (`purchase` vs `claimed`) and platform compatibility metadata (`p_windows`, `p_linux`, `p_osx`, `p_android`).
-  - Stores the user's personal API key or OAuth token exclusively in Windows Credential Manager (`itch_key` slot) and **never** persists raw download key secrets in SQLite or logs.
-  - Supports both pasting a personal API key generated at `https://itch.io/user/settings/api-keys` and an optional OAuth 2.0 implicit loopback flow (`http://127.0.0.1:19421/itch/callback`) when `itch_client_id` is configured in Settings.
+  - Supports official **OAuth 2.0 Authorization Code + PKCE S256** (`response_type=code`, per-attempt random `code_verifier`, `code_challenge = BASE64URL(SHA256(code_verifier))`, `code_challenge_method=S256`, per-attempt `state`, loopback `http://127.0.0.1:<port>/callback`, and `POST https://api.itch.io/oauth/token`) when a user-registered `itch_client_id` is configured, as well as personal API keys generated at `https://itch.io/user/settings/api-keys`.
+  - Never uses `response_type=token` and never places or accepts access tokens in browser URLs, query parameters, fragments, logs, SQLite, or error messages.
+  - Verifies `GET /profile` before and after library collection, and only saves an OAuth-issued token to Windows Credential Manager (`itch_key` slot) after both profile verification and owned-library collection succeed. Disconnecting clears BOHCA's local `itch_key` credential without revoking personal API keys remotely.
+  - Paginates `GET /profile/owned-keys?page=N&per_page=50` until a structurally valid empty `"owned_keys": []` array is returned, continuing across short nonempty pages (`0 < count < per_page`) and duplicate-only pages as required by the official itch.io API specification. Reaching `MAX_API_PAGES` (200) without a terminal empty page aborts the sync as incomplete so partial data never overwrites previous observations.
+  - Strictly validates response structure (`owned_keys` must be a JSON array; missing, `null`, or non-array values fail closed) and item fields (`id > 0`, `game.id > 0`, non-empty `game.title`, non-contradictory title/classification across duplicate keys).
+  - Deduplicates multiple download keys for the same `game.id` into a single canonical game ownership record while recording `itch_claim_type` (`purchase` when `purchase_id > 0`, `claimed_or_bundle` otherwise) and never persisting raw download key secrets.
 - **Local install discovery (`butler.db` + `.itch.toml`)**:
-  - Opens `%APPDATA%\itch\db\butler.db` in read-only mode (`SQLITE_OPEN_READ_ONLY`) to read installed `caves`, `games`, and `install_locations` without requiring or spawning a `butlerd` daemon.
-  - Evaluates `.itch.toml` manifests inside install folders (`[[actions]]` entries with `name = "play"`, platform filters, `path`, `args`, `working_dir`, or `sandbox`) and prevents path traversal outside the install root.
-  - Falls back to executable heuristics when `.itch.toml` is absent.
-- **Deduplication**: Merges owned API records and locally installed caves that share the same itch.io `game_id` into a single `SourceRecord` with `owned = true`, `installed = true`, verified launch targets, and cover URLs.
+  - Copies `%APPDATA%\itch\db\butler.db` (plus `-wal`/`-shm` when present) to a private temporary replica and queries `caves` in read-only mode without requiring or spawning a `butlerd` daemon. If `butler.db` is missing or unreadable, `snapshot.complete` is set to `false` so historical local observations are preserved.
+  - Evaluates `.itch.toml` manifests (`[[actions]]` entries with `name = "play"`), requiring an existing `.exe` inside the installation root and rejecting `flavor = "script"` or non-executable targets.
+  - Only imports fallback directories under `%APPDATA%\itch\apps\<folder>` when they contain a valid `.itch.toml` manifest with a verified `.exe` play action, using `local:<folder>` with `install_folder` identity rather than fabricating a numeric `product_id`.
 

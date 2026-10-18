@@ -359,6 +359,9 @@ impl Connector for BattleNet {
                                     if rec.install_path.trim().is_empty() {
                                         continue;
                                     }
+                                    if !rec.installed && !rec.playable {
+                                        continue;
+                                    }
                                     let raw_id = if !rec.uid.trim().is_empty() {
                                         rec.uid.trim()
                                     } else {
@@ -368,7 +371,7 @@ impl Connector for BattleNet {
                                         continue;
                                     }
                                     let source_id = sanitize_id(raw_id);
-                                    if source_id.is_empty() || !seen_ids.insert(source_id.clone()) {
+                                    if source_id.is_empty() || seen_ids.contains(&source_id) {
                                         continue;
                                     }
 
@@ -377,7 +380,6 @@ impl Connector for BattleNet {
                                     let path_key = norm_path(&install_dir);
                                     let matched_uninstall =
                                         uninstall_by_path.get(&path_key).copied();
-                                    seen_paths.insert(path_key);
 
                                     let known = match_known_product(&rec.uid, &rec.product_code);
                                     let title = matched_uninstall
@@ -387,15 +389,13 @@ impl Connector for BattleNet {
                                         .or_else(|| folder_title(&install_dir))
                                         .unwrap_or_else(|| format!("Battle.net ({source_id})"));
 
-                                    let dir_exists = install_dir.is_dir();
-                                    let is_installed =
-                                        (rec.installed || rec.playable || dir_exists) && dir_exists;
-                                    if !is_installed {
+                                    if !install_dir.is_dir() {
                                         snapshot.complete = false;
                                         snapshot.warnings.push(format!(
                                             "Battle.net installation directory unavailable for {source_id}: {}",
                                             install_dir.display()
                                         ));
+                                        continue;
                                     }
 
                                     let executable = known
@@ -411,6 +411,15 @@ impl Connector for BattleNet {
                                                 .and_then(|u| u.executable.clone())
                                                 .filter(|p| p.is_file())
                                         });
+
+                                    if executable.is_none() && matched_uninstall.is_none() {
+                                        snapshot.complete = false;
+                                        snapshot.warnings.push(format!(
+                                            "Battle.net installation for {source_id} has no verified executable or uninstall entry in {}",
+                                            install_dir.display()
+                                        ));
+                                        continue;
+                                    }
 
                                     let uri_product = known
                                         .map(|k| k.uri_code.to_owned())
@@ -438,6 +447,9 @@ impl Connector for BattleNet {
                                         continue;
                                     }
 
+                                    seen_ids.insert(source_id.clone());
+                                    seen_paths.insert(path_key);
+
                                     let mut identities = BTreeMap::new();
                                     identities.insert("product_id".into(), uri_product);
                                     if !rec.play_region.trim().is_empty()
@@ -461,7 +473,7 @@ impl Connector for BattleNet {
                                         identities,
                                         source_id,
                                         title,
-                                        install_path: is_installed.then_some(install_dir),
+                                        install_path: Some(install_dir),
                                         executable,
                                         launch,
                                         owned: false,
@@ -512,16 +524,16 @@ impl Connector for BattleNet {
             }
             let known = match_known_product(raw_uid, raw_uid);
             let source_id = sanitize_id(raw_uid);
-            if source_id.is_empty() || !seen_ids.insert(source_id.clone()) {
+            if source_id.is_empty() || seen_ids.contains(&source_id) {
                 continue;
             }
-            let dir_exists = install_path.is_dir();
-            if !dir_exists {
+            if !install_path.is_dir() {
                 snapshot.complete = false;
                 snapshot.warnings.push(format!(
                     "Battle.net uninstall directory missing: {}",
                     install_path.display()
                 ));
+                continue;
             }
             let executable = u.executable.filter(|p| p.is_file()).or_else(|| {
                 known.and_then(|k| {
@@ -531,6 +543,14 @@ impl Connector for BattleNet {
                     })
                 })
             });
+            if executable.is_none() {
+                snapshot.complete = false;
+                snapshot.warnings.push(format!(
+                    "Battle.net uninstall entry for {source_id} has no verified executable in {}",
+                    install_path.display()
+                ));
+                continue;
+            }
             let launch = known
                 .map(|k| LaunchTarget::BattleNet {
                     product: k.uri_code.to_owned(),
@@ -551,6 +571,8 @@ impl Connector for BattleNet {
                     .push(format!("Battle.net {source_id}: {e}"));
                 continue;
             }
+            seen_ids.insert(source_id.clone());
+            seen_paths.insert(path_key);
             let mut identities = BTreeMap::new();
             identities.insert(
                 "product_id".into(),
@@ -562,7 +584,7 @@ impl Connector for BattleNet {
                 identities,
                 source_id,
                 title: u.title,
-                install_path: dir_exists.then_some(install_path),
+                install_path: Some(install_path),
                 executable,
                 launch,
                 owned: false,
@@ -627,10 +649,7 @@ pub fn parse_product_db(bytes: &[u8]) -> Result<Vec<ProductInstallRecord>> {
 
 fn parse_product_install(bytes: &[u8]) -> Result<ProductInstallRecord> {
     let mut pos = 0usize;
-    let mut rec = ProductInstallRecord {
-        installed: true,
-        ..Default::default()
-    };
+    let mut rec = ProductInstallRecord::default();
     while pos < bytes.len() {
         let (tag, next) = read_varint(bytes, pos)?;
         pos = next;
@@ -934,6 +953,54 @@ mod tests {
                 product: "WoW".into()
             })
         );
+        Ok(())
+    }
+
+    #[test]
+    fn battlenet_rejects_uninstalled_and_missing_directory_records() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let empty_dir = temp.path().join("EmptyHearthstone");
+        std::fs::create_dir_all(&empty_dir)?;
+        let missing_dir = temp.path().join("MissingOverwatch");
+
+        // Record without CachedProductState field at all (must default to installed=false)
+        let mut settings = Vec::new();
+        encode_bytes_field(1, empty_dir.to_string_lossy().as_bytes(), &mut settings);
+        let mut product_no_state = Vec::new();
+        encode_bytes_field(1, b"hs_beta", &mut product_no_state);
+        encode_bytes_field(2, b"wtcg", &mut product_no_state);
+        encode_bytes_field(3, &settings, &mut product_no_state);
+        let mut db_bytes = Vec::new();
+        encode_bytes_field(1, &product_no_state, &mut db_bytes);
+
+        // Record with installed=false
+        db_bytes.extend(build_product_install(
+            "d3",
+            "d3",
+            &empty_dir.to_string_lossy(),
+            "eu",
+            false,
+        ));
+
+        // Record with installed=true but directory is missing
+        db_bytes.extend(build_product_install(
+            "pro",
+            "pro",
+            &missing_dir.to_string_lossy(),
+            "eu",
+            true,
+        ));
+
+        let db_path = temp.path().join("product.db");
+        std::fs::write(&db_path, &db_bytes)?;
+
+        let connector = BattleNet {
+            product_db: Some(db_path),
+            uninstall_entries: Some(vec![]),
+        };
+        let snapshot = connector.discover(&AtomicBool::new(false))?;
+        assert!(snapshot.games.is_empty());
+        assert!(!snapshot.complete);
         Ok(())
     }
 }

@@ -299,7 +299,7 @@ impl App {
                     && ui
                         .add_enabled(
                             !busy && !source_busy && !self.settings.offline,
-                            egui::Button::new("Sign in with OAuth & sync"),
+                            egui::Button::new("Sign in with OAuth PKCE & sync"),
                         )
                         .clicked()
                 {
@@ -322,9 +322,9 @@ impl App {
                 }
             });
             ui.small(if has_key {
-                "Personal API key is saved in Windows Credential Manager (slot: itch_key). Sync fetches your profile and all owned download keys."
+                "itch.io token or personal API key is saved in Windows Credential Manager (slot: itch_key). Sync verifies your profile and fetches all owned download keys."
             } else {
-                "Generate an API key on itch.io (User Settings → API keys) and save it under Settings → Metadata & keys → itch.io API key to sync owned games."
+                "Configure your itch.io OAuth Client ID (OAuth 2.0 Authorization Code + PKCE S256) in Settings → General, or save a personal API key under Settings → Metadata & keys → itch.io API key."
             });
             return;
         }

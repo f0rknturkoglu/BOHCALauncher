@@ -384,6 +384,9 @@ impl FrameRate {
 }
 impl Game {
     pub fn launchable(&self, profile: &LaunchProfile) -> bool {
+        if profile.target.validate().is_err() {
+            return false;
+        }
         match &profile.target {
             LaunchTarget::Steam { app_id } => self.records.iter().any(|r| {
                 r.source == Source::Steam && r.installed && r.source_id == app_id.to_string()

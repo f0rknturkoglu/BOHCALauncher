@@ -85,7 +85,7 @@ impl Connector for Ubisoft {
                     .push(format!("Ubisoft install has non-numeric ID: {}", item.id));
                 continue;
             };
-            if game_id == 0 || !seen.insert(game_id) {
+            if game_id == 0 || seen.contains(&game_id) {
                 continue;
             }
             let hint = hints.get(&game_id);
@@ -97,19 +97,33 @@ impl Connector for Ubisoft {
                 .or_else(|| folder_title(&item.path))
                 .unwrap_or_else(|| format!("Ubisoft Connect Game {game_id}"));
 
-            let available = item.path.is_dir();
-            if !available {
+            if !item.path.is_dir() {
                 snapshot.complete = false;
                 snapshot.warnings.push(format!(
-                    "Ubisoft installation directory unavailable: {}",
+                    "Ubisoft installation directory unavailable for {game_id}: {}",
                     item.path.display()
                 ));
+                continue;
             }
-            let executable = item.executable.clone().filter(|p| p.is_file()).or_else(|| {
-                hint.and_then(|h| h.relative_exe.as_deref())
-                    .and_then(|rel| child_path(&item.path, rel).ok())
-                    .filter(|p| p.is_file())
-            });
+            let executable = item
+                .executable
+                .clone()
+                .filter(|p| p.is_file())
+                .or_else(|| {
+                    hint.and_then(|h| h.relative_exe.as_deref())
+                        .and_then(|rel| child_path(&item.path, rel).ok())
+                        .filter(|p| p.is_file())
+                })
+                .or_else(|| find_ubisoft_exe(&item.path));
+
+            if executable.is_none() {
+                snapshot.complete = false;
+                snapshot.warnings.push(format!(
+                    "Ubisoft installation directory has no verified executable for {game_id}: {}",
+                    item.path.display()
+                ));
+                continue;
+            }
 
             let launch = Some(LaunchTarget::Ubisoft { game_id });
             if let Some(target) = &launch
@@ -119,13 +133,14 @@ impl Connector for Ubisoft {
                 snapshot.warnings.push(format!("Ubisoft {game_id}: {e}"));
                 continue;
             }
+            seen.insert(game_id);
             let mut identities = std::collections::BTreeMap::new();
             identities.insert("product_id".into(), game_id.to_string());
             snapshot.games.push(DiscoveredGame {
                 identities,
                 source_id: game_id.to_string(),
                 title,
-                install_path: available.then_some(item.path),
+                install_path: Some(item.path),
                 executable,
                 launch,
                 owned: false,
@@ -136,6 +151,58 @@ impl Connector for Ubisoft {
         snapshot.games.sort_by(|a, b| a.source_id.cmp(&b.source_id));
         Ok(snapshot)
     }
+}
+
+fn find_ubisoft_exe(dir: &Path) -> Option<PathBuf> {
+    let mut candidates = Vec::new();
+    let entries = std::fs::read_dir(dir).ok()?;
+    for entry in entries.flatten().take(64) {
+        let path = entry.path();
+        if path.is_file() {
+            if is_valid_ubisoft_exe(&path) {
+                candidates.push(path);
+            }
+        } else if path.is_dir()
+            && let Ok(sub_entries) = std::fs::read_dir(&path)
+        {
+            for sub in sub_entries.flatten().take(32) {
+                let sp = sub.path();
+                if sp.is_file() && is_valid_ubisoft_exe(&sp) {
+                    candidates.push(sp);
+                }
+            }
+        }
+    }
+    candidates.sort();
+    candidates.into_iter().next()
+}
+
+fn is_valid_ubisoft_exe(path: &Path) -> bool {
+    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+        return false;
+    };
+    if !ext.eq_ignore_ascii_case("exe") {
+        return false;
+    }
+    let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+        return false;
+    };
+    let lower = stem.to_ascii_lowercase();
+    ![
+        "unins",
+        "setup",
+        "redist",
+        "vcredist",
+        "dxsetup",
+        "crash",
+        "uplay",
+        "upc",
+        "ubisoft",
+        "easyanticheat",
+        "battleye",
+    ]
+    .iter()
+    .any(|bad| lower.contains(bad))
 }
 
 fn folder_title(path: &Path) -> Option<String> {
@@ -294,6 +361,36 @@ mod tests {
         assert_eq!(g.executable.as_deref(), Some(exe_path.as_path()));
         assert_eq!(g.launch, Some(LaunchTarget::Ubisoft { game_id: 6100 }));
         assert!(!g.owned);
+        Ok(())
+    }
+
+    #[test]
+    fn ubisoft_rejects_stale_registry_entries_without_verified_executable() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let missing_dir = temp.path().join("RemovedGame");
+        let empty_dir = temp.path().join("EmptyLeftoverDir");
+        std::fs::create_dir_all(&empty_dir)?;
+
+        let connector = Ubisoft {
+            installs: Some(vec![
+                UbisoftInstall {
+                    id: "1234".into(),
+                    title: Some("Removed Game".into()),
+                    path: missing_dir,
+                    executable: None,
+                },
+                UbisoftInstall {
+                    id: "5678".into(),
+                    title: Some("Empty Leftover".into()),
+                    path: empty_dir,
+                    executable: None,
+                },
+            ]),
+            configurations: None,
+        };
+        let snapshot = connector.discover(&AtomicBool::new(false))?;
+        assert!(snapshot.games.is_empty());
+        assert!(!snapshot.complete);
         Ok(())
     }
 }

@@ -2603,20 +2603,25 @@ fn record_status(record: &CatalogRecord) -> String {
         parts.push("Installed locally".to_owned());
     }
     if record.active_owned {
-        parts.push(if record.source == Source::Amazon {
-            "Owned — live Amazon entitlement".to_owned()
-        } else if record.source == Source::Itch
-            && record
-                .identities
-                .get("itch_claim_type")
-                .is_some_and(|c| c == "press")
-        {
-            "Owned — itch.io press key observation".to_owned()
+        if record.source == Source::Amazon {
+            parts.push("Owned — live Amazon entitlement".to_owned());
+        } else if record.source == Source::Itch {
+            match record.identities.get("itch_claim_type").map(String::as_str) {
+                Some("purchase") => parts.push("Purchased on itch.io".to_owned()),
+                Some("claimed_or_bundle" | "claimed") => {
+                    parts.push("Claimed / bundle / gift access".to_owned())
+                }
+                _ => parts.push("Owned, acquisition type unknown".to_owned()),
+            }
         } else {
-            "Owned — verified observation".to_owned()
-        });
+            parts.push("Owned — verified observation".to_owned());
+        }
     } else if record.owned {
-        parts.push("Ownership observed historically".to_owned());
+        if record.source == Source::Itch {
+            parts.push("Historical observation".to_owned());
+        } else {
+            parts.push("Ownership observed historically".to_owned());
+        }
     }
     if record.source == Source::Amazon && record.observations.iter().any(|o| o.origin == "cached") {
         parts.push("Cached historical observation (may be stale)".to_owned());
@@ -2631,11 +2636,17 @@ fn record_status(record: &CatalogRecord) -> String {
 }
 fn game_state_line(game: &Game) -> &'static str {
     if game.installed() {
-        "Installed and launchable"
+        if game.has_launch_profile() {
+            "Installed and launchable"
+        } else {
+            "Installed, launch target needs repair"
+        }
     } else if game.records.iter().any(|r| r.active_owned) {
         "Owned but not installed"
     } else if game.records.iter().any(|r| r.subscription) {
-        "Available through subscription"
+        "Subscription access"
+    } else if game.records.iter().any(|r| r.owned) {
+        "Historical ownership observation only"
     } else {
         "Not installed"
     }
@@ -2665,4 +2676,134 @@ fn encode_query(value: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    fn sample_record(source: Source) -> CatalogRecord {
+        CatalogRecord {
+            id: "rec-1".into(),
+            source,
+            source_id: "400".into(),
+            title: "Sample".into(),
+            installed: false,
+            owned: false,
+            subscription: false,
+            imported_playtime_seconds: None,
+            observations: vec![],
+            active_owned: false,
+            installations: vec![],
+            identities: BTreeMap::new(),
+        }
+    }
+
+    fn sample_game(records: Vec<CatalogRecord>, profiles: Vec<LaunchProfile>) -> Game {
+        Game {
+            id: "g-1".into(),
+            title: "Sample".into(),
+            sort_title: "sample".into(),
+            favorite: false,
+            tags: vec![],
+            records,
+            profiles,
+            description: String::new(),
+            artwork: None,
+            thumbnail: None,
+            observed_seconds: 0,
+            last_played: None,
+            title_locked: false,
+            assets: vec![],
+            metadata: BTreeMap::new(),
+            metadata_locked: vec![],
+            completion_times: vec![],
+        }
+    }
+
+    #[test]
+    fn itch_record_status_displays_exact_acquisition_states() {
+        let mut purchased = sample_record(Source::Itch);
+        purchased.owned = true;
+        purchased.active_owned = true;
+        purchased
+            .identities
+            .insert("itch_claim_type".into(), "purchase".into());
+        assert_eq!(record_status(&purchased), "Purchased on itch.io");
+
+        let mut claimed = sample_record(Source::Itch);
+        claimed.owned = true;
+        claimed.active_owned = true;
+        claimed
+            .identities
+            .insert("itch_claim_type".into(), "claimed_or_bundle".into());
+        assert_eq!(record_status(&claimed), "Claimed / bundle / gift access");
+
+        let mut unknown = sample_record(Source::Itch);
+        unknown.owned = true;
+        unknown.active_owned = true;
+        assert_eq!(record_status(&unknown), "Owned, acquisition type unknown");
+
+        let mut installed_and_purchased = purchased.clone();
+        installed_and_purchased.installed = true;
+        assert_eq!(
+            record_status(&installed_and_purchased),
+            "Installed locally · Purchased on itch.io"
+        );
+
+        let mut historical = sample_record(Source::Itch);
+        historical.owned = true;
+        historical.active_owned = false;
+        assert_eq!(record_status(&historical), "Historical observation");
+    }
+
+    #[test]
+    fn game_state_line_distinguishes_launchable_from_broken_launch_target() {
+        let mut installed_rec = sample_record(Source::Steam);
+        installed_rec.installed = true;
+
+        let launchable_game = sample_game(
+            vec![installed_rec.clone()],
+            vec![LaunchProfile {
+                id: "p1".into(),
+                label: "Steam".into(),
+                preferred: true,
+                target: LaunchTarget::Steam { app_id: 400 },
+            }],
+        );
+        assert_eq!(
+            game_state_line(&launchable_game),
+            "Installed and launchable"
+        );
+
+        let broken_game = sample_game(vec![installed_rec], vec![]);
+        assert_eq!(
+            game_state_line(&broken_game),
+            "Installed, launch target needs repair"
+        );
+
+        let mut owned_rec = sample_record(Source::Gog);
+        owned_rec.owned = true;
+        owned_rec.active_owned = true;
+        assert_eq!(
+            game_state_line(&sample_game(vec![owned_rec], vec![])),
+            "Owned but not installed"
+        );
+
+        let mut sub_rec = sample_record(Source::Xbox);
+        sub_rec.subscription = true;
+        assert_eq!(
+            game_state_line(&sample_game(vec![sub_rec], vec![])),
+            "Subscription access"
+        );
+
+        let mut hist_rec = sample_record(Source::Epic);
+        hist_rec.owned = true;
+        hist_rec.active_owned = false;
+        assert_eq!(
+            game_state_line(&sample_game(vec![hist_rec], vec![])),
+            "Historical ownership observation only"
+        );
+    }
 }

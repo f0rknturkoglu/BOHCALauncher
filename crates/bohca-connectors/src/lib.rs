@@ -96,7 +96,7 @@ pub fn account_capabilities(source: Source) -> AccountCapabilities {
                 "Native Microsoft Store license collection. Direct perpetual Full licenses and verified PC Game Pass / Ultimate catalog access are separate; access expires locally after 24 hours without refresh."
             }
             Source::Itch => {
-                "Official itch.io HTTP API sync via personal API key (protected in Windows Credential Manager) or optional OAuth 2.0 loopback, plus local butler.db cave discovery."
+                "Official itch.io HTTP API sync via OAuth 2.0 Authorization Code + PKCE S256 (with a configured Client ID) or personal API key (protected in Windows Credential Manager), plus local butler.db cave discovery."
             }
             Source::Ubisoft => {
                 "Local installation discovery via Ubisoft Connect registry keys and read-only configuration cache enrichment. Uninstalled account ownership requires private Ubisoft services and is not claimed."

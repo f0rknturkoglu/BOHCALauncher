@@ -1,10 +1,13 @@
 //! First-class itch.io connector:
 //! 1. Authenticated owned-library sync via the official itch.io HTTP API
-//!    (`https://api.itch.io/profile` and `https://api.itch.io/profile/owned-keys`).
-//! 2. Read-only local installation discovery from `%APPDATA%\itch\db\butler.db`,
-//!    `%APPDATA%\itch\apps`, and `.itch.toml` manifests without requiring `butlerd`.
+//!    (`https://api.itch.io/profile` and `https://api.itch.io/profile/owned-keys`)
+//!    using either a personal API key or official OAuth 2.0 Authorization Code + PKCE S256.
+//! 2. Read-only local installation discovery from `%APPDATA%\itch\db\butler.db`
+//!    and validated `.itch.toml` manifests without requiring `butlerd`.
 use super::*;
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashMap},
     fs,
@@ -16,6 +19,9 @@ use std::{
 const MAX_DB_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_CAVE_ROWS: usize = 10_000;
 const MAX_API_PAGES: u32 = 200;
+const ITCH_PER_PAGE: usize = 50;
+const MAX_OWNED_KEYS: usize = 50_000;
+const MAX_API_BODY_BYTES: usize = 8 * 1024 * 1024;
 
 pub struct Itch {
     pub appdata_dir: Option<PathBuf>,
@@ -27,46 +33,6 @@ impl Itch {
             appdata_dir: bohca_platform_windows::itch_appdata_path(),
         }
     }
-}
-
-#[derive(Deserialize)]
-struct ItchProfileEnvelope {
-    user: Option<ItchUser>,
-    #[serde(default)]
-    errors: Vec<String>,
-}
-
-#[derive(Deserialize)]
-struct ItchUser {
-    id: u64,
-    username: String,
-    #[serde(default)]
-    display_name: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct ItchOwnedKeysPage {
-    #[serde(default)]
-    owned_keys: Vec<ItchOwnedKey>,
-    #[serde(default)]
-    per_page: Option<usize>,
-    #[serde(default)]
-    errors: Vec<String>,
-}
-
-#[derive(Deserialize)]
-struct ItchOwnedKey {
-    #[serde(default)]
-    purchase_id: Option<u64>,
-    game: Option<ItchApiGame>,
-}
-
-#[derive(Deserialize)]
-struct ItchApiGame {
-    id: u64,
-    title: String,
-    #[serde(default)]
-    classification: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -86,6 +52,313 @@ pub struct ButlerCandidate {
     pub flavor: Option<String>,
 }
 
+/// Generate a cryptographically random 64-character hex nonce suitable for
+/// OAuth 2.0 `state` and PKCE `code_verifier` (RFC 7636 requires 43..=128 ASCII chars).
+pub fn pkce_nonce() -> String {
+    format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
+}
+
+/// Derive `BASE64URL(SHA256(code_verifier))` without padding for PKCE `S256`.
+pub fn pkce_challenge_s256(verifier: &str) -> String {
+    const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let bytes = Sha256::digest(verifier.as_bytes());
+    let mut out = String::with_capacity(43);
+    let mut bits = 0u32;
+    let mut n = 0;
+    for b in bytes {
+        bits = (bits << 8) | u32::from(b);
+        n += 8;
+        while n >= 6 {
+            n -= 6;
+            out.push(ALPHABET[((bits >> n) & 63) as usize] as char);
+        }
+    }
+    if n > 0 {
+        out.push(ALPHABET[((bits << (6 - n)) & 63) as usize] as char);
+    }
+    out
+}
+
+/// Build the official itch.io OAuth 2.0 Authorization Code + PKCE request URL.
+pub fn build_oauth_authorize_url(
+    client_id: &str,
+    redirect_uri: &str,
+    state: &str,
+    code_challenge: &str,
+) -> Result<url::Url> {
+    let client_id = client_id.trim();
+    ensure!(
+        !client_id.is_empty()
+            && client_id.len() <= 128
+            && client_id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_".contains(c)),
+        "Invalid itch.io OAuth Client ID"
+    );
+    ensure!(
+        !state.is_empty() && !code_challenge.is_empty(),
+        "Missing OAuth state or PKCE challenge"
+    );
+    let mut auth_url = url::Url::parse("https://itch.io/user/oauth")?;
+    auth_url
+        .query_pairs_mut()
+        .append_pair("client_id", client_id)
+        .append_pair("response_type", "code")
+        .append_pair("scope", "profile:me profile:owned")
+        .append_pair("redirect_uri", redirect_uri)
+        .append_pair("state", state)
+        .append_pair("code_challenge", code_challenge)
+        .append_pair("code_challenge_method", "S256");
+    Ok(auth_url)
+}
+
+/// Validate the first HTTP request line received by the loopback OAuth listener.
+/// Returns `Ok(None)` only for browser `/favicon.ico` probes so the listener can
+/// ignore them and wait for `/callback`. Returns `Ok(Some(code))` when a valid
+/// authorization code callback matching `expected_state` is received.
+pub fn validate_oauth_callback_request(
+    request_line: &str,
+    expected_state: &str,
+) -> Result<Option<String>> {
+    let line = request_line.trim();
+    let Some(rest) = line.strip_prefix("GET ") else {
+        bail!(AccountFailure::InvalidData);
+    };
+    let Some((target, version)) = rest.rsplit_once(' ') else {
+        bail!(AccountFailure::InvalidData);
+    };
+    ensure!(
+        matches!(version, "HTTP/1.1" | "HTTP/1.0"),
+        AccountFailure::InvalidData
+    );
+    if target == "/favicon.ico" {
+        return Ok(None);
+    }
+    let parsed = url::Url::parse(&format!("http://127.0.0.1{target}"))
+        .map_err(|_| AccountFailure::InvalidData)?;
+    ensure!(
+        parsed.path() == "/callback" && parsed.fragment().is_none(),
+        AccountFailure::InvalidData
+    );
+    let mut params = BTreeMap::new();
+    for (k, v) in parsed.query_pairs() {
+        ensure!(
+            params.insert(k.into_owned(), v.into_owned()).is_none(),
+            AccountFailure::InvalidData
+        );
+    }
+    // Never accept implicit access tokens in callbacks.
+    ensure!(
+        !params.contains_key("access_token") && !params.contains_key("token"),
+        AccountFailure::InvalidData
+    );
+    ensure!(
+        params.get("state").is_some_and(|s| s == expected_state),
+        AccountFailure::InvalidData
+    );
+    if let Some(err) = params.get("error") {
+        if err == "access_denied" {
+            return Err(anyhow::Error::new(AccountFailure::Cancelled)
+                .context("itch.io authorization was denied or cancelled in the browser"));
+        }
+        return Err(anyhow::Error::new(AccountFailure::Unavailable)
+            .context("itch.io authorization returned an OAuth error"));
+    }
+    for key in params.keys() {
+        ensure!(
+            matches!(key.as_str(), "code" | "state" | "scope"),
+            AccountFailure::InvalidData
+        );
+    }
+    let code = params
+        .get("code")
+        .map(String::as_str)
+        .map(str::trim)
+        .filter(|s| {
+            !s.is_empty()
+                && s.len() <= 512
+                && !s.chars().any(|c| c.is_control() || c.is_whitespace())
+        })
+        .ok_or(AccountFailure::InvalidData)?;
+    Ok(Some(code.to_owned()))
+}
+
+/// Validate the JSON body returned by `POST https://api.itch.io/oauth/token`.
+pub fn validate_oauth_token_response(json_body: &str) -> Result<String> {
+    ensure!(json_body.len() <= 65_536, AccountFailure::InvalidData);
+    let val: Value = serde_json::from_str(json_body).map_err(|_| AccountFailure::InvalidData)?;
+    let Some(obj) = val.as_object() else {
+        bail!(AccountFailure::InvalidData);
+    };
+    if let Some(errs) = obj.get("errors") {
+        if let Some(arr) = errs.as_array() {
+            if !arr.is_empty() {
+                let joined = arr
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join("; ")
+                    .to_ascii_lowercase();
+                if joined.contains("invalid")
+                    || joined.contains("expired")
+                    || joined.contains("unauthorized")
+                {
+                    bail!(AccountFailure::Expired);
+                }
+                bail!(AccountFailure::Unavailable);
+            }
+        } else if !errs.is_null() {
+            bail!(AccountFailure::InvalidData);
+        }
+    }
+    if let Some(err) = obj.get("error").and_then(Value::as_str) {
+        if err.eq_ignore_ascii_case("invalid_grant") || err.eq_ignore_ascii_case("invalid_client") {
+            bail!(AccountFailure::Expired);
+        }
+        bail!(AccountFailure::Unavailable);
+    }
+    if let Some(scope_val) = obj.get("scope") {
+        let scopes: Vec<&str> = if let Some(s) = scope_val.as_str() {
+            s.split(|c: char| c.is_whitespace() || c == ',').collect()
+        } else if let Some(arr) = scope_val.as_array() {
+            arr.iter().filter_map(Value::as_str).collect()
+        } else {
+            bail!(AccountFailure::InvalidData);
+        };
+        if !scopes.is_empty() {
+            ensure!(
+                scopes.contains(&"profile:me") && scopes.contains(&"profile:owned"),
+                AccountFailure::Expired
+            );
+        }
+    }
+    let token = obj
+        .get("access_token")
+        .or_else(|| obj.get("key").and_then(|k| k.get("key")))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| {
+            !s.is_empty()
+                && s.len() <= 512
+                && !s.chars().any(|c| c.is_control() || c.is_whitespace())
+        })
+        .ok_or(AccountFailure::InvalidData)?;
+    Ok(token.to_owned())
+}
+
+/// Exchange an authorization code and PKCE `code_verifier` for an itch.io access token.
+pub async fn exchange_oauth_code(
+    api_base: &str,
+    client_id: &str,
+    redirect_uri: &str,
+    code: &str,
+    code_verifier: &str,
+    cancel: &AtomicBool,
+) -> Result<String> {
+    check_cancel(cancel)?;
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent(concat!("BOHCA-Launcher/", env!("CARGO_PKG_VERSION")))
+        .timeout(Duration::from_secs(20))
+        .build()
+        .map_err(|_| AccountFailure::Unavailable)?;
+    let base = api_base.trim_end_matches('/');
+    let resp = client
+        .post(format!("{base}/oauth/token"))
+        .form(&[
+            ("grant_type", "authorization_code"),
+            ("code", code),
+            ("code_verifier", code_verifier),
+            ("redirect_uri", redirect_uri),
+            ("client_id", client_id),
+        ])
+        .send()
+        .await
+        .map_err(|_| AccountFailure::Unavailable)?;
+    check_cancel(cancel)?;
+    let status = resp.status().as_u16();
+    if matches!(status, 400 | 401 | 403) {
+        bail!(AccountFailure::Expired);
+    }
+    ensure!(resp.status().is_success(), AccountFailure::Unavailable);
+    let body = resp.text().await.map_err(|_| AccountFailure::Unavailable)?;
+    validate_oauth_token_response(&body)
+}
+
+/// Run the official OAuth 2.0 Authorization Code + PKCE S256 loopback flow
+/// in the user's system browser and exchange the resulting code for a token.
+pub async fn oauth_pkce_login(
+    api_base: &str,
+    client_id: &str,
+    cancel: &std::sync::Arc<AtomicBool>,
+) -> Result<String> {
+    let client_id = client_id.trim().to_owned();
+    let listener =
+        TcpListener::bind("127.0.0.1:0").context("Could not bind local loopback OAuth port")?;
+    listener.set_nonblocking(true)?;
+    let port = listener.local_addr()?.port();
+    let redirect = format!("http://127.0.0.1:{port}/callback");
+    let mut verifier = pkce_nonce();
+    let challenge = pkce_challenge_s256(&verifier);
+    let mut state = pkce_nonce();
+    let auth_url = build_oauth_authorize_url(&client_id, &redirect, &state, &challenge)?;
+    bohca_platform_windows::open_https_url(auth_url.as_str())?;
+
+    let cancel_wait = cancel.clone();
+    let expected_state = state.clone();
+    let code_res = tokio::task::spawn_blocking(move || -> Result<String> {
+        let deadline = std::time::Instant::now() + Duration::from_secs(120);
+        while std::time::Instant::now() < deadline {
+            check_cancel(&cancel_wait)?;
+            if let Ok((mut stream, _)) = listener.accept() {
+                stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let first_line = req.lines().next().unwrap_or_default();
+                match validate_oauth_callback_request(first_line, &expected_state) {
+                    Ok(None) => {
+                        let _ = stream.write_all(
+                            b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        );
+                        continue;
+                    }
+                    Ok(Some(code)) => {
+                        let resp = "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\n\r\nitch.io authorization code received. Return to BOHCA Launcher while verification completes.";
+                        let _ = stream.write_all(resp.as_bytes());
+                        return Ok(code);
+                    }
+                    Err(err) => {
+                        let resp = "HTTP/1.1 400 Bad Request\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\n\r\nitch.io sign-in was not completed. You may close this window and return to BOHCA Launcher.";
+                        let _ = stream.write_all(resp.as_bytes());
+                        return Err(err);
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        Err(anyhow::Error::new(AccountFailure::Unavailable)
+            .context("Timed out waiting for itch.io browser authorization"))
+    })
+    .await
+    .map_err(|_| AccountFailure::Unavailable)?;
+
+    let mut code = match code_res {
+        Ok(code) => code,
+        Err(e) => {
+            verifier.clear();
+            state.clear();
+            return Err(e);
+        }
+    };
+    let token_res =
+        exchange_oauth_code(api_base, &client_id, &redirect, &code, &verifier, cancel).await;
+    verifier.clear();
+    state.clear();
+    code.clear();
+    token_res
+}
+
 /// Verify an itch.io API token and fetch the complete paginated owned-keys
 /// inventory from `https://api.itch.io`.
 pub async fn fetch_owned_inventory(
@@ -96,11 +369,14 @@ pub async fn fetch_owned_inventory(
 ) -> Result<ConnectedInventory> {
     let token = token.trim();
     ensure!(
-        !token.is_empty() && token.len() <= 512 && !token.chars().any(char::is_control),
-        "itch.io API key is missing or invalid; configure your API key in Settings or Sources"
+        !token.is_empty()
+            && token.len() <= 512
+            && !token.chars().any(|c| c.is_control() || c.is_whitespace()),
+        "itch.io API credential is missing or invalid; configure your personal API key or OAuth Client ID in Settings"
     );
     let client = reqwest::Client::builder()
-        .user_agent("BOHCA-Launcher/0.6.0")
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent(concat!("BOHCA-Launcher/", env!("CARGO_PKG_VERSION")))
         .timeout(Duration::from_secs(20))
         .build()
         .map_err(|_| AccountFailure::Unavailable)?;
@@ -114,24 +390,7 @@ pub async fn fetch_owned_inventory(
     }
 
     let base = api_base.trim_end_matches('/');
-    let profile_resp = client
-        .get(format!("{base}/profile"))
-        .header("Authorization", format!("Bearer {token}"))
-        .send()
-        .await
-        .map_err(|_| AccountFailure::Unavailable)?;
-    if matches!(profile_resp.status().as_u16(), 401 | 403) {
-        bail!(AccountFailure::Expired);
-    }
-    ensure!(
-        profile_resp.status().is_success(),
-        AccountFailure::Unavailable
-    );
-    let profile_text = profile_resp
-        .text()
-        .await
-        .map_err(|_| AccountFailure::Unavailable)?;
-    let (user_id, label) = parse_profile_response(&profile_text)?;
+    let (user_id, label) = fetch_profile(&client, base, token, cancel).await?;
 
     let mut collector = ItchOwnedCollector::new(user_id, label);
     for page in 1..=MAX_API_PAGES {
@@ -144,50 +403,137 @@ pub async fn fetch_owned_inventory(
             });
         }
         let resp = client
-            .get(format!("{base}/profile/owned-keys?page={page}"))
+            .get(format!(
+                "{base}/profile/owned-keys?page={page}&per_page={ITCH_PER_PAGE}"
+            ))
             .header("Authorization", format!("Bearer {token}"))
             .send()
             .await
             .map_err(|_| AccountFailure::Unavailable)?;
+        check_cancel(cancel)?;
         if matches!(resp.status().as_u16(), 401 | 403) {
             bail!(AccountFailure::Expired);
         }
         ensure!(resp.status().is_success(), AccountFailure::Unavailable);
+        ensure!(
+            resp.content_length()
+                .is_none_or(|len| len <= MAX_API_BODY_BYTES as u64),
+            AccountFailure::InvalidData
+        );
         let body = resp.text().await.map_err(|_| AccountFailure::Unavailable)?;
         let has_more = collector.push_page(&body)?;
         if !has_more {
             break;
         }
     }
+
+    // Re-verify account profile at completion so identity cannot drift mid-sync.
+    let (final_user_id, _) = fetch_profile(&client, base, token, cancel).await?;
+    ensure!(final_user_id == user_id, AccountFailure::InvalidData);
+
     collector.finish()
 }
 
-pub fn parse_profile_response(json: &str) -> Result<(u64, String)> {
-    let env: ItchProfileEnvelope =
-        serde_json::from_str(json).map_err(|_| AccountFailure::InvalidData)?;
-    if !env.errors.is_empty() {
-        let joined = env.errors.join("; ");
-        if joined.to_ascii_lowercase().contains("invalid key")
-            || joined.to_ascii_lowercase().contains("unauthorized")
-        {
-            bail!(AccountFailure::Expired);
-        }
-        bail!(AccountFailure::Unavailable);
+async fn fetch_profile(
+    client: &reqwest::Client,
+    base: &str,
+    token: &str,
+    cancel: &AtomicBool,
+) -> Result<(u64, String)> {
+    check_cancel(cancel)?;
+    let profile_resp = client
+        .get(format!("{base}/profile"))
+        .header("Authorization", format!("Bearer {token}"))
+        .send()
+        .await
+        .map_err(|_| AccountFailure::Unavailable)?;
+    check_cancel(cancel)?;
+    if matches!(profile_resp.status().as_u16(), 401 | 403) {
+        bail!(AccountFailure::Expired);
     }
-    let user = env.user.ok_or(AccountFailure::InvalidData)?;
-    ensure!(user.id > 0, AccountFailure::InvalidData);
-    let label = user
-        .display_name
-        .as_deref()
+    ensure!(
+        profile_resp.status().is_success(),
+        AccountFailure::Unavailable
+    );
+    ensure!(
+        profile_resp
+            .content_length()
+            .is_none_or(|len| len <= MAX_API_BODY_BYTES as u64),
+        AccountFailure::InvalidData
+    );
+    let profile_text = profile_resp
+        .text()
+        .await
+        .map_err(|_| AccountFailure::Unavailable)?;
+    parse_profile_response(&profile_text)
+}
+
+pub fn parse_profile_response(json: &str) -> Result<(u64, String)> {
+    ensure!(
+        json.len() <= MAX_API_BODY_BYTES,
+        AccountFailure::InvalidData
+    );
+    let val: Value = serde_json::from_str(json).map_err(|_| AccountFailure::InvalidData)?;
+    let Some(obj) = val.as_object() else {
+        bail!(AccountFailure::InvalidData);
+    };
+    check_provider_errors(obj)?;
+    let Some(user_obj) = obj.get("user").and_then(Value::as_object) else {
+        bail!(AccountFailure::InvalidData);
+    };
+    let id = user_obj
+        .get("id")
+        .and_then(Value::as_u64)
+        .filter(|&id| id > 0)
+        .ok_or(AccountFailure::InvalidData)?;
+    let username = user_obj
+        .get("username")
+        .and_then(Value::as_str)
         .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| user.username.trim())
-        .to_owned();
+        .filter(|s| !s.is_empty() && !s.chars().any(char::is_control))
+        .ok_or(AccountFailure::InvalidData)?;
+    let display_name = match user_obj.get("display_name") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) => {
+            let trimmed = s.trim();
+            if trimmed.chars().any(char::is_control) {
+                bail!(AccountFailure::InvalidData);
+            }
+            (!trimmed.is_empty()).then_some(trimmed)
+        }
+        Some(_) => bail!(AccountFailure::InvalidData),
+    };
+    let label = display_name.unwrap_or(username).to_owned();
     ensure!(
         !label.is_empty() && label.len() <= 128 && !label.chars().any(char::is_control),
         AccountFailure::InvalidData
     );
-    Ok((user.id, label))
+    Ok((id, label))
+}
+
+fn check_provider_errors(obj: &serde_json::Map<String, Value>) -> Result<()> {
+    if let Some(errs) = obj.get("errors") {
+        let Some(arr) = errs.as_array() else {
+            bail!(AccountFailure::InvalidData);
+        };
+        if !arr.is_empty() {
+            let joined = arr
+                .iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join("; ")
+                .to_ascii_lowercase();
+            if joined.contains("invalid key")
+                || joined.contains("unauthorized")
+                || joined.contains("invalid token")
+                || joined.contains("jwt")
+            {
+                bail!(AccountFailure::Expired);
+            }
+            bail!(AccountFailure::Unavailable);
+        }
+    }
+    Ok(())
 }
 
 pub struct ItchOwnedCollector {
@@ -195,6 +541,9 @@ pub struct ItchOwnedCollector {
     label: String,
     games_by_id: BTreeMap<String, DiscoveredGame>,
     pages: u32,
+    expected_page: u32,
+    total_keys: usize,
+    completed_with_empty_page: bool,
 }
 
 impl ItchOwnedCollector {
@@ -204,46 +553,140 @@ impl ItchOwnedCollector {
             label,
             games_by_id: BTreeMap::new(),
             pages: 0,
+            expected_page: 1,
+            total_keys: 0,
+            completed_with_empty_page: false,
         }
     }
 
     /// Parse one `/profile/owned-keys` response page and return `true` if
-    /// another page should be requested.
+    /// another page must be requested.
+    ///
+    /// Per official itch.io server-side documentation, a page may contain fewer
+    /// than `per_page` keys even when additional pages exist. Pagination
+    /// continues until a structurally valid response with `"owned_keys": []` is
+    /// received.
     pub fn push_page(&mut self, json: &str) -> Result<bool> {
-        let parsed: ItchOwnedKeysPage =
-            serde_json::from_str(json).map_err(|_| AccountFailure::InvalidData)?;
-        if !parsed.errors.is_empty() {
-            bail!(AccountFailure::Unavailable);
+        ensure!(
+            !self.completed_with_empty_page && json.len() <= MAX_API_BODY_BYTES,
+            AccountFailure::InvalidData
+        );
+        let val: Value = serde_json::from_str(json).map_err(|_| AccountFailure::InvalidData)?;
+        let Some(obj) = val.as_object() else {
+            bail!(AccountFailure::InvalidData);
+        };
+        check_provider_errors(obj)?;
+
+        if let Some(page_val) = obj.get("page") {
+            let page_num = page_val.as_u64().ok_or(AccountFailure::InvalidData)?;
+            ensure!(
+                page_num == u64::from(self.expected_page),
+                AccountFailure::InvalidData
+            );
         }
+        if let Some(per_page_val) = obj.get("per_page") {
+            let per_page = per_page_val.as_u64().ok_or(AccountFailure::InvalidData)?;
+            ensure!((1..=500).contains(&per_page), AccountFailure::InvalidData);
+        }
+
+        let Some(items_val) = obj.get("owned_keys") else {
+            bail!(AccountFailure::InvalidData);
+        };
+        let Some(items) = items_val.as_array() else {
+            bail!(AccountFailure::InvalidData);
+        };
+        ensure!(items.len() <= 500, AccountFailure::InvalidData);
+        self.total_keys = self
+            .total_keys
+            .checked_add(items.len())
+            .ok_or(AccountFailure::InvalidData)?;
+        ensure!(
+            self.total_keys <= MAX_OWNED_KEYS,
+            AccountFailure::InvalidData
+        );
+
         self.pages += 1;
-        let count = parsed.owned_keys.len();
-        let per_page = parsed.per_page.unwrap_or(50).max(1);
-        for key in parsed.owned_keys {
-            let Some(game) = key.game else {
-                continue;
+        self.expected_page += 1;
+
+        if items.is_empty() {
+            self.completed_with_empty_page = true;
+            return Ok(false);
+        }
+
+        for item in items {
+            let Some(item_obj) = item.as_object() else {
+                bail!(AccountFailure::InvalidData);
             };
-            if game.id == 0 {
-                continue;
+            if let Some(key_id) = item_obj.get("id")
+                && !key_id.is_null()
+            {
+                ensure!(
+                    key_id.as_u64().is_some_and(|id| id > 0),
+                    AccountFailure::InvalidData
+                );
             }
-            let title = game.title.trim().to_owned();
-            if title.is_empty() || title.len() > 2048 || title.contains('\0') {
-                continue;
+            let purchase_id = match item_obj.get("purchase_id") {
+                None | Some(Value::Null) => None,
+                Some(Value::Number(n)) => {
+                    let pid = n.as_u64().ok_or(AccountFailure::InvalidData)?;
+                    (pid > 0).then_some(pid)
+                }
+                Some(_) => bail!(AccountFailure::InvalidData),
+            };
+            let Some(game_obj) = item_obj.get("game").and_then(Value::as_object) else {
+                bail!(AccountFailure::InvalidData);
+            };
+            let game_id = game_obj
+                .get("id")
+                .and_then(Value::as_u64)
+                .filter(|&id| id > 0)
+                .ok_or(AccountFailure::InvalidData)?;
+            if let Some(outer_gid) = item_obj.get("game_id")
+                && !outer_gid.is_null()
+            {
+                ensure!(
+                    outer_gid.as_u64() == Some(game_id),
+                    AccountFailure::InvalidData
+                );
             }
-            let source_id = game.id.to_string();
-            let claim_type = if key.purchase_id.is_some_and(|p| p > 0) {
+            let title = game_obj
+                .get("title")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && s.len() <= 2048 && !s.chars().any(char::is_control))
+                .ok_or(AccountFailure::InvalidData)?
+                .to_owned();
+            let content_type = match game_obj.get("classification") {
+                None | Some(Value::Null) => "game".to_owned(),
+                Some(Value::String(s)) => {
+                    let clean = s.trim();
+                    ensure!(
+                        !clean.chars().any(char::is_control) && clean.len() <= 64,
+                        AccountFailure::InvalidData
+                    );
+                    if clean.is_empty() {
+                        "game".to_owned()
+                    } else {
+                        clean.to_owned()
+                    }
+                }
+                Some(_) => bail!(AccountFailure::InvalidData),
+            };
+
+            let source_id = game_id.to_string();
+            let claim_type = if purchase_id.is_some() {
                 "purchase"
             } else {
                 "claimed_or_bundle"
             };
-            let content_type = game
-                .classification
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty() && !s.chars().any(char::is_control))
-                .unwrap_or("game")
-                .to_owned();
 
             if let Some(existing) = self.games_by_id.get_mut(&source_id) {
+                ensure!(
+                    existing.title == title
+                        && existing.identities.get("content_type").map(String::as_str)
+                            == Some(content_type.as_str()),
+                    AccountFailure::InvalidData
+                );
                 if claim_type == "purchase" {
                     existing
                         .identities
@@ -270,12 +713,14 @@ impl ItchOwnedCollector {
                 },
             );
         }
-        Ok(count >= per_page && self.pages < MAX_API_PAGES)
+
+        ensure!(self.pages < MAX_API_PAGES, AccountFailure::InvalidData);
+        Ok(true)
     }
 
     pub fn finish(self) -> Result<ConnectedInventory> {
         ensure!(
-            self.user_id > 0 && !self.label.is_empty(),
+            self.user_id > 0 && !self.label.is_empty() && self.completed_with_empty_page,
             AccountFailure::InvalidData
         );
         let mut games = Vec::with_capacity(self.games_by_id.len());
@@ -303,66 +748,6 @@ impl ItchOwnedCollector {
             },
         })
     }
-}
-
-/// Optional OAuth 2.0 loopback token receiver when a user has configured an
-/// itch.io OAuth `client_id` (`https://itch.io/user/oauth`).
-/// Because itch.io's implicit OAuth returns `#access_token=...` in the URL
-/// fragment, the local loopback page extracts `location.hash` in-browser and
-/// posts it back to `127.0.0.1` over loopback only.
-pub fn oauth_loopback_token(client_id: &str, cancel: &AtomicBool) -> Result<String> {
-    let client_id = client_id.trim();
-    ensure!(
-        !client_id.is_empty()
-            && client_id.len() <= 128
-            && client_id
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || "-_".contains(c)),
-        "Invalid itch.io OAuth Client ID"
-    );
-    let listener = TcpListener::bind("127.0.0.1:0")?;
-    listener.set_nonblocking(true)?;
-    let port = listener.local_addr()?.port();
-    let redirect = format!("http://127.0.0.1:{port}/callback");
-    let mut auth_url = url::Url::parse("https://itch.io/user/oauth")?;
-    auth_url
-        .query_pairs_mut()
-        .append_pair("client_id", client_id)
-        .append_pair("scope", "profile:me profile:owned")
-        .append_pair("response_type", "token")
-        .append_pair("redirect_uri", &redirect);
-    bohca_platform_windows::open_https_url(auth_url.as_str())?;
-
-    let deadline = std::time::Instant::now() + Duration::from_secs(120);
-    while std::time::Instant::now() < deadline {
-        check_cancel(cancel)?;
-        if let Ok((mut stream, _)) = listener.accept() {
-            stream.set_read_timeout(Some(Duration::from_secs(5)))?;
-            let mut buf = [0u8; 4096];
-            let n = stream.read(&mut buf).unwrap_or(0);
-            let req = String::from_utf8_lossy(&buf[..n]);
-            let first_line = req.lines().next().unwrap_or_default();
-            if let Some(rest) = first_line.strip_prefix("GET /token?access_token=") {
-                let token = rest
-                    .split_whitespace()
-                    .next()
-                    .unwrap_or_default()
-                    .split('&')
-                    .next()
-                    .unwrap_or_default()
-                    .trim();
-                let resp = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\nitch.io connected! You may close this tab and return to BOHCA Launcher.";
-                let _ = stream.write_all(resp.as_bytes());
-                ensure!(!token.is_empty(), "Empty token received from itch.io OAuth");
-                return Ok(token.to_owned());
-            } else {
-                let html = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n<!doctype html><html><body style='background:#0c1017;color:#eef3fb;font-family:sans-serif;padding:32px'><h3>Completing itch.io sign-in...</h3><script>const h=new URLSearchParams(location.hash.slice(1));const t=h.get('access_token');if(t){location.replace('/token?access_token='+encodeURIComponent(t));}else{document.body.innerHTML='<h3>No access_token found in callback URL.</h3>';}</script></body></html>";
-                let _ = stream.write_all(html.as_bytes());
-            }
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    bail!("Timed out waiting for itch.io browser authorization")
 }
 
 impl Connector for Itch {
@@ -400,16 +785,23 @@ impl Connector for Itch {
         }
 
         let mut by_id: HashMap<String, DiscoveredGame> = HashMap::new();
+        let mut cave_paths = HashSet::new();
         let db_path = root.join("db").join("butler.db");
         if db_path.is_file() {
             match discover_from_butler_db(&db_path, cancel) {
-                Ok((games, warnings)) => {
+                Ok((games, warnings, complete)) => {
+                    if !complete {
+                        snapshot.complete = false;
+                    }
                     for w in warnings {
                         if snapshot.warnings.len() < 50 {
                             snapshot.warnings.push(w);
                         }
                     }
                     for g in games {
+                        if let Some(p) = &g.install_path {
+                            cave_paths.insert(norm_itch_path(p));
+                        }
                         by_id.insert(g.source_id.clone(), g);
                     }
                 }
@@ -421,8 +813,17 @@ impl Connector for Itch {
                     ));
                 }
             }
+        } else {
+            snapshot.complete = false;
+            snapshot.warnings.push(format!(
+                "itch.io butler.db not found at {}; previous database-backed installations retained",
+                db_path.display()
+            ));
         }
 
+        // Only accept subdirectories under `apps/` when they are not already
+        // represented by a butler.db cave AND contain a validated `.itch.toml`
+        // manifest pointing to a verified `.exe` inside the folder.
         let apps_dir = root.join("apps");
         if apps_dir.is_dir()
             && let Ok(entries) = fs::read_dir(&apps_dir)
@@ -436,35 +837,32 @@ impl Connector for Itch {
                 let Some(folder_name) = path.file_name().and_then(|n| n.to_str()) else {
                     continue;
                 };
-                if by_id
-                    .values()
-                    .any(|g| g.install_path.as_deref() == Some(path.as_path()))
-                {
+                let norm = norm_itch_path(&path);
+                if cave_paths.contains(&norm) {
                     continue;
                 }
-                let exe = resolve_itch_executable(&path, None);
-                let launch = exe
-                    .as_ref()
-                    .map(|(exe_path, args)| LaunchTarget::Executable {
-                        path: exe_path.clone(),
-                        args: args.clone(),
-                        working_dir: Some(path.clone()),
-                    });
-                if let Some(target) = &launch
-                    && target.validate().is_err()
-                {
+                let Some((exe_path, args)) = resolve_itch_toml_executable(&path) else {
+                    continue;
+                };
+                let launch = LaunchTarget::Executable {
+                    path: exe_path.clone(),
+                    args,
+                    working_dir: Some(path.clone()),
+                };
+                if launch.validate().is_err() {
                     continue;
                 }
                 let source_id = format!("local:{folder_name}");
                 let mut identities = BTreeMap::new();
-                identities.insert("product_id".into(), source_id.clone());
+                identities.insert("install_folder".into(), folder_name.to_owned());
+                cave_paths.insert(norm);
                 by_id.entry(source_id.clone()).or_insert(DiscoveredGame {
                     identities,
                     source_id,
                     title: folder_name.replace(['-', '_'], " "),
                     install_path: Some(path),
-                    executable: exe.map(|(p, _)| p),
-                    launch,
+                    executable: Some(exe_path),
+                    launch: Some(launch),
                     owned: false,
                     subscription: false,
                     imported_playtime_seconds: None,
@@ -478,13 +876,21 @@ impl Connector for Itch {
     }
 }
 
+fn norm_itch_path(path: &Path) -> String {
+    path.to_string_lossy()
+        .replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_ascii_lowercase()
+}
+
 fn discover_from_butler_db(
     db_path: &Path,
     cancel: &AtomicBool,
-) -> Result<(Vec<DiscoveredGame>, Vec<String>)> {
+) -> Result<(Vec<DiscoveredGame>, Vec<String>, bool)> {
     let replica = open_butler_replica(db_path, cancel)?;
     let conn = &replica.conn;
     let mut warnings = Vec::new();
+    let mut complete = true;
 
     let mut locations: HashMap<String, PathBuf> = HashMap::new();
     if let Ok(mut stmt) = conn.prepare("SELECT id, path FROM install_locations LIMIT 1000")
@@ -514,6 +920,7 @@ fn discover_from_butler_db(
         check_cancel(cancel)?;
         count += 1;
         if count > MAX_CAVE_ROWS {
+            complete = false;
             warnings.push("itch.io cave row limit exceeded; scan is partial".into());
             break;
         }
@@ -550,14 +957,37 @@ fn discover_from_butler_db(
         };
 
         let Some(install_dir) = install_dir.filter(|p| p.is_absolute()) else {
+            complete = false;
+            warnings.push(format!(
+                "itch.io cave for game {game_id} has no valid install path"
+            ));
             continue;
         };
-        let available = install_dir.is_dir();
-        if !available {
+        if !install_dir.is_dir() {
+            complete = false;
             warnings.push(format!(
                 "itch.io installation directory unavailable for game {game_id}: {}",
                 install_dir.display()
             ));
+            continue;
+        }
+
+        let Some((exe_path, args)) = resolve_itch_executable(&install_dir, verdict.as_ref()) else {
+            complete = false;
+            warnings.push(format!(
+                "itch.io installation for game {game_id} has no verified executable in {}",
+                install_dir.display()
+            ));
+            continue;
+        };
+        let launch = LaunchTarget::Executable {
+            path: exe_path.clone(),
+            args,
+            working_dir: Some(install_dir.clone()),
+        };
+        if let Err(e) = launch.validate() {
+            complete = false;
+            warnings.push(format!("itch.io {game_id}: {e}"));
             continue;
         }
 
@@ -570,21 +1000,6 @@ fn discover_from_butler_db(
                 .unwrap_or("itch.io Game")
                 .to_owned()
         };
-
-        let resolved_exe = resolve_itch_executable(&install_dir, verdict.as_ref());
-        let launch = resolved_exe
-            .as_ref()
-            .map(|(exe_path, args)| LaunchTarget::Executable {
-                path: exe_path.clone(),
-                args: args.clone(),
-                working_dir: Some(install_dir.clone()),
-            });
-        if let Some(target) = &launch
-            && let Err(e) = target.validate()
-        {
-            warnings.push(format!("itch.io {game_id}: {e}"));
-            continue;
-        }
 
         let source_id = game_id.to_string();
         let mut identities = BTreeMap::new();
@@ -604,43 +1019,58 @@ fn discover_from_butler_db(
             source_id,
             title,
             install_path: Some(install_dir),
-            executable: resolved_exe.map(|(p, _)| p),
-            launch,
+            executable: Some(exe_path),
+            launch: Some(launch),
             owned: false,
             subscription: false,
             imported_playtime_seconds: None,
         });
     }
-    Ok((games, warnings))
+    Ok((games, warnings, complete))
+}
+
+fn resolve_itch_toml_executable(install_dir: &Path) -> Option<(PathBuf, Vec<String>)> {
+    let manifest_path = install_dir.join(".itch.toml");
+    if !manifest_path.is_file() {
+        return None;
+    }
+    let text = read_bounded(&manifest_path).ok()?;
+    let (rel, args) = parse_itch_toml_play_action(&text)?;
+    let candidate = child_path(install_dir, &rel.replace('/', "\\")).ok()?;
+    if candidate.is_file()
+        && candidate
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+    {
+        Some((candidate, args))
+    } else {
+        None
+    }
 }
 
 /// Resolve the primary executable and optional launch arguments from `.itch.toml`,
 /// butler `verdict` candidates, or a shallow directory scan.
+/// Scripts, shell commands, and non-`.exe` targets are never accepted.
 pub fn resolve_itch_executable(
     install_dir: &Path,
     verdict: Option<&ButlerVerdict>,
 ) -> Option<(PathBuf, Vec<String>)> {
-    let manifest_path = install_dir.join(".itch.toml");
-    if manifest_path.is_file()
-        && let Ok(text) = read_bounded(&manifest_path)
-        && let Some((rel, args)) = parse_itch_toml_play_action(&text)
-        && let Ok(candidate) = child_path(install_dir, &rel.replace('/', "\\"))
-        && candidate.is_file()
-    {
-        return Some((candidate, args));
+    if let Some(found) = resolve_itch_toml_executable(install_dir) {
+        return Some(found);
     }
 
     if let Some(v) = verdict {
         for cand in &v.candidates {
             if cand.flavor.as_deref().is_some_and(|f| {
-                !f.eq_ignore_ascii_case("windows")
-                    && !f.eq_ignore_ascii_case("pe")
-                    && !f.eq_ignore_ascii_case("script")
+                !f.eq_ignore_ascii_case("windows") && !f.eq_ignore_ascii_case("pe")
             }) {
                 continue;
             }
             if let Ok(candidate) = child_path(install_dir, &cand.path.replace('/', "\\"))
                 && candidate.is_file()
+                && candidate
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("exe"))
             {
                 return Some((candidate, vec![]));
             }
@@ -683,6 +1113,7 @@ fn parse_itch_toml_play_action(toml_text: &str) -> Option<(String, Vec<String>)>
     for block in toml_text.split("[[actions]]").skip(1) {
         let mut name = String::new();
         let mut path = String::new();
+        let mut platform = String::new();
         let mut args = Vec::new();
         for raw_line in block.lines() {
             let line = raw_line.split('#').next().unwrap_or_default().trim();
@@ -695,6 +1126,7 @@ fn parse_itch_toml_play_action(toml_text: &str) -> Option<(String, Vec<String>)>
                 match key {
                     "name" => name = val.to_owned(),
                     "path" => path = val.to_owned(),
+                    "platform" => platform = val.to_owned(),
                     "args" => {
                         let inner = v.trim().trim_start_matches('[').trim_end_matches(']');
                         for item in inner.split(',') {
@@ -708,13 +1140,17 @@ fn parse_itch_toml_play_action(toml_text: &str) -> Option<(String, Vec<String>)>
                 }
             }
         }
-        if !path.is_empty() {
-            if name.eq_ignore_ascii_case("play") || best_path.is_none() {
-                best_path = Some(path);
-                best_args = args;
-                if name.eq_ignore_ascii_case("play") {
-                    break;
-                }
+        if !platform.is_empty() && !platform.eq_ignore_ascii_case("windows") {
+            continue;
+        }
+        if !path.is_empty()
+            && path.to_ascii_lowercase().ends_with(".exe")
+            && (name.eq_ignore_ascii_case("play") || best_path.is_none())
+        {
+            best_path = Some(path);
+            best_args = args;
+            if name.eq_ignore_ascii_case("play") {
+                break;
             }
         }
     }
@@ -790,7 +1226,94 @@ mod tests {
     use super::*;
 
     #[test]
-    fn itch_owned_keys_deduplicates_and_tracks_purchase_provenance() -> Result<()> {
+    fn oauth_pkce_authorize_url_and_callback_validation_enforce_state_and_code() -> Result<()> {
+        let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+        let challenge = pkce_challenge_s256(verifier);
+        // RFC 7636 Appendix B test vector
+        assert_eq!(challenge, "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
+
+        let url = build_oauth_authorize_url(
+            "bohca_client_123",
+            "http://127.0.0.1:49152/callback",
+            "state_expected_abc",
+            &challenge,
+        )?;
+        let q: BTreeMap<_, _> = url.query_pairs().into_owned().collect();
+        assert_eq!(q.get("response_type").map(String::as_str), Some("code"));
+        assert_eq!(
+            q.get("code_challenge_method").map(String::as_str),
+            Some("S256")
+        );
+        assert_eq!(
+            q.get("code_challenge").map(String::as_str),
+            Some(challenge.as_str())
+        );
+        assert_eq!(
+            q.get("scope").map(String::as_str),
+            Some("profile:me profile:owned")
+        );
+
+        // Valid authorization code callback
+        let code = validate_oauth_callback_request(
+            "GET /callback?code=auth_code_xyz&state=state_expected_abc HTTP/1.1",
+            "state_expected_abc",
+        )?;
+        assert_eq!(code.as_deref(), Some("auth_code_xyz"));
+
+        // Mismatched state is rejected
+        assert!(
+            validate_oauth_callback_request(
+                "GET /callback?code=auth_code_xyz&state=wrong_state HTTP/1.1",
+                "state_expected_abc",
+            )
+            .is_err()
+        );
+
+        // Implicit access_token in callback is rejected
+        assert!(
+            validate_oauth_callback_request(
+                "GET /callback?access_token=secret&state=state_expected_abc HTTP/1.1",
+                "state_expected_abc",
+            )
+            .is_err()
+        );
+
+        // Duplicate state or code parameters are rejected
+        assert!(
+            validate_oauth_callback_request(
+                "GET /callback?code=a&code=b&state=state_expected_abc HTTP/1.1",
+                "state_expected_abc",
+            )
+            .is_err()
+        );
+
+        // User denial maps to AccountFailure::Cancelled
+        let Err(denied) = validate_oauth_callback_request(
+            "GET /callback?error=access_denied&state=state_expected_abc HTTP/1.1",
+            "state_expected_abc",
+        ) else {
+            bail!("Expected access_denied callback to return Err");
+        };
+        assert!(matches!(
+            denied.downcast_ref::<AccountFailure>(),
+            Some(AccountFailure::Cancelled)
+        ));
+
+        // Token response validation rejects errors/missing scopes and extracts valid token
+        assert!(validate_oauth_token_response(r#"{"error":"invalid_grant"}"#).is_err());
+        assert!(
+            validate_oauth_token_response(r#"{"access_token":"tok_123","scope":"profile:me"}"#)
+                .is_err()
+        );
+        let tok = validate_oauth_token_response(
+            r#"{"access_token":"tok_valid_456","scope":"profile:me profile:owned","token_type":"Bearer"}"#,
+        )?;
+        assert_eq!(tok, "tok_valid_456");
+        Ok(())
+    }
+
+    #[test]
+    fn itch_owned_keys_continues_across_short_pages_until_empty_terminal_page() -> Result<()> {
         let profile_json =
             r#"{"user":{"id":424242,"username":"indiefan","display_name":"Indie Fan"}}"#;
         let (uid, label) = parse_profile_response(profile_json)?;
@@ -798,30 +1321,42 @@ mod tests {
         assert_eq!(label, "Indie Fan");
 
         let mut collector = ItchOwnedCollector::new(uid, label);
-        // Page 1 has two keys for game 1001 (one bundle claim, one direct purchase)
-        // and one key for game 2002 (bundle/claim only).
+        // Page 1 has per_page=50 but only 1 item (a short nonempty page!).
+        // Per itch.io docs, pagination MUST continue until an empty owned_keys array is returned.
         let page1 = r#"{
-            "per_page": 2,
+            "page": 1,
+            "per_page": 50,
             "owned_keys": [
-                {"id": 999001, "game_id": 1001, "game": {"id": 1001, "title": "Celeste", "classification": "game"}},
-                {"id": 999002, "game_id": 2002, "game": {"id": 2002, "title": "A Short Hike", "classification": "game"}}
+                {"id": 999001, "game_id": 1001, "game": {"id": 1001, "title": "Celeste", "classification": "game"}}
             ]
         }"#;
-        let more = collector.push_page(page1)?;
-        assert!(more);
+        assert!(collector.push_page(page1)?);
+        // Calling finish before receiving an empty terminal page must fail!
+        let mut premature = ItchOwnedCollector::new(uid, "Indie Fan".into());
+        assert!(premature.push_page(page1)?);
+        assert!(premature.finish().is_err());
 
+        // Page 2 also has fewer than per_page items, including a duplicate key for game 1001 with purchase_id
+        // and a second game 2002.
         let page2 = r#"{
-            "per_page": 2,
+            "page": 2,
+            "per_page": 50,
             "owned_keys": [
-                {"id": 999003, "purchase_id": 555, "game_id": 1001, "game": {"id": 1001, "title": "Celeste", "classification": "game"}}
+                {"id": 999002, "purchase_id": 555, "game_id": 1001, "game": {"id": 1001, "title": "Celeste", "classification": "game"}},
+                {"id": 999003, "game_id": 2002, "game": {"id": 2002, "title": "A Short Hike", "classification": "game"}}
             ]
         }"#;
-        let more2 = collector.push_page(page2)?;
-        assert!(!more2);
+        assert!(collector.push_page(page2)?);
+
+        // Page 3 is the valid empty terminal page.
+        let page3 = r#"{"page": 3, "per_page": 50, "owned_keys": []}"#;
+        assert!(!collector.push_page(page3)?);
 
         let inv = collector.finish()?;
         assert_eq!(inv.account_key, "itch:424242");
         assert_eq!(inv.mode, ConnectionMode::ItchApi);
+        assert_eq!(inv.pages, 3);
+        assert!(inv.complete);
         assert_eq!(inv.inventory.snapshot.games.len(), 2);
 
         let celeste = inv
@@ -839,12 +1374,12 @@ mod tests {
                 .map(String::as_str),
             Some("purchase")
         );
-        // Ensure raw download key IDs (999001, 999003) are never stored in identities.
+        // Ensure raw download key IDs (999001, 999002) are never stored in identities.
         assert!(
             !celeste
                 .identities
                 .values()
-                .any(|v| v.contains("999001") || v.contains("999003"))
+                .any(|v| v.contains("999001") || v.contains("999002"))
         );
 
         let hike = inv
@@ -862,14 +1397,64 @@ mod tests {
     }
 
     #[test]
-    fn itch_discovers_local_butler_caves_and_itch_toml() -> Result<()> {
+    fn itch_owned_keys_rejects_missing_or_wrong_type_collection_and_page_cap_overflow() {
+        let mut c1 = ItchOwnedCollector::new(1, "User".into());
+        assert!(c1.push_page(r#"{}"#).is_err());
+
+        let mut c2 = ItchOwnedCollector::new(1, "User".into());
+        assert!(c2.push_page(r#"{"owned_keys": null}"#).is_err());
+
+        let mut c3 = ItchOwnedCollector::new(1, "User".into());
+        assert!(c3.push_page(r#"{"owned_keys": {"id": 1}}"#).is_err());
+
+        let mut c4 = ItchOwnedCollector::new(1, "User".into());
+        assert!(
+            c4.push_page(r#"{"owned_keys": [{"id": 1, "game": null}]}"#)
+                .is_err()
+        );
+
+        // Contradictory title for same game ID is rejected
+        let mut c5 = ItchOwnedCollector::new(1, "User".into());
+        assert!(
+            c5.push_page(
+                r#"{"owned_keys": [
+                    {"id": 1, "game": {"id": 10, "title": "Alpha"}},
+                    {"id": 2, "game": {"id": 10, "title": "Beta"}}
+                ]}"#
+            )
+            .is_err()
+        );
+
+        // Reaching MAX_API_PAGES without a terminal empty page fails
+        let mut capped = ItchOwnedCollector::new(1, "User".into());
+        for page in 1..MAX_API_PAGES {
+            let body = format!(
+                r#"{{"page": {page}, "owned_keys": [{{"id": {page}, "game": {{"id": 10, "title": "Same Game"}}}}]}}"#
+            );
+            assert!(capped.push_page(&body).unwrap_or(false));
+        }
+        let overflow_body = format!(
+            r#"{{"page": {MAX_API_PAGES}, "owned_keys": [{{"id": 9999, "game": {{"id": 10, "title": "Same Game"}}}}]}}"#
+        );
+        assert!(capped.push_page(&overflow_body).is_err());
+        assert!(capped.finish().is_err());
+    }
+
+    #[test]
+    fn itch_discovers_local_butler_caves_and_rejects_unverified_app_folders() -> Result<()> {
         let temp = tempfile::tempdir()?;
         let appdata = temp.path().join("itch");
         let db_dir = appdata.join("db");
+        let apps_dir = appdata.join("apps");
         let loc_dir = temp.path().join("ItchGames");
         let game_dir = loc_dir.join("celeste");
+        let random_dir = apps_dir.join("random-unverified-folder");
         fs::create_dir_all(&db_dir)?;
         fs::create_dir_all(&game_dir)?;
+        fs::create_dir_all(&random_dir)?;
+
+        // Arbitrary folder under apps/ with a bare .exe but NO .itch.toml must NOT become a verified game.
+        fs::write(random_dir.join("something.exe"), b"MZ")?;
 
         let exe_path = game_dir.join("Celeste.exe");
         fs::write(&exe_path, b"MZ")?;

@@ -715,23 +715,23 @@ async fn run(
                                         let ctx_cred=ctx.clone();
                                         tasks.spawn(async move {
                                             let result=async {
-                                                let token=match platform::read_secret("itch_key")? {
-                                                    Some(token) if !token.trim().is_empty() => token,
+                                                let (mut token,from_oauth)=match platform::read_secret("itch_key")? {
+                                                    Some(token) if !token.trim().is_empty() => (token,false),
                                                     _ if interactive && !client_id.is_empty() => {
-                                                        let cancel_oauth=cancel.clone();
-                                                        let cid=client_id.clone();
-                                                        let token=tokio::task::spawn_blocking(move || {
-                                                            bohca_connectors::itch::oauth_loopback_token(&cid,&cancel_oauth)
-                                                        }).await.context("itch.io OAuth worker stopped")??;
-                                                        platform::save_secret("itch_key",&token)?;
-                                                        credentials(&events_cred,&ctx_cred);
-                                                        token
+                                                        let token=bohca_connectors::itch::oauth_pkce_login("https://api.itch.io",&client_id,&cancel).await?;
+                                                        (token,true)
                                                     }
                                                     _ => {
                                                         anyhow::bail!("Save an itch.io personal API key in Setup or Settings first (or configure an itch.io OAuth Client ID).");
                                                     }
                                                 };
-                                                bohca_connectors::itch::fetch_owned_inventory("https://api.itch.io",&token,&cancel,Some(&progress)).await
+                                                let inv_res=bohca_connectors::itch::fetch_owned_inventory("https://api.itch.io",&token,&cancel,Some(&progress)).await;
+                                                if from_oauth && inv_res.is_ok() {
+                                                    platform::save_secret("itch_key",&token)?;
+                                                    credentials(&events_cred,&ctx_cred);
+                                                }
+                                                token.clear();
+                                                inv_res
                                             }.await;
                                             Task::AccountSync{run,source,result}
                                         });
@@ -1123,6 +1123,10 @@ fn disconnect_account(
             Task::AccountDisconnected { source, result }
         });
     } else {
+        if source == Source::Itch {
+            let _ = platform::remove_secret("itch_key");
+            credentials(events, ctx);
+        }
         db.disconnect_snapshot(source)?;
         emit(events,ctx,Event::AccountProgress(AccountProgress{source,state:AccountState::NotConnected,message:"Disconnected from BOHCA. Historical records retained; other applications remain unchanged.".into()}));
     }
