@@ -23,6 +23,7 @@ fn start() -> Result<()> {
     let mut scan_local = false;
     let mut fps_override = None;
     let mut frame_latency = None;
+    let mut present_mode = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -57,9 +58,16 @@ fn start() -> Result<()> {
                 anyhow::ensure!((1..=3).contains(&value), "Frame latency must be 1–3");
                 frame_latency = Some(value);
             }
+            "--present-mode" => {
+                present_mode = Some(match args.next().as_deref() {
+                    Some("vsync") => eframe::wgpu::PresentMode::AutoVsync,
+                    Some("immediate") => eframe::wgpu::PresentMode::AutoNoVsync,
+                    _ => anyhow::bail!("--present-mode needs vsync or immediate"),
+                });
+            }
             "--help" | "-h" => {
                 println!(
-                    "BOHCA Launcher\n  --data-dir <absolute path>  Isolated library directory\n  --diagnose                  Validate/open storage without launching a window\n  --scan-local                Import Steam/Epic/GOG/Amazon local records, without launching games\n  --smoke-ui                  Close an idle native window after 8 seconds\n  --smoke-scroll              Close after an 8-second native scrolling measurement\n  --smoke-review              Review saved library surfaces offline, close after 8 seconds\n  --fps <60|120|144|240>       Temporary UI frame cap\n  --frame-latency <1|2|3>      Temporary swapchain latency override"
+                    "BOHCA Launcher\n  --data-dir <absolute path>  Isolated library directory\n  --diagnose                  Validate/open storage without launching a window\n  --scan-local                Import Steam/Epic/GOG/Amazon local records, without launching games\n  --smoke-ui                  Close an idle native window after 8 seconds\n  --smoke-scroll              Close after an 8-second native scrolling measurement\n  --smoke-review              Review saved library surfaces offline, close after 8 seconds\n  --fps <60|120|144|240>       Temporary UI frame cap\n  --frame-latency <1|2|3>      Temporary swapchain latency override\n  --present-mode <vsync|immediate>  Temporary presentation diagnostic"
                 );
                 return Ok(());
             }
@@ -139,10 +147,19 @@ fn start() -> Result<()> {
     if let Some(latency) = frame_latency {
         options.wgpu_options.surface.desired_maximum_frame_latency = Some(latency);
     }
+    if let Some(mode) = present_mode {
+        options.wgpu_options.surface.present_mode = mode;
+    }
     if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut options.wgpu_options.wgpu_setup {
         // Windows measurements favor DX12; retain wgpu's explicit environment override.
         setup.instance_descriptor.backends =
             eframe::wgpu::Backends::from_env().unwrap_or(eframe::wgpu::Backends::DX12);
+        // This renders the launcher, not the launched games. On hybrid laptops,
+        // preferring the discrete GPU can stall Present across adapters (30 FPS
+        // on the measured GTX 1050 Ti / HD 630 system). Prefer the integrated
+        // adapter for the UI; retain wgpu's explicit diagnostic/user override.
+        setup.power_preference = eframe::wgpu::PowerPreference::from_env()
+            .unwrap_or(eframe::wgpu::PowerPreference::LowPower);
         let descriptor = setup.device_descriptor.clone();
         setup.device_descriptor = std::sync::Arc::new(move |adapter| {
             let mut d = descriptor(adapter);
