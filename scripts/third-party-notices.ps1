@@ -6,7 +6,7 @@ if($LASTEXITCODE -ne 0){throw 'cargo metadata failed'}
 $text=[Text.StringBuilder]::new()
 [void]$text.AppendLine('BOHCA third-party notices. Includes build/dev/platform dependencies conservatively; not all are shipped in the binary.')
 $providerAssets=Join-Path $PSScriptRoot '..\crates\bohca-app\assets\providers'
-[void]$text.AppendLine("`n========================================`nBundled provider marks (PlayniteExtensions, MIT)")
+[void]$text.AppendLine("`n========================================`nBundled provider marks (see provenance and individual notices)")
 foreach($notice in 'README.md','LICENSE-PlayniteExtensions.md'){
     $noticePath=Join-Path $providerAssets $notice
     if(!(Test-Path -LiteralPath $noticePath)){throw "Required bundled-asset notice missing: $notice"}

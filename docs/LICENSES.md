@@ -19,10 +19,15 @@ development and other platform dependencies as well. Run the checks again
 when changing Cargo.lock. The unsigned alpha artifacts are local outputs;
 publishing, signing and a final release review remain separate actions.
 
-The five embedded provider PNG marks come from the MIT-licensed
+The store-provider PNG marks come from the MIT-licensed
 JosefNemec/PlayniteExtensions source at the commit recorded in
 `crates/bohca-app/assets/providers/README.md`. Its full license is retained beside
 the assets. `third-party-notices.ps1` includes both provenance and license in
 portable/installer notices. Marks identify their respective service owners;
 they do not imply provider endorsement. Segoe UI is loaded from the user's
 Windows installation, never bundled; no Apple font files are distributed.
+
+The SteamGridDB and Twitch identification icons are unchanged files from their
+official sites. Their source URLs are listed in the provider asset README; they
+are not relicensed under the PlayniteExtensions MIT notice. Packaging includes
+this separate provenance in its bundled asset notices.

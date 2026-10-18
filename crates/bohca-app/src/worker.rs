@@ -137,6 +137,22 @@ pub enum Command {
         description: String,
         tags: Vec<String>,
     },
+    Rate {
+        game: String,
+        score: Option<u8>,
+    },
+    SetTags {
+        game: String,
+        tags: Vec<String>,
+    },
+    TagView {
+        games: Vec<String>,
+        tag: String,
+    },
+    RenameTag {
+        old: String,
+        new: Option<String>,
+    },
     UnlockTitle(String),
     Favorite {
         game: String,
@@ -819,6 +835,10 @@ async fn run(
                         Command::UnlockArtwork{game,kind}=>db.unlock_artwork(&game,kind)?,
                                 Command::MetadataOverrides{game,values}=>db.set_metadata_overrides(&game,values.as_ref())?,
                                 Command::Favorite{game,value}=>db.set_favorite(&game,value)?,
+                                Command::Rate{game,score}=>db.set_user_rating(&game,score)?,
+                                Command::SetTags{game,tags}=>db.set_tags(&game,&tags)?,
+                                Command::TagView{games,tag}=>db.tag_view(&games,&tag)?,
+                                Command::RenameTag{old,new}=>db.rename_tag(&old,new.as_deref())?,
                                 Command::Profile{game,target}=>db.set_profile(&game,"Custom executable",&target)?,
                                 Command::Prefer{game,profile}=>db.prefer_profile(&game,&profile)?,
                                 Command::Launch{game,profile}=>{

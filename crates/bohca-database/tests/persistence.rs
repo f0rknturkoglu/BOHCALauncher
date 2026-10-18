@@ -1,6 +1,64 @@
 use anyhow::Result;
 use bohca_core::*;
 use bohca_database::Database;
+
+#[test]
+fn personal_rating_survives_metadata_unlock_and_export() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut db = Database::open(&dir.path().join("rating.db"))?;
+    apply(&mut db, &snapshot(Source::Steam, "10", "Rated game", true))?;
+    let id = db.library()?.remove(0).id;
+    db.set_user_rating(&id, Some(8))?;
+    assert!(db.set_user_rating(&id, Some(11)).is_err());
+    db.set_metadata_overrides(&id, None)?;
+    assert_eq!(
+        db.library()?[0]
+            .metadata
+            .get("user_rating")
+            .map(String::as_str),
+        Some("8")
+    );
+    let export = dir.path().join("rating.json");
+    db.export_json(&export)?;
+    let mut restored = Database::open(&dir.path().join("restored.db"))?;
+    restored.import_json(&export)?;
+    assert_eq!(
+        restored.library()?[0]
+            .metadata
+            .get("user_rating")
+            .map(String::as_str),
+        Some("8")
+    );
+    db.set_user_rating(&id, None)?;
+    assert!(!db.library()?[0].metadata.contains_key("user_rating"));
+    Ok(())
+}
+
+#[test]
+fn bulk_tags_merge_without_duplicates_and_rollback_when_full() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut db = Database::open(&dir.path().join("tags.db"))?;
+    apply(&mut db, &snapshot(Source::Steam, "10", "First", true))?;
+    apply(&mut db, &snapshot(Source::Gog, "20", "Second", true))?;
+    let ids: Vec<_> = db.library()?.iter().map(|g| g.id.clone()).collect();
+    db.tag_view(&ids, "Backlog")?;
+    db.tag_view(&ids, "Next")?;
+    db.rename_tag("Backlog", Some("Next"))?;
+    assert!(db.library()?.iter().all(|g| g.tags == ["Next"]));
+    db.rename_tag("Next", None)?;
+    assert!(db.library()?.iter().all(|g| g.tags.is_empty()));
+    db.set_tags(
+        &ids[1],
+        &(0..32).map(|i| format!("tag{i}")).collect::<Vec<_>>(),
+    )?;
+    assert!(db.tag_view(&ids, "Must roll back").is_err());
+    assert!(
+        db.library()?
+            .iter()
+            .all(|g| !g.tags.iter().any(|t| t == "Must roll back"))
+    );
+    Ok(())
+}
 fn snapshot(source: Source, id: &str, title: &str, complete: bool) -> Snapshot {
     Snapshot {
         source,

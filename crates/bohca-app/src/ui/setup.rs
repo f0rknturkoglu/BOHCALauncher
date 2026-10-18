@@ -18,6 +18,10 @@ const STEPS: [&str; 11] = [
 impl App {
     pub(super) fn setup_page(&mut self, ui: &mut egui::Ui) {
         let step = self.settings.setup_step.min(STEPS.len() - 1);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("SET UP YOUR LIBRARY").small().color(GOLD));
+            ui.weak("Optional integrations · saved as you go");
+        });
         ui.label(
             RichText::new(format!(
                 "Step {} of {} · {}",
@@ -98,45 +102,56 @@ impl App {
                     self.send(Command::SteamOwned);
                 }
             }
-            9 => group(
-                ui,
-                "Discover your installed games",
-                "Scan one source at a time. Existing accounts and manual edits stay intact.",
-                |ui| {
-                    for source in [
-                        Source::Steam,
-                        Source::Epic,
-                        Source::Gog,
-                        Source::Amazon,
-                        Source::Ubisoft,
-                        Source::BattleNet,
-                        Source::Itch,
-                    ] {
-                        let busy = self
-                            .data
-                            .sources
-                            .iter()
-                            .any(|s| s.source == source.key() && s.state == "running");
-                        if ui
-                            .add_enabled(
-                                !busy,
-                                egui::Button::new(format!("Scan {} installations", source.name())),
-                            )
-                            .clicked()
-                        {
-                            self.send(Command::Scan(source));
+            9 => {
+                group(
+                    ui,
+                    "Discover your installed games",
+                    "Scan one source at a time. Existing accounts and manual edits stay intact.",
+                    |ui| {
+                        for source in [
+                            Source::Steam,
+                            Source::Epic,
+                            Source::Gog,
+                            Source::Amazon,
+                            Source::Ubisoft,
+                            Source::BattleNet,
+                            Source::Itch,
+                        ] {
+                            let busy = self
+                                .data
+                                .sources
+                                .iter()
+                                .any(|s| s.source == source.key() && s.state == "running");
+                            if ui
+                                .add_enabled(
+                                    !busy,
+                                    egui::Button::new(format!(
+                                        "Scan {} installations",
+                                        source.name()
+                                    )),
+                                )
+                                .clicked()
+                            {
+                                self.send(Command::Scan(source));
+                            }
                         }
-                    }
-                    if ui.button("Choose Xbox / Windows applications").clicked() {
-                        self.send(Command::Packages);
-                    }
-                    ui.label(format!("{} games in your library", self.data.games.len()));
-                    ui.checkbox(
-                        &mut self.settings.sync_on_start,
-                        "Discover Steam installations when BOHCA starts",
-                    );
-                },
-            ),
+                        if ui.button("Choose Xbox / Windows applications").clicked() {
+                            self.send(Command::Packages);
+                        }
+                        ui.label(format!("{} games in your library", self.data.games.len()));
+                        egui::CollapsingHeader::new("itch.io · optional account key").show(ui,|ui| {
+                        self.setup_key(ui,"itch_key","itch.io inventory","Add your own key only if you use itch.io account synchronization.","https://itch.io/user/settings/api-keys");
+                        ui.label("Your itch.io OAuth Client ID (optional alternative to an API key)");
+                        ui.text_edit_singleline(&mut self.settings.itch_client_id);
+                        ui.hyperlink_to("Register your own OAuth application", "https://itch.io/user/settings/applications");
+                    });
+                        ui.checkbox(
+                            &mut self.settings.sync_on_start,
+                            "Discover Steam installations when BOHCA starts",
+                        );
+                    },
+                )
+            }
             _ => group(
                 ui,
                 "Your library is ready",
@@ -190,6 +205,8 @@ impl App {
     }
     fn setup_key(&mut self, ui: &mut egui::Ui, slot: &str, title: &str, help: &str, url: &str) {
         group(ui, title, help, |ui| {
+            credential_heading(ui, slot);
+            ui.add_space(8.);
             let configured = self.credentials.get(slot) == Some(&true);
             ui.label(if configured {
                 "Status: configured in Windows Credential Manager"
@@ -285,7 +302,7 @@ pub(super) fn key_instructions(ui: &mut egui::Ui, slot: &str, url: &str) {
             &[
                 "Sign in to SteamGridDB with your Steam account.",
                 "Open Profile → Preferences → API. Copy your API key (generate one if needed).",
-                "Paste the key below and choose Save securely. Covers and other artwork are now available.",
+                "Paste the key into the field above and choose Save securely. Covers and other artwork are now available.",
             ],
         ),
         "igdb_client_id" => (
@@ -293,7 +310,7 @@ pub(super) fn key_instructions(ui: &mut egui::Ui, slot: &str, url: &str) {
             &[
                 "Sign in to Twitch and enable two-factor authentication on your account.",
                 "Choose Register Your Application. Give it a name, use http://localhost as the redirect URL, choose a category, and set Client Type to Confidential.",
-                "Open Manage for the application. Copy its Client ID into this field and save it. Keep the Client Secret for the next step.",
+                "Open Manage for the application. Copy its Client ID into the field above and save it. Keep the Client Secret for the next step.",
             ],
         ),
         "igdb_token" => (
@@ -301,7 +318,7 @@ pub(super) fn key_instructions(ui: &mut egui::Ui, slot: &str, url: &str) {
             &[
                 "Use the same Twitch application's Client ID and Client Secret from Manage → New Secret.",
                 "Follow the official token guide below: send a POST to https://id.twitch.tv/oauth2/token with client_id, client_secret and grant_type=client_credentials.",
-                "Copy only access_token from the response into this field and save it. Replace it here when it expires; BOHCA does not need your Client Secret.",
+                "Copy only access_token from the response into the field above and save it. Replace it here when it expires; BOHCA does not need your Client Secret.",
             ],
         ),
         "steam_key" => (
@@ -371,5 +388,50 @@ pub(super) fn store_market(ui: &mut egui::Ui, market: &mut String) {
                 .hint_text("US"),
         );
         *market = market.to_ascii_uppercase();
+    });
+}
+
+fn credential_heading(ui: &mut egui::Ui, slot: &str) {
+    let (name, bytes): (&str, &[u8]) = match slot {
+        "steamgriddb" => (
+            "SteamGridDB",
+            include_bytes!("../../assets/providers/steamgriddb.png"),
+        ),
+        "igdb_client_id" | "igdb_token" => (
+            "IGDB · Twitch",
+            include_bytes!("../../assets/providers/twitch.png"),
+        ),
+        "steam_key" => ("Steam", include_bytes!("../../assets/providers/steam.png")),
+        "itch_key" => ("itch.io", include_bytes!("../../assets/providers/itch.png")),
+        _ => return,
+    };
+    let id = egui::Id::unique(("credential-logo", name));
+    let mut texture = ui.ctx().data(|d| d.get_temp::<egui::TextureHandle>(id));
+    if texture.is_none()
+        && let Ok(decoded) = image::load_from_memory(bytes)
+    {
+        let rgba = decoded
+            .resize(64, 64, image::imageops::FilterType::Triangle)
+            .to_rgba8();
+        let handle = ui.ctx().load_texture(
+            name,
+            egui::ColorImage::from_rgba_unmultiplied(
+                [rgba.width() as usize, rgba.height() as usize],
+                rgba.as_raw(),
+            ),
+            egui::TextureOptions::LINEAR,
+        );
+        ui.ctx().data_mut(|d| d.insert_temp(id, handle.clone()));
+        texture = Some(handle);
+    }
+    ui.horizontal(|ui| {
+        if let Some(texture) = texture {
+            ui.add(
+                egui::Image::new(&texture)
+                    .fit_to_exact_size(Vec2::splat(32.))
+                    .alt_text(format!("{name} logo")),
+            );
+        }
+        ui.label(RichText::new(name).size(22.).strong());
     });
 }

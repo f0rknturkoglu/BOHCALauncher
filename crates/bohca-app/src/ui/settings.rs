@@ -129,7 +129,7 @@ if ui.button("Clean unused artwork").clicked(){self.send(Command::CleanCache);}}
 if ui.button("Retry failed").clicked(){self.send(Command::RetryFailed);}
 if ui.button("Resume cancelled").clicked(){self.send(Command::ResumeJobs(None));}
 if ui.button("Cancel scans & jobs").clicked(){self.send(Command::Cancel);}});
-                            for job in self.data.jobs.iter().take(40){let title=self.data.games.iter().find(|g|g.id==job.game_id).map(|g|g.title.as_str()).unwrap_or("Hidden game");ui.label(format!("{title} · {} {} · {} · attempt {}",job.provider,job.asset_kind.key(),job.state,job.attempts)).on_hover_text(job.error.as_deref().unwrap_or(""));}
+                            self.metadata_jobs(ui, false);
                         });
                     }
                 }

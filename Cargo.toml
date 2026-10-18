@@ -51,6 +51,15 @@ opt-level = 2
 [profile.dev.package.epaint]
 opt-level = 2
 
+[profile.dev.package.egui]
+opt-level = 2
+
+[profile.dev.package.emath]
+opt-level = 2
+
+[profile.dev.package.bohca-app]
+opt-level = 1
+
 [profile.release]
 lto = "thin"
 codegen-units = 1

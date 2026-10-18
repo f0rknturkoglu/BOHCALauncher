@@ -409,6 +409,8 @@ mod tests {
             include_bytes!("../../assets/providers/ubisoft.png"),
             include_bytes!("../../assets/providers/battlenet.png"),
             include_bytes!("../../assets/providers/itch.png"),
+            include_bytes!("../../assets/providers/steamgriddb.png"),
+            include_bytes!("../../assets/providers/twitch.png"),
         ] {
             let image = image::load_from_memory(bytes)?;
             assert!(image.width() > 0 && image.height() > 0);

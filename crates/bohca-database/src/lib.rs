@@ -528,6 +528,69 @@ impl Database {
         )?;
         Ok(())
     }
+    pub fn set_user_rating(&self, game: &str, score: Option<u8>) -> Result<()> {
+        ensure!(
+            score.is_none_or(|v| (1..=10).contains(&v)),
+            "Rating must be between 1 and 10"
+        );
+        self.set_override(game, "user_rating", score.map(|v| v.to_string()).as_deref())
+    }
+    pub fn tag_view(&mut self, games: &[String], tag: &str) -> Result<()> {
+        let tag = tag.trim();
+        ensure!(
+            !tag.is_empty() && tag.len() <= 64 && !tag.chars().any(char::is_control),
+            "Tag must be 1–64 bytes"
+        );
+        ensure!(games.len() <= 100_000, "Too many games");
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "INSERT OR IGNORE INTO tags VALUES(?1,?2)",
+            params![Uuid::new_v4().to_string(), tag],
+        )?;
+        for game in games {
+            let count: i64 = tx.query_row(
+                "SELECT COUNT(*) FROM game_tags WHERE game_id=?1",
+                [game],
+                |r| r.get(0),
+            )?;
+            let exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM game_tags gt JOIN tags t ON t.id=gt.tag_id WHERE gt.game_id=?1 AND t.name=?2)",params![game,tag],|r|r.get(0))?;
+            ensure!(
+                count < 32 || exists,
+                "A game already has 32 tags; no changes applied"
+            );
+            tx.execute(
+                "INSERT OR IGNORE INTO game_tags SELECT ?1,id FROM tags WHERE name=?2",
+                params![game, tag],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+    pub fn rename_tag(&mut self, old: &str, new: Option<&str>) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        if let Some(new) = new {
+            let new = new.trim();
+            ensure!(
+                !new.is_empty() && new.len() <= 64 && !new.chars().any(char::is_control),
+                "Invalid tag name"
+            );
+            if old == new {
+                return Ok(());
+            }
+            tx.execute(
+                "INSERT OR IGNORE INTO tags VALUES(?1,?2)",
+                params![Uuid::new_v4().to_string(), new],
+            )?;
+            tx.execute("INSERT OR IGNORE INTO game_tags SELECT gt.game_id,t.id FROM game_tags gt JOIN tags original ON gt.tag_id=original.id CROSS JOIN tags t WHERE original.name=?1 AND t.name=?2",params![old,new])?;
+        }
+        tx.execute(
+            "DELETE FROM game_tags WHERE tag_id IN (SELECT id FROM tags WHERE name=?1)",
+            [old],
+        )?;
+        tx.execute("DELETE FROM tags WHERE name=?1", [old])?;
+        tx.commit()?;
+        Ok(())
+    }
     pub fn hide_game(&self, id: &str) -> Result<()> {
         self.conn.execute("INSERT INTO user_overrides VALUES(?1,'hidden','true',1) ON CONFLICT(game_id,field) DO UPDATE SET value='true'",[id])?;
         self.cancel_jobs(Some(id))?;
@@ -573,6 +636,9 @@ impl Database {
         }
         let tx = self.conn.transaction()?;
         for field in METADATA_FIELDS {
+            if field == "user_rating" {
+                continue;
+            }
             if let Some(value) = fields.and_then(|m| m.get(field)) {
                 tx.execute("INSERT INTO user_overrides VALUES(?1,?2,?3,1) ON CONFLICT(game_id,field) DO UPDATE SET value=excluded.value",params![game,field,value])?;
             } else {

@@ -170,7 +170,7 @@ impl Providers {
             .igdb_request(
                 client_id,
                 token,
-                format!("fields name,summary,genres.name,platforms.name,involved_companies.company.name,involved_companies.developer,involved_companies.publisher,first_release_date,aggregated_rating; where id = {id}; limit 1;"),
+                format!("fields name,summary,genres.name,platforms.name,involved_companies.company.name,involved_companies.developer,involved_companies.publisher,first_release_date,aggregated_rating,videos.video_id; where id = {id}; limit 1;"),
             )
             .await?;
         let game = rows
@@ -216,6 +216,17 @@ impl Providers {
         }
         if let Some(rating) = game.aggregated_rating.filter(|v| v.is_finite()) {
             fields.insert("rating".into(), format!("{rating:.1}"));
+        }
+        if let Some(video) = game.videos.iter().map(|v| v.video_id.as_str()).find(|id| {
+            id.len() == 11
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+        }) {
+            fields.insert(
+                "trailer_url".into(),
+                format!("https://www.youtube.com/watch?v={video}"),
+            );
         }
         Ok(MetadataResult {
             provider: "igdb".into(),
@@ -570,7 +581,14 @@ struct IgGame {
     involved_companies: Vec<InvolvedCompany>,
     first_release_date: Option<i64>,
     aggregated_rating: Option<f64>,
+    #[serde(default)]
+    videos: Vec<IgVideo>,
 }
+#[derive(Deserialize)]
+struct IgVideo {
+    video_id: String,
+}
+
 #[derive(Deserialize)]
 struct NamedValue {
     name: String,

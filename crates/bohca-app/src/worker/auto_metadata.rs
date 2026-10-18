@@ -103,7 +103,7 @@ fn missing_requests(
             {
                 continue;
             }
-        } else if !game.metadata.is_empty() {
+        } else if game.has_structured_information() {
             continue;
         }
         requests.push((game.id.clone(), kind));
@@ -165,6 +165,14 @@ mod tests {
         let (_, again) = prepare(&mut db, true, false)?;
         assert_eq!(again, 0);
         assert_eq!(db.jobs()?.len(), 4);
+        let game = db.library()?.remove(0);
+        db.set_user_rating(&game.id, Some(8))?;
+        db.approve_identity(&game.id, "igdb", "123")?;
+        let (_, info_queued) = prepare(&mut db, false, true)?;
+        assert_eq!(
+            info_queued, 1,
+            "A personal score must not suppress missing IGDB information"
+        );
         Ok(())
     }
     #[tokio::test]

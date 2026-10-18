@@ -383,6 +383,13 @@ impl FrameRate {
     }
 }
 impl Game {
+    /// User scores and media links do not substitute for provider game details.
+    pub fn has_structured_information(&self) -> bool {
+        self.metadata.iter().any(|(key, value)| {
+            !matches!(key.as_str(), "user_rating" | "trailer_url") && !value.trim().is_empty()
+        })
+    }
+
     pub fn launchable(&self, profile: &LaunchProfile) -> bool {
         if profile.target.validate().is_err() {
             return false;
@@ -735,6 +742,7 @@ pub struct SavedFilter {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    pub sidebar_collapsed: bool,
     pub setup_step: usize,
     pub setup_complete: bool,
     pub store_market: String,
@@ -753,6 +761,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            sidebar_collapsed: false,
             setup_step: 0,
             setup_complete: false,
             store_market: "US".into(),
@@ -842,13 +851,15 @@ pub struct MetadataResult {
     pub fields: BTreeMap<String, String>,
 }
 
-pub const METADATA_FIELDS: [&str; 6] = [
+pub const METADATA_FIELDS: [&str; 8] = [
     "genres",
     "platforms",
     "developers",
     "publishers",
     "release_date",
     "rating",
+    "user_rating",
+    "trailer_url",
 ];
 
 #[cfg(test)]
