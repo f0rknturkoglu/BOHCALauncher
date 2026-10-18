@@ -20,6 +20,7 @@ impl App {
                 match self.settings_section {
                     0=>self.setup_page(ui),
                     1=>{
+                        self.connection_overview(ui,true);
                         ui.label("Sign in on each provider's official page inside a separate BOHCA window.");
                         ui.small("Sessions are isolated from other applications. Passwords and MFA stay on the provider page. A restored library never verifies a login.");
                         if self.settings.offline {ui.colored_label(GOLD,"Offline mode is enabled. Disable it in General and save to sign in.");}
@@ -52,11 +53,14 @@ impl App {
                                 ui.label("Maximum frame rate");
                                 egui::ComboBox::from_id_salt("frame-rate").selected_text(format!("{} FPS",self.settings.frame_rate.fps())).show_ui(ui,|ui| {for rate in FrameRate::ALL{ui.selectable_value(&mut self.settings.frame_rate,rate,format!("{} FPS",rate.fps()));}});
                             });
+                            if ui.checkbox(&mut self.settings.hide_lower_priority_duplicates,"Hide duplicate entries by source priority").changed(){self.refilter();}
+                            ui.small("Steam → Xbox → Epic → GOG. Disable to review every entry. No records, metadata or profiles are deleted.");
                             ui.small("VSync stays enabled; idle windows redraw only when needed. Your monitor and GPU determine the actual display rate.");
                         });
                         group(ui,"Startup & connectivity","Choose when BOHCA contacts your services.",|ui| {
                             super::setup::store_market(ui,&mut self.settings.store_market);
                             ui.checkbox(&mut self.settings.sync_on_start,"Scan local Steam installations on startup");
+                            ui.checkbox(&mut self.settings.check_connections_on_start,"Check connections at startup and every 15 minutes");
                             ui.checkbox(&mut self.settings.offline,"Offline mode — pause provider requests");
                         });
                         group(ui,"Steam & itch.io options","Optional account inventory and additional installation locations.",|ui| {
@@ -70,14 +74,17 @@ impl App {
                     },
                     3=>{
                         group(ui,"Provider credentials","Saved in Windows Credential Manager, never in the library database or logs.",|ui| {
-                            egui::Grid::new("credential-status").num_columns(3).spacing([24.,12.]).show(ui,|ui| {
-                                for slot in ["steamgriddb","igdb_client_id","igdb_token","steam_key","itch_key"] {
-                                    ui.label(credential_label(slot));
-                                    let configured=self.credentials.get(slot)==Some(&true);
-                                    ui.label(RichText::new(if configured{"Configured"}else{"Not configured"}).color(if configured{Color32::from_rgb(64,176,125)}else{ui.visuals().weak_text_color()}));
-                                    if ui.add_enabled(configured,egui::Button::new("Remove")).clicked(){self.send(Command::RemoveSecret(slot.into()));} ui.end_row();
-                                }
-                            });
+                            for slot in ["steamgriddb","igdb_client_id","igdb_token","steam_key","itch_key"] {
+                                ui.push_id(("credential-status",slot),|ui| {
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.add_sized([180.,24.],egui::Label::new(credential_label(slot)));
+                                        let configured=self.credentials.get(slot)==Some(&true);
+                                        if configured {self.connection_status(ui,super::connection_health::key_id(slot));}else{ui.weak("Not configured");}
+                                        if ui.add_enabled(configured&&!self.settings.offline,egui::Button::new("Check now")).clicked(){self.send(Command::CheckConnections(Some(super::connection_health::key_id(slot).into())));}
+                                        if ui.add_enabled(configured,egui::Button::new("Remove")).clicked(){self.send(Command::RemoveSecret(slot.into()));}
+                                    });
+                                });
+                            }
                             ui.add_space(16.);ui.separator();ui.add_space(8.);
                             egui::ComboBox::from_id_salt("credential-slot").selected_text(credential_label(&self.secret_slot)).show_ui(ui,|ui| {for slot in ["steamgriddb","igdb_client_id","igdb_token","steam_key","itch_key"]{ui.selectable_value(&mut self.secret_slot,slot.into(),credential_label(slot));}});
                             super::setup::key_instructions(ui,&self.secret_slot,match self.secret_slot.as_str(){"steamgriddb"=>"https://www.steamgriddb.com/profile/preferences/api","igdb_client_id"=>"https://dev.twitch.tv/console/apps","igdb_token"=>"https://api-docs.igdb.com/#account-creation","steam_key"=>"https://steamcommunity.com/dev/apikey","itch_key"=>"https://itch.io/user/settings/api-keys",_=>""});
@@ -90,6 +97,7 @@ impl App {
                         });
                     },
                     4=>{
+                        self.storage_diagnostics(ui);
                         group(ui,"Library files","Your local data stays under your Windows account.",|ui| {
                             for (name,path) in [("Database",&self.paths.database),("Artwork",&self.paths.artwork),("Logs",&self.paths.logs)] {ui.label(RichText::new(name).strong());ui.label(path.display().to_string());ui.add_space(4.);}
                             ui.horizontal_wrapped(|ui| {for (label,command) in [("Export JSON",Command::ExportJson),("Import JSON",Command::ImportJson),("Create SQLite backup",Command::Backup),("Restore hidden games",Command::RestoreHidden)]{if ui.button(label).clicked(){self.send(command);}}});

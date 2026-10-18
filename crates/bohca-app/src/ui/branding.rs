@@ -101,13 +101,13 @@ pub(super) fn apply_theme(ctx: &egui::Context, dark: bool) {
         style.visuals.widgets.hovered.bg_fill = Color32::from_rgb(48, 54, 66);
         style.visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(48, 54, 66);
     }
-    style.visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1., accent);
+    style.visuals.widgets.hovered.bg_stroke = egui::Stroke::NONE;
     style.visuals.widgets.active.bg_stroke = egui::Stroke::new(1., accent);
     ctx.set_global_style(style);
 }
 
-pub(super) fn provider_heading(ui: &mut egui::Ui, source: Source, subtitle: &str) {
-    let bytes: Option<&'static [u8]> = match source {
+pub(super) fn provider_bytes(source: Source) -> Option<&'static [u8]> {
+    match source {
         Source::Steam => Some(include_bytes!("../../assets/providers/steam.png")),
         Source::Epic => Some(include_bytes!("../../assets/providers/epic.png")),
         Source::Gog => Some(include_bytes!("../../assets/providers/gog.png")),
@@ -117,105 +117,55 @@ pub(super) fn provider_heading(ui: &mut egui::Ui, source: Source, subtitle: &str
         Source::BattleNet => Some(include_bytes!("../../assets/providers/battlenet.png")),
         Source::Itch => Some(include_bytes!("../../assets/providers/itch.png")),
         Source::Manual => None,
-    };
+    }
+}
+pub(super) fn provider_heading(ui: &mut egui::Ui, source: Source, subtitle: &str) {
     ui.horizontal(|ui| {
-        if let Some(bytes) = bytes {
-            let id = egui::Id::unique(("provider-logo", source));
-            let mut texture = ui.ctx().data(|d| d.get_temp::<egui::TextureHandle>(id));
-            if texture.is_none()
-                && let Ok(image) = image::load_from_memory(bytes)
-            {
-                let rgba = image.to_rgba8();
-                let image = egui::ColorImage::from_rgba_unmultiplied(
-                    [rgba.width() as usize, rgba.height() as usize],
-                    rgba.as_raw(),
-                );
-                texture = Some(ui.ctx().load_texture(
-                    format!("{}-logo", source.key()),
-                    image,
-                    egui::TextureOptions::LINEAR,
-                ));
-                if let Some(texture) = &texture {
-                    ui.ctx().data_mut(|d| d.insert_temp(id, texture.clone()));
-                }
-            }
-            // Logos keep their own colours against a consistent dark badge,
-            // including when the rest of the application uses light appearance.
-            egui::Frame::new()
-                .fill(Color32::from_rgb(27, 31, 40))
-                .corner_radius(12)
-                .inner_margin(10)
-                .show(ui, |ui| {
-                    if let Some(texture) = texture {
-                        ui.add(
-                            egui::Image::new(&texture)
-                                .fit_to_exact_size(Vec2::splat(32.))
-                                .alt_text(format!("{} logo", source.name())),
-                        );
-                    } else {
-                        ui.allocate_space(Vec2::splat(32.));
-                    }
-                });
-        }
+        source_logo(ui, source, 32.);
         ui.vertical(|ui| {
-            ui.label(RichText::new(source.name()).heading().size(21.));
-            ui.label(RichText::new(subtitle).small().weak());
+            ui.label(RichText::new(source.name()).strong().size(22.));
+            ui.weak(subtitle);
         });
     });
 }
-
+pub(super) fn source_logo(ui: &mut egui::Ui, source: Source, size: f32) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::hover());
+    if let Some(id) = super::icons::provider_texture(ui.ctx(), source, size) {
+        ui.painter().image(
+            id,
+            rect,
+            egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
+            Color32::WHITE,
+        );
+    } else {
+        super::icons::paint(
+            ui,
+            super::icons::Icon::Library,
+            rect,
+            ui.visuals().weak_text_color(),
+        );
+    }
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::Image, ui.is_enabled(), source.name())
+    });
+    response.on_hover_text(source.name())
+}
 pub(super) fn source_badge(ui: &mut egui::Ui, source: Source) {
-    let bytes: Option<&'static [u8]> = match source {
-        Source::Steam => Some(include_bytes!("../../assets/providers/steam.png")),
-        Source::Epic => Some(include_bytes!("../../assets/providers/epic.png")),
-        Source::Gog => Some(include_bytes!("../../assets/providers/gog.png")),
-        Source::Amazon => Some(include_bytes!("../../assets/providers/amazon.png")),
-        Source::Xbox => Some(include_bytes!("../../assets/providers/xbox.png")),
-        Source::Ubisoft => Some(include_bytes!("../../assets/providers/ubisoft.png")),
-        Source::BattleNet => Some(include_bytes!("../../assets/providers/battlenet.png")),
-        Source::Itch => Some(include_bytes!("../../assets/providers/itch.png")),
-        Source::Manual => None,
-    };
+    source_pill(ui, source, source.name(), 20.);
+}
+pub(super) fn source_pill(ui: &mut egui::Ui, source: Source, label: &str, size: f32) {
     egui::Frame::new()
-        .fill(Color32::from_rgb(31, 36, 46))
+        .fill(ui.visuals().faint_bg_color)
         .corner_radius(8)
-        .inner_margin(egui::Margin::symmetric(8, 4))
+        .inner_margin(egui::Margin::symmetric(9, 5))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                if let Some(bytes) = bytes {
-                    let id = egui::Id::unique(("provider-logo", source));
-                    let mut texture = ui.ctx().data(|d| d.get_temp::<egui::TextureHandle>(id));
-                    if texture.is_none()
-                        && let Ok(image) = image::load_from_memory(bytes)
-                    {
-                        let rgba = image.to_rgba8();
-                        let image = egui::ColorImage::from_rgba_unmultiplied(
-                            [rgba.width() as usize, rgba.height() as usize],
-                            rgba.as_raw(),
-                        );
-                        texture = Some(ui.ctx().load_texture(
-                            format!("{}-logo", source.key()),
-                            image,
-                            egui::TextureOptions::LINEAR,
-                        ));
-                        if let Some(texture) = &texture {
-                            ui.ctx().data_mut(|d| d.insert_temp(id, texture.clone()));
-                        }
-                    }
-                    if let Some(texture) = texture {
-                        ui.add(
-                            egui::Image::new(&texture)
-                                .fit_to_exact_size(Vec2::splat(16.))
-                                .alt_text(format!("{} logo", source.name())),
-                        );
-                    }
-                }
-                ui.label(RichText::new(source.name()).small().strong());
+                ui.spacing_mut().item_spacing.x = 7.;
+                source_logo(ui, source, size);
+                ui.label(RichText::new(label).small());
             });
         });
 }
-
 pub(super) fn group<R>(
     ui: &mut egui::Ui,
     title: &str,
@@ -261,7 +211,14 @@ impl App {
             .unwrap_or_default();
         let (label, color) = match state {
             AccountState::Connected | AccountState::AuthenticatedLimited => {
-                ("Identity verified", Color32::from_rgb(64, 176, 125))
+                if self.connection_active(super::connection_health::source_id(source)) {
+                    ("Active", Color32::from_rgb(64, 176, 125))
+                } else {
+                    (
+                        "Saved connection · online check pending",
+                        ui.visuals().weak_text_color(),
+                    )
+                }
             }
             AccountState::Connecting | AccountState::Refreshing => ("Connecting…", GOLD),
             AccountState::Expired => ("Sign in again", Color32::from_rgb(220, 133, 80)),

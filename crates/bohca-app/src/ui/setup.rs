@@ -208,10 +208,19 @@ impl App {
             credential_heading(ui, slot);
             ui.add_space(8.);
             let configured = self.credentials.get(slot) == Some(&true);
-            ui.label(if configured {
-                "Status: configured in Windows Credential Manager"
-            } else {
-                "Status: not configured"
+            ui.horizontal(|ui| {
+                self.connection_status(ui, super::connection_health::key_id(slot));
+                if ui
+                    .add_enabled(
+                        configured && !self.settings.offline,
+                        egui::Button::new("Check now"),
+                    )
+                    .clicked()
+                {
+                    self.send(Command::CheckConnections(Some(
+                        super::connection_health::key_id(slot).into(),
+                    )));
+                }
             });
             // One explicit slot per input prevents a token being saved under a
             // different integration when moving between setup steps.
@@ -240,58 +249,7 @@ impl App {
         });
     }
     pub(super) fn metadata_action(&mut self, ui: &mut egui::Ui) {
-        let configured = self.credentials.get("steamgriddb") == Some(&true)
-            || (self.credentials.get("igdb_client_id") == Some(&true)
-                && self.credentials.get("igdb_token") == Some(&true));
-        if ui
-            .add_enabled(
-                self.loaded
-                    && !self.settings.offline
-                    && configured
-                    && !self.data.games.is_empty()
-                    && !self.metadata_busy,
-                egui::Button::new("Download missing metadata").fill(if self.settings.dark_mode {
-                    Color32::from_rgb(76, 59, 32)
-                } else {
-                    Color32::from_rgb(247, 226, 186)
-                }),
-            )
-            .clicked()
-        {
-            self.send(Command::AutoMetadata);
-        }
-        if !configured {
-            ui.label("Add a SteamGridDB or IGDB key in Setup to enable metadata downloads.");
-        }
-        ui.small(format!(
-            "{} of {} games miss at least one artwork kind · {} have no structured information",
-            self.missing_artwork_count,
-            self.data.games.len(),
-            self.need_information_count
-        ));
-        let count = |state: &str| self.data.jobs.iter().filter(|j| j.state == state).count();
-        let pending = count("pending") + count("running");
-        let failed = count("failed");
-        let cancelled = count("cancelled");
-        if self.metadata_busy || pending > 0 || failed > 0 {
-            ui.horizontal_wrapped(|ui| {
-                ui.spinner();
-                ui.label(format!(
-                    "{pending} queued or running · {} completed · {failed} failed · {cancelled} cancelled",
-                    count("completed")
-                ));
-                if ui.button("View progress").clicked() {
-                    self.surface = Surface::Settings;
-                    self.settings_section = 5;
-                }
-            });
-        }
-        if self.settings.jobs_paused {
-            ui.label("The download queue is paused.");
-            if ui.button("Resume downloads").clicked() {
-                self.send(Command::PauseJobs(false));
-            }
-        }
+        self.metadata_manager(ui);
     }
 }
 

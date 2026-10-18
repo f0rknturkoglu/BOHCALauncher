@@ -15,10 +15,17 @@ const MAX_TEXTURE_BYTES: usize = 160 * 1024 * 1024;
 const MAX_UPLOADS_PER_FRAME: usize = 2;
 
 mod branding;
+mod connection_health;
+mod details;
+mod diagnostics;
+mod icons;
 mod identity;
 mod library_tools;
+mod metadata_manager;
+mod notifications;
 mod settings;
 mod setup;
+mod sidebar_games;
 mod sources;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -41,11 +48,19 @@ struct CardMeta {
     id: String,
     title: String,
     initials: String,
-    badges: String,
+    source_marks: Vec<(Source, String)>,
     installed: bool,
+    installed_sources: Vec<Source>,
     favorite: bool,
     has_launch_profile: bool,
     thumbnail: Option<PathBuf>,
+    icon: Option<PathBuf>,
+}
+
+impl CardMeta {
+    fn installed_for(&self, source: Option<Source>) -> bool {
+        source.map_or(self.installed, |s| self.installed_sources.contains(&s))
+    }
 }
 
 #[derive(Default)]
@@ -66,6 +81,7 @@ struct PerfStats {
 pub struct App {
     worker: Worker,
     paths: DataPaths,
+    storage_context: Option<bohca_platform_windows::StorageContext>,
     data: LibraryData,
     settings: Settings,
     loaded: bool,
@@ -78,12 +94,24 @@ pub struct App {
     tag_old: String,
     tag_new: String,
     tag_confirm: bool,
+    tag_selection_mode: bool,
+    tag_selection: HashSet<String>,
+    notifications_open: bool,
+    copy_info: Option<String>,
+    metadata_kinds: [bool; 4],
+    metadata_information: bool,
+    metadata_hltb: bool,
+    metadata_gap_filter: usize,
+    hltb_dialog: Option<metadata_manager::HltbDialog>,
+    source_details: Option<Source>,
+    connection_health: HashMap<String, ConnectionHealth>,
     job_filter: String,
     job_query: String,
     preset: Preset,
     filtered: Vec<usize>,
     search_text: Vec<String>,
     card_meta: Vec<CardMeta>,
+    hidden_duplicate_ids: HashSet<String>,
     card_width: f32,
     job_details: Option<i64>,
     details_edit_open: bool,
@@ -182,12 +210,16 @@ impl App {
             tracing::info!(adapter=%adapter.name,backend=?adapter.backend,device_type=?adapter.device_type,"Native graphics adapter");
         }
         branding::install_fonts(&cc.egui_ctx);
+        icons::install(&cc.egui_ctx);
         branding::apply_theme(&cc.egui_ctx, true);
         Ok(Self {
             worker: Worker::start(paths.clone(), cc.egui_ctx.clone())?,
             paths,
+            storage_context: None,
             data: LibraryData {
+                metadata_missing: HashMap::new(),
                 games: vec![],
+                launch_states: HashMap::new(),
                 sources: vec![],
                 findings: vec![],
                 jobs: vec![],
@@ -207,12 +239,24 @@ impl App {
             tag_old: String::new(),
             tag_new: String::new(),
             tag_confirm: false,
+            tag_selection_mode: false,
+            tag_selection: HashSet::new(),
+            notifications_open: false,
+            copy_info: None,
+            metadata_kinds: [true, false, false, true],
+            metadata_information: true,
+            metadata_hltb: false,
+            metadata_gap_filter: 0,
+            hltb_dialog: None,
+            source_details: None,
+            connection_health: HashMap::new(),
             job_filter: "failed".into(),
             job_query: String::new(),
             preset: Preset::All,
             filtered: vec![],
             search_text: vec![],
             card_meta: vec![],
+            hidden_duplicate_ids: HashSet::new(),
             card_width: 206.,
             job_details: None,
             details_edit_open: false,
@@ -393,6 +437,21 @@ impl App {
                 break;
             };
             match event {
+                Event::ConnectionHealth(health) => {
+                    self.connection_health.insert(health.id.clone(), health);
+                }
+                Event::Hltb {
+                    game,
+                    matches,
+                    error,
+                } => {
+                    if let Some(dialog) = self.hltb_dialog.as_mut().filter(|d| d.game == game) {
+                        dialog.matches = matches;
+                        dialog.error = error;
+                        dialog.loading = false;
+                    }
+                }
+                Event::Storage(storage) => self.storage_context = Some(storage),
                 Event::MetadataActivity(busy) => self.metadata_busy = busy,
                 Event::AccountProgress(p) => {
                     self.status = p.message.clone();
@@ -443,20 +502,48 @@ impl App {
                                 .take(2)
                                 .filter_map(|w| w.chars().next())
                                 .collect(),
-                            badges: badges(g),
+                            source_marks: {
+                                let mut seen = HashSet::new();
+                                g.records
+                                    .iter()
+                                    .filter(|r| seen.insert(r.source))
+                                    .map(|r| {
+                                        (
+                                            r.source,
+                                            format!("{} · {}", r.source.name(), record_status(r)),
+                                        )
+                                    })
+                                    .collect()
+                            },
                             installed: g.installed(),
+                            installed_sources: g
+                                .records
+                                .iter()
+                                .filter(|r| r.installed)
+                                .map(|r| r.source)
+                                .collect(),
                             favorite: g.favorite,
-                            has_launch_profile: g.has_launch_profile(),
+                            has_launch_profile: g
+                                .profiles
+                                .iter()
+                                .find(|p| p.preferred)
+                                .or_else(|| g.profiles.first())
+                                .is_some_and(|p| {
+                                    data.launch_states.get(&p.id)
+                                        == Some(&LaunchAvailability::Ready)
+                                }),
                             thumbnail: g.thumbnail.clone(),
+                            icon: g
+                                .assets
+                                .iter()
+                                .find(|a| a.kind == ArtworkKind::Icon)
+                                .map(|a| a.thumbnail.clone()),
                         })
                         .collect();
                     self.missing_artwork_count =
                         data.games.iter().filter(|g| g.thumbnail.is_none()).count();
-                    self.need_information_count = data
-                        .games
-                        .iter()
-                        .filter(|g| g.description.is_empty() && !g.has_structured_information())
-                        .count();
+                    self.need_information_count =
+                        data.games.iter().filter(|g| g.needs_information()).count();
                     self.failed_images.clear();
                     // Preserve in-flight decoding when metadata jobs refresh the library.
                     // Clearing it here continually restarted visible artwork while scrolling.
@@ -471,8 +558,16 @@ impl App {
                             self.surface = Surface::Library;
                         }
                     }
+                    let initial = !self.loaded;
                     self.loaded = true;
                     self.refilter();
+                    if initial {
+                        tracing::info!(
+                            games = self.data.games.len(),
+                            hidden_duplicate_entries = self.hidden_duplicate_ids.len(),
+                            "Library presentation loaded"
+                        );
+                    }
                     if self.status.starts_with("Opening") {
                         self.status = "Library ready · offline first".into();
                     }
@@ -575,6 +670,33 @@ impl App {
                     .cmp(&self.data.games[*b].sort_title)
             });
         }
+        self.hidden_duplicate_ids.clear();
+        if self.settings.hide_lower_priority_duplicates
+            && self.preset != Preset::DuplicateCandidates
+        {
+            self.hidden_duplicate_ids = bohca_core::display::hidden_lower_priority_duplicates(
+                self.filtered.iter().map(|&i| &self.data.games[i]),
+            );
+            for candidate in self
+                .data
+                .identity
+                .candidates
+                .iter()
+                .filter(|c| c.decision.as_deref() == Some("rejected"))
+            {
+                self.hidden_duplicate_ids.remove(&candidate.left.game_id);
+                self.hidden_duplicate_ids.remove(&candidate.right.game_id);
+            }
+            self.filtered
+                .retain(|&i| !self.hidden_duplicate_ids.contains(&self.data.games[i].id));
+        }
+        let visible: HashSet<_> = self
+            .filtered
+            .iter()
+            .map(|&i| self.data.games[i].id.as_str())
+            .collect();
+        self.tag_selection
+            .retain(|id| visible.contains(id.as_str()));
     }
     fn select(&mut self, id: String) {
         if let Some(game) = self.data.games.iter().find(|g| g.id == id) {
@@ -592,6 +714,10 @@ impl App {
         }
     }
     fn close_game_details(&mut self) {
+        if !self.settings.grid {
+            self.settings.grid = true;
+            self.send(Command::Settings(self.settings.clone()));
+        }
         self.surface = Surface::Library;
         self.restore_library_scroll = true;
     }
@@ -609,6 +735,17 @@ impl App {
             egui::Rect::from_min_max(egui::pos2(0., 0.), egui::pos2(1., 1.)),
             Color32::WHITE,
         );
+    }
+    fn paint_cover(&self, ui: &egui::Ui, texture: egui::TextureId, bounds: egui::Rect) {
+        let size = self
+            .texture_sizes
+            .get(&texture)
+            .copied()
+            .unwrap_or(bounds.size());
+        let scale = (bounds.width() / size.x.max(1.)).max(bounds.height() / size.y.max(1.));
+        let span = bounds.size() / (size * scale);
+        let uv = egui::Rect::from_center_size(egui::pos2(0.5, 0.5), span);
+        ui.painter().image(texture, bounds, uv, Color32::WHITE);
     }
     fn thumbnail(&mut self, path: Option<&PathBuf>) -> Option<egui::TextureId> {
         self.thumbnail_with_priority(path, 0)
@@ -676,45 +813,95 @@ impl App {
     }
     fn navigation(&mut self, ui: &mut egui::Ui) {
         let collapsed = self.settings.sidebar_collapsed;
+        let duration = if ui.style().animation_time <= 0. {
+            0.
+        } else {
+            0.16
+        };
+        let expanded = ui.ctx().animate_bool_with_time(
+            egui::Id::unique("sidebar-width"),
+            !collapsed,
+            duration,
+        );
+        let width = egui::lerp(
+            64.0..=if self.settings.grid { 216.0 } else { 280.0 },
+            expanded,
+        );
+        let compact = width < 170.;
+        let brand_color = if ui.visuals().dark_mode {
+            GOLD
+        } else {
+            Color32::from_rgb(125, 83, 19)
+        };
         egui::Panel::left("navigation")
             .resizable(false)
-            .exact_size(if collapsed { 64. } else { 216. })
+            .exact_size(width)
             .show(ui, |ui| {
-                ui.vertical_centered(|ui| {
-                    ui.add_space(12.);
-                    if !collapsed {
-                        ui.label(
-                            RichText::new("BOHCA")
-                                .font(egui::FontId::new(
-                                    30.,
-                                    egui::FontFamily::Name("BOHCA Strong".into()),
-                                ))
-                                .color(GOLD),
-                        );
-                    }
-                    if library_tools::sidebar_toggle(ui, collapsed).clicked() {
+                let (header, _) = ui.allocate_exact_size(
+                    egui::vec2(ui.available_width(), 68.),
+                    egui::Sense::hover(),
+                );
+                if !compact {
+                    ui.painter().text(
+                        header.left_center() + egui::vec2(7., 0.),
+                        egui::Align2::LEFT_CENTER,
+                        "BOHCA",
+                        egui::FontId::new(25., egui::FontFamily::Name("BOHCA Strong".into())),
+                        brand_color,
+                    );
+                } else {
+                    ui.painter().text(
+                        egui::pos2(header.center().x, header.top() + 13.),
+                        egui::Align2::CENTER_CENTER,
+                        "B",
+                        egui::FontId::new(20., egui::FontFamily::Name("BOHCA Strong".into())),
+                        brand_color,
+                    );
+                }
+                let toggle = egui::Rect::from_min_size(
+                    egui::pos2(
+                        if compact {
+                            header.center().x - 18.
+                        } else {
+                            header.right() - 38.
+                        },
+                        header.top() + if compact { 29. } else { 16. },
+                    ),
+                    Vec2::splat(36.),
+                );
+                ui.scope_builder(egui::UiBuilder::new().max_rect(toggle), |ui| {
+                    if icons::button(
+                        ui,
+                        if collapsed {
+                            icons::Icon::Expand
+                        } else {
+                            icons::Icon::Collapse
+                        },
+                        "",
+                        false,
+                    )
+                    .on_hover_text(if collapsed {
+                        "Expand sidebar"
+                    } else {
+                        "Collapse sidebar"
+                    })
+                    .clicked()
+                    {
                         self.settings.sidebar_collapsed = !collapsed;
+                        self.restore_library_scroll = true;
                         self.send(Command::Settings(self.settings.clone()));
                     }
                 });
-                ui.add_space(12.);
-                for (surface, label, short) in [
-                    (Surface::Library, "Library", "L"),
-                    (Surface::Sources, "Connections", "C"),
-                    (Surface::Health, "Library health", "H"),
-                    (Surface::Settings, "Settings", "S"),
+                ui.add_space(6.);
+                for (surface, label, icon) in [
+                    (Surface::Library, "Library", icons::Icon::Library),
+                    (Surface::Sources, "Connections", icons::Icon::Connections),
+                    (Surface::Health, "Library health", icons::Icon::Health),
+                    (Surface::Settings, "Settings", icons::Icon::Settings),
                 ] {
                     let selected = self.surface == surface
                         || (surface == Surface::Library && self.surface == Surface::GameDetails);
-                    if ui
-                        .add_sized(
-                            [ui.available_width(), 40.],
-                            egui::Button::new(if collapsed { short } else { label })
-                                .selected(selected),
-                        )
-                        .on_hover_text(label)
-                        .clicked()
-                    {
+                    if icons::nav(ui, icon, label, selected, compact).clicked() {
                         if surface == Surface::Library && self.surface == Surface::GameDetails {
                             self.close_game_details();
                         } else {
@@ -722,7 +909,13 @@ impl App {
                         }
                     }
                 }
-                if collapsed {
+                if width < 200. {
+                    return;
+                }
+                if !self.settings.grid
+                    && matches!(self.surface, Surface::Library | Surface::GameDetails)
+                {
+                    self.sidebar_games(ui);
                     return;
                 }
                 ui.separator();
@@ -808,84 +1001,29 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 ui.heading(self.preset.label());
                 ui.label(RichText::new(format!("{} games", self.filtered.len())).weak());
+                if self.settings.hide_lower_priority_duplicates && !self.hidden_duplicate_ids.is_empty() {
+                    ui.small(format!("{} duplicates hidden",self.hidden_duplicate_ids.len())).on_hover_text("Steam → Xbox → Epic → GOG. Show every entry from Settings → General; all records are preserved.");
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    self.notification_bell(ui);
                     if ui.button(RichText::new("+ Add game").color(GOLD)).clicked() {
                         self.send(Command::PickExecutable(None));
                     }
                     if ui.button("Scan Steam").clicked() {
                         self.send(Command::Scan(Source::Steam));
                     }
-                    ui.menu_button("Metadata", |ui| {
-                        for (label, provider, kinds, missing_only) in [
-                            (
-                                "Queue missing covers in this view",
-                                "steamgriddb",
-                                vec![ArtworkKind::Grid],
-                                true,
-                            ),
-                            (
-                                "Queue all missing artwork kinds in this view",
-                                "steamgriddb",
-                                ArtworkKind::ALL.to_vec(),
-                                true,
-                            ),
-                            (
-                                "Refresh confirmed IGDB matches in this view",
-                                "igdb",
-                                vec![ArtworkKind::Grid],
-                                false,
-                            ),
-                        ] {
-                            if ui.button(label).clicked() {
-                                self.send(Command::Batch {
-                                    games: self
-                                        .filtered
-                                        .iter()
-                                        .map(|&i| self.data.games[i].id.clone())
-                                        .collect(),
-                                    provider: provider.into(),
-                                    kinds,
-                                    missing_only,
-                                });
-                                ui.close();
-                            }
-                        }
-                        ui.separator();
-                        if ui
-                            .button(if self.settings.jobs_paused {
-                                "Resume queue"
-                            } else {
-                                "Pause queue"
-                            })
-                            .clicked()
-                        {
-                            self.send(Command::PauseJobs(!self.settings.jobs_paused));
-                            ui.close();
-                        }
-                        if ui.button("Retry failed tasks").clicked() {
-                            self.send(Command::RetryFailed);
-                            ui.close();
-                        }
-                    });
                 });
             });
             ui.add_space(12.);
-            library_tools::accordion(format!(
-                "Metadata downloads · {} failed",
-                self.data
-                    .jobs
-                    .iter()
-                    .filter(|j| j.state == "failed")
-                    .count()
-            ))
-            .id_salt("home-metadata")
-            .default_open(false)
-            .show(ui, |ui| {
-                self.metadata_action(ui);
-                self.metadata_jobs(ui, true);
-            });
-            ui.add_space(12.);
             ui.horizontal_wrapped(|ui| {
+                let (search_icon, _) =
+                    ui.allocate_exact_size(Vec2::splat(19.), egui::Sense::hover());
+                icons::paint(
+                    ui,
+                    icons::Icon::Search,
+                    search_icon,
+                    ui.visuals().weak_text_color(),
+                );
                 let search = ui.add(
                     egui::TextEdit::singleline(&mut self.query)
                         .hint_text("Search titles and tags…   Ctrl+F")
@@ -896,13 +1034,17 @@ impl App {
                 }
                 let mut changed = search.changed();
                 changed |= ui.checkbox(&mut self.sort_recent, "Recent first").changed();
-                if ui.selectable_label(self.settings.grid, "Grid").clicked() {
-                    self.settings.grid = true;
-                    self.send(Command::Settings(self.settings.clone()));
+                if icons::button(ui, icons::Icon::Grid, "", self.settings.grid)
+                    .on_hover_text("Cover grid")
+                    .clicked()
+                {
+                    self.set_library_view(true);
                 }
-                if ui.selectable_label(!self.settings.grid, "List").clicked() {
-                    self.settings.grid = false;
-                    self.send(Command::Settings(self.settings.clone()));
+                if icons::button(ui, icons::Icon::List, "", !self.settings.grid)
+                    .on_hover_text("List view")
+                    .clicked()
+                {
+                    self.set_library_view(false);
                 }
                 if changed {
                     self.library_scroll_offset = 0.0;
@@ -943,7 +1085,7 @@ impl App {
                 self.card_width = (ui.available_width()
                     - ui.spacing().item_spacing.x * (columns.saturating_sub(1)) as f32)
                     / columns as f32;
-                let row_height = (self.card_width - 16.) * 1.5 + 125.;
+                let row_height = (self.card_width - 16.) * 1.5 + 120.;
                 let rows = self.filtered.len().div_ceil(columns);
                 let mut scroll = egui::ScrollArea::vertical().id_salt("library-grid");
                 if self.smoke_scroll {
@@ -1040,106 +1182,182 @@ impl App {
         let mut launch = false;
         let mut toggle_fav = false;
         let mut search_art = false;
-        // Rows are horizontal, but each card must stack its content vertically.
-        ui.allocate_ui_with_layout(
-            Vec2::new(self.card_width, (self.card_width - 16.) * 1.5 + 125.),
-            egui::Layout::top_down(egui::Align::Min),
-            |ui| {
-                egui::Frame::new()
-                    .fill(if selected {
-                        Color32::from_rgb(58, 51, 34)
-                    } else {
-                        ui.visuals().faint_bg_color
-                    })
-                    .corner_radius(7)
-                    .inner_margin(8)
-                    .show(ui, |ui| {
-                        let (rect, response) = ui.allocate_exact_size(
-                            Vec2::new(self.card_width - 16., (self.card_width - 16.) * 1.5),
-                            egui::Sense::click(),
-                        );
-                        if let Some(texture) = texture {
-                            self.paint_texture(ui, texture, rect);
-                        } else {
-                            ui.painter()
-                                .rect_filled(rect, 5., Color32::from_rgb(35, 40, 47));
-                            ui.painter().text(
-                                rect.center(),
-                                egui::Align2::CENTER_CENTER,
-                                &meta.initials,
-                                egui::FontId::proportional(34.),
-                                Color32::from_rgb(115, 123, 130),
-                            );
-                        }
-                        if response.double_clicked() {
-                            launch = true;
-                        } else if response.clicked() {
-                            open_details = true;
-                        }
-                        response.context_menu(|ui| {
-                            if ui.button("Open details").clicked() {
-                                open_details = true;
-                                ui.close();
-                            }
-                            if meta.has_launch_profile
-                                && ui.button("Launch preferred copy").clicked()
-                            {
-                                launch = true;
-                                ui.close();
-                            }
-                            if ui
-                                .button(if meta.favorite {
-                                    "Remove favorite"
-                                } else {
-                                    "Favorite"
-                                })
-                                .clicked()
-                            {
-                                toggle_fav = true;
-                                ui.close();
-                            }
-                            if ui.button("Search artwork").clicked() {
-                                search_art = true;
-                                ui.close();
-                            }
-                        });
-                        let title_resp = ui
-                            .add_sized(
-                                [self.card_width - 16., 24.],
-                                egui::Label::new(RichText::new(&meta.title).strong())
-                                    .truncate()
-                                    .sense(egui::Sense::click()),
-                            )
-                            .on_hover_text(&meta.title);
-                        if title_resp.clicked() {
-                            open_details = true;
-                        }
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new(if meta.installed {
-                                    "Installed"
-                                } else {
-                                    "Not installed"
-                                })
-                                .size(13.)
-                                .color(if meta.installed {
-                                    Color32::from_rgb(133, 185, 153)
-                                } else {
-                                    ui.visuals().weak_text_color()
-                                }),
-                            );
-                            if favorite_button(ui, meta.favorite).clicked() {
-                                toggle_fav = true;
-                            }
-                        });
-                        ui.add_sized(
-                            [148., 18.],
-                            egui::Label::new(RichText::new(&meta.badges).size(13.).weak())
-                                .truncate(),
-                        );
-                    });
+        let tag_selected = self.tag_selection.contains(&meta.id);
+        let mut toggle_tag = false;
+        let cover_size = Vec2::new(self.card_width - 16., (self.card_width - 16.) * 1.5);
+        let (card_rect, _) = ui.allocate_exact_size(
+            Vec2::new(self.card_width, cover_size.y + 120.),
+            egui::Sense::hover(),
+        );
+        ui.painter().rect_filled(
+            card_rect,
+            7,
+            if tag_selected || selected {
+                ui.visuals().selection.bg_fill
+            } else {
+                ui.visuals().faint_bg_color
             },
         );
+        if tag_selected {
+            ui.painter().rect_stroke(
+                card_rect,
+                7,
+                egui::Stroke::new(2., GOLD),
+                egui::StrokeKind::Inside,
+            );
+        }
+        let cover = egui::Rect::from_min_size(card_rect.min + Vec2::splat(8.), cover_size);
+        ui.painter()
+            .rect_filled(cover, 4, Color32::from_rgb(35, 40, 47));
+        if let Some(texture) = texture {
+            self.paint_cover(ui, texture, cover);
+        } else {
+            ui.painter().text(
+                cover.center(),
+                egui::Align2::CENTER_CENTER,
+                &meta.initials,
+                egui::FontId::proportional(34.),
+                Color32::from_rgb(115, 123, 130),
+            );
+        }
+        let response = ui.interact(
+            cover,
+            ui.make_persistent_id(("game-cover", &meta.id)),
+            egui::Sense::click(),
+        );
+        if self.tag_selection_mode {
+            let mut checked = tag_selected;
+            let checkbox_rect = egui::Rect::from_min_size(
+                cover.right_top() + egui::vec2(-30., 6.),
+                Vec2::splat(24.),
+            );
+            ui.painter()
+                .rect_filled(checkbox_rect.expand(3.), 5, Color32::from_black_alpha(210));
+            if ui
+                .place(checkbox_rect, egui::Checkbox::without_text(&mut checked))
+                .on_hover_text(format!("Select {} for tagging", meta.title))
+                .changed()
+            {
+                toggle_tag = true;
+            }
+            if response.clicked() {
+                toggle_tag = true;
+            }
+        } else if response.double_clicked() {
+            launch = true;
+        } else if response.clicked() {
+            open_details = true;
+        }
+        response.context_menu(|ui| {
+            if ui.button("Open details").clicked() {
+                open_details = true;
+                ui.close();
+            }
+            if meta.has_launch_profile && ui.button("Launch preferred copy").clicked() {
+                launch = true;
+                ui.close();
+            }
+            if ui
+                .button(if meta.favorite {
+                    "Remove favorite"
+                } else {
+                    "Favorite"
+                })
+                .clicked()
+            {
+                toggle_fav = true;
+                ui.close();
+            }
+            if ui.button("Search artwork").clicked() {
+                search_art = true;
+                ui.close();
+            }
+        });
+        let title_rect = egui::Rect::from_min_size(
+            cover.left_bottom() + egui::vec2(0., 8.),
+            egui::vec2(cover.width(), 24.),
+        );
+        if ui
+            .place(
+                title_rect,
+                egui::Label::new(RichText::new(&meta.title).strong())
+                    .truncate()
+                    .sense(egui::Sense::click()),
+            )
+            .on_hover_text(&meta.title)
+            .clicked()
+        {
+            if self.tag_selection_mode {
+                toggle_tag = true;
+            } else {
+                open_details = true;
+            }
+        }
+        let status = if meta.installed_for(self.library_filters.source()) {
+            "Installed"
+        } else {
+            "Not installed"
+        };
+        ui.painter().text(
+            cover.left_bottom() + egui::vec2(0., 54.),
+            egui::Align2::LEFT_CENTER,
+            status,
+            egui::FontId::proportional(13.),
+            if meta.installed_for(self.library_filters.source()) {
+                Color32::from_rgb(133, 185, 153)
+            } else {
+                ui.visuals().weak_text_color()
+            },
+        );
+        let heart_rect = egui::Rect::from_min_size(
+            cover.right_bottom() + egui::vec2(-36., 36.),
+            Vec2::splat(36.),
+        );
+        let mut heart_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(heart_rect)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        if favorite_button(&mut heart_ui, meta.favorite).clicked() {
+            toggle_fav = true;
+        }
+        let logos = egui::Rect::from_min_size(
+            cover.left_bottom() + egui::vec2(0., 80.),
+            egui::vec2(cover.width(), 24.),
+        );
+        let mut logos_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(logos)
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        logos_ui.set_clip_rect(logos_ui.clip_rect().intersect(logos));
+        let capacity = ((logos.width() + 8.) / 32.).floor() as usize;
+        let shown = if meta.source_marks.len() > capacity {
+            capacity.saturating_sub(1)
+        } else {
+            meta.source_marks.len()
+        };
+        for (source, label) in meta.source_marks.iter().take(shown) {
+            branding::source_logo(&mut logos_ui, *source, 24.).on_hover_text(label);
+        }
+        if shown < meta.source_marks.len() {
+            logos_ui
+                .small(format!("+{}", meta.source_marks.len() - shown))
+                .on_hover_text(
+                    meta.source_marks
+                        .iter()
+                        .skip(shown)
+                        .map(|(_, label)| label.as_str())
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                );
+        }
+        if toggle_tag {
+            let id = meta.id.clone();
+            if !self.tag_selection.remove(&id) {
+                self.tag_selection.insert(id);
+            }
+        }
         if launch {
             if let Some(game) = self.data.games.get(index).cloned() {
                 self.launch_game(&game);
@@ -1151,10 +1369,7 @@ impl App {
         if toggle_fav {
             let id = self.card_meta[index].id.clone();
             let fav = self.card_meta[index].favorite;
-            self.send(Command::Favorite {
-                game: id,
-                value: !fav,
-            });
+            self.toggle_favorite(&id, fav);
         }
         if search_art {
             let id = self.card_meta[index].id.clone();
@@ -1173,6 +1388,8 @@ impl App {
         let mut open = false;
         let mut launch = false;
         let mut favorite = false;
+        let mut tag_checked = self.tag_selection.contains(&meta.id);
+        let mut toggle_tag = false;
         let available = ui.available_width();
         let selected = self.selected.as_deref() == Some(&meta.id);
         egui::Frame::new()
@@ -1187,6 +1404,12 @@ impl App {
             .show(ui, |ui| {
                 ui.set_min_size(Vec2::new((available - 8.).max(0.), 56.));
                 ui.horizontal(|ui| {
+                    if self.tag_selection_mode {
+                        toggle_tag = ui
+                            .checkbox(&mut tag_checked, "")
+                            .on_hover_text(format!("Select {} for tagging", meta.title))
+                            .changed();
+                    }
                     let (rect, response) =
                         ui.allocate_exact_size(Vec2::new(34., 50.), egui::Sense::click());
                     if let Some(texture) = texture {
@@ -1205,8 +1428,12 @@ impl App {
                     launch |= response.double_clicked();
                     open |= response.clicked();
                     ui.allocate_ui(Vec2::new(((available - 80.) * 0.25).max(60.), 50.), |ui| {
-                        ui.small(&meta.badges);
-                        ui.weak(if meta.installed {
+                        ui.horizontal(|ui| {
+                            for (source, label) in &meta.source_marks {
+                                branding::source_logo(ui, *source, 24.).on_hover_text(label);
+                            }
+                        });
+                        ui.weak(if meta.installed_for(self.library_filters.source()) {
                             "Installed"
                         } else {
                             "Not installed"
@@ -1227,6 +1454,14 @@ impl App {
                     favorite = favorite_button(ui, meta.favorite).clicked();
                 });
             });
+        if self.tag_selection_mode {
+            toggle_tag |= open || launch;
+            open = false;
+            launch = false;
+        }
+        if toggle_tag && !self.tag_selection.remove(&meta.id) {
+            self.tag_selection.insert(meta.id.clone());
+        }
         if launch {
             if let Some(game) = self.data.games.get(index).cloned() {
                 self.launch_game(&game);
@@ -1235,18 +1470,16 @@ impl App {
             self.open_game_details(meta.id.clone());
         }
         if favorite {
-            self.send(Command::Favorite {
-                game: meta.id,
-                value: !meta.favorite,
-            });
+            self.toggle_favorite(&meta.id, meta.favorite);
         }
     }
     fn launch_game(&mut self, game: &Game) {
         if let Some(profile) = game
             .profiles
             .iter()
-            .find(|p| p.preferred && game.launchable(p))
-            .or_else(|| game.profiles.iter().find(|p| game.launchable(p)))
+            .find(|p| p.preferred)
+            .or_else(|| game.profiles.first())
+            .filter(|p| self.can_launch(game, p))
         {
             self.send(Command::Launch {
                 game: game.id.clone(),
@@ -1256,254 +1489,18 @@ impl App {
             self.error = Some("No launch target. Add a custom executable in game details.".into());
         }
     }
-    fn game_details_page(&mut self, ui: &mut egui::Ui) {
-        let modal_open = self.details_edit_open
-            || self.metadata_editor.is_some()
-            || self.completion_edit.is_some()
-            || self.manual.is_some()
-            || self.matches.is_some()
-            || self.artwork.is_some();
-        if !modal_open
-            && ui.input_mut(|i| {
-                i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)
-                    || i.pointer.button_clicked(egui::PointerButton::Extra1)
-            })
-        {
-            self.close_game_details();
-            return;
-        }
-        let Some(game) = self
-            .selected
-            .as_ref()
-            .and_then(|id| self.data.games.iter().find(|g| &g.id == id))
-            .cloned()
-        else {
-            self.close_game_details();
-            return;
-        };
-        let current_pos = self
-            .filtered
-            .iter()
-            .position(|&idx| self.data.games.get(idx).is_some_and(|g| g.id == game.id));
-        let prev_id = current_pos
-            .and_then(|pos| pos.checked_sub(1))
-            .and_then(|p| self.filtered.get(p))
-            .and_then(|&idx| self.data.games.get(idx))
-            .map(|g| g.id.clone());
-        let next_id = current_pos
-            .and_then(|pos| self.filtered.get(pos + 1))
-            .and_then(|&idx| self.data.games.get(idx))
-            .map(|g| g.id.clone());
-
-        egui::CentralPanel::default().show(ui, |ui| {
-            ui.horizontal(|ui| {
-                if ui
-                    .add_sized(
-                        [148., 34.],
-                        egui::Button::new(RichText::new("← Back to library").strong()),
-                    )
-                    .on_hover_text("Return to library (Esc or Mouse Back)")
-                    .clicked()
-                {
-                    self.close_game_details();
-                    return;
-                }
-                ui.add_space(8.);
-                ui.label(
-                    RichText::new(format!("{}  /  {}", self.preset.label(), game.title)).weak(),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .add_enabled(next_id.is_some(), egui::Button::new("Next →"))
-                        .clicked()
-                        && let Some(id) = next_id
-                    {
-                        self.open_game_details(id);
-                    }
-                    if ui
-                        .add_enabled(prev_id.is_some(), egui::Button::new("← Previous"))
-                        .clicked()
-                        && let Some(id) = prev_id
-                    {
-                        self.open_game_details(id);
-                    }
-                });
-            });
-            ui.horizontal_wrapped(|ui| {
-                if ui.button("Edit game").clicked() {
-                    self.details_edit_open = true;
-                }
-                ui.weak("Description · media · playtime · completion estimates");
-            });
-            ui.add_space(10.);
-            egui::ScrollArea::vertical()
-                .id_salt(("game-details-page", &game.id))
-                .show(ui, |ui| {
-                    self.game_hero(ui, &game);
-                    ui.add_space(16.);
-                    let total_width = ui.available_width();
-                    if total_width >= 820.0 {
-                        let left_w = (total_width * 0.56).floor();
-                        let right_w = (total_width - left_w - 18.0).max(280.0);
-                        ui.horizontal_top(|ui| {
-                            ui.allocate_ui_with_layout(
-                                Vec2::new(left_w, ui.available_height()),
-                                egui::Layout::top_down(egui::Align::Min),
-                                |ui| {
-                                    self.game_details_left_column(ui, &game);
-                                },
-                            );
-                            ui.add_space(14.0);
-                            ui.allocate_ui_with_layout(
-                                Vec2::new(right_w, ui.available_height()),
-                                egui::Layout::top_down(egui::Align::Min),
-                                |ui| {
-                                    self.game_details_right_column(ui, &game);
-                                },
-                            );
-                        });
-                    } else {
-                        self.game_details_left_column(ui, &game);
-                        ui.add_space(14.0);
-                        self.game_details_right_column(ui, &game);
-                    }
-                });
-        });
-        if self.details_edit_open {
-            let mut open = true;
-            egui::Window::new("Edit game")
-                .id(egui::Id::unique("game-management"))
-                .open(&mut open)
-                .default_width(680.)
-                .default_height(620.)
-                .show(ui.ctx(), |ui| {
-                    egui::ScrollArea::vertical().show(ui, |ui| self.game_management(ui, &game));
-                });
-            self.details_edit_open = open;
-        }
-    }
-    fn game_details_left_column(&mut self, ui: &mut egui::Ui, game: &Game) {
-        egui::Frame::group(ui.style())
-            .corner_radius(12)
-            .inner_margin(16)
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.label(RichText::new("Overview").heading().size(18.));
-                ui.add_space(6.);
-                if !game.description.trim().is_empty() {
-                    ui.label(&game.description);
-                    ui.add_space(10.);
-                } else {
-                    ui.label(
-                        RichText::new(
-                            "No game description stored yet. Match with IGDB or add a custom summary using Edit game.",
-                        )
-                        .small()
-                        .weak(),
-                    );
-                    ui.add_space(8.);
-                }
-                if !game.tags.is_empty() {
-                    ui.horizontal_wrapped(|ui| {
-                        for tag in &game.tags {
-                            egui::Frame::new()
-                                .fill(Color32::from_rgb(38, 44, 54))
-                                .corner_radius(6)
-                                .inner_margin(egui::Margin::symmetric(8, 4))
-                                .show(ui, |ui| {
-                                    ui.label(RichText::new(tag).small());
-                                });
-                        }
-                    });
-                    ui.add_space(10.);
-                }
-                self.game_overview(ui, game);
-            });
-        ui.add_space(14.);
-        egui::Frame::group(ui.style())
-            .corner_radius(12)
-            .inner_margin(16)
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                self.game_completion(ui, game);
-            });
-        ui.add_space(14.);
-        egui::Frame::group(ui.style())
-            .corner_radius(12)
-            .inner_margin(16)
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.label(
-                    RichText::new("Store copies & installations")
-                        .heading()
-                        .size(18.),
-                );
-                ui.add_space(8.);
-                for (idx, record) in game.records.iter().enumerate() {
-                    if idx > 0 {
-                        ui.add_space(6.);
-                        ui.separator();
-                        ui.add_space(6.);
-                    }
-                    ui.horizontal_wrapped(|ui| {
-                        branding::source_badge(ui, record.source);
-                        ui.label(RichText::new(&record.source_id).small().weak());
-                        if let Some(action) = open_store_action(record)
-                            && ui.small_button(action).clicked()
-                        {
-                            self.send(Command::OpenStore(record.source));
-                        }
-                        if game.records.len() > 1
-                            && ui
-                                .small_button(format!("Split {} copy", record.source.name()))
-                                .clicked()
-                        {
-                            self.send(Command::Split(record.id.clone()));
-                        }
-                    });
-                    ui.label(RichText::new(record_status(record)).small().color(GOLD));
-                    if let Some(seconds) = record.imported_playtime_seconds {
-                        ui.label(
-                            RichText::new(format!(
-                                "{} reported playtime: {} h {} min",
-                                record.source.name(),
-                                seconds / 3600,
-                                (seconds % 3600) / 60
-                            ))
-                            .small(),
-                        );
-                    }
-                    for observation in &record.observations {
-                        ui.label(
-                            RichText::new(format!(
-                                "{} / {} · {} · {}",
-                                observation.kind,
-                                observation.account_key,
-                                observation.label(),
-                                sources::ago(Some(observation.last_observed))
-                            ))
-                            .small()
-                            .weak(),
-                        );
-                    }
-                    if !record.identities.is_empty() {
-                        ui.horizontal_wrapped(|ui| {
-                            for (key, value) in &record.identities {
-                                ui.label(RichText::new(format!("{key}: {value}")).small().weak());
-                            }
-                        });
-                    }
-                    for path in &record.installations {
-                        ui.label(
-                            RichText::new(format!("Install path: {}", path.display()))
-                                .small()
-                                .weak(),
-                        );
-                    }
-                }
-            });
-    }
     fn game_management(&mut self, ui: &mut egui::Ui, game: &Game) {
+        library_tools::accordion("Copies & identity").show(ui, |ui| {
+            for record in &game.records {
+                ui.horizontal_wrapped(|ui| {
+                    branding::source_badge(ui, record.source);
+                    ui.small(&record.source_id);
+                    if game.records.len() > 1 && ui.small_button("Split this copy").clicked() {
+                        self.send(Command::Split(record.id.clone()));
+                    }
+                });
+            }
+        });
         self.personal_rating(ui, game);
         self.game_completion(ui, game);
         egui::Frame::group(ui.style())
@@ -1541,7 +1538,7 @@ impl App {
                                 profile: profile.id.clone(),
                             });
                         }
-                        if game.launchable(profile) && ui.small_button("Launch").clicked() {
+                        if self.can_launch(game,profile) && ui.small_button("Launch").clicked() {
                             self.send(Command::Launch {
                                 game: game.id.clone(),
                                 profile: profile.id.clone(),
@@ -1784,217 +1781,6 @@ impl App {
                 });
             });
     }
-    fn game_hero(&mut self, ui: &mut egui::Ui, game: &Game) {
-        let hero = game
-            .assets
-            .iter()
-            .find(|a| a.kind == ArtworkKind::Hero)
-            .map(|a| a.thumbnail.clone());
-        let cover = game
-            .assets
-            .iter()
-            .find(|a| a.kind == ArtworkKind::Grid)
-            .map(|a| a.thumbnail.clone())
-            .or_else(|| game.thumbnail.clone());
-        let logo = game
-            .assets
-            .iter()
-            .find(|a| a.kind == ArtworkKind::Logo)
-            .map(|a| a.thumbnail.clone());
-
-        egui::Frame::group(ui.style())
-            .corner_radius(14)
-            .inner_margin(0)
-            .fill(Color32::from_rgb(24, 28, 35))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                let banner_height = 200.0;
-                let (banner_rect, _) = ui.allocate_exact_size(
-                    Vec2::new(ui.available_width(), banner_height),
-                    egui::Sense::hover(),
-                );
-                if let Some(texture) = hero.as_ref().and_then(|path| self.thumbnail(Some(path))) {
-                    let size = self
-                        .texture_sizes
-                        .get(&texture)
-                        .copied()
-                        .unwrap_or(banner_rect.size());
-                    let scale = (banner_rect.width() / size.x.max(1.))
-                        .max(banner_rect.height() / size.y.max(1.));
-                    let scaled = size * scale;
-                    let u_span = (banner_rect.width() / scaled.x.max(1.)).clamp(0.0, 1.0);
-                    let v_span = (banner_rect.height() / scaled.y.max(1.)).clamp(0.0, 1.0);
-                    let uv = egui::Rect::from_min_max(
-                        egui::pos2((1.0 - u_span) * 0.5, (1.0 - v_span) * 0.5),
-                        egui::pos2((1.0 + u_span) * 0.5, (1.0 + v_span) * 0.5),
-                    );
-                    ui.painter().image(
-                        texture,
-                        banner_rect,
-                        uv,
-                        Color32::from_rgba_unmultiplied(210, 210, 210, 255),
-                    );
-                } else {
-                    ui.painter().rect_filled(
-                        banner_rect,
-                        egui::CornerRadius {
-                            nw: 14,
-                            ne: 14,
-                            sw: 0,
-                            se: 0,
-                        },
-                        Color32::from_rgb(31, 37, 47),
-                    );
-                    let stripe = egui::Rect::from_min_size(
-                        banner_rect.min,
-                        Vec2::new(banner_rect.width(), 4.0),
-                    );
-                    ui.painter()
-                        .rect_filled(stripe, 0.0, Color32::from_rgba_unmultiplied(225, 184, 95, 90));
-                }
-                if let Some(logo_tex) = logo.as_ref().and_then(|path| self.thumbnail(Some(path))) {
-                    let logo_rect = egui::Rect::from_min_size(
-                        banner_rect.min + egui::vec2(24.0, 24.0),
-                        Vec2::new(260.0, 96.0),
-                    );
-                    self.paint_texture(ui, logo_tex, logo_rect);
-                }
-                egui::Frame::new()
-                    .inner_margin(18)
-                    .show(ui, |ui| {
-                        ui.horizontal_top(|ui| {
-                            let (cover_rect, _) = ui.allocate_exact_size(
-                                Vec2::new(136., 204.),
-                                egui::Sense::hover(),
-                            );
-                            match cover.as_ref().and_then(|path| self.thumbnail(Some(path))) {
-                                Some(texture) => self.paint_texture(ui, texture, cover_rect),
-                                None => {
-                                    ui.painter().rect_filled(
-                                        cover_rect,
-                                        8.,
-                                        Color32::from_rgb(35, 40, 47),
-                                    );
-                                    let initials = game
-                                        .title
-                                        .split_whitespace()
-                                        .take(2)
-                                        .filter_map(|word| word.chars().next())
-                                        .collect::<String>();
-                                    ui.painter().text(
-                                        cover_rect.center(),
-                                        egui::Align2::CENTER_CENTER,
-                                        initials,
-                                        egui::FontId::proportional(34.),
-                                        Color32::from_rgb(115, 123, 130),
-                                    );
-                                }
-                            }
-                            ui.add_space(16.);
-                            ui.vertical(|ui| {
-                                ui.label(RichText::new(&game.title).heading().size(28.).strong());
-                                ui.add_space(4.);
-                                ui.horizontal_wrapped(|ui| {
-                                    let mut seen = Vec::new();
-                                    for record in &game.records {
-                                        if !seen.contains(&record.source) {
-                                            seen.push(record.source);
-                                            branding::source_badge(ui, record.source);
-                                        }
-                                    }
-                                    if game.records.iter().any(|r| r.subscription) {
-                                        ui.label(RichText::new("Game Pass").small().color(GOLD));
-                                    }
-                                });
-                                ui.add_space(4.);
-                                ui.label(
-                                    RichText::new(game_state_line(game)).size(15.).color(
-                                        if game.installed() {
-                                            Color32::from_rgb(133, 185, 153)
-                                        } else {
-                                            ui.visuals().text_color()
-                                        },
-                                    ),
-                                );
-                                let store_seconds = game
-                                    .records
-                                    .iter()
-                                    .filter_map(|r| r.imported_playtime_seconds)
-                                    .max()
-                                    .unwrap_or(0);
-                                let last_played = game
-                                    .last_played
-                                    .map(|t| sources::ago(Some(t)))
-                                    .unwrap_or_else(|| "Never".into());
-                                ui.label(
-                                    RichText::new(format!(
-                                        "BOHCA playtime: {} min  ·  Store playtime: {}  ·  Last played: {}",
-                                        game.observed_seconds / 60,
-                                        if store_seconds > 0 {
-                                            format!(
-                                                "{} h {} min",
-                                                store_seconds / 3600,
-                                                (store_seconds % 3600) / 60
-                                            )
-                                        } else {
-                                            "Not reported".into()
-                                        },
-                                        last_played
-                                    ))
-                                    .small()
-                                    .weak(),
-                                );
-                                ui.add_space(12.);
-                                ui.horizontal_wrapped(|ui| {
-                                    if game.has_launch_profile() {
-                                        if ui
-                                            .add_sized(
-                                                [132., 40.],
-                                                egui::Button::new(
-                                                    RichText::new("▶  Play")
-                                                        .size(16.)
-                                                        .strong()
-                                                        .color(GOLD),
-                                                ),
-                                            )
-                                            .clicked()
-                                        {
-                                            self.launch_game(game);
-                                        }
-                                    } else {
-                                        for record in &game.records {
-                                            if let Some(action) = open_store_action(record)
-                                                && ui
-                                                    .add_sized([150., 36.], egui::Button::new(action))
-                                                    .clicked()
-                                            {
-                                                self.send(Command::OpenStore(record.source));
-                                            }
-                                        }
-                                    }
-                                    if favorite_button(ui, game.favorite).clicked() {
-                                        self.send(Command::Favorite {
-                                            game: game.id.clone(),
-                                            value: !game.favorite,
-                                        });
-                                    }
-                                    if self.details_edit_open && ui.button("Add / repair executable").clicked() {
-                                        self.send(Command::PickExecutable(Some(game.id.clone())));
-                                    }
-                                    if self.details_edit_open && ui.button("Choose cover").clicked() {
-                                        self.asset_kind = ArtworkKind::Grid;
-                                        self.send(Command::Search {
-                                            game: game.id.clone(),
-                                            provider: "steamgriddb".into(),
-                                            kind: ArtworkKind::Grid,
-                                        });
-                                    }
-                                });
-                            });
-                        });
-                    });
-            });
-    }
     fn game_overview(&mut self, ui: &mut egui::Ui, game: &Game) {
         let metadata_rows: Vec<(&str, &str, String)> = [
             ("Release date", "release_date"),
@@ -2011,53 +1797,22 @@ impl App {
         })
         .collect();
 
-        egui::Grid::new("game-overview")
-            .num_columns(2)
-            .spacing([22., 6.])
-            .show(ui, |ui| {
-                for (label, key, value) in &metadata_rows {
-                    ui.label(RichText::new(*label).small().weak());
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(value);
-                        if game.metadata_locked.iter().any(|k| k == *key) {
-                            ui.label(RichText::new("locked").small().color(GOLD));
-                        }
-                    });
-                    ui.end_row();
+        for (label, key, value) in &metadata_rows {
+            ui.label(RichText::new(*label).small().weak());
+            ui.horizontal_wrapped(|ui| {
+                ui.label(value);
+                if game.metadata_locked.iter().any(|k| k == *key) {
+                    ui.small("Locked");
                 }
-                ui.label(RichText::new("BOHCA playtime").small().weak());
-                ui.label(format!("{} min", game.observed_seconds / 60));
-                ui.end_row();
-                if let Some(seconds) = game
-                    .records
-                    .iter()
-                    .filter_map(|r| r.imported_playtime_seconds)
-                    .max()
-                {
-                    ui.label(RichText::new("Store-reported playtime").small().weak());
-                    ui.label(format!(
-                        "{} h {} min",
-                        seconds / 3600,
-                        (seconds % 3600) / 60
-                    ));
-                    ui.end_row();
-                }
-                ui.label(RichText::new("Last played").small().weak());
-                ui.label(
-                    game.last_played
-                        .map(|t| sources::ago(Some(t)))
-                        .unwrap_or_else(|| "Never".into()),
-                );
-                ui.end_row();
             });
+            ui.add_space(4.);
+        }
         if metadata_rows.is_empty() {
             ui.add_space(4.);
             ui.label(
-                RichText::new(
-                    "Structured details (genres, developer, release date, rating) are not stored yet.",
-                )
-                .small()
-                .weak(),
+                RichText::new("More game facts can be added from Edit game.")
+                    .small()
+                    .weak(),
             );
         }
         if !self.details_edit_open {
@@ -2094,7 +1849,7 @@ impl App {
         if game.completion_times.is_empty() {
             ui.label(
                 RichText::new(
-                    "No community completion time is stored. Add your own estimate or open HowLongToBeat; BOHCA never fabricates values.",
+                    "No completion estimate yet. Add one in Edit game or browse HowLongToBeat.",
                 )
                 .small()
                 .weak(),
@@ -2121,6 +1876,29 @@ impl App {
         }
         ui.add_space(6.);
         ui.horizontal_wrapped(|ui| {
+            if ui
+                .add_enabled(
+                    !self.settings.offline,
+                    egui::Button::new("Download estimates"),
+                )
+                .clicked()
+            {
+                self.send(Command::QueueMissing {
+                    games: vec![game.id.clone()],
+                    kinds: vec![],
+                    information: false,
+                    hltb: true,
+                });
+            }
+            if ui
+                .add_enabled(
+                    !self.settings.offline,
+                    egui::Button::new("Search / change match"),
+                )
+                .clicked()
+            {
+                self.search_completion(game);
+            }
             for style in CompletionStyle::ALL {
                 if self.details_edit_open
                     && ui.small_button(format!("Set {}", style.label())).clicked()
@@ -2140,137 +1918,188 @@ impl App {
     }
     fn health(&mut self, ui: &mut egui::Ui) {
         egui::CentralPanel::default().show(ui, |ui| {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.heading("Library health");
-                if ui.button("Recheck").clicked() {
+                if icons::button(ui, icons::Icon::Refresh, "Recheck", false).clicked() {
                     self.failed_images.clear();
                     self.send(Command::Reload);
+                    self.send(Command::CheckConnections(None));
                 }
-                if ui.button("Retry failed metadata").clicked() {
+                if ui
+                    .add_enabled(
+                        !self.settings.offline,
+                        egui::Button::new("Fill missing metadata"),
+                    )
+                    .clicked()
+                {
+                    self.fill_missing(self.data.games.iter().map(|g| g.id.clone()).collect(), true);
+                }
+                if ui.button("Retry failed downloads").clicked() {
                     self.send(Command::RetryFailed);
                 }
             });
-            ui.label(format!(
-                "{} findings · based on your actual library",
-                self.data.findings.len()
-            ));
-            ui.add_space(12.);
-            if ui
-                .button("Review cross-store identity suggestions")
-                .clicked()
-            {
-                self.identity_open = !self.identity_open;
-            }
-            if self.identity_open {
-                self.identity_review(ui);
-                ui.separator();
-            }
-            if self.data.findings.is_empty() {
-                ui.label("No current findings.");
-            }
-            egui::ScrollArea::vertical().show_rows(
-                ui,
-                116.,
-                self.data.findings.len(),
-                |ui, range| {
-                    for i in range {
-                        let finding = self.data.findings[i].clone();
-                        ui.allocate_ui(Vec2::new(ui.available_width(), 116.), |ui| {
-                            egui::Frame::group(ui.style()).show(ui, |ui| {
-                                ui.horizontal(|ui| {
-                                    ui.label(RichText::new(&finding.category).color(GOLD));
-                                    ui.label(&finding.severity);
-                                    if let Some(id) = &finding.game_id
-                                        && let Some(game) =
-                                            self.data.games.iter().find(|g| &g.id == id)
-                                    {
-                                        ui.add_sized(
-                                            [ui.available_width(), 18.],
-                                            egui::Label::new(&game.title).truncate(),
+            egui::ScrollArea::vertical()
+                .id_salt("health-sections")
+                .show(ui, |ui| {
+                    self.storage_diagnostics(ui);
+                    library_tools::accordion("Connections")
+                        .id_salt("health-connections")
+                        .show(ui, |ui| self.connection_overview(ui, true));
+                    ui.label(format!(
+                        "{} findings · based on your actual library",
+                        self.data.findings.len()
+                    ));
+                    if ui
+                        .button("Review cross-store identity suggestions")
+                        .clicked()
+                    {
+                        self.identity_open = !self.identity_open;
+                    }
+                    if self.identity_open {
+                        self.identity_review(ui);
+                    }
+                    let mut groups = std::collections::BTreeMap::<String, Vec<usize>>::new();
+                    for (index, finding) in self.data.findings.iter().enumerate() {
+                        groups
+                            .entry(finding.category.clone())
+                            .or_default()
+                            .push(index);
+                    }
+                    if groups.is_empty() {
+                        ui.weak("No current findings.");
+                    }
+                    for (category, indices) in groups {
+                        library_tools::accordion(format!(
+                            "{} · {}",
+                            if category == "artwork" {
+                                "Missing artwork"
+                            } else {
+                                &category
+                            },
+                            indices.len()
+                        ))
+                        .id_salt(("health-category", &category))
+                        .default_open(false)
+                        .show(ui, |ui| {
+                            egui::ScrollArea::vertical()
+                                .id_salt(("health-rows", &category))
+                                .max_height(460.)
+                                .show_rows(ui, 116., indices.len(), |ui, range| {
+                                    for i in range {
+                                        let finding = self.data.findings[indices[i]].clone();
+                                        ui.allocate_ui(
+                                            Vec2::new(ui.available_width(), 116.),
+                                            |ui| {
+                                                egui::Frame::group(ui.style()).show(ui, |ui| {
+                                                    ui.horizontal(|ui| {
+                                                        ui.label(
+                                                            RichText::new(&finding.category)
+                                                                .color(GOLD),
+                                                        );
+                                                        ui.label(&finding.severity);
+                                                        if let Some(id) = &finding.game_id
+                                                            && let Some(game) = self
+                                                                .data
+                                                                .games
+                                                                .iter()
+                                                                .find(|g| &g.id == id)
+                                                        {
+                                                            ui.add_sized(
+                                                                [ui.available_width(), 18.],
+                                                                egui::Label::new(&game.title)
+                                                                    .truncate(),
+                                                            );
+                                                        }
+                                                    });
+                                                    ui.add_sized(
+                                                        [ui.available_width(), 18.],
+                                                        egui::Label::new(&finding.reason)
+                                                            .truncate(),
+                                                    )
+                                                    .on_hover_text(&finding.reason);
+                                                    if let Some(source) = &finding.source
+                                                        && ui
+                                                            .small_button("Inspect last changes")
+                                                            .clicked()
+                                                    {
+                                                        if let Some(id) = self
+                                                            .data
+                                                            .history
+                                                            .iter()
+                                                            .find(|r| &r.source == source)
+                                                            .map(|r| r.id)
+                                                        {
+                                                            self.select_sync(id);
+                                                        }
+                                                        self.surface = Surface::Sources;
+                                                    }
+                                                    if ui
+                                                        .small_button(
+                                                            if matches!(
+                                                                finding.category.as_str(),
+                                                                "artwork" | "metadata"
+                                                            ) {
+                                                                "Retry / Fill missing"
+                                                            } else {
+                                                                &finding.repair
+                                                            },
+                                                        )
+                                                        .clicked()
+                                                    {
+                                                        if finding.category == "identity" {
+                                                            self.identity_open = true;
+                                                            return;
+                                                        }
+                                                        if let Some(id) = finding.game_id {
+                                                            match finding.category.as_str() {
+                                                                "artwork" | "metadata" => self
+                                                                    .fill_missing(vec![id], true),
+                                                                _ => {
+                                                                    self.open_game_details(id);
+                                                                }
+                                                            }
+                                                        } else if let Some(source) = finding.source
+                                                            && let Ok(source) =
+                                                                Source::parse(&source)
+                                                        {
+                                                            match (source, finding.repair.as_str())
+                                                            {
+                                                                (_, "Import updated snapshot") => {
+                                                                    self.surface = Surface::Sources
+                                                                }
+                                                                (
+                                                                    Source::Steam,
+                                                                    "Retry account sync",
+                                                                ) => self.send(Command::SteamOwned),
+                                                                (
+                                                                    Source::Amazon,
+                                                                    "Retry cached library import",
+                                                                ) => {
+                                                                    self.send(Command::AmazonCached)
+                                                                }
+                                                                (
+                                                                    Source::Itch,
+                                                                    "Retry account sync",
+                                                                ) => self.send(
+                                                                    Command::ConnectAccount {
+                                                                        source: Source::Itch,
+                                                                        interactive: false,
+                                                                    },
+                                                                ),
+                                                                _ => {
+                                                                    self.send(Command::Scan(source))
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                });
+                                            },
                                         );
                                     }
                                 });
-                                ui.add_sized(
-                                    [ui.available_width(), 18.],
-                                    egui::Label::new(&finding.reason).truncate(),
-                                )
-                                .on_hover_text(&finding.reason);
-                                if let Some(source) = &finding.source
-                                    && ui.small_button("Inspect last changes").clicked()
-                                {
-                                    if let Some(id) = self
-                                        .data
-                                        .history
-                                        .iter()
-                                        .find(|r| &r.source == source)
-                                        .map(|r| r.id)
-                                    {
-                                        self.select_sync(id);
-                                    }
-                                    self.surface = Surface::Sources;
-                                }
-                                if ui.small_button(&finding.repair).clicked() {
-                                    if finding.category == "identity" {
-                                        self.identity_open = true;
-                                        return;
-                                    }
-                                    if let Some(id) = finding.game_id {
-                                        match finding.category.as_str() {
-                                            "artwork" => self.send(Command::Search {
-                                                game: id,
-                                                provider: "steamgriddb".into(),
-                                                kind: ArtworkKind::Grid,
-                                            }),
-                                            "metadata" => {
-                                                for job in self
-                                                    .data
-                                                    .jobs
-                                                    .iter()
-                                                    .filter(|j| {
-                                                        j.game_id == id && j.state == "failed"
-                                                    })
-                                                    .cloned()
-                                                    .collect::<Vec<_>>()
-                                                {
-                                                    self.send(Command::Enqueue {
-                                                        game: id.clone(),
-                                                        provider: job.provider,
-                                                        kind: job.asset_kind,
-                                                    });
-                                                }
-                                            }
-                                            _ => {
-                                                self.open_game_details(id);
-                                            }
-                                        }
-                                    } else if let Some(source) = finding.source
-                                        && let Ok(source) = Source::parse(&source)
-                                    {
-                                        match (source, finding.repair.as_str()) {
-                                            (_, "Import updated snapshot") => {
-                                                self.surface = Surface::Sources
-                                            }
-                                            (Source::Steam, "Retry account sync") => {
-                                                self.send(Command::SteamOwned)
-                                            }
-                                            (Source::Amazon, "Retry cached library import") => {
-                                                self.send(Command::AmazonCached)
-                                            }
-                                            (Source::Itch, "Retry account sync") => {
-                                                self.send(Command::ConnectAccount {
-                                                    source: Source::Itch,
-                                                    interactive: false,
-                                                })
-                                            }
-                                            _ => self.send(Command::Scan(source)),
-                                        }
-                                    }
-                                }
-                            });
                         });
                     }
-                },
-            );
+                });
         });
     }
     fn settings(&mut self, ui: &mut egui::Ui) {
@@ -2594,6 +2423,25 @@ impl eframe::App for App {
             }
         }
         self.navigation(ui);
+        if self.loaded
+            && !self.settings.grid
+            && self.surface == Surface::Library
+            && let Some(id) = self
+                .filtered
+                .first()
+                .map(|&i| self.data.games[i].id.clone())
+        {
+            self.open_game_details(id);
+        }
+        if self.surface != Surface::Library {
+            egui::Panel::top("notifications-toolbar")
+                .resizable(false)
+                .show(ui, |ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        self.notification_bell(ui)
+                    });
+                });
+        }
         match self.surface {
             Surface::Library => self.library(ui),
             Surface::GameDetails => self.game_details_page(ui),
@@ -2602,6 +2450,10 @@ impl eframe::App for App {
             Surface::Settings => self.settings(ui),
         }
         self.dialogs(&ctx);
+        self.notification_center(&ctx);
+        self.copy_information(&ctx);
+        self.hltb_window(&ctx);
+        self.source_details_window(&ctx);
         if self.first_frame {
             self.first_frame = false;
             tracing::info!(
@@ -2689,63 +2541,7 @@ impl eframe::App for App {
     }
 }
 fn favorite_button(ui: &mut egui::Ui, active: bool) -> egui::Response {
-    let action = if active {
-        "Remove favorite"
-    } else {
-        "Add to favorites"
-    };
-    let (rect, response) = ui.allocate_exact_size(Vec2::splat(30.), egui::Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), action));
-    if ui.is_rect_visible(rect) {
-        let color = if active {
-            Color32::from_rgb(243, 105, 137)
-        } else {
-            ui.style().interact(&response).fg_stroke.color
-        };
-        let points: Vec<_> = (0..48)
-            .map(|i| {
-                let t = i as f32 * std::f32::consts::TAU / 48.;
-                let x = 16. * t.sin().powi(3);
-                let y = 13. * t.cos() - 5. * (2. * t).cos() - 2. * (3. * t).cos() - (4. * t).cos();
-                rect.center() + egui::vec2(x, -y) * 0.65
-            })
-            .collect();
-        if active {
-            // Triangle fan fills the concave heart without a square button background.
-            let mut mesh = egui::Mesh::default();
-            mesh.colored_vertex(rect.center(), color);
-            for point in &points {
-                mesh.colored_vertex(*point, color);
-            }
-            for i in 0..points.len() {
-                mesh.add_triangle(0, (i + 1) as u32, ((i + 1) % points.len() + 1) as u32);
-            }
-            ui.painter().add(egui::Shape::mesh(mesh));
-        }
-        ui.painter().add(egui::Shape::closed_line(
-            points,
-            egui::Stroke::new(if response.hovered() { 2.2 } else { 1.5 }, color),
-        ));
-        if response.has_focus() {
-            ui.painter()
-                .circle_stroke(rect.center(), 14., egui::Stroke::new(1., GOLD));
-        }
-    }
-    response.on_hover_text(action)
-}
-
-fn badges(game: &Game) -> String {
-    let mut sources = game
-        .records
-        .iter()
-        .map(|r| r.source.name())
-        .collect::<Vec<_>>();
-    sources.sort_unstable();
-    sources.dedup();
-    if game.records.iter().any(|r| r.subscription) {
-        sources.push("Game Pass");
-    }
-    sources.join(" · ")
+    icons::heart(ui, active)
 }
 
 /// Accurate per-copy ownership and installation status with provenance.
@@ -2909,6 +2705,49 @@ mod tests {
         historical.active_owned = false;
         assert_eq!(record_status(&historical), "Historical observation");
     }
+    #[test]
+    fn duplicate_display_preference_keeps_source_priority_and_distinct_releases() {
+        let mut steam = sample_game(vec![sample_record(Source::Steam)], vec![]);
+        steam.id = "steam".into();
+        let mut xbox = sample_game(vec![sample_record(Source::Xbox)], vec![]);
+        xbox.id = "xbox".into();
+        let mut gog = sample_game(vec![sample_record(Source::Gog)], vec![]);
+        gog.id = "gog".into();
+        assert!(bohca_core::display::hidden_lower_priority_duplicates([&gog]).is_empty());
+        let hidden = bohca_core::display::hidden_lower_priority_duplicates(&[
+            gog.clone(),
+            xbox.clone(),
+            steam.clone(),
+        ]);
+        assert_eq!(hidden, HashSet::from(["gog".into(), "xbox".into()]));
+        let hidden = bohca_core::display::hidden_lower_priority_duplicates(&[gog.clone(), xbox]);
+        assert_eq!(hidden, HashSet::from(["gog".into()]));
+        gog.metadata
+            .insert("release_date".into(), "2006-01-01".into());
+        steam
+            .metadata
+            .insert("release_date".into(), "2017-01-01".into());
+        assert!(
+            bohca_core::display::hidden_lower_priority_duplicates(&[gog.clone(), steam.clone()])
+                .is_empty()
+        );
+        gog.title = "Sample Deluxe".into();
+        assert!(bohca_core::display::hidden_lower_priority_duplicates(&[gog, steam]).is_empty());
+    }
+    #[test]
+    fn a_description_and_one_field_do_not_hide_other_missing_information() {
+        let mut game = sample_game(vec![], vec![]);
+        game.description = "A real description".into();
+        game.metadata.insert("genres".into(), "Adventure".into());
+        assert!(game.needs_information());
+        for key in ["developers", "publishers", "release_date"] {
+            game.metadata.insert(key.into(), "Known".into());
+        }
+        assert!(!game.needs_information());
+        game.metadata.remove("publishers");
+        game.metadata_locked.push("publishers".into());
+        assert!(!game.needs_information());
+    }
 
     #[test]
     fn game_state_line_distinguishes_launchable_from_broken_launch_target() {
@@ -2957,5 +2796,92 @@ mod tests {
             game_state_line(&sample_game(vec![hist_rec], vec![])),
             "Historical ownership observation only"
         );
+    }
+    #[test]
+    fn selected_source_installation_filter_does_not_borrow_another_copy() {
+        let mut steam = sample_record(Source::Steam);
+        steam.installed = true;
+        let mut gog = sample_record(Source::Gog);
+        gog.active_owned = true;
+        gog.owned = true;
+        let game = sample_game(vec![steam, gog], vec![]);
+        assert!(!library_tools::source_install_matches(
+            &game,
+            Some(Source::Gog),
+            1
+        ));
+        assert!(library_tools::source_install_matches(
+            &game,
+            Some(Source::Gog),
+            2
+        ));
+        assert!(library_tools::source_install_matches(
+            &game,
+            Some(Source::Steam),
+            1
+        ));
+        assert!(library_tools::source_install_matches(&game, None, 1));
+        assert!(!library_tools::source_install_matches(&game, None, 2));
+        let mut with_second_gog = game.clone();
+        let mut gog_installed = sample_record(Source::Gog);
+        gog_installed.installed = true;
+        with_second_gog.records.push(gog_installed);
+        assert!(!library_tools::source_install_matches(
+            &with_second_gog,
+            Some(Source::Gog),
+            2
+        ));
+    }
+    #[test]
+    fn battlenet_profile_matches_product_and_preserves_branch_distinctions() {
+        let mut record = sample_record(Source::BattleNet);
+        record.installed = true;
+        record.source_id = "wow_classic_era".into();
+        record.identities.insert("product_id".into(), "WoW".into());
+        let mut profile = LaunchProfile {
+            id: "p".into(),
+            label: "Battle.net".into(),
+            preferred: true,
+            target: LaunchTarget::BattleNet {
+                product: "Fen".into(),
+            },
+        };
+        let game = sample_game(vec![record], vec![]);
+        assert!(!game.launchable(&profile));
+        profile.target = LaunchTarget::BattleNet {
+            product: "WoW".into(),
+        };
+        assert!(!game.launchable(&profile));
+        profile.target = LaunchTarget::BattleNet {
+            product: "wow_classic_era".into(),
+        };
+        assert!(game.launchable(&profile));
+        let mut diablo = sample_record(Source::BattleNet);
+        diablo.installed = true;
+        diablo.source_id = "fenris".into();
+        diablo.identities.insert("product_id".into(), "Fen".into());
+        profile.target = LaunchTarget::BattleNet {
+            product: "D4".into(),
+        };
+        assert!(sample_game(vec![diablo], vec![]).launchable(&profile));
+        assert_eq!(battlenet_uri_product("D4"), "Fen");
+        assert_eq!(battlenet_uri_product("D2R"), "OSI");
+        let mut eu = sample_record(Source::BattleNet);
+        eu.installed = true;
+        eu.source_id = "wow_eu".into();
+        eu.identities.insert("product_id".into(), "WoW".into());
+        eu.identities.insert("play_region".into(), "eu".into());
+        let mut us = eu.clone();
+        us.source_id = "wow_us".into();
+        us.identities.insert("play_region".into(), "us".into());
+        profile.target = LaunchTarget::BattleNet {
+            product: "WoW".into(),
+        };
+        let regions = sample_game(vec![eu, us], vec![]);
+        assert!(!regions.launchable(&profile));
+        profile.target = LaunchTarget::BattleNet {
+            product: "wow_eu".into(),
+        };
+        assert!(regions.launchable(&profile));
     }
 }

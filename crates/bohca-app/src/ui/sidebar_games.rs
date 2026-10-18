@@ -1,0 +1,133 @@
+use super::*;
+impl App {
+    pub(super) fn set_library_view(&mut self, grid: bool) {
+        self.settings.grid = grid;
+        if grid {
+            self.surface = Surface::Library;
+            self.restore_library_scroll = true;
+        } else {
+            self.settings.sidebar_collapsed = false;
+            if let Some(id) = self
+                .selected
+                .clone()
+                .filter(|id| self.filtered.iter().any(|&i| self.data.games[i].id == *id))
+                .or_else(|| {
+                    self.filtered
+                        .first()
+                        .map(|&i| self.data.games[i].id.clone())
+                })
+            {
+                self.open_game_details(id);
+            }
+        }
+        self.send(Command::Settings(self.settings.clone()));
+    }
+    pub(super) fn sidebar_games(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(8.);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(format!("Games · {}", self.filtered.len())).strong());
+            if icons::button(ui, icons::Icon::Grid, "", false)
+                .on_hover_text("Return to cover grid")
+                .clicked()
+            {
+                self.set_library_view(true);
+            }
+        });
+        let search = ui.add(
+            egui::TextEdit::singleline(&mut self.query)
+                .hint_text("Search games… Ctrl+F")
+                .desired_width(ui.available_width()),
+        );
+        if ui.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::F)) {
+            search.request_focus();
+        }
+        if search.changed() {
+            self.refilter();
+        }
+        ui.horizontal(|ui| {
+            egui::ComboBox::from_id_salt("sidebar-list-preset")
+                .width((ui.available_width() - 80.).max(90.))
+                .selected_text(self.preset.label())
+                .show_ui(ui, |ui| {
+                    for preset in Preset::ALL {
+                        if ui
+                            .selectable_value(&mut self.preset, preset, preset.label())
+                            .changed()
+                        {
+                            self.refilter();
+                        }
+                    }
+                });
+            ui.menu_button("Filters", |ui| {
+                ui.set_width(360.);
+                self.library_filter_bar(ui);
+            });
+        });
+        if !self.settings.saved_filters.is_empty() {
+            ui.menu_button("Saved views", |ui| {
+                for view in self.settings.saved_filters.clone() {
+                    if ui.button(view.name).clicked() {
+                        self.query = view.query;
+                        self.preset = view.preset;
+                        self.refilter();
+                        ui.close();
+                    }
+                }
+            });
+        }
+        ui.add_space(8.);
+        egui::ScrollArea::vertical()
+            .id_salt("steam-style-game-list")
+            .auto_shrink([false, false])
+            .show_rows(ui, 30., self.filtered.len(), |ui, range| {
+                for row in range {
+                    let index = self.filtered[row];
+                    let id = self.card_meta[index].id.clone();
+                    let title = self.card_meta[index].title.clone();
+                    let icon = self.card_meta[index].icon.clone();
+                    let texture = self.thumbnail(icon.as_ref());
+                    ui.push_id((&id, "sidebar-game"), |ui| {
+                        ui.horizontal(|ui| {
+                            let (rect, _) =
+                                ui.allocate_exact_size(Vec2::splat(18.), egui::Sense::hover());
+                            if let Some(texture) = texture {
+                                self.paint_texture(ui, texture, rect);
+                            } else {
+                                icons::paint(
+                                    ui,
+                                    icons::Icon::Library,
+                                    rect,
+                                    ui.visuals().weak_text_color(),
+                                );
+                            }
+                            let response = ui
+                                .add_sized(
+                                    [ui.available_width(), 28.],
+                                    egui::Button::new(&title)
+                                        .right_text("")
+                                        .frame(false)
+                                        .selected(if self.tag_selection_mode {
+                                            self.tag_selection.contains(&id)
+                                        } else {
+                                            self.selected.as_deref() == Some(&id)
+                                        })
+                                        .truncate(),
+                                )
+                                .on_hover_text(&title);
+                            if self.tag_selection_mode && response.clicked() {
+                                if !self.tag_selection.remove(&id) {
+                                    self.tag_selection.insert(id.clone());
+                                }
+                            } else if response.double_clicked() {
+                                if let Some(game) = self.data.games.get(index).cloned() {
+                                    self.launch_game(&game);
+                                }
+                            } else if response.clicked() {
+                                self.open_game_details(id.clone());
+                            }
+                        });
+                    });
+                }
+            });
+    }
+}

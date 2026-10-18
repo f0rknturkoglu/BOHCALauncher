@@ -7,16 +7,244 @@ pub(super) fn ago(value: Option<i64>) -> String {
 }
 impl App {
     pub(super) fn sources(&mut self, ui: &mut egui::Ui) {
-        egui::CentralPanel::default().show(ui,|ui|{
-            ui.heading("Sources");ui.label("Local discovery, account access and subscriptions are separate capabilities.");
-            egui::ScrollArea::vertical().show(ui,|ui|{
-                for source in Source::ALL {
-                    let caps=bohca_connectors::capabilities(source);
-                    let account_caps=bohca_connectors::account_capabilities(source);
-                    let account=self.data.accounts.iter().find(|a|a.source==source).cloned();
-                    let state=self.data.sources.iter().find(|s|s.source==source.key()).cloned();
-                    let last=self.data.history.iter().find(|r|r.source==source.key()).cloned();
-                    egui::Frame::group(ui.style()).inner_margin(12).show(ui,|ui|{
+        egui::CentralPanel::default().show(ui, |ui| {
+            ui.heading("Connections");
+            ui.label("Refresh checks the saved connection. Sync library updates games; local scans only discover installations.");
+            library_tools::accordion("Connection health").id_salt("source-health").show(ui,|ui|self.connection_overview(ui,true));
+            ui.add_space(12.);
+            egui::ScrollArea::vertical().id_salt("source-cards-scroll").show(ui,|ui| {
+                let columns=if ui.available_width()>=760. {2} else {1};
+                let width=(ui.available_width()-12.*(columns-1) as f32)/columns as f32;
+                for sources in Source::ALL.chunks(columns) {
+                    ui.horizontal_top(|ui| {
+                        ui.spacing_mut().item_spacing.x=12.;
+                        for &source in sources {self.source_card(ui,source,width);}
+                    });
+                    ui.add_space(12.);
+                }
+                library_tools::accordion("Recent synchronization history").id_salt("sync-history-section").show(ui,|ui| {
+                ui.small("Newest 100 operations. Counts describe records; unavailable counts records that lost their last observed installation. A record can also have updated fields.");
+                for run in self.data.history.clone() {
+                    ui.push_id(("sync-history",run.id),|ui| {
+                    if ui.selectable_label(self.history_run==Some(run.id),format!("#{} {} / {} · {}",run.id,run.source,run.scope,run.state)).clicked(){self.select_sync(run.id);}
+                    if self.history_run==Some(run.id) {
+                        egui::Frame::group(ui.style()).show(ui,|ui|{
+                            ui.label(sync_summary(&run));ui.small(format!("Started: {} · Finished: {}",ago(Some(run.started)),ago(run.finished)));
+                            if let Some(error)=&run.error {ui.label(error);}
+                            if run.count_version==1 {ui.label("Legacy v0.2 history: observed means existing records seen, not meaningful updates. Field-level details were not recorded.");return;}
+                            if self.history_fields.is_empty(){ui.label("No field changes on this page. Unchanged observations do not produce field entries.");}
+                            for (_,change) in &self.history_fields {
+                                ui.collapsing(format!("{} · {} · {}",change.title,change.source_id,change.field),|ui|{
+                                    ui.small(format!("{} · Catalog {}",change.kind,change.catalog_id));
+                                    ui.label(format!("Previous: {}",change.previous.as_deref().unwrap_or("unknown / absent")));
+                                    ui.label(format!("Current: {}",change.current.as_deref().unwrap_or("absent")));
+                                });
+                            }
+                            ui.horizontal(|ui|{
+                                if self.history_after>0&&ui.button("First page").clicked(){self.select_sync(run.id);}
+                                if self.history_fields.len()==100&&ui.button("Next 100 field changes").clicked(){let after=self.history_fields.last().map_or(0,|v|v.0);self.history_after=after;self.history_fields.clear();self.send(Command::SyncFields{run:run.id,after});}
+                            });
+                        });
+                    }
+                    });
+                }
+
+                });
+            });
+        });
+    }
+    fn source_card(&mut self, ui: &mut egui::Ui, source: Source, width: f32) {
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 244.), egui::Sense::hover());
+        ui.painter()
+            .rect_filled(rect, 12, ui.visuals().faint_bg_color);
+        let mut card = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt(("source-card", source.key()))
+                .max_rect(rect.shrink(16.))
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        let ui = &mut card;
+        ui.horizontal(|ui| {
+            branding::source_logo(ui, source, 32.);
+            ui.label(RichText::new(source.name()).strong().size(21.));
+        });
+        ui.add_space(6.);
+        let account = matches!(
+            source,
+            Source::Steam
+                | Source::Epic
+                | Source::Gog
+                | Source::Amazon
+                | Source::Xbox
+                | Source::Itch
+        );
+        if account {
+            self.connection_status(ui, super::connection_health::source_id(source));
+        } else {
+            ui.weak(if source == Source::Manual {
+                "Local executable entries"
+            } else {
+                "Local discovery · no account login"
+            });
+        }
+        let (owned, installed, _) = self
+            .data
+            .counts
+            .get(source.key())
+            .copied()
+            .unwrap_or_default();
+        ui.label(format!("Library: {owned} · Installed: {installed}"));
+        ui.add(
+            egui::Label::new(match source {
+                Source::Manual => "Add a Windows game executable and manage its launch profile.",
+                Source::Steam => "Owned-library API, installed games and native Steam launch.",
+                Source::Epic => "Epic account library and installed-game discovery.",
+                Source::Gog => "GOG account library, local games and executable launch.",
+                Source::Xbox => {
+                    "Microsoft Store licenses and PC Game Pass access, shown separately."
+                }
+                Source::Amazon => {
+                    "Amazon account library. Installed games use a verified executable."
+                }
+                Source::Itch => "itch.io API or OAuth and installed butler games.",
+                Source::Ubisoft | Source::BattleNet => {
+                    "Discover local installations and launch through the installed client."
+                }
+            })
+            .wrap(),
+        );
+        let busy = self.account_busy.contains(&source)
+            || self
+                .data
+                .sources
+                .iter()
+                .any(|s| s.source == source.key() && s.state == "running");
+        let footer = egui::Rect::from_min_max(
+            egui::pos2(rect.left() + 16., rect.bottom() - 92.),
+            rect.right_bottom() - Vec2::splat(16.),
+        );
+        let mut actions = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt("actions")
+                .max_rect(footer)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        actions.horizontal(|ui| {
+            if ui
+                .add_enabled(
+                    !busy && (!account || !self.settings.offline),
+                    egui::Button::new("Refresh"),
+                )
+                .clicked()
+            {
+                if account {
+                    self.send(Command::CheckConnections(Some(
+                        super::connection_health::source_id(source).into(),
+                    )));
+                } else if source != Source::Manual {
+                    self.send(Command::Scan(source));
+                }
+            }
+            if account
+                && ui
+                    .add_enabled(
+                        !busy && !self.settings.offline,
+                        egui::Button::new(
+                            if self.data.accounts.iter().any(|a| a.source == source) {
+                                "Reconnect"
+                            } else {
+                                "Sign in"
+                            },
+                        ),
+                    )
+                    .clicked()
+            {
+                if source == Source::Steam {
+                    self.send(Command::NativeAccount {
+                        source,
+                        interactive: Some(true),
+                    });
+                } else if source == Source::Itch {
+                    self.surface = Surface::Settings;
+                    self.settings_section = 3;
+                } else {
+                    self.send(Command::ConnectAccount {
+                        source,
+                        interactive: true,
+                    });
+                }
+            }
+        });
+        actions.horizontal(|ui| {
+            if ui.button("Details").clicked() {
+                self.source_details = Some(source);
+            }
+            if account
+                && ui
+                    .add_enabled(
+                        !busy && !self.settings.offline,
+                        egui::Button::new("Sync library"),
+                    )
+                    .clicked()
+            {
+                if source == Source::Steam {
+                    self.send(Command::SteamOwned);
+                } else {
+                    self.send(Command::ConnectAccount {
+                        source,
+                        interactive: false,
+                    });
+                }
+            }
+            if source == Source::Manual && ui.button("Add game").clicked() {
+                self.send(Command::PickExecutable(None));
+            }
+        });
+    }
+    pub(super) fn source_details_window(&mut self, ctx: &egui::Context) {
+        let Some(source) = self.source_details else {
+            return;
+        };
+        let mut open = true;
+        egui::Window::new(format!("{} · Connection details", source.name()))
+            .id(egui::Id::unique(("source-details-window", source.key())))
+            .open(&mut open)
+            .default_width(740.)
+            .show(ctx, |ui| {
+                egui::ScrollArea::vertical()
+                    .max_height((ctx.content_rect().height() - 180.).max(200.))
+                    .show(ui, |ui| {
+                        ui.push_id(("source-details", source.key()), |ui| {
+                            self.source_details_body(ui, source)
+                        });
+                    });
+            });
+        if !open {
+            self.source_details = None;
+        }
+    }
+    fn source_details_body(&mut self, ui: &mut egui::Ui, source: Source) {
+        let caps = bohca_connectors::capabilities(source);
+        let account_caps = bohca_connectors::account_capabilities(source);
+        let account = self
+            .data
+            .accounts
+            .iter()
+            .find(|a| a.source == source)
+            .cloned();
+        let state = self
+            .data
+            .sources
+            .iter()
+            .find(|s| s.source == source.key())
+            .cloned();
+        let last = self
+            .data
+            .history
+            .iter()
+            .find(|r| r.source == source.key())
+            .cloned();
+        egui::Frame::group(ui.style()).inner_margin(12).show(ui,|ui|{
                         super::branding::provider_heading(ui,source,state.as_ref().map_or("Not scanned",|s|s.state.as_str())); ui.add_space(10.);
                         ui.label(format!("Local: {} · Account: {} · Subscription: {} · Launch: {}",if caps.local{"available"}else{"unsupported"},if source==Source::Amazon{"live Amazon game library"}else if source==Source::Epic{"BOHCA native sign-in"}else if source==Source::Gog{"isolated GOG web session"}else if source==Source::Xbox{"Store licenses + PC Game Pass"}else if source==Source::Itch{"official itch.io API"}else if caps.owned{"Steam Web API"}else{"unsupported"},if caps.subscription{"available"}else{"unsupported"},if caps.launch{"available"}else{"manual EXE profile required"}));
                         let (owned,installed,uninstalled)=self.data.counts.get(source.key()).copied().unwrap_or_default();
@@ -82,34 +310,8 @@ impl App {
                             if let Some(account)=&account {ui.label(format!("Steam inventory scope: {} · API observation: {} · API inventory",account.label,ago(account.last_sync))); if ui.add_enabled(state.as_ref().is_none_or(|s|s.state!="running"),egui::Button::new("Forget Steam inventory scope")).clicked(){self.send(Command::DisconnectAccount(source));}}}
                             if let Some(run)=&last && ui.button("Inspect last operation").clicked(){self.select_sync(run.id);}
                         });
-                    });ui.add_space(8.);
-                }
-                ui.separator();ui.heading("Recent synchronization history");
-                ui.small("Newest 100 operations. Counts describe records; unavailable counts records that lost their last observed installation. A record can also have updated fields.");
-                for run in self.data.history.clone() {
-                    if ui.selectable_label(self.history_run==Some(run.id),format!("#{} {} / {} · {}",run.id,run.source,run.scope,run.state)).clicked(){self.select_sync(run.id);}
-                    if self.history_run==Some(run.id) {
-                        egui::Frame::group(ui.style()).show(ui,|ui|{
-                            ui.label(sync_summary(&run));ui.small(format!("Started: {} · Finished: {}",ago(Some(run.started)),ago(run.finished)));
-                            if let Some(error)=&run.error {ui.label(error);}
-                            if run.count_version==1 {ui.label("Legacy v0.2 history: observed means existing records seen, not meaningful updates. Field-level details were not recorded.");return;}
-                            if self.history_fields.is_empty(){ui.label("No field changes on this page. Unchanged observations do not produce field entries.");}
-                            for (_,change) in &self.history_fields {
-                                ui.collapsing(format!("{} · {} · {}",change.title,change.source_id,change.field),|ui|{
-                                    ui.small(format!("{} · Catalog {}",change.kind,change.catalog_id));
-                                    ui.label(format!("Previous: {}",change.previous.as_deref().unwrap_or("unknown / absent")));
-                                    ui.label(format!("Current: {}",change.current.as_deref().unwrap_or("absent")));
-                                });
-                            }
-                            ui.horizontal(|ui|{
-                                if self.history_after>0&&ui.button("First page").clicked(){self.select_sync(run.id);}
-                                if self.history_fields.len()==100&&ui.button("Next 100 field changes").clicked(){let after=self.history_fields.last().map_or(0,|v|v.0);self.history_after=after;self.history_fields.clear();self.send(Command::SyncFields{run:run.id,after});}
-                            });
-                        });
-                    }
-                }
-            });
-        });
+                    });
+        ui.add_space(8.);
     }
     pub(super) fn select_sync(&mut self, run: i64) {
         self.history_run = Some(run);

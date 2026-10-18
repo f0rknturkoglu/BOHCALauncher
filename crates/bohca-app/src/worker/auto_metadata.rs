@@ -103,7 +103,7 @@ fn missing_requests(
             {
                 continue;
             }
-        } else if game.has_structured_information() {
+        } else if !game.needs_information() {
             continue;
         }
         requests.push((game.id.clone(), kind));

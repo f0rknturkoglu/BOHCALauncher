@@ -9,10 +9,11 @@ pub(super) struct LibraryFilters {
     minimum_rating: u8,
 }
 impl LibraryFilters {
-    pub(super) fn accepts(&self, g: &Game) -> bool {
+    pub(super) fn source(&self) -> Option<Source> {
         self.source
-            .is_none_or(|source| g.records.iter().any(|r| r.source == source))
-            && (self.installed == 0 || g.installed() == (self.installed == 1))
+    }
+    pub(super) fn accepts(&self, g: &Game) -> bool {
+        source_install_matches(g, self.source, self.installed)
             && (self.tag.is_empty() || g.tags.contains(&self.tag))
             && (!self.favorite || g.favorite)
             && (self.minimum_rating == 0
@@ -23,10 +24,32 @@ impl LibraryFilters {
     }
 }
 
+pub(super) fn source_install_matches(game: &Game, source: Option<Source>, installed: u8) -> bool {
+    if let Some(source) = source {
+        if !game.records.iter().any(|r| r.source == source) {
+            return false;
+        }
+        let any_installed = game
+            .records
+            .iter()
+            .any(|r| r.source == source && r.installed);
+        installed == 0 || any_installed == (installed == 1)
+    } else {
+        installed == 0 || game.installed() == (installed == 1)
+    }
+}
+
 impl App {
     pub(super) fn library_filter_bar(&mut self, ui: &mut egui::Ui) {
         let mut changed = false;
         ui.horizontal_wrapped(|ui| {
+            let (rect, _) = ui.allocate_exact_size(Vec2::splat(18.), egui::Sense::hover());
+            icons::paint(
+                ui,
+                icons::Icon::Filter,
+                rect,
+                ui.visuals().weak_text_color(),
+            );
             egui::ComboBox::from_id_salt("library-source")
                 .selected_text(
                     self.library_filters
@@ -106,19 +129,50 @@ impl App {
                 changed = true;
             }
         });
-        accordion("Manage tags").show(ui, |ui| {
-            ui.label("Tag every game in the current filtered view, or rename/remove a tag across your library.");
+        accordion(if self.tag_selection_mode { format!("Tags · {} selected", self.tag_selection.len()) } else { "Tags".into() }).show(ui, |ui| {
+            ui.label("Open a game → Edit game to edit its tags. To tag several games, select them first.");
             ui.horizontal_wrapped(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut self.tag_new).hint_text("Tag name").desired_width(180.));
-                if ui.add_enabled(!self.tag_new.trim().is_empty() && !self.filtered.is_empty(),egui::Button::new(format!("Add to {} games",self.filtered.len()))).clicked() {
-                    self.send(Command::TagView{games:self.filtered.iter().map(|&i|self.data.games[i].id.clone()).collect(),tag:self.tag_new.trim().into()});
+                if ui.selectable_label(self.tag_selection_mode, if self.tag_selection_mode { "Finish selecting" } else { "Select games" }).clicked() {
+                    self.tag_selection_mode = !self.tag_selection_mode;
+                    if !self.tag_selection_mode { self.tag_selection.clear(); }
                 }
+                ui.label(format!("{} selected", self.tag_selection.len()));
+                if !self.tag_selection.is_empty() && ui.small_button("Clear selection").clicked() { self.tag_selection.clear(); }
             });
-            ui.horizontal_wrapped(|ui| {
-                egui::ComboBox::from_id_salt("manage-tag").selected_text(if self.tag_old.is_empty(){"Choose existing tag"}else{&self.tag_old}).show_ui(ui,|ui| {for tag in &self.known_tags {if ui.selectable_value(&mut self.tag_old,tag.clone(),tag).changed(){self.tag_confirm=false;}}});
-                if ui.add_enabled(!self.tag_old.is_empty() && !self.tag_new.trim().is_empty(),egui::Button::new("Rename / merge tag")).clicked(){self.send(Command::RenameTag{old:self.tag_old.clone(),new:Some(self.tag_new.trim().into())});self.tag_old.clear();}
-                ui.checkbox(&mut self.tag_confirm,"Remove from all games");
-                if ui.add_enabled(self.tag_confirm && !self.tag_old.is_empty(),egui::Button::new("Remove tag")).clicked(){self.send(Command::RenameTag{old:self.tag_old.clone(),new:None});self.tag_old.clear();self.tag_confirm=false;}
+            if self.tag_selection_mode {
+                ui.weak("Click covers or checkboxes. Only explicitly selected, visible games will receive the tag.");
+                ui.horizontal_wrapped(|ui| {
+                    ui.add(egui::TextEdit::singleline(&mut self.tag_new).hint_text("Tag name").desired_width(180.));
+                    if ui.add_enabled(!self.tag_new.trim().is_empty() && !self.tag_selection.is_empty(),
+                        egui::Button::new(format!("Apply to {} selected games", self.tag_selection.len()))).clicked() {
+                        self.send(Command::TagView { games: self.tag_selection.iter().cloned().collect(), tag: self.tag_new.trim().into() });
+                    }
+                });
+            }
+            accordion("Rename or remove a library tag").show(ui, |ui| {
+                ui.weak("These actions change the tag definition throughout your library.");
+                egui::ComboBox::from_id_salt("manage-tag")
+                    .selected_text(if self.tag_old.is_empty() { "Choose existing tag" } else { &self.tag_old })
+                    .show_ui(ui, |ui| {
+                        for tag in &self.known_tags {
+                            if ui.selectable_value(&mut self.tag_old, tag.clone(), tag).changed() { self.tag_confirm = false; }
+                        }
+                    });
+                ui.horizontal_wrapped(|ui| {
+                    ui.add(egui::TextEdit::singleline(&mut self.tag_new).hint_text("New tag name").desired_width(180.));
+                    if ui.add_enabled(!self.tag_old.is_empty() && !self.tag_new.trim().is_empty(), egui::Button::new("Rename / merge tag")).clicked() {
+                        self.send(Command::RenameTag { old: self.tag_old.clone(), new: Some(self.tag_new.trim().into()) });
+                        self.tag_old.clear();
+                    }
+                });
+                ui.horizontal_wrapped(|ui| {
+                    ui.checkbox(&mut self.tag_confirm, "Remove this tag from every game that has it");
+                    if ui.add_enabled(self.tag_confirm && !self.tag_old.is_empty(), egui::Button::new("Remove tag")).clicked() {
+                        self.send(Command::RenameTag { old: self.tag_old.clone(), new: None });
+                        self.tag_old.clear();
+                        self.tag_confirm = false;
+                    }
+                });
             });
         });
         if changed {
@@ -129,7 +183,6 @@ impl App {
     }
 
     pub(super) fn personal_rating(&mut self, ui: &mut egui::Ui, game: &Game) {
-        ui.separator();
         ui.label(RichText::new("My rating").strong());
         ui.small(
             "Your score is separate from the community rating and survives metadata refreshes.",
@@ -173,7 +226,7 @@ impl App {
                 ("pending", "Queued"),
                 ("running", "Downloading"),
                 ("completed", "Completed"),
-                ("cancelled", "Cancelled"),
+                ("cancelled", "Cancelled / resolved"),
                 ("all", "All tasks"),
             ] {
                 ui.selectable_value(&mut self.job_filter, state.into(), label);
@@ -185,13 +238,21 @@ impl App {
                 .desired_width(ui.available_width()),
         );
         ui.horizontal_wrapped(|ui| {
-            if ui
-                .button(if self.settings.jobs_paused {
+            if icons::button(
+                ui,
+                if self.settings.jobs_paused {
+                    icons::Icon::Download
+                } else {
+                    icons::Icon::Pause
+                },
+                if self.settings.jobs_paused {
                     "Resume downloads"
                 } else {
                     "Pause downloads"
-                })
-                .clicked()
+                },
+                false,
+            )
+            .clicked()
             {
                 self.send(Command::PauseJobs(!self.settings.jobs_paused));
             }
@@ -202,6 +263,7 @@ impl App {
                 self.send(Command::RetryFailed);
             }
             if ui.button("Full download log").clicked() {
+                self.notifications_open = false;
                 self.surface = Surface::Settings;
                 self.settings_section = 5;
             }
@@ -259,7 +321,7 @@ impl App {
                             ui.weak(format!(
                                 "{} · {} · {} · attempt {}",
                                 job.provider,
-                                job.asset_kind.key(),
+                                job_kind(job),
                                 job.state,
                                 job.attempts
                             ));
@@ -274,7 +336,7 @@ impl App {
                             ui.ctx().copy_text(format!(
                                 "{title}\n{} / {} / {} / attempt {}\n{error}",
                                 job.provider,
-                                job.asset_kind.key(),
+                                job_kind(job),
                                 job.state,
                                 job.attempts
                             ));
@@ -302,7 +364,7 @@ impl App {
                         "Task #{} · {} · {} · {} · attempt {}",
                         job.id,
                         job.provider,
-                        job.asset_kind.key(),
+                        job_kind(&job),
                         job.state,
                         job.attempts
                     ));
@@ -329,118 +391,38 @@ impl App {
             }
         }
         if let Some(game) = selected {
+            self.notifications_open = false;
             self.open_game_details(game);
         }
     }
 }
 
 pub(super) fn chevron(ui: &mut egui::Ui, openness: f32, response: &egui::Response) {
-    let center = response.rect.center();
-    let angle = openness * std::f32::consts::FRAC_PI_2;
-    let rotation = egui::emath::Rot2::from_angle(angle);
-    let points = [
-        egui::vec2(-3., -5.),
-        egui::vec2(2., 0.),
-        egui::vec2(-3., 5.),
-    ]
-    .into_iter()
-    .map(|p| center + rotation * p)
-    .collect();
-    ui.painter().add(egui::Shape::line(
-        points,
-        egui::Stroke::new(1.8, ui.style().interact(response).fg_stroke.color),
-    ));
+    icons::paint(
+        ui,
+        if openness > 0.5 {
+            icons::Icon::ChevronDown
+        } else {
+            icons::Icon::ChevronRight
+        },
+        egui::Rect::from_center_size(response.rect.center(), Vec2::splat(18.)),
+        ui.style().interact(response).fg_stroke.color,
+    );
 }
 pub(super) fn accordion(text: impl Into<egui::WidgetText>) -> egui::CollapsingHeader {
     egui::CollapsingHeader::new(text).icon(chevron)
 }
-pub(super) fn sidebar_toggle(ui: &mut egui::Ui, collapsed: bool) -> egui::Response {
-    let response = ui.add_sized(
-        [ui.available_width().min(184.), 34.],
-        egui::Button::new(if collapsed { "" } else { "Collapse sidebar" }).frame(false),
-    );
-    let center = egui::pos2(response.rect.left() + 12., response.rect.center().y);
-    let direction = if collapsed { 1. } else { -1. };
-    ui.painter().add(egui::Shape::line(
-        vec![
-            center + egui::vec2(-3. * direction, -5.),
-            center + egui::vec2(2. * direction, 0.),
-            center + egui::vec2(-3. * direction, 5.),
-        ],
-        egui::Stroke::new(2., ui.visuals().text_color()),
-    ));
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(
-            egui::Role::Button,
-            ui.is_enabled(),
-            if collapsed {
-                "Expand sidebar"
+
+fn job_kind(job: &Job) -> &str {
+    match job.provider.as_str() {
+        "information" | "igdb" => "description & information",
+        "hltb" => "completion times",
+        _ => {
+            if job.asset_kind == ArtworkKind::Grid {
+                "cover"
             } else {
-                "Collapse sidebar"
-            },
-        )
-    });
-    response.on_hover_text(if collapsed {
-        "Expand sidebar"
-    } else {
-        "Collapse sidebar"
-    })
-}
-impl App {
-    pub(super) fn game_details_right_column(&mut self, ui: &mut egui::Ui, game: &Game) {
-        branding::group(
-            ui,
-            "Videos & trailers",
-            "Watch the game's media in your browser.",
-            |ui| {
-                if let Some(url) = game
-                    .metadata
-                    .get("trailer_url")
-                    .filter(|u| u.starts_with("https://www.youtube.com/watch?v="))
-                {
-                    ui.hyperlink_to("▶ Watch trailer", url);
-                } else {
-                    ui.label("No verified trailer is stored yet. Refresh the game's IGDB information from Edit game to look for one.");
-                    ui.hyperlink_to(
-                        "Find gameplay & trailers",
-                        format!(
-                            "https://www.youtube.com/results?search_query={}",
-                            url_title(&format!("{} official trailer", game.title))
-                        ),
-                    );
-                }
-            },
-        );
-        ui.add_space(12.);
-        branding::group(ui, "Your activity", "Playtime observed by BOHCA.", |ui| {
-            ui.label(
-                RichText::new(format!(
-                    "{} h {} min",
-                    game.observed_seconds / 3600,
-                    (game.observed_seconds % 3600) / 60
-                ))
-                .size(28.),
-            );
-            ui.label(
-                game.last_played
-                    .map(|t| format!("Last played {}", sources::ago(Some(t))))
-                    .unwrap_or_else(|| "Not played yet".into()),
-            );
-            if let Some(score) = game.metadata.get("user_rating") {
-                ui.label(format!("My rating · {score}/10"));
+                job.asset_kind.key()
             }
-        });
+        }
     }
-}
-fn url_title(title: &str) -> String {
-    title
-        .bytes()
-        .map(|b| {
-            if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
-                (b as char).to_string()
-            } else {
-                format!("%{b:02X}")
-            }
-        })
-        .collect()
 }
