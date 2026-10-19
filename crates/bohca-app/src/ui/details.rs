@@ -439,11 +439,27 @@ impl App {
                 }
             });
             ui.add_space(6.);
-            ui.label(
-                RichText::new(self.usability(game))
-                    .small()
-                    .color(Color32::from_gray(204)),
-            );
+            let usability = self.usability(game);
+            ui.horizontal(|ui| {
+                if usability == "Not installed" {
+                    let (rect, _) =
+                        ui.allocate_exact_size(egui::vec2(15., 15.), egui::Sense::hover());
+                    branding::paint_slashed_controller(
+                        ui.painter(),
+                        rect.center(),
+                        14.,
+                        ui.visuals().weak_text_color(),
+                        Color32::from_rgb(235, 95, 80),
+                    );
+                }
+                ui.label(RichText::new(&usability).small().color(
+                    if usability == "Not installed" {
+                        ui.visuals().weak_text_color()
+                    } else {
+                        Color32::from_gray(204)
+                    },
+                ));
+            });
         }
     }
     fn copy_info_button(&self, ui: &mut egui::Ui) -> egui::Response {

@@ -231,6 +231,36 @@ impl Providers {
         );
         Ok(())
     }
+    /// Search public Steam storefront for a matching game title. No API key or account required.
+    pub async fn search_steam_store(&self, title: &str) -> Result<Vec<ProviderMatch>> {
+        ensure!(
+            !title.trim().is_empty() && title.len() <= 512,
+            "Enter a game title"
+        );
+        self.throttle().await;
+        let response = self
+            .client
+            .get("https://store.steampowered.com/api/storesearch/")
+            .query(&[("term", title), ("l", "english"), ("cc", "US")])
+            .send()
+            .await
+            .map_err(safe_http)?;
+        let value: Value = self.receive_json(response).await?;
+        let items = value["items"].as_array().cloned().unwrap_or_default();
+        let mut matches = Vec::new();
+        for item in items {
+            if let (Some(id), Some(name)) = (item["id"].as_u64(), item["name"].as_str())
+                && id > 0
+                && !name.trim().is_empty()
+            {
+                matches.push(ProviderMatch {
+                    id,
+                    title: name.to_string(),
+                });
+            }
+        }
+        Ok(matches)
+    }
 }
 
 fn plain_description(html: &str) -> String {

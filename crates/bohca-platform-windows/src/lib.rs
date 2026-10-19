@@ -290,6 +290,45 @@ pub fn remove_secret(_: &str) -> Result<()> {
     anyhow::bail!("Protected credentials require Windows")
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SystemThemeInfo {
+    pub dark_mode: bool,
+    pub accent_rgb: Option<[u8; 3]>,
+}
+
+#[cfg(windows)]
+pub fn query_system_theme() -> SystemThemeInfo {
+    use winreg::{RegKey, enums::*};
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let dark_mode = hkcu
+        .open_subkey("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize")
+        .and_then(|key| key.get_value::<u32, _>("AppsUseLightTheme"))
+        .map(|val| val == 0)
+        .unwrap_or(true);
+    let accent_rgb = hkcu
+        .open_subkey("Software\\Microsoft\\Windows\\DWM")
+        .and_then(|key| key.get_value::<u32, _>("ColorizationColor"))
+        .ok()
+        .map(|val| {
+            let r = ((val >> 16) & 0xFF) as u8;
+            let g = ((val >> 8) & 0xFF) as u8;
+            let b = (val & 0xFF) as u8;
+            [r, g, b]
+        });
+    SystemThemeInfo {
+        dark_mode,
+        accent_rgb,
+    }
+}
+
+#[cfg(not(windows))]
+pub fn query_system_theme() -> SystemThemeInfo {
+    SystemThemeInfo {
+        dark_mode: true,
+        accent_rgb: None,
+    }
+}
+
 #[cfg(windows)]
 pub fn steam_roots() -> Vec<PathBuf> {
     use winreg::{RegKey, enums::*};

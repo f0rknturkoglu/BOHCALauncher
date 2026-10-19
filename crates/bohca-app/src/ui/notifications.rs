@@ -60,6 +60,7 @@ impl App {
             self.notifications_open = !self.notifications_open;
             if self.notifications_open {
                 self.job_filter = if failed > 0 { "failed" } else { "all" }.into();
+                self.notification_pos = Some(response.rect.right_bottom());
             }
         }
     }
@@ -76,93 +77,95 @@ impl App {
             return;
         }
         let mut open = true;
-        egui::Window::new("Notifications & downloads")
+        let default_w = 680_f32.min((ctx.content_rect().width() - 32.).max(260.));
+        let mut window = egui::Window::new("Notifications & downloads")
             .id(egui::Id::unique("notifications-center"))
             .open(&mut open)
-            .default_width(680.)
-            .max_width((ctx.content_rect().width() - 32.).max(260.))
-            .show(ctx, |ui| {
-                egui::ScrollArea::vertical()
-                    .id_salt("notifications-scroll")
-                    .max_height((ctx.content_rect().height() - 160.).max(200.))
-                    .show(ui, |ui| {
-                        ui.label(RichText::new(&self.status).weak());
-                        if let Some(error) = self.error.clone() {
-                            ui.colored_label(Color32::from_rgb(235, 146, 130), error);
-                            if ui.small_button("Dismiss error").clicked() {
-                                self.error = None;
-                            }
+            .default_width(default_w)
+            .max_width((ctx.content_rect().width() - 32.).max(260.));
+        if let Some(pos) = self.notification_pos {
+            let target_x = (pos.x - default_w)
+                .clamp(16., (ctx.content_rect().width() - default_w - 16.).max(16.));
+            let target_y = (pos.y + 6.).clamp(16., (ctx.content_rect().height() - 250.).max(16.));
+            window = window.current_pos(egui::pos2(target_x, target_y));
+        }
+        window.show(ctx, |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("notifications-scroll")
+                .max_height((ctx.content_rect().height() - 160.).max(200.))
+                .show(ui, |ui| {
+                    ui.label(RichText::new(&self.status).weak());
+                    if let Some(error) = self.error.clone() {
+                        ui.colored_label(Color32::from_rgb(235, 146, 130), error);
+                        if ui.small_button("Dismiss error").clicked() {
+                            self.error = None;
                         }
-                        ui.add_space(8.);
-                        library_tools::accordion("Connection alerts")
-                            .id_salt("notification-connections")
-                            .default_open(true)
-                            .show(ui, |ui| self.connection_overview(ui, false));
-                        ui.add_space(8.);
-                        self.metadata_action(ui);
-                        ui.menu_button("Artwork for current library view", |ui| {
-                            ui.weak(format!(
-                                "{} games in the current filtered view",
-                                self.filtered.len()
-                            ));
-                            for (label, provider, kinds, missing_only) in [
-                                (
-                                    "Queue missing covers",
-                                    "steamgriddb",
-                                    vec![ArtworkKind::Grid],
-                                    true,
-                                ),
-                                (
-                                    "Queue all missing artwork kinds",
-                                    "steamgriddb",
-                                    ArtworkKind::ALL.to_vec(),
-                                    true,
-                                ),
-                                (
-                                    "Refresh confirmed IGDB matches",
-                                    "igdb",
-                                    vec![ArtworkKind::Grid],
-                                    false,
-                                ),
-                            ] {
-                                if ui
-                                    .add_enabled(
-                                        !self.filtered.is_empty(),
-                                        egui::Button::new(label),
-                                    )
-                                    .clicked()
-                                {
-                                    self.send(Command::Batch {
-                                        games: self
-                                            .filtered
-                                            .iter()
-                                            .map(|&i| self.data.games[i].id.clone())
-                                            .collect(),
-                                        provider: provider.into(),
-                                        kinds,
-                                        missing_only,
-                                    });
-                                    ui.close();
-                                }
-                            }
-                        });
-                        library_tools::accordion("Advanced: exact title matching").show(ui, |ui| {
+                    }
+                    ui.add_space(8.);
+                    library_tools::accordion("Connection alerts")
+                        .id_salt("notification-connections")
+                        .default_open(true)
+                        .show(ui, |ui| self.connection_overview(ui, false));
+                    ui.add_space(8.);
+                    self.metadata_action(ui);
+                    ui.menu_button("Artwork for current library view", |ui| {
+                        ui.weak(format!(
+                            "{} games in the current filtered view",
+                            self.filtered.len()
+                        ));
+                        for (label, provider, kinds, missing_only) in [
+                            (
+                                "Queue missing covers",
+                                "steamgriddb",
+                                vec![ArtworkKind::Grid],
+                                true,
+                            ),
+                            (
+                                "Queue all missing artwork kinds",
+                                "steamgriddb",
+                                ArtworkKind::ALL.to_vec(),
+                                true,
+                            ),
+                            (
+                                "Refresh confirmed IGDB matches",
+                                "igdb",
+                                vec![ArtworkKind::Grid],
+                                false,
+                            ),
+                        ] {
                             if ui
-                                .add_enabled(
-                                    !self.settings.offline && !self.metadata_busy,
-                                    egui::Button::new(
-                                        "Match exact titles using configured providers",
-                                    ),
-                                )
+                                .add_enabled(!self.filtered.is_empty(), egui::Button::new(label))
                                 .clicked()
                             {
-                                self.send(Command::AutoMetadata);
+                                self.send(Command::Batch {
+                                    games: self
+                                        .filtered
+                                        .iter()
+                                        .map(|&i| self.data.games[i].id.clone())
+                                        .collect(),
+                                    provider: provider.into(),
+                                    kinds,
+                                    missing_only,
+                                });
+                                ui.close();
                             }
-                        });
-                        ui.separator();
-                        self.metadata_jobs(ui, true);
+                        }
                     });
-            });
+                    library_tools::accordion("Advanced: exact title matching").show(ui, |ui| {
+                        if ui
+                            .add_enabled(
+                                !self.settings.offline && !self.metadata_busy,
+                                egui::Button::new("Match exact titles using configured providers"),
+                            )
+                            .clicked()
+                        {
+                            self.send(Command::AutoMetadata);
+                        }
+                    });
+                    ui.separator();
+                    self.metadata_jobs(ui, true);
+                });
+        });
         self.notifications_open &= open;
     }
 }

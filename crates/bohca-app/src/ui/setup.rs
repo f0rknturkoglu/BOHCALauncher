@@ -44,7 +44,7 @@ impl App {
                     ui.add_space(12.);
                     ui.checkbox(&mut self.settings.offline, "Offline mode");
                     ui.checkbox(&mut self.settings.dark_mode, "Dark appearance");
-                    super::branding::apply_theme(ui.ctx(), self.settings.dark_mode);
+                    super::branding::apply_theme(ui.ctx(), &self.settings);
                     store_market(ui, &mut self.settings.store_market);
                     ui.small("Use the region of your Microsoft Store account. It determines the catalog and Game Pass availability.");
                 },

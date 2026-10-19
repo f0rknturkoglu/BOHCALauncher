@@ -209,7 +209,7 @@ impl App {
                             ui.small(row.times.iter().map(|t|format!("{} {:.1} h",t.style.label(),t.hours())).collect::<Vec<_>>().join(" · "));
                             ui.horizontal(|ui| {
                                 if ui.add_enabled(!row.times.is_empty(),egui::Button::new("Use these estimates")).clicked(){self.send(Command::ApplyHltb{game:dialog.game.clone(),times:row.times.clone()});applied=true;}
-                                ui.hyperlink_to("Source",format!("https://howlongtobeat.com/game/{}",row.id));
+                                ui.label(RichText::new(format!("HLTB #{}", row.id)).weak().small());
                             });
                         });
                     }

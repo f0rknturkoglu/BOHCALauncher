@@ -48,7 +48,34 @@ impl App {
                     },
                     2=>{
                         group(ui,"Appearance","Tune BOHCA for your display.",|ui| {
-                            if ui.checkbox(&mut self.settings.dark_mode,"Dark appearance").changed(){super::branding::apply_theme(ui.ctx(),self.settings.dark_mode);}
+                            ui.horizontal(|ui| {
+                                ui.label("Theme appearance");
+                                egui::ComboBox::from_id_salt("theme-mode")
+                                    .selected_text(self.settings.theme_mode.label())
+                                    .show_ui(ui, |ui| {
+                                        for mode in ThemeMode::ALL {
+                                            if ui.selectable_value(&mut self.settings.theme_mode, mode, mode.label()).changed() {
+                                                self.settings.dark_mode = mode != ThemeMode::Light;
+                                                super::branding::apply_theme(ui.ctx(), &self.settings);
+                                            }
+                                        }
+                                    });
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label("Color palette");
+                                egui::ComboBox::from_id_salt("theme-palette")
+                                    .selected_text(self.settings.theme_palette.label())
+                                    .show_ui(ui, |ui| {
+                                        for palette in ThemePalette::ALL {
+                                            if ui.selectable_value(&mut self.settings.theme_palette, palette, palette.label()).changed() {
+                                                super::branding::apply_theme(ui.ctx(), &self.settings);
+                                            }
+                                        }
+                                    });
+                            });
+                            if self.settings.theme_palette == ThemePalette::SystemAdaptive {
+                                ui.small("System Harmonized adapts dynamically to Windows accent color and DWM background tint.");
+                            }
                             ui.horizontal(|ui| {
                                 ui.label("Maximum frame rate");
                                 egui::ComboBox::from_id_salt("frame-rate").selected_text(format!("{} FPS",self.settings.frame_rate.fps())).show_ui(ui,|ui| {for rate in FrameRate::ALL{ui.selectable_value(&mut self.settings.frame_rate,rate,format!("{} FPS",rate.fps()));}});

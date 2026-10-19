@@ -48,58 +48,230 @@ fn load_system_fonts(ctx: &egui::Context) {
     ctx.request_repaint();
 }
 
-pub(super) fn apply_theme(ctx: &egui::Context, dark: bool) {
+pub(super) fn apply_theme_quick(ctx: &egui::Context, dark: bool) {
+    let settings = Settings {
+        dark_mode: dark,
+        theme_mode: if dark {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        },
+        ..Default::default()
+    };
+    apply_theme(ctx, &settings);
+}
+
+pub(super) fn apply_theme(ctx: &egui::Context, settings: &Settings) {
+    let sys_theme = bohca_platform_windows::query_system_theme();
+    let dark = match settings.theme_mode {
+        ThemeMode::Dark => true,
+        ThemeMode::Light => false,
+        ThemeMode::System => sys_theme.dark_mode,
+    };
     let mut style = (*ctx.global_style()).clone();
     style.visuals = if dark {
         egui::Visuals::dark()
     } else {
         egui::Visuals::light()
     };
-    style.spacing.item_spacing = Vec2::new(12., 10.);
-    style.spacing.button_padding = Vec2::new(14., 10.);
-    style.spacing.interact_size.y = 40.;
+
+    // Compact modern spacing & buttons
+    style.spacing.item_spacing = Vec2::new(10., 8.);
+    style.spacing.button_padding = Vec2::new(10., 6.);
+    style.spacing.interact_size.y = 30.;
+
     for (text, size, family) in [
         (
             egui::TextStyle::Heading,
-            28.,
+            24.,
             egui::FontFamily::Name("BOHCA Strong".into()),
         ),
         (
             egui::TextStyle::Button,
-            16.,
+            14.5,
             egui::FontFamily::Name("BOHCA Strong".into()),
         ),
-        (egui::TextStyle::Body, 17., egui::FontFamily::Proportional),
-        (egui::TextStyle::Small, 14., egui::FontFamily::Proportional),
-        (egui::TextStyle::Monospace, 15., egui::FontFamily::Monospace),
+        (egui::TextStyle::Body, 15.5, egui::FontFamily::Proportional),
+        (egui::TextStyle::Small, 13., egui::FontFamily::Proportional),
+        (egui::TextStyle::Monospace, 14., egui::FontFamily::Monospace),
     ] {
         style
             .text_styles
             .insert(text, egui::FontId::new(size, family));
     }
-    let accent = if dark {
-        GOLD
-    } else {
-        Color32::from_rgb(125, 83, 19)
+
+    let (accent, bg_tint) = match settings.theme_palette {
+        ThemePalette::Default => {
+            if dark {
+                (GOLD, Color32::from_rgb(19, 23, 30))
+            } else {
+                (
+                    Color32::from_rgb(125, 83, 19),
+                    Color32::from_rgb(244, 246, 249),
+                )
+            }
+        }
+        ThemePalette::OledBlack => {
+            if dark {
+                (Color32::from_rgb(88, 166, 255), Color32::from_rgb(0, 0, 0))
+            } else {
+                (
+                    Color32::from_rgb(37, 99, 235),
+                    Color32::from_rgb(255, 255, 255),
+                )
+            }
+        }
+        ThemePalette::Emerald => {
+            if dark {
+                (
+                    Color32::from_rgb(16, 185, 129),
+                    Color32::from_rgb(13, 23, 20),
+                )
+            } else {
+                (
+                    Color32::from_rgb(5, 150, 105),
+                    Color32::from_rgb(240, 253, 244),
+                )
+            }
+        }
+        ThemePalette::Crimson => {
+            if dark {
+                (
+                    Color32::from_rgb(244, 63, 94),
+                    Color32::from_rgb(24, 13, 17),
+                )
+            } else {
+                (
+                    Color32::from_rgb(225, 29, 72),
+                    Color32::from_rgb(255, 241, 242),
+                )
+            }
+        }
+        ThemePalette::Amethyst => {
+            if dark {
+                (
+                    Color32::from_rgb(168, 85, 247),
+                    Color32::from_rgb(20, 14, 30),
+                )
+            } else {
+                (
+                    Color32::from_rgb(147, 51, 234),
+                    Color32::from_rgb(250, 245, 255),
+                )
+            }
+        }
+        ThemePalette::NordicFrost => {
+            if dark {
+                (
+                    Color32::from_rgb(6, 182, 212),
+                    Color32::from_rgb(11, 22, 27),
+                )
+            } else {
+                (
+                    Color32::from_rgb(8, 145, 178),
+                    Color32::from_rgb(236, 254, 255),
+                )
+            }
+        }
+        ThemePalette::CleanPorcelain => {
+            if dark {
+                (
+                    Color32::from_rgb(59, 130, 246),
+                    Color32::from_rgb(17, 24, 39),
+                )
+            } else {
+                (
+                    Color32::from_rgb(37, 99, 235),
+                    Color32::from_rgb(248, 250, 252),
+                )
+            }
+        }
+        ThemePalette::WarmSepia => {
+            if dark {
+                (
+                    Color32::from_rgb(245, 158, 11),
+                    Color32::from_rgb(28, 25, 23),
+                )
+            } else {
+                (
+                    Color32::from_rgb(180, 83, 9),
+                    Color32::from_rgb(251, 248, 243),
+                )
+            }
+        }
+        ThemePalette::SystemAdaptive => {
+            let [r, g, b] = sys_theme.accent_rgb.unwrap_or([216, 169, 72]);
+            let sys_accent = Color32::from_rgb(r, g, b);
+            if dark {
+                let tint_r = ((16.0 * 0.90) + (r as f32 * 0.10)) as u8;
+                let tint_g = ((20.0 * 0.90) + (g as f32 * 0.10)) as u8;
+                let tint_b = ((26.0 * 0.90) + (b as f32 * 0.10)) as u8;
+                (sys_accent, Color32::from_rgb(tint_r, tint_g, tint_b))
+            } else {
+                let tint_r = ((245.0 * 0.94) + (r as f32 * 0.06)) as u8;
+                let tint_g = ((246.0 * 0.94) + (g as f32 * 0.06)) as u8;
+                let tint_b = ((248.0 * 0.94) + (b as f32 * 0.06)) as u8;
+                (sys_accent, Color32::from_rgb(tint_r, tint_g, tint_b))
+            }
+        }
     };
+
     style.visuals.selection.bg_fill = if dark {
-        Color32::from_rgb(76, 59, 32)
+        Color32::from_rgba_premultiplied(accent.r(), accent.g(), accent.b(), 65)
     } else {
-        Color32::from_rgb(247, 226, 186)
+        Color32::from_rgba_premultiplied(accent.r(), accent.g(), accent.b(), 45)
     };
     style.visuals.selection.stroke = egui::Stroke::new(1., accent);
     style.visuals.hyperlink_color = accent;
+
     if dark {
         style.visuals.weak_text_color = Some(Color32::from_rgb(164, 174, 192));
         style.visuals.override_text_color = Some(Color32::from_rgb(232, 236, 242));
-        style.visuals.panel_fill = Color32::from_rgb(19, 23, 30);
-        style.visuals.window_fill = Color32::from_rgb(24, 29, 38);
-        style.visuals.extreme_bg_color = Color32::from_rgb(12, 16, 22);
-        style.visuals.faint_bg_color = Color32::from_rgb(28, 33, 43);
-        style.visuals.widgets.inactive.bg_fill = Color32::from_rgb(35, 41, 52);
-        style.visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(35, 41, 52);
-        style.visuals.widgets.hovered.bg_fill = Color32::from_rgb(48, 54, 66);
-        style.visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(48, 54, 66);
+        style.visuals.panel_fill = bg_tint;
+        style.visuals.window_fill = Color32::from_rgb(
+            bg_tint.r().saturating_add(6),
+            bg_tint.g().saturating_add(6),
+            bg_tint.b().saturating_add(8),
+        );
+        style.visuals.extreme_bg_color = Color32::from_rgb(
+            bg_tint.r().saturating_sub(6),
+            bg_tint.g().saturating_sub(6),
+            bg_tint.b().saturating_sub(6),
+        );
+        style.visuals.faint_bg_color = Color32::from_rgb(
+            bg_tint.r().saturating_add(10),
+            bg_tint.g().saturating_add(10),
+            bg_tint.b().saturating_add(14),
+        );
+        style.visuals.widgets.inactive.bg_fill = Color32::from_rgb(
+            bg_tint.r().saturating_add(16),
+            bg_tint.g().saturating_add(16),
+            bg_tint.b().saturating_add(22),
+        );
+        style.visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(
+            bg_tint.r().saturating_add(14),
+            bg_tint.g().saturating_add(14),
+            bg_tint.b().saturating_add(18),
+        );
+        style.visuals.widgets.hovered.bg_fill = Color32::from_rgb(
+            bg_tint.r().saturating_add(26),
+            bg_tint.g().saturating_add(26),
+            bg_tint.b().saturating_add(34),
+        );
+        style.visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(
+            bg_tint.r().saturating_add(24),
+            bg_tint.g().saturating_add(24),
+            bg_tint.b().saturating_add(30),
+        );
+    } else {
+        style.visuals.panel_fill = bg_tint;
+        style.visuals.window_fill = Color32::WHITE;
+        style.visuals.faint_bg_color = Color32::from_rgb(
+            bg_tint.r().saturating_sub(8),
+            bg_tint.g().saturating_sub(8),
+            bg_tint.b().saturating_sub(8),
+        );
+        style.visuals.extreme_bg_color = Color32::from_rgb(238, 240, 243);
     }
     style.visuals.widgets.hovered.bg_stroke = egui::Stroke::NONE;
     style.visuals.widgets.active.bg_stroke = egui::Stroke::new(1., accent);
@@ -351,6 +523,74 @@ impl App {
             ui.small("Microsoft Store licenses and PC Game Pass / Ultimate access are synchronized separately. Microsoft may reopen sign-in when synchronizing. Subscription access expires locally after 24 hours without a new verification.");
         }
     }
+}
+
+pub(super) fn paint_slashed_controller(
+    painter: &egui::Painter,
+    center: egui::Pos2,
+    size: f32,
+    body_color: Color32,
+    slash_color: Color32,
+) {
+    let s = size / 16.0;
+    // 1. Controller body - rounded rectangle
+    let body_rect = egui::Rect::from_center_size(
+        center + egui::vec2(0., 1.0 * s),
+        egui::vec2(13.0 * s, 8.0 * s),
+    );
+    painter.rect_stroke(
+        body_rect,
+        2.5 * s,
+        egui::Stroke::new(1.2 * s, body_color),
+        egui::StrokeKind::Inside,
+    );
+
+    // 2. Controller grips (left/right bottom flare)
+    painter.line_segment(
+        [
+            center + egui::vec2(-4.5 * s, 4.5 * s),
+            center + egui::vec2(-3.5 * s, 6.5 * s),
+        ],
+        egui::Stroke::new(1.2 * s, body_color),
+    );
+    painter.line_segment(
+        [
+            center + egui::vec2(4.5 * s, 4.5 * s),
+            center + egui::vec2(3.5 * s, 6.5 * s),
+        ],
+        egui::Stroke::new(1.2 * s, body_color),
+    );
+
+    // 3. Left D-pad (+)
+    painter.line_segment(
+        [
+            center + egui::vec2(-4.5 * s, 1.0 * s),
+            center + egui::vec2(-2.2 * s, 1.0 * s),
+        ],
+        egui::Stroke::new(1.0 * s, body_color),
+    );
+    painter.line_segment(
+        [
+            center + egui::vec2(-3.35 * s, -0.15 * s),
+            center + egui::vec2(-3.35 * s, 2.15 * s),
+        ],
+        egui::Stroke::new(1.0 * s, body_color),
+    );
+
+    // 4. Right action buttons (dots)
+    painter.circle_filled(center + egui::vec2(2.5 * s, 1.0 * s), 0.85 * s, body_color);
+    painter.circle_filled(center + egui::vec2(4.2 * s, 1.0 * s), 0.85 * s, body_color);
+
+    // 5. Diagonal strike-through slash across controller
+    let p_start = center + egui::vec2(-7.0 * s, 6.5 * s);
+    let p_end = center + egui::vec2(7.0 * s, -6.5 * s);
+    // Dark cutout backdrop for clean slash separation
+    painter.line_segment(
+        [p_start, p_end],
+        egui::Stroke::new(2.8 * s, Color32::from_black_alpha(180)),
+    );
+    // Sharp colored slash
+    painter.line_segment([p_start, p_end], egui::Stroke::new(1.5 * s, slash_color));
 }
 
 #[cfg(test)]

@@ -844,6 +844,64 @@ pub struct SavedFilter {
     pub preset: Preset,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum ThemeMode {
+    #[default]
+    Dark,
+    Light,
+    System,
+}
+impl ThemeMode {
+    pub const ALL: [Self; 3] = [Self::Dark, Self::Light, Self::System];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Dark => "Dark",
+            Self::Light => "Light",
+            Self::System => "System",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum ThemePalette {
+    #[default]
+    Default,
+    OledBlack,
+    Emerald,
+    Crimson,
+    Amethyst,
+    NordicFrost,
+    CleanPorcelain,
+    WarmSepia,
+    SystemAdaptive,
+}
+impl ThemePalette {
+    pub const ALL: [Self; 9] = [
+        Self::Default,
+        Self::OledBlack,
+        Self::Emerald,
+        Self::Crimson,
+        Self::Amethyst,
+        Self::NordicFrost,
+        Self::CleanPorcelain,
+        Self::WarmSepia,
+        Self::SystemAdaptive,
+    ];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Default => "Midnight Slate (Default)",
+            Self::OledBlack => "OLED Pure Black",
+            Self::Emerald => "Cyberpunk Emerald",
+            Self::Crimson => "Ruby Crimson",
+            Self::Amethyst => "Amethyst Violet",
+            Self::NordicFrost => "Nordic Frost",
+            Self::CleanPorcelain => "Clean Porcelain",
+            Self::WarmSepia => "Warm Parchment",
+            Self::SystemAdaptive => "System Harmonized",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -852,6 +910,8 @@ pub struct Settings {
     pub setup_complete: bool,
     pub store_market: String,
     pub dark_mode: bool,
+    pub theme_mode: ThemeMode,
+    pub theme_palette: ThemePalette,
     pub grid: bool,
     pub steam_roots: Vec<PathBuf>,
     pub sync_on_start: bool,
@@ -873,6 +933,8 @@ impl Default for Settings {
             setup_complete: false,
             store_market: "US".into(),
             dark_mode: true,
+            theme_mode: ThemeMode::Dark,
+            theme_palette: ThemePalette::Default,
             grid: true,
             steam_roots: vec![],
             sync_on_start: false,

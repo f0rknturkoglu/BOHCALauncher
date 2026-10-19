@@ -50,37 +50,33 @@ impl App {
                 rect,
                 ui.visuals().weak_text_color(),
             );
-            egui::ComboBox::from_id_salt("library-source")
-                .selected_text(
-                    self.library_filters
-                        .source
-                        .map_or("All services", Source::name),
-                )
-                .show_ui(ui, |ui| {
-                    changed |= ui
-                        .selectable_value(&mut self.library_filters.source, None, "All services")
-                        .changed();
-                    for source in [
-                        Source::Steam,
-                        Source::Epic,
-                        Source::Gog,
-                        Source::Amazon,
-                        Source::Xbox,
-                        Source::Ubisoft,
-                        Source::BattleNet,
-                        Source::Itch,
-                        Source::Manual,
-                    ] {
-                        changed |= ui
-                            .selectable_value(
-                                &mut self.library_filters.source,
-                                Some(source),
-                                source.name(),
-                            )
-                            .changed();
-                    }
-                });
-            egui::ComboBox::from_id_salt("library-install")
+            ui.label(RichText::new("Services:").strong());
+            let all_selected = self.library_filters.source.is_none();
+            if ui.selectable_label(all_selected, "All").clicked() {
+                self.library_filters.source = None;
+                changed = true;
+            }
+            for source in [
+                Source::Steam,
+                Source::Epic,
+                Source::Gog,
+                Source::Amazon,
+                Source::Xbox,
+                Source::Ubisoft,
+                Source::BattleNet,
+                Source::Itch,
+                Source::Manual,
+            ] {
+                let selected = self.library_filters.source == Some(source);
+                if ui.selectable_label(selected, source.name()).clicked() {
+                    self.library_filters.source = if selected { None } else { Some(source) };
+                    changed = true;
+                }
+            }
+        });
+        ui.add_space(4.);
+        ui.horizontal_wrapped(|ui| {
+            egui::ComboBox::from_id_salt(ui.scope_id().with("library-install"))
                 .selected_text(
                     ["Any installation", "Installed", "Not installed"]
                         [self.library_filters.installed as usize],
@@ -95,7 +91,7 @@ impl App {
                             .changed();
                     }
                 });
-            egui::ComboBox::from_id_salt("library-tag")
+            egui::ComboBox::from_id_salt(ui.scope_id().with("library-tag"))
                 .selected_text(if self.library_filters.tag.is_empty() {
                     "All tags"
                 } else {
