@@ -85,6 +85,8 @@ impl Database {
                     | Source::Ubisoft
                     | Source::BattleNet
                     | Source::Itch
+                    | Source::Ea
+                    | Source::Rockstar
             ),
             "No snapshot account for this source"
         );

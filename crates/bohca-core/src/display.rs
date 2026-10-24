@@ -62,6 +62,8 @@ fn source_priority(source: Source) -> u8 {
         Source::Ubisoft => 5,
         Source::BattleNet => 6,
         Source::Itch => 7,
-        Source::Manual => 8,
+        Source::Ea => 8,
+        Source::Rockstar => 9,
+        Source::Manual => 10,
     }
 }

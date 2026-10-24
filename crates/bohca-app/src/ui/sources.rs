@@ -133,7 +133,9 @@ impl App {
                 Source::Xbox => "Microsoft Store licenses and PC Game Pass access.",
                 Source::Amazon => "Amazon game library and installed game launch.",
                 Source::Itch => "itch.io API/OAuth and installed butler games.",
-                Source::Ubisoft | Source::BattleNet => "Local installations and client launch.",
+                Source::Ubisoft | Source::BattleNet | Source::Ea | Source::Rockstar => {
+                    "Local installations and client launch."
+                }
             })
             .wrap(),
         );

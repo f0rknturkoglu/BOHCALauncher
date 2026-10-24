@@ -328,6 +328,8 @@ pub(super) fn provider_bytes(source: Source) -> Option<&'static [u8]> {
         Source::Ubisoft => Some(include_bytes!("../../assets/providers/ubisoft.png")),
         Source::BattleNet => Some(include_bytes!("../../assets/providers/battlenet.png")),
         Source::Itch => Some(include_bytes!("../../assets/providers/itch.png")),
+        Source::Ea => Some(include_bytes!("../../assets/providers/ea.png")),
+        Source::Rockstar => Some(include_bytes!("../../assets/providers/rockstar.png")),
         Source::Manual => None,
     }
 }
@@ -646,6 +648,8 @@ mod tests {
             include_bytes!("../../assets/providers/ubisoft.png"),
             include_bytes!("../../assets/providers/battlenet.png"),
             include_bytes!("../../assets/providers/itch.png"),
+            include_bytes!("../../assets/providers/ea.png"),
+            include_bytes!("../../assets/providers/rockstar.png"),
             include_bytes!("../../assets/providers/steamgriddb.png"),
             include_bytes!("../../assets/providers/twitch.png"),
         ] {

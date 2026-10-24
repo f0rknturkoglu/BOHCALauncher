@@ -116,6 +116,8 @@ impl App {
                             Source::Ubisoft,
                             Source::BattleNet,
                             Source::Itch,
+                            Source::Ea,
+                            Source::Rockstar,
                         ] {
                             let busy = self
                                 .data

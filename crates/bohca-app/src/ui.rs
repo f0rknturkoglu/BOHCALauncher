@@ -27,6 +27,7 @@ mod settings;
 mod setup;
 mod sidebar_games;
 mod sources;
+mod stats;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Surface {
@@ -34,6 +35,7 @@ enum Surface {
     GameDetails,
     Sources,
     Health,
+    Stats,
     Settings,
 }
 
@@ -895,6 +897,7 @@ impl App {
                 ui.add_space(6.);
                 for (surface, label, icon) in [
                     (Surface::Library, "Library", icons::Icon::Library),
+                    (Surface::Stats, "Library stats", icons::Icon::Stats),
                     (Surface::Sources, "Connections", icons::Icon::Connections),
                     (Surface::Health, "Library health", icons::Icon::Health),
                     (Surface::Settings, "Settings", icons::Icon::Settings),
@@ -1104,6 +1107,9 @@ impl App {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.button(RichText::new("+ Add game").color(ui.visuals().selection.stroke.color)).clicked() {
                         self.send(Command::PickExecutable(None));
+                    }
+                    if ui.button("📊 Stats").on_hover_text("View library analytics, backlog hours and storefront breakdown").clicked() {
+                        self.surface = Surface::Stats;
                     }
                     if ui.button("Scan Steam").clicked() {
                         self.send(Command::Scan(Source::Steam));
@@ -1710,6 +1716,29 @@ impl App {
                             }
                         });
                 });
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Upload local file:");
+                    for kind in ArtworkKind::ALL {
+                        let label = match kind {
+                            ArtworkKind::Grid => "Cover",
+                            ArtworkKind::Hero => "Background",
+                            ArtworkKind::Logo => "Logo",
+                            ArtworkKind::Icon => "Icon",
+                        };
+                        if ui
+                            .small_button(format!("Upload {label}…"))
+                            .on_hover_text(format!("Choose local image for {} and lock it", kind.key()))
+                            .clicked()
+                        {
+                            self.asset_kind = kind;
+                            self.send(Command::UploadArtwork {
+                                game: game.id.clone(),
+                                kind,
+                            });
+                        }
+                    }
+                });
+                ui.add_space(4.);
                 if let Some(asset) = game.assets.iter().find(|a| a.kind == self.asset_kind) {
                     if asset.locked {
                         ui.horizontal_wrapped(|ui| {
@@ -1742,6 +1771,12 @@ impl App {
                 }
                 ui.add_space(6.);
                 ui.horizontal_wrapped(|ui| {
+                    if ui.button("Upload local image…").on_hover_text("Choose a local PNG/JPG/WEBP file to set as artwork and lock it against automatic overwrites").clicked() {
+                        self.send(Command::UploadArtwork {
+                            game: game.id.clone(),
+                            kind: self.asset_kind,
+                        });
+                    }
                     if ui.button("Choose artwork").clicked() {
                         self.send(Command::Search {
                             game: game.id.clone(),
@@ -2643,6 +2678,7 @@ impl eframe::App for App {
             Surface::GameDetails => self.game_details_page(ui),
             Surface::Sources => self.sources(ui),
             Surface::Health => self.health(ui),
+            Surface::Stats => self.stats(ui),
             Surface::Settings => self.settings(ui),
         }
         self.dialogs(&ctx);

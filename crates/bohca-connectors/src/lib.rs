@@ -3,18 +3,22 @@ pub mod account_import;
 pub mod accounts;
 mod amazon;
 pub mod battlenet;
+pub mod ea;
 pub mod epic;
 pub mod itch;
 #[cfg(windows)]
 pub mod native_accounts;
 pub mod playnite;
+pub mod rockstar;
 pub mod ubisoft;
 pub mod vdf;
 pub use amazon::Amazon;
 use anyhow::{Context, Result, bail, ensure};
 pub use battlenet::BattleNet;
 use bohca_core::*;
+pub use ea::Ea;
 pub use itch::Itch;
+pub use rockstar::Rockstar;
 use serde::Deserialize;
 use std::{
     collections::HashSet,
@@ -42,6 +46,8 @@ pub fn capabilities(source: Source) -> Capabilities {
                 | Source::Ubisoft
                 | Source::BattleNet
                 | Source::Itch
+                | Source::Ea
+                | Source::Rockstar
         ),
         owned: matches!(
             source,
@@ -103,6 +109,12 @@ pub fn account_capabilities(source: Source) -> AccountCapabilities {
             }
             Source::BattleNet => {
                 "Local installation discovery via Battle.net Agent product.db (Protobuf) and Windows registry Uninstall entries. Uninstalled Battle.net account inventory is not exposed publicly."
+            }
+            Source::Ea => {
+                "Local installation discovery via EA App / Origin registry keys. Uninstalled EA account inventory requires private EA services and is not claimed."
+            }
+            Source::Rockstar => {
+                "Local installation discovery via Rockstar Games Launcher registry keys. Uninstalled Rockstar account inventory is not exposed publicly."
             }
             _ => "Account ownership/subscription service unavailable.",
         },
@@ -471,6 +483,8 @@ pub fn scan(source: Source, settings: &Settings, cancel: &AtomicBool) -> Result<
         Source::Ubisoft => Ubisoft::system().discover(cancel),
         Source::BattleNet => BattleNet::system().discover(cancel),
         Source::Itch => Itch::system().discover(cancel),
+        Source::Ea => Ea::system().discover(cancel),
+        Source::Rockstar => Rockstar::system().discover(cancel),
         Source::Manual => bail!("Use Add game to choose a manual executable"),
     }
 }

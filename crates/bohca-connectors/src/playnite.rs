@@ -167,6 +167,10 @@ fn map_source(name: &str) -> Option<Source> {
         Some(Source::BattleNet)
     } else if name.contains("itch") {
         Some(Source::Itch)
+    } else if name.contains("ea") || name.contains("origin") {
+        Some(Source::Ea)
+    } else if name.contains("rockstar") {
+        Some(Source::Rockstar)
     } else {
         None
     }

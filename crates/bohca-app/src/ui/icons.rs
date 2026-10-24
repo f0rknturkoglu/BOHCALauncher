@@ -33,6 +33,7 @@ pub(super) enum Icon {
     Repair,
     Bell,
     Info,
+    Stats,
 }
 impl Icon {
     fn accessible_name(self) -> &'static str {
@@ -67,6 +68,7 @@ impl Icon {
             Self::Repair => "Repair launch target",
             Self::Bell => "Notifications and downloads",
             Self::Info => "Copy information",
+            Self::Stats => "Library statistics",
         }
     }
     fn key(self) -> &'static str {
@@ -101,6 +103,7 @@ impl Icon {
             Self::Repair => "wrench",
             Self::Bell => "bell",
             Self::Info => "info",
+            Self::Stats => "stats",
         }
     }
 }
@@ -278,6 +281,8 @@ pub(super) fn provider_key(source: Source) -> &'static str {
         Source::Ubisoft => "provider-ubisoft",
         Source::BattleNet => "provider-battlenet",
         Source::Itch => "provider-itch",
+        Source::Ea => "provider-ea",
+        Source::Rockstar => "provider-rockstar",
         Source::Manual => "provider-manual",
     }
 }
@@ -307,6 +312,24 @@ pub(super) fn paint(ui: &egui::Ui, icon: Icon, rect: egui::Rect, color: Color32)
             egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
             color,
         );
+    } else if icon == Icon::Stats {
+        let s = rect.height() / 16.0;
+        let c = rect.center();
+        let b1 = egui::Rect::from_min_max(
+            c + egui::vec2(-6.0 * s, 1.0 * s),
+            c + egui::vec2(-2.5 * s, 6.5 * s),
+        );
+        let b2 = egui::Rect::from_min_max(
+            c + egui::vec2(-1.5 * s, -3.5 * s),
+            c + egui::vec2(2.0 * s, 6.5 * s),
+        );
+        let b3 = egui::Rect::from_min_max(
+            c + egui::vec2(3.0 * s, -6.5 * s),
+            c + egui::vec2(6.5 * s, 6.5 * s),
+        );
+        ui.painter().rect_filled(b1, 1.0 * s, color);
+        ui.painter().rect_filled(b2, 1.0 * s, color);
+        ui.painter().rect_filled(b3, 1.0 * s, color);
     }
 }
 pub(super) fn button(ui: &mut egui::Ui, icon: Icon, label: &str, selected: bool) -> egui::Response {

@@ -114,6 +114,14 @@ pub fn launch(target: &LaunchTarget) -> Result<Option<Child>> {
             launch_uri(&format!("battlenet://{product}"))?;
             Ok(None)
         }
+        LaunchTarget::Ea { content_id } => {
+            launch_uri(&format!("origin2://game/launch?offerIds={content_id}"))?;
+            Ok(None)
+        }
+        LaunchTarget::Rockstar { title_id } => {
+            launch_uri(&format!("rockstar://launch/{title_id}"))?;
+            Ok(None)
+        }
     }
 }
 /// Fixed provider home pages only; this is a browser handoff, never a game install/launch.
@@ -125,9 +133,39 @@ pub fn open_store(source: bohca_core::Source) -> Result<()> {
         bohca_core::Source::Ubisoft => "https://store.ubisoft.com/",
         bohca_core::Source::BattleNet => "https://shop.battle.net/",
         bohca_core::Source::Itch => "https://itch.io/",
+        bohca_core::Source::Ea => "https://www.ea.com/",
+        bohca_core::Source::Rockstar => "https://store.rockstargames.com/",
         _ => anyhow::bail!("No verified store destination for this source"),
     };
     launch_uri(url)
+}
+
+/// Triggers the native store launcher/protocol to install an uninstalled game.
+pub fn open_install_target(source: bohca_core::Source, source_id: &str) -> Result<()> {
+    match source {
+        bohca_core::Source::Steam => launch_uri(&format!("steam://install/{source_id}")),
+        bohca_core::Source::Epic => launch_uri(&format!(
+            "com.epicgames.launcher://apps/{source_id}?action=install"
+        )),
+        bohca_core::Source::Ubisoft => launch_uri(&format!("uplay://install/{source_id}")),
+        bohca_core::Source::Xbox => {
+            launch_uri(&format!("ms-windows-store://pdp/?ProductId={source_id}"))
+        }
+        bohca_core::Source::BattleNet => {
+            let product = bohca_core::battlenet_uri_product(source_id);
+            launch_uri(&format!("battlenet://{product}"))
+        }
+        bohca_core::Source::Ea => {
+            launch_uri(&format!("origin2://game/launch?offerIds={source_id}"))
+        }
+        bohca_core::Source::Gog => launch_uri("https://www.gog.com/account"),
+        bohca_core::Source::Itch => launch_uri("https://itch.io/my-collections"),
+        bohca_core::Source::Rockstar => launch_uri("https://store.rockstargames.com/"),
+        bohca_core::Source::Amazon => launch_uri("https://gaming.amazon.com/"),
+        bohca_core::Source::Manual => {
+            anyhow::bail!("Manual games cannot be installed via store protocol")
+        }
+    }
 }
 
 pub fn open_itch_api_keys_page() -> Result<()> {
@@ -418,6 +456,62 @@ pub struct UbisoftInstall {
     pub executable: Option<PathBuf>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EaInstall {
+    pub id: String,
+    pub title: Option<String>,
+    pub path: PathBuf,
+    pub executable: Option<PathBuf>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RockstarInstall {
+    pub id: String,
+    pub title: Option<String>,
+    pub path: PathBuf,
+    pub executable: Option<PathBuf>,
+}
+
+fn find_candidate_exe(dir: &std::path::Path, title: &str) -> Option<PathBuf> {
+    if !dir.is_dir() {
+        return None;
+    }
+    let entries = std::fs::read_dir(dir).ok()?;
+    let mut exes = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_file()
+            && path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+        {
+            let name = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            if name.starts_with("unins")
+                || name.starts_with("crash")
+                || name.starts_with("setup")
+                || name.contains("helper")
+                || name.contains("redist")
+            {
+                continue;
+            }
+            let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+            exes.push((path, name, size));
+        }
+    }
+    let title_clean = title.to_ascii_lowercase().replace(' ', "");
+    if let Some((p, _, _)) = exes.iter().find(|(_, name, _)| {
+        !title_clean.is_empty() && (name.contains(&title_clean) || title_clean.contains(name))
+    }) {
+        return Some(p.clone());
+    }
+    exes.sort_by_key(|(_, _, size)| *size);
+    exes.last().map(|(p, _, _)| p.clone())
+}
+
 fn clean_icon_exe(raw: &str) -> Option<PathBuf> {
     let trimmed = raw.trim().trim_matches('"');
     let without_index = trimmed
@@ -634,4 +728,239 @@ pub fn battlenet_uninstall_entries() -> Result<Vec<BattleNetUninstallEntry>> {
 #[cfg(not(windows))]
 pub fn battlenet_uninstall_entries() -> Result<Vec<BattleNetUninstallEntry>> {
     anyhow::bail!("Battle.net registry discovery requires Windows")
+}
+
+#[cfg(windows)]
+pub fn ea_installs() -> Result<Vec<EaInstall>> {
+    use std::collections::BTreeMap;
+    use winreg::{RegKey, enums::*};
+
+    let mut games: BTreeMap<String, EaInstall> = BTreeMap::new();
+    for hive in [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER] {
+        for flag in [KEY_WOW64_32KEY, KEY_WOW64_64KEY] {
+            for subpath in ["SOFTWARE\\Electronic Arts\\EA Games", "SOFTWARE\\EA Games"] {
+                let key =
+                    match RegKey::predef(hive).open_subkey_with_flags(subpath, KEY_READ | flag) {
+                        Ok(k) => k,
+                        Err(_) => continue,
+                    };
+                for title_key in key.enum_keys().flatten() {
+                    let Ok(entry) = key.open_subkey(&title_key) else {
+                        continue;
+                    };
+                    let dir = entry
+                        .get_value::<String, _>("Install Dir")
+                        .or_else(|_| entry.get_value::<String, _>("InstallDir"))
+                        .ok()
+                        .map(|s| s.replace('/', "\\").trim_end_matches('\\').to_owned())
+                        .filter(|s| !s.is_empty())
+                        .map(PathBuf::from);
+                    let Some(path) = dir.filter(|p| p.is_dir()) else {
+                        continue;
+                    };
+
+                    let title = entry
+                        .get_value::<String, _>("DisplayName")
+                        .or_else(|_| entry.get_value::<String, _>("Title"))
+                        .ok()
+                        .map(|s| s.trim().to_owned())
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or_else(|| title_key.clone());
+
+                    let id = entry
+                        .get_value::<String, _>("OriginOfferId")
+                        .or_else(|_| entry.get_value::<String, _>("ContentID"))
+                        .ok()
+                        .map(|s| s.trim().to_owned())
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or_else(|| title_key.clone());
+
+                    let exe = find_candidate_exe(&path, &title);
+
+                    games.entry(id.clone()).or_insert(EaInstall {
+                        id,
+                        title: Some(title),
+                        path,
+                        executable: exe,
+                    });
+                }
+            }
+        }
+    }
+    for hive in [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER] {
+        for flag in [KEY_WOW64_32KEY, KEY_WOW64_64KEY] {
+            let Ok(uninstall) = RegKey::predef(hive).open_subkey_with_flags(
+                "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
+                KEY_READ | flag,
+            ) else {
+                continue;
+            };
+            for sub in uninstall.enum_keys().flatten() {
+                let Ok(entry) = uninstall.open_subkey(&sub) else {
+                    continue;
+                };
+                let publisher = entry
+                    .get_value::<String, _>("Publisher")
+                    .unwrap_or_default();
+                if !publisher.contains("Electronic Arts") && !publisher.contains("EA") {
+                    continue;
+                }
+                let Some(title) = entry
+                    .get_value::<String, _>("DisplayName")
+                    .ok()
+                    .map(|s| s.trim().to_owned())
+                    .filter(|s| !s.is_empty())
+                else {
+                    continue;
+                };
+                let Some(path) = entry
+                    .get_value::<String, _>("InstallLocation")
+                    .ok()
+                    .map(|s| s.replace('/', "\\").trim_end_matches('\\').to_owned())
+                    .filter(|s| !s.is_empty())
+                    .map(PathBuf::from)
+                    .filter(|p| p.is_dir())
+                else {
+                    continue;
+                };
+
+                let exe = entry
+                    .get_value::<String, _>("DisplayIcon")
+                    .ok()
+                    .and_then(|s| clean_icon_exe(&s))
+                    .or_else(|| find_candidate_exe(&path, &title));
+
+                let id = sub.trim().to_owned();
+                games.entry(id.clone()).or_insert(EaInstall {
+                    id,
+                    title: Some(title),
+                    path,
+                    executable: exe,
+                });
+            }
+        }
+    }
+    Ok(games.into_values().collect())
+}
+#[cfg(not(windows))]
+pub fn ea_installs() -> Result<Vec<EaInstall>> {
+    anyhow::bail!("EA App registry discovery requires Windows")
+}
+
+#[cfg(windows)]
+pub fn rockstar_installs() -> Result<Vec<RockstarInstall>> {
+    use std::collections::BTreeMap;
+    use winreg::{RegKey, enums::*};
+
+    let mut games: BTreeMap<String, RockstarInstall> = BTreeMap::new();
+    for hive in [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER] {
+        for flag in [KEY_WOW64_32KEY, KEY_WOW64_64KEY] {
+            let key = match RegKey::predef(hive)
+                .open_subkey_with_flags("SOFTWARE\\Rockstar Games", KEY_READ | flag)
+            {
+                Ok(k) => k,
+                Err(_) => continue,
+            };
+            for title_key in key.enum_keys().flatten() {
+                if title_key.eq_ignore_ascii_case("Launcher")
+                    || title_key.eq_ignore_ascii_case("Social Club")
+                {
+                    continue;
+                }
+                let Ok(entry) = key.open_subkey(&title_key) else {
+                    continue;
+                };
+                let dir = entry
+                    .get_value::<String, _>("InstallFolder")
+                    .or_else(|_| entry.get_value::<String, _>("InstallFolderLocation"))
+                    .or_else(|_| entry.get_value::<String, _>("InstallDir"))
+                    .ok()
+                    .map(|s| s.replace('/', "\\").trim_end_matches('\\').to_owned())
+                    .filter(|s| !s.is_empty())
+                    .map(PathBuf::from);
+                let Some(path) = dir.filter(|p| p.is_dir()) else {
+                    continue;
+                };
+
+                let title = entry
+                    .get_value::<String, _>("DisplayName")
+                    .or_else(|_| entry.get_value::<String, _>("Title"))
+                    .ok()
+                    .map(|s| s.trim().to_owned())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| title_key.clone());
+
+                let id = title_key.clone();
+                let exe = find_candidate_exe(&path, &title);
+
+                games.entry(id.clone()).or_insert(RockstarInstall {
+                    id,
+                    title: Some(title),
+                    path,
+                    executable: exe,
+                });
+            }
+        }
+    }
+    for hive in [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER] {
+        for flag in [KEY_WOW64_32KEY, KEY_WOW64_64KEY] {
+            let Ok(uninstall) = RegKey::predef(hive).open_subkey_with_flags(
+                "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
+                KEY_READ | flag,
+            ) else {
+                continue;
+            };
+            for sub in uninstall.enum_keys().flatten() {
+                let Ok(entry) = uninstall.open_subkey(&sub) else {
+                    continue;
+                };
+                let publisher = entry
+                    .get_value::<String, _>("Publisher")
+                    .unwrap_or_default();
+                if !publisher.contains("Rockstar") {
+                    continue;
+                }
+                let Some(title) = entry
+                    .get_value::<String, _>("DisplayName")
+                    .ok()
+                    .map(|s| s.trim().to_owned())
+                    .filter(|s| !s.is_empty())
+                else {
+                    continue;
+                };
+                if title.contains("Social Club") || title.contains("Rockstar Games Launcher") {
+                    continue;
+                }
+                let Some(path) = entry
+                    .get_value::<String, _>("InstallLocation")
+                    .ok()
+                    .map(|s| s.replace('/', "\\").trim_end_matches('\\').to_owned())
+                    .filter(|s| !s.is_empty())
+                    .map(PathBuf::from)
+                    .filter(|p| p.is_dir())
+                else {
+                    continue;
+                };
+
+                let exe = entry
+                    .get_value::<String, _>("DisplayIcon")
+                    .ok()
+                    .and_then(|s| clean_icon_exe(&s))
+                    .or_else(|| find_candidate_exe(&path, &title));
+
+                let id = sub.trim().to_owned();
+                games.entry(id.clone()).or_insert(RockstarInstall {
+                    id,
+                    title: Some(title),
+                    path,
+                    executable: exe,
+                });
+            }
+        }
+    }
+    Ok(games.into_values().collect())
+}
+#[cfg(not(windows))]
+pub fn rockstar_installs() -> Result<Vec<RockstarInstall>> {
+    anyhow::bail!("Rockstar Games registry discovery requires Windows")
 }

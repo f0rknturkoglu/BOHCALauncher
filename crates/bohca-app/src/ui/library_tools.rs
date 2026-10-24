@@ -65,6 +65,8 @@ impl App {
                 Source::Ubisoft,
                 Source::BattleNet,
                 Source::Itch,
+                Source::Ea,
+                Source::Rockstar,
                 Source::Manual,
             ] {
                 let selected = self.library_filters.source == Some(source);

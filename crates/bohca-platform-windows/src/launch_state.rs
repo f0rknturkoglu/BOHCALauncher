@@ -77,6 +77,8 @@ pub fn launch_availability(game: &Game, profile: &LaunchProfile) -> State {
                 LaunchTarget::Epic { .. } => Some(bohca_core::Source::Epic),
                 LaunchTarget::Ubisoft { .. } => Some(bohca_core::Source::Ubisoft),
                 LaunchTarget::BattleNet { .. } => Some(bohca_core::Source::BattleNet),
+                LaunchTarget::Ea { .. } => Some(bohca_core::Source::Ea),
+                LaunchTarget::Rockstar { .. } => Some(bohca_core::Source::Rockstar),
                 _ => None,
             };
             if let Some(source) = source {
@@ -95,6 +97,8 @@ pub fn launch_availability(game: &Game, profile: &LaunchProfile) -> State {
                 LaunchTarget::Epic { .. } => Some("com.epicgames.launcher"),
                 LaunchTarget::Ubisoft { .. } => Some("uplay"),
                 LaunchTarget::BattleNet { .. } => Some("battlenet"),
+                LaunchTarget::Ea { .. } => Some("origin2"),
+                LaunchTarget::Rockstar { .. } => Some("rockstar"),
                 _ => None,
             };
             if scheme.is_some_and(|s| !protocol_registered(s)) {

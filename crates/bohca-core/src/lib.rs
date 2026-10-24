@@ -17,7 +17,7 @@ pub fn now() -> i64 {
         .map_or(0, |d| d.as_secs() as i64)
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[serde(rename_all = "snake_case")]
 pub enum Source {
     Manual,
@@ -29,9 +29,11 @@ pub enum Source {
     Ubisoft,
     BattleNet,
     Itch,
+    Ea,
+    Rockstar,
 }
 impl Source {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 11] = [
         Self::Manual,
         Self::Steam,
         Self::Epic,
@@ -41,6 +43,8 @@ impl Source {
         Self::Ubisoft,
         Self::BattleNet,
         Self::Itch,
+        Self::Ea,
+        Self::Rockstar,
     ];
     pub fn key(self) -> &'static str {
         match self {
@@ -53,6 +57,8 @@ impl Source {
             Self::Ubisoft => "ubisoft",
             Self::BattleNet => "battlenet",
             Self::Itch => "itch",
+            Self::Ea => "ea",
+            Self::Rockstar => "rockstar",
         }
     }
     pub fn name(self) -> &'static str {
@@ -66,6 +72,8 @@ impl Source {
             Self::Ubisoft => "Ubisoft Connect",
             Self::BattleNet => "Battle.net",
             Self::Itch => "itch.io",
+            Self::Ea => "EA App",
+            Self::Rockstar => "Rockstar Games",
         }
     }
     pub fn parse(value: &str) -> Result<Self> {
@@ -73,6 +81,8 @@ impl Source {
             "uplay" | "ubisoft_connect" => return Ok(Self::Ubisoft),
             "battle.net" | "bnet" => return Ok(Self::BattleNet),
             "itch.io" | "itchio" => return Ok(Self::Itch),
+            "ea" | "ea_app" | "eaapp" | "origin" => return Ok(Self::Ea),
+            "rockstar" | "rgl" | "rockstar_games" => return Ok(Self::Rockstar),
             _ => {}
         }
         Self::ALL
@@ -104,6 +114,12 @@ pub enum LaunchTarget {
     },
     BattleNet {
         product: String,
+    },
+    Ea {
+        content_id: String,
+    },
+    Rockstar {
+        title_id: String,
     },
 }
 /// Keep legacy imported profile codes while handing the current product code to Battle.net.
@@ -153,6 +169,12 @@ impl LaunchTarget {
                     || r.identities
                         .get("product_id")
                         .is_some_and(|id| code(id) == code(product))
+            }
+            Self::Ea { content_id } => {
+                r.source == Source::Ea && r.source_id.eq_ignore_ascii_case(content_id)
+            }
+            Self::Rockstar { title_id } => {
+                r.source == Source::Rockstar && r.source_id.eq_ignore_ascii_case(title_id)
             }
             Self::Executable { .. } => true,
         }
@@ -205,6 +227,22 @@ impl LaunchTarget {
                         .bytes()
                         .all(|b| b.is_ascii_alphanumeric() || b == b'_'),
                 "Invalid Battle.net product code"
+            ),
+            Self::Ea { content_id } => ensure!(
+                !content_id.is_empty()
+                    && content_id.len() <= 256
+                    && content_id
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || "-_:.".contains(c)),
+                "Invalid EA content ID"
+            ),
+            Self::Rockstar { title_id } => ensure!(
+                !title_id.is_empty()
+                    && title_id.len() <= 128
+                    && title_id
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || "-_ :.".contains(c)),
+                "Invalid Rockstar title ID"
             ),
         }
         Ok(())
@@ -736,13 +774,15 @@ pub enum Preset {
     UbisoftLibrary,
     BattleNetLibrary,
     ItchOwned,
+    EaLibrary,
+    RockstarLibrary,
     AmazonCached,
     OwnedUninstalled,
     Subscription,
     DuplicateCandidates,
 }
 impl Preset {
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 22] = [
         Self::All,
         Self::Installed,
         Self::NotInstalled,
@@ -759,6 +799,8 @@ impl Preset {
         Self::UbisoftLibrary,
         Self::BattleNetLibrary,
         Self::ItchOwned,
+        Self::EaLibrary,
+        Self::RockstarLibrary,
         Self::AmazonCached,
         Self::OwnedUninstalled,
         Self::Subscription,
@@ -782,6 +824,8 @@ impl Preset {
             Self::UbisoftLibrary => "Ubisoft Connect",
             Self::BattleNetLibrary => "Battle.net",
             Self::ItchOwned => "itch.io library",
+            Self::EaLibrary => "EA App",
+            Self::RockstarLibrary => "Rockstar Games",
             Self::AmazonCached => "Amazon cached games",
             Self::OwnedUninstalled => "Owned but not installed",
             Self::Subscription => "Game Pass access",
@@ -833,6 +877,8 @@ impl Preset {
                 .records
                 .iter()
                 .any(|r| r.source == Source::Itch && (r.active_owned || r.installed)),
+            Self::EaLibrary => g.records.iter().any(|r| r.source == Source::Ea),
+            Self::RockstarLibrary => g.records.iter().any(|r| r.source == Source::Rockstar),
             Self::OwnedUninstalled => !g.installed() && g.records.iter().any(|r| r.active_owned),
             Self::Subscription => g.records.iter().any(|r| r.subscription),
             // UI intersects with its already computed indexed candidate set.

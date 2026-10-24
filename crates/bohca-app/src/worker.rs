@@ -117,6 +117,14 @@ pub enum Command {
     DisconnectAccount(Source),
     CancelSource(Source),
     OpenStore(Source),
+    InstallGame {
+        source: Source,
+        source_id: String,
+    },
+    UploadArtwork {
+        game: String,
+        kind: ArtworkKind,
+    },
     SyncFields {
         run: i64,
         after: i64,
@@ -742,6 +750,11 @@ enum Task {
         result: Result<(usize, usize, Vec<u8>)>,
     },
     Cache(Result<bohca_metadata::cache::CacheReport>),
+    UploadArtwork {
+        game: String,
+        kind: ArtworkKind,
+        result: Result<Option<MetadataResult>>,
+    },
 }
 #[derive(Clone, Copy)]
 enum FileAction {
@@ -846,6 +859,7 @@ async fn run(
                                     });
                                 },
                                 Command::OpenStore(source)=>platform::open_store(source)?,
+                                Command::InstallGame{source,source_id}=>platform::open_install_target(source,&source_id)?,
                                 Command::OpenItchApiKeys=>{platform::open_itch_api_keys_page()?;return Ok(false);},
                                 Command::CancelSource(source)=>{if let Some(cancel)=scans.get(&source){cancel.store(true,Ordering::Relaxed);}},
                                 Command::VerifyGog=>{gog_verify.as_ref().context("Start GOG sign-in first")?.store(true,Ordering::Relaxed);return Ok(false);},
@@ -977,6 +991,35 @@ async fn run(
                                     let queued=db.enqueue_assets(&provider,&requests)?;emit(&events,&ctx,Event::Notice(format!("Queued {queued} tasks; {skipped} games need a confirmed provider match")));
                                 },
                                 Command::PickExecutable(editing)=>{tasks.spawn_blocking(move||Task::PickExecutable{editing,path:rfd::FileDialog::new().add_filter("Windows executable",&["exe"]).pick_file()});return Ok(false);},
+                                Command::UploadArtwork{game,kind}=>{
+                                    let root=paths.artwork.clone();
+                                    let game_id=game.clone();
+                                    tasks.spawn_blocking(move||{
+                                        let Some(file_path)=rfd::FileDialog::new()
+                                            .set_title("Choose custom artwork image")
+                                            .add_filter("Images (*.png, *.jpg, *.jpeg, *.webp)",&["png","jpg","jpeg","webp"])
+                                            .pick_file()
+                                        else {
+                                            return Task::UploadArtwork{game:game_id,kind,result:Ok(None)};
+                                        };
+                                        let res=(|| -> Result<Option<MetadataResult>> {
+                                            let metadata=std::fs::metadata(&file_path)?;
+                                            ensure!(metadata.len()<=30*1024*1024,"Artwork file exceeds 30 MiB limit");
+                                            let bytes=std::fs::read(&file_path)?;
+                                            let (path,thumbnail)=bohca_metadata::store_local_asset(&bytes,&root,&game_id,kind)?;
+                                            Ok(Some(MetadataResult{
+                                                provider:"custom".into(),
+                                                title:None,
+                                                description:None,
+                                                external_id:None,
+                                                artwork:Some((path,thumbnail,file_path.to_string_lossy().into_owned())),
+                                                fields:Default::default(),
+                                            }))
+                                        })();
+                                        Task::UploadArtwork{game:game_id,kind,result:res}
+                                    });
+                                    return Ok(false);
+                                },
                                 Command::AddManual{title,target}=>{db.add_manual(&title,target)?;emit(&events,&ctx,Event::Notice("Game added to your local library".into()));},
                                 Command::SaveDetails{game,title,description,tags}=>db.save_details(&game,&title,&description,&tags)?,
                                 Command::UnlockTitle(game)=>db.set_override(&game,"title",None)?,
@@ -1250,6 +1293,19 @@ async fn run(
                                 return Ok(false);
                             },
                             Task::PickExecutable{editing,path}=>{if let Some(path)=path{emit(&events,&ctx,Event::Executable{editing,path});}return Ok(false);},
+                            Task::UploadArtwork{game,kind,result}=>{
+                                match result {
+                                    Ok(Some(meta))=>{
+                                        db.apply_metadata_kind(&game,&meta,true,kind)?;
+                                        emit(&events,&ctx,Event::Notice(format!("Custom {} applied and locked",kind.key())));
+                                    }
+                                    Ok(None)=>return Ok(false),
+                                    Err(e)=>{
+                                        emit(&events,&ctx,Event::Notice(format!("Artwork upload cancelled/failed: {e}")));
+                                        return Ok(false);
+                                    }
+                                }
+                            },
                             Task::Session{session,result}=>{match result{Ok(seconds)=>db.end_session(&session,Some(seconds))?,Err(e)=>{db.end_session(&session,None)?;return Err(e);}}},
                             Task::Thumbnail{path,result}=>{emit(&events,&ctx,Event::Thumbnail{path,result:result.map_err(|e|format!("{e:#}"))});return Ok(false);},
                             Task::File{action,path}=>{if let Some(path)=path {if matches!(action,FileAction::Import|FileAction::Restore){metadata_plan=None;emit(&events,&ctx,Event::MetadataActivity(false));ensure!(!cache_running,"Wait for cache maintenance before importing or restoring");}match action{FileAction::Export=>db.export_json(&path)?,FileAction::Import=>{db.import_json(&path)?;},FileAction::Backup=>db.backup(&path)?,FileAction::Restore=>{ensure!(jobs.is_empty()&&scans.is_empty(),"Cancel active operations before restoring");let recovery=paths.backups.join(format!("before-restore-{}-{}.sqlite3",now(),Uuid::new_v4()));db.restore(&path,&recovery)?;settings=db.settings()?;emit(&events,&ctx,Event::Settings(settings.clone()));}}emit(&events,&ctx,Event::Notice(format!("Completed: {}",path.display())));}},

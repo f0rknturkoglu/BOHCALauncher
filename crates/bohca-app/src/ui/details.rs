@@ -431,6 +431,32 @@ impl App {
                     if icons::button(ui, Icon::Repair, "Repair launch", false).clicked() {
                         self.details_edit_open = true;
                     }
+                } else if let Some(record) = game.records.iter().find(|r| {
+                    matches!(
+                        r.source,
+                        Source::Steam
+                            | Source::Epic
+                            | Source::Ubisoft
+                            | Source::Ea
+                            | Source::Xbox
+                            | Source::Rockstar
+                    ) && !r.source_id.is_empty()
+                }) && icons::button(
+                    ui,
+                    Icon::Download,
+                    &format!("Install on {}", record.source.name()),
+                    true,
+                )
+                .on_hover_text(format!(
+                    "Launch {} installation protocol directly for this game",
+                    record.source.name()
+                ))
+                .clicked()
+                {
+                    self.send(Command::InstallGame {
+                        source: record.source,
+                        source_id: record.source_id.clone(),
+                    });
                 } else if let Some(record) =
                     game.records.iter().find(|r| open_store_action(r).is_some())
                     && icons::button(ui, Icon::External, "Open store", false)
@@ -643,6 +669,26 @@ impl App {
                         self.copy_info = Some(record.id.clone());
                     }
                 });
+                if !record.installed
+                    && matches!(
+                        record.source,
+                        Source::Steam
+                            | Source::Epic
+                            | Source::Ubisoft
+                            | Source::Ea
+                            | Source::Xbox
+                            | Source::Rockstar
+                    )
+                    && !record.source_id.is_empty()
+                    && ui
+                        .small_button(format!("Install on {}", record.source.name()))
+                        .clicked()
+                {
+                    self.send(Command::InstallGame {
+                        source: record.source,
+                        source_id: record.source_id.clone(),
+                    });
+                }
                 if let Some(action) = open_store_action(record)
                     && ui.small_button(action).clicked()
                 {
