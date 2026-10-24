@@ -7,13 +7,20 @@ pub(super) fn ago(value: Option<i64>) -> String {
 }
 impl App {
     pub(super) fn sources(&mut self, ui: &mut egui::Ui) {
-        egui::CentralPanel::default().show(ui, |ui| {
-            ui.heading("Connections");
-            ui.label("Refresh checks the saved connection. Sync library updates games; local scans only discover installations.");
+        egui::CentralPanel::default().frame(branding::page_frame(ui)).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.heading("Connections");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.add_enabled(!self.settings.offline, egui::Button::new("Check connections")).clicked() {
+                        self.send(Command::CheckConnections(None));
+                    }
+                });
+            });
+            ui.weak("Manage your game libraries and verify saved accounts.");
             library_tools::accordion("Connection health").id_salt("source-health").show(ui,|ui|self.connection_overview(ui,true));
             ui.add_space(12.);
             egui::ScrollArea::vertical().id_salt("source-cards-scroll").show(ui,|ui| {
-                let columns=if ui.available_width()>=760. {2} else {1};
+                let columns=if ui.available_width()>=1200. {3} else if ui.available_width()>=760. {2} else {1};
                 let width=(ui.available_width()-12.*(columns-1) as f32)/columns as f32;
                 for sources in Source::ALL.chunks(columns) {
                     ui.horizontal_top(|ui| {
@@ -54,14 +61,14 @@ impl App {
         });
     }
     fn source_card(&mut self, ui: &mut egui::Ui, source: Source, width: f32) {
-        let card_height = 210.;
+        let card_height = 228.;
         let (rect, _) = ui.allocate_exact_size(Vec2::new(width, card_height), egui::Sense::hover());
         ui.painter()
-            .rect_filled(rect, 10, ui.visuals().faint_bg_color);
+            .rect_filled(rect, 12, ui.visuals().faint_bg_color);
         ui.painter().rect_stroke(
             rect,
-            10,
-            egui::Stroke::new(1., ui.visuals().widgets.inactive.bg_fill),
+            12,
+            ui.visuals().widgets.noninteractive.bg_stroke,
             egui::StrokeKind::Inside,
         );
         let mut card = ui.new_child(
@@ -70,9 +77,10 @@ impl App {
                 .max_rect(rect.shrink(14.))
                 .layout(egui::Layout::top_down(egui::Align::Min)),
         );
+        card.set_clip_rect(card.clip_rect().intersect(rect.shrink(8.)));
         let ui = &mut card;
         ui.horizontal(|ui| {
-            branding::source_logo(ui, source, 28.);
+            branding::source_logo(ui, source, 32.);
             ui.label(RichText::new(source.name()).strong().size(18.));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let account = matches!(
@@ -95,7 +103,7 @@ impl App {
                 }
             });
         });
-        ui.add_space(4.);
+        ui.add_space(10.);
         let (owned, installed, _) = self
             .data
             .counts
@@ -103,7 +111,17 @@ impl App {
             .copied()
             .unwrap_or_default();
         ui.horizontal(|ui| {
-            ui.small(format!("Library: {owned}  ·  Installed: {installed}"));
+            ui.label(RichText::new(owned.to_string()).font(egui::FontId::new(
+                23.,
+                egui::FontFamily::Name("BOHCA Strong".into()),
+            )));
+            ui.weak("in library");
+            ui.add_space(8.);
+            ui.label(RichText::new(installed.to_string()).font(egui::FontId::new(
+                23.,
+                egui::FontFamily::Name("BOHCA Strong".into()),
+            )));
+            ui.weak("installed");
         });
         ui.add_space(4.);
         ui.add(
@@ -117,7 +135,7 @@ impl App {
                 Source::Itch => "itch.io API/OAuth and installed butler games.",
                 Source::Ubisoft | Source::BattleNet => "Local installations and client launch.",
             })
-            .truncate(),
+            .wrap(),
         );
 
         let account = matches!(
@@ -186,15 +204,16 @@ impl App {
                     });
                 }
             }
-            if ui
-                .add_enabled(!busy && !self.settings.offline, egui::Button::new("Check"))
-                .on_hover_text("Check connection health")
-                .clicked()
-            {
-                self.send(Command::CheckConnections(Some(
-                    super::connection_health::source_id(source).into(),
-                )));
-            }
+            ui.add_enabled_ui(!busy && !self.settings.offline, |ui| {
+                if icons::button(ui, icons::Icon::Refresh, "", false)
+                    .on_hover_text("Check saved connection")
+                    .clicked()
+                {
+                    self.send(Command::CheckConnections(Some(
+                        super::connection_health::source_id(source).into(),
+                    )));
+                }
+            });
         } else if source == Source::Manual {
             if ui.button("+ Add game").clicked() {
                 self.send(Command::PickExecutable(None));

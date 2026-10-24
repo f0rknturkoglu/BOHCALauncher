@@ -86,7 +86,11 @@ impl App {
         if let Some(pos) = self.notification_pos {
             let target_x = (pos.x - default_w)
                 .clamp(16., (ctx.content_rect().width() - default_w - 16.).max(16.));
-            let target_y = (pos.y + 6.).clamp(16., (ctx.content_rect().height() - 250.).max(16.));
+            let target_y = if pos.y > ctx.content_rect().center().y {
+                ctx.content_rect().top() + 24.
+            } else {
+                (pos.y + 6.).clamp(16., (ctx.content_rect().height() - 250.).max(16.))
+            };
             window = window.current_pos(egui::pos2(target_x, target_y));
         }
         window.show(ctx, |ui| {
@@ -94,7 +98,8 @@ impl App {
                 .id_salt("notifications-scroll")
                 .max_height((ctx.content_rect().height() - 160.).max(200.))
                 .show(ui, |ui| {
-                    ui.label(RichText::new(&self.status).weak());
+                    ui.label(RichText::new("Activity").heading().size(22.));
+                    ui.label(RichText::new(&self.status).small().weak());
                     if let Some(error) = self.error.clone() {
                         ui.colored_label(Color32::from_rgb(235, 146, 130), error);
                         if ui.small_button("Dismiss error").clicked() {
@@ -107,7 +112,7 @@ impl App {
                         .default_open(true)
                         .show(ui, |ui| self.connection_overview(ui, false));
                     ui.add_space(8.);
-                    self.metadata_action(ui);
+                    branding::surface(ui).show(ui, |ui| self.metadata_action(ui));
                     ui.menu_button("Artwork for current library view", |ui| {
                         ui.weak(format!(
                             "{} games in the current filtered view",

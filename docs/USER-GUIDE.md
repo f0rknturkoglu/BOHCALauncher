@@ -1,4 +1,11 @@
-# Using BOHCA 0.6.2
+# Using BOHCA 0.6.3
+
+Missing metadata and HowLongToBeat estimates are now filled automatically.
+**Settings → General → Automatic library care** controls each separately.
+The notification bell shows progress and lets you pause, retry or correct a match.
+Offline mode and paused downloads take precedence. Saved connections are checked
+in the background; temporary failures retry gradually and rejected credentials
+offer a repair action. A green **Active** badge requires actual online verification.
 
 Run `bohca.exe`. No provider login or internet connection is required to open
 your saved library. Library files live in the current user's Windows local app
@@ -123,8 +130,9 @@ separately and never merged into a single "owned" claim.
 ## Completion estimates
 
 Each game page can store Main Story, Main + Extras, Completionist and All Styles
-estimates separately from BOHCA-tracked playtime. **Set <style>** records your
-own hours. **Download estimates** fetches suggested community estimates; **Search /
+estimates separately from BOHCA-tracked playtime. Missing estimates download
+automatically when enabled in General settings. **Set <style>** records your own
+hours; **Download estimates** requests a lookup manually, and **Search /
 change match** selects a result explicitly. Native HLTB lookup uses the public
 website search protocol and caches recent estimates. Manual/imported values are
 preserved. Suggested and selected matches are labelled, and the source website
@@ -153,7 +161,13 @@ packaged-app activation have unknown playtime. A bootstrap launcher that exits
 early cannot establish the full lifetime of its child game. Interrupted sessions
 are not counted as application downtime or added to imported store playtime.
 
-## Optional metadata
+## Automatic metadata and manual corrections
+
+Missing covers, information, icons, backgrounds and logos are filled automatically
+in small batches. Completion estimates have their own automatic setting. Both
+options are enabled by default under **Settings → General → Automatic library care**.
+Pause in the bell stops downloading and planning new work; **Cancel all** also
+pauses future downloads until you resume them. Offline mode takes precedence.
 
 In Settings, save your SteamGridDB API key to Windows Credential Manager. Native
 Ctrl+V is enabled for text fields, including the masked credential field. Choose
@@ -170,9 +184,11 @@ The bell also retains advanced provider-specific and exact-match actions. Settin
 pause/resume, failed retries and cancelled-task resume. Details can cancel one
 game's tasks. Completed assets survive restart; selected URLs are also durable.
 
-For IGDB, supply your own Twitch Client ID and app access token. Choose Match
-IGDB and confirm the right entry; BOHCA does not ship or ask you to embed a client
-secret. Expired tokens are reported and must be replaced by the user.
+For IGDB, supply your own Twitch Client ID and app access token. Suitable title
+matches are used automatically; choose Match IGDB to select a different entry.
+BOHCA does not ship or ask you to embed a client secret. Expired tokens are
+reported and must be replaced by the user. Public Steam/GOG fallback sources
+can still fill suitable fields when an optional metadata key is unavailable.
 Genres/platforms/developers/publishers/release date/rating appear when available.
 Edit structured metadata saves user locks; Use provider fields clears those
 structured locks while preserving title/description/artwork choices.
@@ -278,11 +294,12 @@ and source counts follow the selected scope; details retain historical scopes.
 Steam scope switching similarly requires Forget Steam inventory scope first;
 your API key remains managed separately in Settings.
 
-Use sidebar owned views for Steam/Epic/GOG, Amazon cache, owned-but-uninstalled,
-subscription observations and duplicate candidates. An observed entitlement
-is not proof of a currently valid license. Amazon is explicitly cached/unverified.
-No subscription service is implemented. Uninstalled imports have no new launch
-profiles; Open Store opens the provider home page and does not install/play games.
+Use sidebar owned views for connected services, owned-but-uninstalled games,
+subscription observations and duplicate candidates. Historical Amazon cache
+imports remain distinct from verified Amazon account observations. Xbox permanent
+ownership and supported Game Pass access remain separate; a saved observation
+does not prove current access. Uninstalled imports have no new launch profiles;
+Open Store opens the provider page and does not install or play games.
 
 Settings → Offline mode pauses active asset jobs and prevents new provider
 requests; save settings to apply. Jobs remain durable. Resume the queue after
@@ -314,7 +331,7 @@ for its own interface; this does not change the GPU selected by launched games.
 For diagnostics, `WGPU_POWER_PREF=high` restores discrete-GPU preference and
 `WGPU_POWER_PREF=low` explicitly selects the default low-power preference.
 
-## 0.6.2 game details and diagnostics
+## Game details and diagnostics
 
 Open a game for the larger cover and cinematic header. Play uses the preferred
 profile; a stale path or missing client shows a repair/unavailable state. Alternate
@@ -322,8 +339,9 @@ profiles remain in the secondary column. Each source has an (i) control for a
 compact modal with source IDs, observations and installation paths. Ownership
 details remain in that modal. The heart toggles immediately; Edit game
 contains title, description, metadata, artwork, tags, launch repair and advanced
-copy/identity management. HLTB estimates remain stored/manual and trailer links
-open in your browser.
+copy/identity management. HLTB estimates download automatically and remain cached;
+Search / change match corrects a suggestion, while manual/imported times are
+preserved. Trailer links open in your browser.
 
 The sidebar panel icon shares the wordmark row; collapsed navigation uses icons
 and tooltips. Filters combine installation with the selected source: GOG +
@@ -340,4 +358,10 @@ icon returns to covers. Identical-title duplicates prefer Steam → Xbox → Epi
 GOG. General → Hide duplicate entries by source priority can show all entries
 again; this preference never deletes records. Sources cards share a fixed layout,
 Refresh checks and reconnect/sync shortcuts. Connection alerts appear in the bell;
-General settings control startup and 15-minute checks.
+General settings control automatic connection checks. Healthy saved connections
+are checked every 15 minutes; HLTB service checks are reused for six hours.
+Temporary failures retry after 1, 2, 5, 15 and 30 minutes. Rejected credentials
+wait for a replacement or explicit retry; saving a key requests verification.
+Green **Active** requires a successful authenticated provider response, or a
+successful public lookup for HLTB. Downloading a public image alone does not
+verify a metadata key.

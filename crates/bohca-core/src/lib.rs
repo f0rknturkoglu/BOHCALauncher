@@ -460,7 +460,11 @@ impl FrameRate {
 }
 impl Game {
     pub fn needs_information(&self) -> bool {
-        self.description.trim().is_empty()
+        (self.description.trim().is_empty()
+            && !self
+                .metadata_locked
+                .iter()
+                .any(|field| field == "description"))
             || ["genres", "developers", "publishers", "release_date"]
                 .into_iter()
                 .any(|key| {
@@ -916,6 +920,8 @@ pub struct Settings {
     pub steam_roots: Vec<PathBuf>,
     pub sync_on_start: bool,
     pub check_connections_on_start: bool,
+    pub automatic_metadata: bool,
+    pub automatic_hltb: bool,
     pub hide_lower_priority_duplicates: bool,
     pub steam_id: String,
     pub itch_client_id: String,
@@ -939,6 +945,8 @@ impl Default for Settings {
             steam_roots: vec![],
             sync_on_start: false,
             check_connections_on_start: true,
+            automatic_metadata: true,
+            automatic_hltb: true,
             hide_lower_priority_duplicates: true,
             steam_id: String::new(),
             itch_client_id: String::new(),

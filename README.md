@@ -7,14 +7,14 @@ GOG, Amazon and Microsoft Store accounts. Xbox permanent licenses and supported
 PC Game Pass / Ultimate access remain separate. Built with **Rust 2024,
 egui/eframe, wgpu and SQLite**, with an offline-first library and optional metadata.
 
-The 0.6.2 development build adds a cinematic native game page, larger sharp covers,
-shared Lucide icons and refined sidebar navigation. It hardens launch usability,
-Playnite identity links, source-scoped filters and active-library diagnostics.
-See the [0.6.2 release notes](docs/RELEASE-0.6.2.md) for details;
+The 0.6.3 development build adds automatic metadata and HowLongToBeat downloads,
+adaptive connection health checks and a more consistent native interface.
+Missing fields are filled in small batches while user edits and real artwork
+are preserved. See the [0.6.3 release notes](docs/RELEASE-0.6.3.md) for details;
 no binary release or version tag is implied. See the
 [2026-10-17 development update](docs/UPDATE-2026-10-17.md) for the preceding account baseline.
 
-> **0.6.2 · Engineering alpha**
+> **0.6.3 · Engineering alpha**
 > The launcher runs and the workflows below are implemented. This is an early,
 > unsigned build; v1.0 acceptance is still in progress. See the
 > [implementation status](docs/IMPLEMENTATION-STATUS.md) for delivery details.
@@ -38,19 +38,19 @@ no binary release or version tag is implied. See the
 - **Keep control of identity:** review source copies, explicitly merge or split
   records, repair launch targets, and hide games without deleting their files.
   Review indexed cross-store suggestions with evidence, conflicts and persistent rejections.
-- **Choose the artwork:** pick covers, heroes, logos and icons from SteamGridDB.
-  Download missing metadata for the whole library from the notification bell, or use
-  the Metadata menu for the current filtered view. Automatic title matches must
-  be unique and exact; ambiguous editions stay available for review.
-- **Enrich the details:** confirm an IGDB match for descriptions, genres,
-  platforms, developers, publishers, release dates and ratings. Lock edits so
-  later refreshes preserve your choices.
+- **Complete missing artwork:** automatically fill covers, icons, backgrounds
+  and logos from available providers. The notification bell shows progress and
+  offers manual requests for the current filtered view. Automatic matching uses
+  a sufficiently similar title; Edit game can correct a match or lock a chosen image.
+- **Enrich the details:** missing descriptions and facts are filled from
+  IGDB, Steam and GOG where available. Confirm an IGDB match or edit individual
+  fields when needed; locked values survive later refreshes.
 - **Explore a rich native game page:** hero/cover artwork, an overview, accurate
   per-copy ownership and installation status, launch profiles, tabs/tags and a
   favourite control — no web page or browser process.
-- **Track completion times:** store Main Story / Main + Extras / Completionist /
-  All Styles estimates separately from tracked playtime, download community estimates,
-  select a HowLongToBeat match or open its source in your browser. BOHCA never fabricates a value.
+- **Track completion times:** automatically download HowLongToBeat community
+  estimates separately from tracked playtime. Review Main Story / Main + Extras /
+  Completionist / All Styles, change a suggested match or enter a manual estimate.
 - **Migrate from Playnite:** preview a Playnite JSON export or library folder,
   create a recovery backup and apply records transactionally. User edits and
   locks are preserved and re-imports are idempotent.
@@ -67,7 +67,9 @@ no binary release or version tag is implied. See the
 
 BOHCA has no telemetry, embedded web server, browser frontend or always-running
 daemon. Opening an existing library does not require an account or a connection.
-Online providers are used for requested work and previously queued metadata jobs.
+When online, automatic library care fills missing metadata and checks saved
+connections in the background. General settings control this behavior; offline
+mode prevents provider requests and paused downloads stop metadata work.
 
 ## Store support
 
@@ -153,7 +155,8 @@ dependencies.
 2. Connect the services you use, then add optional artwork/information API keys.
 3. Scan local installations or use **Add game** for an EXE. Connections also offers
    advanced local scans, account sync and historical cache imports.
-4. Open the notification bell and use **Download missing metadata** for the entire library.
+4. Missing metadata and completion estimates download automatically. Open the
+   notification bell to review progress, pause downloads or retry missing fields.
 5. Select a game to review ambiguous matches, lock edits or repair launch profiles.
 
 Importing a game never executes it. Failed or partial scans preserve the
@@ -213,10 +216,10 @@ cargo deny check licenses sources
 cargo audit
 ```
 
-The 0.6.2 development build passes the workspace tests; the optional live
-metadata-worker test is ignored by default and requires your own provider
-credentials. See the [0.6.2 release notes](docs/RELEASE-0.6.2.md) for validation
-and acceptance limits. If nextest is unavailable, use `cargo test --locked --workspace`.
+The optional live metadata-worker test is ignored by default and requires your
+own provider credentials. See the [0.6.3 release notes](docs/RELEASE-0.6.3.md)
+for validation and acceptance limits. If nextest is unavailable, use
+`cargo test --locked --workspace`.
 
 ### Windows packaging
 

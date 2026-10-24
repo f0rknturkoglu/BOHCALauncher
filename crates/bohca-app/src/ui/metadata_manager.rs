@@ -20,16 +20,30 @@ impl App {
                     .collect()
             },
             information: all_artwork || self.metadata_information,
-            hltb: self.metadata_hltb,
+            hltb: all_artwork || self.metadata_hltb,
         });
     }
     pub(super) fn metadata_manager(&mut self, ui: &mut egui::Ui) {
         ui.label(
-            RichText::new("Complete missing metadata")
+            RichText::new("Metadata & completion times")
                 .strong()
                 .size(19.),
         );
-        ui.small("Covers: SteamGridDB → Steam → IGDB. Descriptions: IGDB → Steam → GOG. Icons: SteamGridDB → GOG. Existing selections and locks are kept.");
+        ui.weak("Fill gaps in covers, game information and completion estimates.");
+        if self.settings.automatic_metadata || self.settings.automatic_hltb {
+            ui.label(
+                RichText::new(if self.settings.offline {
+                    "Automatic downloads will continue when you go online."
+                } else if self.settings.jobs_paused {
+                    "Automatic downloads are paused."
+                } else {
+                    "Automatic downloads are enabled. You can also check this view now."
+                })
+                .small(),
+            );
+        }
+        ui.add_space(6.);
+        ui.label(RichText::new("Check this view now").small().strong());
         ui.horizontal_wrapped(|ui| {
             for (i, label) in ["Covers", "Backgrounds", "Logos", "Icons"]
                 .into_iter()
@@ -52,7 +66,7 @@ impl App {
                             || self.metadata_hltb
                             || self.metadata_kinds.contains(&true)),
                     egui::Button::new(format!(
-                        "Fill missing · {} games in this view",
+                        "Check missing · {} games in this view",
                         self.filtered.len()
                     )),
                 )
@@ -109,7 +123,11 @@ impl App {
                             4 => missing(ArtworkKind::Hero),
                             5 => missing(ArtworkKind::Logo),
                             6 => g.completion_times.is_empty(),
-                            _ => kinds.is_some_and(|ks| !ks.is_empty()) || g.needs_information(),
+                            _ => {
+                                kinds.is_some_and(|ks| !ks.is_empty())
+                                    || g.needs_information()
+                                    || g.completion_times.is_empty()
+                            }
                         }
                     })
                     .collect();

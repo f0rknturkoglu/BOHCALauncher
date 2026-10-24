@@ -247,7 +247,7 @@ impl App {
             copy_info: None,
             metadata_kinds: [true, false, false, true],
             metadata_information: true,
-            metadata_hltb: false,
+            metadata_hltb: true,
             metadata_gap_filter: 0,
             hltb_dialog: None,
             source_details: None,
@@ -830,11 +830,7 @@ impl App {
             expanded,
         );
         let compact = width < 170.;
-        let brand_color = if ui.visuals().dark_mode {
-            GOLD
-        } else {
-            Color32::from_rgb(125, 83, 19)
-        };
+        let brand_color = ui.visuals().selection.stroke.color;
         egui::Panel::left("navigation")
             .resizable(false)
             .exact_size(width)
@@ -845,8 +841,8 @@ impl App {
                 );
                 if !compact {
                     ui.painter().text(
-                        header.left_center() + egui::vec2(7., 0.),
-                        egui::Align2::LEFT_CENTER,
+                        header.center() - egui::vec2(20., 0.),
+                        egui::Align2::CENTER_CENTER,
                         "BOHCA",
                         egui::FontId::new(25., egui::FontFamily::Name("BOHCA Strong".into())),
                         brand_color,
@@ -871,7 +867,9 @@ impl App {
                     ),
                     Vec2::splat(36.),
                 );
-                ui.scope_builder(egui::UiBuilder::new().max_rect(toggle), |ui| {
+                {
+                    let mut toggle_ui = ui.new_child(egui::UiBuilder::new().max_rect(toggle));
+                    let ui = &mut toggle_ui;
                     if icons::button(
                         ui,
                         if collapsed {
@@ -893,7 +891,7 @@ impl App {
                         self.restore_library_scroll = true;
                         self.send(Command::Settings(self.settings.clone()));
                     }
-                });
+                }
                 ui.add_space(6.);
                 for (surface, label, icon) in [
                     (Surface::Library, "Library", icons::Icon::Library),
@@ -924,7 +922,7 @@ impl App {
                 egui::ScrollArea::vertical()
                     .id_salt("collection-navigation")
                     .show(ui, |ui| {
-                        ui.weak("YOUR LIBRARY");
+                        ui.label(RichText::new("COLLECTIONS").small().weak());
                         ui.add_space(4.);
                         self.sidebar_preset_row(ui, Preset::All, icons::Icon::Library);
                         self.sidebar_preset_row(ui, Preset::Installed, icons::Icon::Installed);
@@ -1020,7 +1018,7 @@ impl App {
                     egui::vec2(3., 22.),
                 ),
                 1.5,
-                GOLD,
+                ui.visuals().selection.stroke.color,
             );
         } else if response.hovered() {
             ui.painter()
@@ -1032,7 +1030,7 @@ impl App {
             egui::Vec2::splat(16.),
         );
         let icon_color = if is_selected {
-            GOLD
+            ui.visuals().selection.stroke.color
         } else if response.hovered() {
             ui.visuals().text_color()
         } else {
@@ -1042,14 +1040,14 @@ impl App {
 
         let text_color = if is_selected {
             if ui.visuals().dark_mode {
-                GOLD
+                ui.visuals().selection.stroke.color
             } else {
                 ui.visuals().text_color()
             }
         } else {
             ui.visuals().text_color()
         };
-        let label_font = egui::FontId::proportional(13.5);
+        let label_font = egui::FontId::new(14., egui::FontFamily::Name("BOHCA Strong".into()));
         ui.painter().text(
             egui::pos2(rect.left() + 36., rect.center().y),
             egui::Align2::LEFT_CENTER,
@@ -1096,7 +1094,7 @@ impl App {
         }
     }
     fn library(&mut self, ui: &mut egui::Ui) {
-        egui::CentralPanel::default().show(ui, |ui| {
+        egui::CentralPanel::default().frame(branding::page_frame(ui)).show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.heading(self.preset.label());
                 ui.label(RichText::new(format!("{} games", self.filtered.len())).weak());
@@ -1104,8 +1102,7 @@ impl App {
                     ui.small(format!("{} duplicates hidden",self.hidden_duplicate_ids.len())).on_hover_text("Steam → Xbox → Epic → GOG. Show every entry from Settings → General; all records are preserved.");
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    self.notification_bell(ui);
-                    if ui.button(RichText::new("+ Add game").color(GOLD)).clicked() {
+                    if ui.button(RichText::new("+ Add game").color(ui.visuals().selection.stroke.color)).clicked() {
                         self.send(Command::PickExecutable(None));
                     }
                     if ui.button("Scan Steam").clicked() {
@@ -1284,24 +1281,31 @@ impl App {
         let tag_selected = self.tag_selection.contains(&meta.id);
         let mut toggle_tag = false;
         let cover_size = Vec2::new(self.card_width - 16., (self.card_width - 16.) * 1.5);
-        let (card_rect, _) = ui.allocate_exact_size(
+        let (card_rect, card_response) = ui.allocate_exact_size(
             Vec2::new(self.card_width, cover_size.y + 120.),
             egui::Sense::hover(),
         );
         ui.painter().rect_filled(
             card_rect,
-            7,
+            10,
             if tag_selected || selected {
                 ui.visuals().selection.bg_fill
             } else {
                 ui.visuals().faint_bg_color
             },
         );
-        if tag_selected {
+        if tag_selected || selected || card_response.hovered() {
             ui.painter().rect_stroke(
                 card_rect,
-                7,
-                egui::Stroke::new(2., GOLD),
+                10,
+                egui::Stroke::new(
+                    if tag_selected || selected { 1.5 } else { 1. },
+                    if tag_selected || selected {
+                        ui.visuals().selection.stroke.color
+                    } else {
+                        ui.visuals().widgets.noninteractive.bg_stroke.color
+                    },
+                ),
                 egui::StrokeKind::Inside,
             );
         }
@@ -1379,9 +1383,11 @@ impl App {
         if ui
             .place(
                 title_rect,
-                egui::Label::new(RichText::new(&meta.title).strong())
-                    .truncate()
-                    .sense(egui::Sense::click()),
+                egui::Label::new(
+                    RichText::new(&meta.title).font(egui::TextStyle::Button.resolve(ui.style())),
+                )
+                .truncate()
+                .sense(egui::Sense::click()),
             )
             .on_hover_text(&meta.title)
             .clicked()
@@ -1710,7 +1716,7 @@ impl App {
                             ui.label(
                                 RichText::new("User-selected artwork (locked)")
                                     .small()
-                                    .color(GOLD),
+                                    .color(ui.visuals().selection.stroke.color),
                             );
                             if ui.small_button("Allow automatic artwork updates").clicked() {
                                 self.send(Command::UnlockArtwork {
@@ -1974,7 +1980,7 @@ impl App {
         });
     }
     fn game_completion(&mut self, ui: &mut egui::Ui, game: &Game) {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("HowLongToBeat").heading().size(18.));
             ui.label(
                 RichText::new("Community completion estimates")
@@ -1982,50 +1988,72 @@ impl App {
                     .weak(),
             );
         });
-        ui.add_space(4.);
+        ui.add_space(8.);
         let available_width = ui.available_width();
-        let card_width = ((available_width - 36.) / 4.).clamp(110., 180.);
-        ui.horizontal_wrapped(|ui| {
-            for style in CompletionStyle::ALL {
-                let maybe_time = game.completion_times.iter().find(|t| t.style == style);
-                egui::Frame::group(ui.style())
-                    .corner_radius(8)
-                    .inner_margin(egui::Margin::symmetric(10, 8))
-                    .fill(ui.visuals().faint_bg_color)
-                    .show(ui, |ui| {
-                        ui.set_width(card_width);
-                        ui.vertical(|ui| {
-                            ui.label(RichText::new(style.label()).small().strong());
-                            ui.add_space(2.);
-                            if let Some(time) = maybe_time {
-                                ui.label(
-                                    RichText::new(format!("{:.1} h", time.hours()))
-                                        .size(16.)
-                                        .strong()
-                                        .color(GOLD),
-                                );
-                                ui.label(RichText::new(time.origin_label()).small().weak());
-                                if self.details_edit_open && ui.small_button("Clear").clicked() {
-                                    self.send(Command::ClearCompletion {
-                                        game: game.id.clone(),
-                                        style,
-                                    });
+        let columns = if available_width >= 640. {
+            4
+        } else if available_width >= 270. {
+            2
+        } else {
+            1
+        };
+        let card_width = (available_width - (columns - 1) as f32 * 10.) / columns as f32;
+        for styles in CompletionStyle::ALL.chunks(columns) {
+            ui.horizontal_top(|ui| {
+                for &style in styles {
+                    let maybe_time = game.completion_times.iter().find(|t| t.style == style);
+                    let card = egui::Frame::new()
+                        .corner_radius(8)
+                        .inner_margin(12)
+                        .fill(ui.visuals().extreme_bg_color)
+                        .show(ui, |ui| {
+                            ui.set_width((card_width - 24.).max(40.));
+                            ui.set_min_height(64.);
+                            ui.vertical(|ui| {
+                                ui.label(RichText::new(style.label()).small().weak());
+                                ui.add_space(4.);
+                                if let Some(time) = maybe_time {
+                                    ui.label(
+                                        RichText::new(format!("{:.1} h", time.hours()))
+                                            .font(egui::FontId::new(
+                                                26.,
+                                                egui::FontFamily::Name("BOHCA Strong".into()),
+                                            ))
+                                            .color(ui.visuals().selection.stroke.color),
+                                    );
+                                    if self.details_edit_open && ui.small_button("Clear").clicked()
+                                    {
+                                        self.send(Command::ClearCompletion {
+                                            game: game.id.clone(),
+                                            style,
+                                        });
+                                    }
+                                } else {
+                                    ui.label(RichText::new("—").size(26.).weak());
                                 }
-                            } else {
-                                ui.label(RichText::new("—").size(16.).weak());
-                                ui.label(RichText::new("No estimate").small().weak());
-                            }
+                            });
                         });
-                    });
-            }
-        });
-        ui.add_space(6.);
+                    card.response.on_hover_text(
+                        maybe_time.map_or("No community estimate available yet", |time| {
+                            time.origin_label()
+                        }),
+                    );
+                }
+            });
+        }
+        ui.add_space(10.);
+        if game.completion_times.is_empty() && self.settings.automatic_hltb {
+            ui.weak(if self.settings.jobs_paused {
+                "Automatic lookup is enabled. Resume downloads to fetch estimates."
+            } else if self.settings.offline {
+                "Estimates will download automatically when you go online."
+            } else {
+                "Completion estimates download automatically in the background."
+            });
+        }
         ui.horizontal_wrapped(|ui| {
             if ui
-                .add_enabled(
-                    !self.settings.offline,
-                    egui::Button::new("Download estimates"),
-                )
+                .add_enabled(!self.settings.offline, egui::Button::new("Check now"))
                 .clicked()
             {
                 self.send(Command::QueueMissing {
@@ -2036,10 +2064,7 @@ impl App {
                 });
             }
             if ui
-                .add_enabled(
-                    !self.settings.offline,
-                    egui::Button::new("Search / match HowLongToBeat"),
-                )
+                .add_enabled(!self.settings.offline, egui::Button::new("Change match"))
                 .on_hover_text("Search and select completion times in-app from HowLongToBeat")
                 .clicked()
             {
@@ -2055,7 +2080,7 @@ impl App {
         });
     }
     fn health(&mut self, ui: &mut egui::Ui) {
-        egui::CentralPanel::default().show(ui, |ui| {
+        egui::CentralPanel::default().frame(branding::page_frame(ui)).show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.heading("Library health");
                 if icons::button(ui, icons::Icon::Refresh, "Recheck", false).clicked() {
@@ -2132,7 +2157,7 @@ impl App {
                                                     ui.horizontal(|ui| {
                                                         ui.label(
                                                             RichText::new(&finding.category)
-                                                                .color(GOLD),
+                                                                .color(ui.visuals().selection.stroke.color),
                                                         );
                                                         ui.label(&finding.severity);
                                                         if let Some(id) = &finding.game_id
@@ -2499,7 +2524,14 @@ impl eframe::App for App {
                         || self.data.jobs.iter().any(|j| j.state == "running");
                     if is_active {
                         ui.spinner();
-                        ui.label(RichText::new(&self.status).small().strong());
+                        let status_width = (ui.available_width() - 440.).max(80.);
+                        ui.add_sized(
+                            [status_width, 24.],
+                            egui::Label::new(RichText::new(&self.status).small().strong())
+                                .truncate()
+                                .selectable(false),
+                        )
+                        .on_hover_text(&self.status);
                         if ui.small_button("Cancel").clicked() {
                             self.send(Command::Cancel);
                         }
@@ -2516,69 +2548,20 @@ impl eframe::App for App {
                         );
                     }
 
-                    ui.separator();
-
-                    let setup_label = if self.settings.setup_complete {
-                        "📘 Setup Guide"
-                    } else {
-                        "📘 Continue Setup"
-                    };
-                    if ui
-                        .small_button(setup_label)
-                        .on_hover_text(
-                            "Open setup guide, store accounts, and metadata configuration",
-                        )
-                        .clicked()
-                    {
-                        self.surface = Surface::Settings;
-                        self.settings_section = 0;
-                    }
-
-                    if ui
-                        .small_button("+ Add Game")
-                        .on_hover_text("Add a game or executable to your library")
-                        .clicked()
-                    {
-                        self.send(Command::PickExecutable(None));
-                    }
-
-                    if ui
-                        .small_button("⟳ Sync")
-                        .on_hover_text("Refresh library and scan store integrations")
-                        .clicked()
-                    {
-                        self.send(Command::Scan(Source::Steam));
-                        self.send(Command::CheckConnections(None));
-                    }
-
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.small_button("⚙ Settings").clicked() {
-                            self.surface = Surface::Settings;
-                        }
-
-                        if ui
-                            .small_button("🩺 Health")
-                            .on_hover_text(
-                                "Check library health, artwork coverage, and launch targets",
-                            )
-                            .clicked()
-                        {
-                            self.surface = Surface::Health;
-                        }
-
-                        let connected = self
-                            .data
-                            .sources
-                            .iter()
-                            .filter(|s| s.records > 0 || s.last_success.is_some())
-                            .count();
-                        let conn_text = format!("🔌 {connected} synced");
-                        if ui
-                            .small_button(conn_text)
-                            .on_hover_text("Manage accounts and game store integrations")
-                            .clicked()
-                        {
-                            self.surface = Surface::Sources;
+                        self.notification_bell(ui);
+                        if ui.available_width() > 260. {
+                            if icons::button(ui, icons::Icon::Connections, "Connections", false)
+                                .on_hover_text("Connection health and store accounts")
+                                .clicked()
+                            {
+                                self.surface = Surface::Sources;
+                            }
+                            if self.settings.offline {
+                                ui.label(RichText::new("Offline mode").small().weak());
+                            } else if self.settings.jobs_paused {
+                                ui.label(RichText::new("Downloads paused").small().weak());
+                            }
                         }
                     });
                 });

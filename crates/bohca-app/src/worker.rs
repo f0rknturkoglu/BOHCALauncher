@@ -20,6 +20,7 @@ use tokio::{
     task::{AbortHandle, JoinSet},
 };
 mod auto_metadata;
+mod automatic_metadata;
 mod connection_health;
 mod smart_metadata;
 
@@ -709,6 +710,7 @@ enum Task {
     Job {
         job: Box<Job>,
         result: Result<smart_metadata::Output>,
+        credential_revision: u64,
     },
     Search {
         game: String,
@@ -766,8 +768,14 @@ async fn run(
     let mut settings = db.settings()?;
     let providers = Providers::new()?;
     let mut tasks = JoinSet::new();
-    let mut health_pending = HashMap::new();
+    let mut health_pending = connection_health::State::default();
     let mut last_health = Instant::now();
+    let mut last_automatic = Instant::now()
+        .checked_sub(Duration::from_secs(20))
+        .unwrap_or_else(Instant::now);
+    let mut metadata_turn = 0usize;
+    let mut credential_revision = 0u64;
+    let mut retry_failed_before = None;
     let mut metadata_plan: Option<auto_metadata::Plan> = None;
     let mut pending_playnite: Option<bohca_core::playnite::PlayniteLibrary> = None;
     let mut scans: HashMap<Source, Arc<AtomicBool>> = HashMap::new();
@@ -795,7 +803,7 @@ async fn run(
             &mut scans,
             (&providers, &events, &ctx),
             &mut health_pending,
-            None,
+            connection_health::Request::Automatic,
         )
     {
         emit(
@@ -818,7 +826,7 @@ async fn run(
                             if settings.offline && matches!(&command, Command::QueueMissing{..} | Command::SearchHltb{..} | Command::AutoMetadata | Command::ConnectAccount{..} | Command::SteamOwned | Command::Search{..} | Command::ApproveMatch{..} | Command::Preview{..}) { anyhow::bail!("Offline mode: disable it in Settings to contact providers"); }
                             match command {
                                 Command::CheckConnections(only)=>{
-                                    connection_health::start((&paths,&settings),&db,&mut tasks,&mut scans,(&providers,&events,&ctx),&mut health_pending,only.as_deref())?;
+                                    connection_health::start((&paths,&settings),&db,&mut tasks,&mut scans,(&providers,&events,&ctx),&mut health_pending,connection_health::Request::Manual(only.as_deref()))?;
                                     last_health=Instant::now();return Ok(false);
                                 },
                                 Command::NativeAccount{source,interactive}=>{
@@ -928,7 +936,7 @@ async fn run(
                                 Command::Reload=>{platform::clear_launch_cache();},
                                 Command::Scan(source)=>start_scan(source,&settings,&db,&mut scans,&mut tasks,false)?,
                                 Command::ScanConfirmed(source)=>start_scan(source,&settings,&db,&mut scans,&mut tasks,true)?,
-                                Command::Cancel=>{metadata_plan=None;emit(&events,&ctx,Event::MetadataActivity(false));for cancel in scans.values(){cancel.store(true,Ordering::Relaxed);}abort_jobs(&mut jobs,None);db.cancel_jobs(None)?;emit(&events,&ctx,Event::Notice("Cancellation requested; existing library preserved".into()));},
+                                Command::Cancel=>{metadata_plan=None;emit(&events,&ctx,Event::MetadataActivity(false));for cancel in scans.values(){cancel.store(true,Ordering::Relaxed);}abort_jobs(&mut jobs,None);db.cancel_jobs(None)?;settings.jobs_paused=true;db.save_settings(&settings)?;emit(&events,&ctx,Event::Settings(settings.clone()));emit(&events,&ctx,Event::Notice("Cancellation requested; automatic downloads paused".into()));},
                                 Command::CancelGame(game)=>{abort_jobs(&mut jobs,Some(&game));db.cancel_jobs(Some(&game))?;},
                                 Command::PauseJobs(paused)=>{if paused{metadata_plan=None;emit(&events,&ctx,Event::MetadataActivity(false));}settings.jobs_paused=paused;if paused{abort_jobs(&mut jobs,None);db.pause_jobs()?;}db.save_settings(&settings)?;emit(&events,&ctx,Event::Settings(settings.clone()));},
                                 Command::ResumeJobs(game)=>db.resume_cancelled(game.as_deref())?,
@@ -995,19 +1003,24 @@ async fn run(
                                     ensure!(jobs.is_empty(),"Wait for metadata work or cancel it before merging");db.merge(&into,&other)?;
                                 },
                                 Command::Split(catalog)=>{ensure!(jobs.is_empty(),"Wait for metadata work or cancel it before splitting");db.split(&catalog)?;},
-                                Command::Settings(value)=>{if value.offline {metadata_plan=None;emit(&events,&ctx,Event::MetadataActivity(false));}
+                                Command::Settings(value)=>{
+                                    if value.steam_id!=settings.steam_id{health_pending.invalidate("steam_key");}
+                                    if value.offline {metadata_plan=None;health_pending.suspend();emit(&events,&ctx,Event::MetadataActivity(false));}
                                     if value.offline && !settings.offline {for source in [Source::Steam,Source::Epic,Source::Gog,Source::Amazon,Source::Xbox,Source::Itch] {if let Some(cancel)=scans.get(&source){cancel.store(true,Ordering::Relaxed);}}}db.save_settings(&value)?;if (value.jobs_paused && !settings.jobs_paused) || (value.offline && !settings.offline){abort_jobs(&mut jobs,None);db.pause_jobs()?;}settings=value;emit(&events,&ctx,Event::Notice("Settings saved".into()));},
                                 Command::Secret{slot,value}=>{
                                     platform::save_secret(&slot,&value)?;credentials(&events,&ctx);
+                                    credential_revision=credential_revision.wrapping_add(1);
+                                    if matches!(slot.as_str(),"steamgriddb"|"igdb_client_id"|"igdb_token"){retry_failed_before=Some(now());}
                                     let id=if slot.starts_with("igdb_"){"igdb"}else{slot.as_str()};
-                                    health_pending.remove(id);
+                                    health_pending.invalidate(id);
                                     emit(&events,&ctx,Event::ConnectionHealth(ConnectionHealth{id:id.into(),source:None,label:id.into(),status:ConnectionStatus::Unchecked,message:"Saved; online verification pending".into(),checked_at:now()}));
-                                    connection_health::start((&paths,&settings),&db,&mut tasks,&mut scans,(&providers,&events,&ctx),&mut health_pending,Some(id))?;
+                                    connection_health::start((&paths,&settings),&db,&mut tasks,&mut scans,(&providers,&events,&ctx),&mut health_pending,connection_health::Request::Manual(Some(id)))?;
                                     emit(&events,&ctx,Event::Notice("Credential saved; verifying provider access".into()));return Ok(false);
                                 },
                                 Command::RemoveSecret(slot)=>{
                                     platform::remove_secret(&slot)?;credentials(&events,&ctx);
-                                    let id=if slot.starts_with("igdb_"){"igdb"}else{slot.as_str()};health_pending.remove(id);
+                                    credential_revision=credential_revision.wrapping_add(1);
+                                    let id=if slot.starts_with("igdb_"){"igdb"}else{slot.as_str()};health_pending.invalidate(id);
                                     emit(&events,&ctx,Event::ConnectionHealth(ConnectionHealth{id:id.into(),source:None,label:id.into(),status:ConnectionStatus::Unchecked,message:"Key removed; add credentials to verify access".into(),checked_at:now()}));return Ok(false);
                                 },
                                 Command::Search{game,provider,kind}=>{
@@ -1112,7 +1125,8 @@ async fn run(
                             Task::AccountDisconnected{source,result}=>{
                                 scans.remove(&source);emit(&events,&ctx,Event::AccountActivity{source,busy:false});
                                 db.disconnect_snapshot(source)?;
-                                emit(&events,&ctx,Event::ConnectionHealth(ConnectionHealth{id:source.key().into(),source:Some(source),label:source.name().into(),status:ConnectionStatus::Unchecked,message:"Disconnected from BOHCA; historical library retained".into(),checked_at:now()}));
+                                let health=ConnectionHealth{id:source.key().into(),source:Some(source),label:source.name().into(),status:ConnectionStatus::Unchecked,message:"Disconnected from BOHCA; historical library retained".into(),checked_at:now()};
+                                health_pending.observe(health.clone());emit(&events,&ctx,Event::ConnectionHealth(health));
                                 if let Err(error)=result {
                                     emit(&events,&ctx,Event::AccountProgress(AccountProgress{source,state:AccountState::NotConnected,message:"BOHCA association removed, but local session cleanup failed. Retry Disconnect to clear the remaining session.".into()}));
                                     return Err(error);
@@ -1131,8 +1145,9 @@ async fn run(
                                 });
                                 match applied {
                                     Ok((count,pages,complete,coverage))=>{
-                                        emit(&events,&ctx,Event::ConnectionHealth(ConnectionHealth{id:if source==Source::Itch {"itch_key".into()}else{source.key().into()},source:Some(source),label:source.name().into(),status:ConnectionStatus::Active,message:"Active · account identity and requested inventory verified".into(),checked_at:now()}));
-                                        emit(&events,&ctx,Event::AccountProgress(AccountProgress{source,state:if source==Source::Xbox&&!complete{AccountState::AuthenticatedLimited}else{AccountState::Connected},message:format!("Verified and reconciled {count} positive observations · {pages} directly validated pages · completeness: {}. {}",if complete {"requested provider inventory"}else{"partial query coverage; previous positives retained"},coverage.as_deref().unwrap_or("No automatic artwork jobs."))}));
+                                        let health=ConnectionHealth{id:match source{Source::Itch=>"itch_key",Source::Steam=>"steam_key",_=>source.key()}.into(),source:Some(source),label:source.name().into(),status:ConnectionStatus::Active,message:"Active · account identity and requested inventory verified".into(),checked_at:now()};
+                                        health_pending.observe(health.clone());emit(&events,&ctx,Event::ConnectionHealth(health));
+                                        emit(&events,&ctx,Event::AccountProgress(AccountProgress{source,state:if source==Source::Xbox&&!complete{AccountState::AuthenticatedLimited}else{AccountState::Connected},message:format!("Verified and reconciled {count} positive observations · {pages} directly validated pages · completeness: {}. {}",if complete {"requested provider inventory"}else{"partial query coverage; previous positives retained"},coverage.as_deref().unwrap_or("Missing metadata is handled by your automatic library care preferences."))}));
                                     },
                                     Err(e)=>{
                                         let state=match e.downcast_ref::<AccountFailure>() {Some(AccountFailure::Expired)=>AccountState::Expired,Some(AccountFailure::Cancelled)=>AccountState::NeedsUserAction,Some(AccountFailure::LibraryUnavailable)=>AccountState::AuthenticatedLimited,_=>AccountState::TemporarilyUnavailable};
@@ -1150,7 +1165,7 @@ async fn run(
                                 let cancelled=scans.remove(&source).is_some_and(|c|c.load(Ordering::Relaxed));
                                 let result=if cancelled{Err(anyhow::anyhow!("Import cancelled; previous library preserved"))}else{result};
                                 match result {
-                                    Ok(Some(inventory))=>{if let Err(e)=db.apply_imported_inventory(run,&inventory,&label){db.fail_sync(run,source,&format!("{e:#}"))?;return Err(e);}emit(&events,&ctx,Event::Notice(format!("{}: imported {} snapshot observations; account login/completeness unverified. No artwork queued automatically.",source.name(),inventory.snapshot.games.len())));},
+                                    Ok(Some(inventory))=>{if let Err(e)=db.apply_imported_inventory(run,&inventory,&label){db.fail_sync(run,source,&format!("{e:#}"))?;return Err(e);}emit(&events,&ctx,Event::Notice(format!("{}: imported {} snapshot observations; account login/completeness unverified. Missing metadata follows your automatic library care preferences.",source.name(),inventory.snapshot.games.len())));},
                                     Ok(None)=>db.fail_sync(run,source,"File selection cancelled; previous library preserved")?,
                                     Err(e)=>{db.fail_sync(run,source,&format!("{e:#}"))?;return Err(e);}
                                 }
@@ -1163,15 +1178,20 @@ async fn run(
                                     if let Some(summary)=db.sync_history()?.into_iter().find(|s|s.id==run){emit(&events,&ctx,Event::Notice(format!("{}: {} · added {} · updated {} · unchanged {} · unavailable {}",source.name(),summary.state,summary.added,summary.changed,summary.unchanged,summary.unavailable)));}
                                 },Err(e)=>{db.fail_sync(run,source,&format!("{e:#}"))?;emit(&events,&ctx,Event::Error(format!("{}: {e:#}",source.name())));}}
                             },
-                            Task::Connection{health,guarded,generation}=>{
-                                if health_pending.get(&health.id)!=Some(&generation){return Ok(false);}
-                                health_pending.remove(&health.id);
-                                if guarded && let Some(source)=health.source {scans.remove(&source);emit(&events,&ctx,Event::AccountActivity{source,busy:false});}
+                            Task::Connection{mut health,guarded,generation}=>{
+                                if guarded && health_pending.owns(&health.id,generation) && let Some(source)=health.source {scans.remove(&source);emit(&events,&ctx,Event::AccountActivity{source,busy:false});}
+                                if !health_pending.finish(&mut health,generation){return Ok(false);}
                                 tracing::info!(connection=%health.id,status=?health.status,"Connection health check completed");
                                 emit(&events,&ctx,Event::ConnectionHealth(health));return Ok(false);
                             },
                             Task::Hltb{game,result}=>{emit(&events,&ctx,Event::Hltb{game,matches:result.as_ref().ok().cloned().unwrap_or_default(),error:result.err().map(|e|format!("{e:#}"))});return Ok(false);},
-                            Task::Job{job,result}=>{if jobs.get(&job.id).is_some_and(|(active,_)|active.generation==job.generation){jobs.remove(&job.id);}
+                            Task::Job{job,result,credential_revision:job_credentials}=>{if jobs.get(&job.id).is_some_and(|(active,_)|active.generation==job.generation){jobs.remove(&job.id);}
+        if !settings.offline && job_credentials==credential_revision && job.selected_url.is_none() && let Ok(output)=&result {
+            for provider in verified_metadata_providers(output) {
+                let health=ConnectionHealth{id:provider.into(),source:None,label:match provider{"hltb"=>"HowLongToBeat","igdb"=>"IGDB",_=>"SteamGridDB"}.into(),status:ConnectionStatus::Active,message:"Verified by a successful metadata download.".into(),checked_at:now()};
+                health_pending.observe(health.clone());emit(&events,&ctx,Event::ConnectionHealth(health));
+            }
+        }
         if !db.job_current(&job)?{return Ok(false);}let result=result.and_then(|result|match result {
             smart_metadata::Output::Metadata(result)=>{
                 db.apply_metadata_kind(&job.game_id,&result,job.selected_url.is_some(),job.asset_kind)?;
@@ -1179,8 +1199,28 @@ async fn run(
                 if result.description.is_some(){db.resolve_metadata_failures(&job.game_id,"information",ArtworkKind::Grid,&result.provider)?;}
                 Ok(())
             },
+            smart_metadata::Output::MetadataBatch(results)=>{
+                for result in results {
+                    db.apply_metadata_kind(&job.game_id,&result,false,job.asset_kind)?;
+                    db.resolve_metadata_failures(&job.game_id,"information",ArtworkKind::Grid,&result.provider)?;
+                }
+                Ok(())
+            },
             smart_metadata::Output::Completion(times)=>{db.apply_hltb_times(&job.game_id,&times,false)?;db.resolve_metadata_failures(&job.game_id,"hltb",ArtworkKind::Grid,"HowLongToBeat")},
-        });match result{Ok(())=>db.finish_job(&job,None)?,Err(e)=>{let unauthorized=e.downcast_ref::<bohca_metadata::AuthorizationError>().is_some();db.finish_job(&job,Some(&format!("{e:#}")))?;if unauthorized{settings.jobs_paused=true;abort_jobs(&mut jobs,None);db.pause_jobs()?;db.save_settings(&settings)?;emit(&events,&ctx,Event::Settings(settings.clone()));emit(&events,&ctx,Event::Error(format!("{} authorization expired or was rejected. The download queue is paused. Open Settings → Metadata & keys (or Setup → Game information) to replace your key or token, then resume.",job.provider)));}}}},
+        });match result{Ok(())=>db.finish_job(&job,None)?,Err(e)=>{
+            let unauthorized=e.downcast_ref::<bohca_metadata::AuthorizationError>().is_some();
+            if unauthorized && job_credentials!=credential_revision {
+                db.requeue_stale_credential_job(&job)?;
+            } else if unauthorized || e.downcast_ref::<smart_metadata::MissingMetadata>().is_some() {
+                db.fail_job_permanently(&job,&format!("{e:#}"))?;
+            } else {
+                db.finish_job(&job,Some(&format!("{e:#}")))?;
+            }
+            if unauthorized && job_credentials==credential_revision {
+                let health=ConnectionHealth{id:job.provider.clone(),source:None,label:job.provider.clone(),status:ConnectionStatus::NeedsLogin,message:"Authorization was rejected. Update this key in Metadata & keys; other providers continue downloading.".into(),checked_at:now()};
+                health_pending.observe(health.clone());emit(&events,&ctx,Event::ConnectionHealth(health));
+            }
+        }}},
                             Task::AutoMatch{generation,request,result}=>{
                                 let Some(plan)=metadata_plan.as_mut().filter(|p|p.generation==generation) else{return Ok(false);};
                                 plan.active=false;plan.handle=None;
@@ -1217,11 +1257,23 @@ async fn run(
                         match result {Ok(true)=>{if let Err(e)=refresh(&db,&events,&ctx){emit(&events,&ctx,Event::Error(format!("{e:#}")));}},Ok(false)=>{},Err(e)=>emit(&events,&ctx,Event::Error(format!("{e:#}")))}
                     },
                     _=interval.tick()=>{
-                        if !cfg!(test) && settings.check_connections_on_start && last_health.elapsed()>=Duration::from_secs(900) {
-                            if let Err(error)=connection_health::start((&paths,&settings),&db,&mut tasks,&mut scans,(&providers,&events,&ctx),&mut health_pending,None) {
+                        if !cfg!(test) && (settings.check_connections_on_start || health_pending.has_requested()) && last_health.elapsed()>=Duration::from_secs(5) {
+                            if let Err(error)=connection_health::start((&paths,&settings),&db,&mut tasks,&mut scans,(&providers,&events,&ctx),&mut health_pending,connection_health::Request::Automatic) {
                                 emit(&events,&ctx,Event::Error(format!("Connection checks unavailable: {error:#}")));
                             }
                             last_health=Instant::now();
+                        }
+                        if !cfg!(test) && last_automatic.elapsed()>=Duration::from_secs(30) {
+                            let options=automatic_metadata::Options{enabled:settings.automatic_metadata,hltb:settings.automatic_hltb,offline:settings.offline,paused:settings.jobs_paused,retry_failed_before};
+                            match automatic_metadata::queue(&mut db,options,health_pending.results(),now()) {
+                                Ok(queued) if queued>0=>{
+                                    tracing::info!(queued,"Automatic library care queued missing fields");
+                                    refresh(&db,&events,&ctx)?;
+                                },
+                                Ok(_)=>{},
+                                Err(error)=>tracing::warn!(error=%error,"Automatic metadata planning deferred"),
+                            }
+                            last_automatic=Instant::now();
                         }
                         if last_access_refresh.elapsed()>=Duration::from_secs(60) {
                             // Re-evaluate local Game Pass expiry even if the user
@@ -1251,7 +1303,14 @@ async fn run(
                         if last_cache.elapsed()>=Duration::from_secs(60) && !cache_running {
                             start_cache(&paths,&db,settings.cache_limit_mib,false,&mut tasks)?;cache_running=true;last_cache=Instant::now();
                         }
-                        if !settings.offline && !settings.jobs_paused && jobs.len()<2 && let Some(job)=db.claim_job()? {
+                        let metadata_fields=["hltb","information","grid","icon","hero","logo"];
+                        if !settings.offline && !settings.jobs_paused && jobs.len()<2 && let Some(job)=db.claim_job_preferred(Some(metadata_fields[metadata_turn%metadata_fields.len()]))? {
+                            metadata_turn=metadata_turn.wrapping_add(1);
+                            if matches!(job.provider.as_str(),"igdb"|"steamgriddb")
+                                && health_pending.results().get(&job.provider).is_some_and(|h|h.status==ConnectionStatus::NeedsLogin) {
+                                db.fail_job_permanently(&job,"Provider authorization needs updating; automatic fallback sources remain available")?;
+                                refresh(&db,&events,&ctx)?;continue;
+                            }
                             if matches!(job.provider.as_str(),"steamgriddb"|"artwork") && job.selected_url.is_none() && db.artwork_locked(&job.game_id,job.asset_kind)? {db.finish_job(&job,None)?;refresh(&db,&events,&ctx)?;continue;}
                             let client=providers.clone();let root=paths.artwork.clone();let permit=network.clone();
                             let current=match find_game(&db,&job.game_id){Ok(game)=>game,Err(_)=>{db.cancel_jobs(Some(&job.game_id))?;continue;}};
@@ -1259,15 +1318,18 @@ async fn run(
                             let key=if job.provider=="igdb"{secret("igdb_token")}else{secret("steamgriddb")};
                             let client_id=if job.provider=="igdb"{secret("igdb_client_id")}else{Ok(String::new())};
                     if matches!(job.provider.as_str(),"igdb"|"steamgriddb") && let Some(error)=key.as_ref().err().or(client_id.as_ref().err()) {
-                        let message=format!("{error:#}; metadata queue paused");settings.jobs_paused=true;abort_jobs(&mut jobs,None);db.pause_jobs()?;db.save_settings(&settings)?;emit(&events,&ctx,Event::Settings(settings.clone()));emit(&events,&ctx,Event::Error(message));continue;
+                        let message=format!("{error:#}; add this provider's credentials or use automatic fallback sources");
+                        db.fail_job_permanently(&job,&message)?;
+                        let health=ConnectionHealth{id:job.provider.clone(),source:None,label:job.provider.clone(),status:ConnectionStatus::Unchecked,message:"Add this provider's credentials in Metadata & keys. Other sources can keep downloading.".into(),checked_at:now()};
+                        health_pending.observe(health.clone());emit(&events,&ctx,Event::ConnectionHealth(health));refresh(&db,&events,&ctx)?;continue;
                     }
-                            let smart_inputs=smart_metadata::Inputs::read(&db,&current)?;
+                            let smart_inputs=smart_metadata::Inputs::read(&db,&current)?.with_health(health_pending.results());
                             let task_job=job.clone();
                             let handle=tasks.spawn(async move {let _permit=permit.acquire_owned().await;
                                 let result=if matches!(task_job.provider.as_str(),"artwork"|"information"|"hltb") {
                                     smart_metadata::process(&client,&task_job,&current,smart_inputs,&root).await
                                 } else {process_job(&client,&task_job,&current,external,key,client_id,&root).await.map(smart_metadata::Output::Metadata)};
-                                Task::Job{job:Box::new(task_job),result}
+                                Task::Job{job:Box::new(task_job),result,credential_revision}
                             });
                             jobs.insert(job.id,(job,handle));refresh(&db,&events,&ctx)?;
                         }
@@ -1280,6 +1342,29 @@ async fn run(
     db.pause_jobs()?;
     tasks.abort_all();
     Ok(())
+}
+fn verified_metadata_providers(output: &smart_metadata::Output) -> Vec<&'static str> {
+    fn provider(result: &MetadataResult) -> Option<&'static str> {
+        if result.artwork.is_none() && result.description.is_none() && result.fields.is_empty() {
+            return None;
+        }
+        match result.provider.as_str() {
+            "igdb" => Some("igdb"),
+            "steamgriddb" => Some("steamgriddb"),
+            _ => None,
+        }
+    }
+    match output {
+        smart_metadata::Output::Metadata(result) => provider(result).into_iter().collect(),
+        smart_metadata::Output::MetadataBatch(results) => {
+            let mut verified: Vec<_> = results.iter().filter_map(provider).collect();
+            verified.sort_unstable();
+            verified.dedup();
+            verified
+        }
+        smart_metadata::Output::Completion(times) if !times.is_empty() => vec!["hltb"],
+        _ => Vec::new(),
+    }
 }
 fn disconnect_account(
     source: Source,
@@ -1745,6 +1830,29 @@ mod tests {
         }
         drop(worker);
         drop(wait_closed(&paths.database)?);
+        Ok(())
+    }
+    #[test]
+    fn cancel_all_persists_pause_so_automatic_care_cannot_restart() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let paths = DataPaths::resolve(Some(dir.path().into()))?;
+        paths.create()?;
+        let db = Database::open(&paths.database)?;
+        db.save_settings(&Settings {
+            offline: true,
+            jobs_paused: false,
+            ..Default::default()
+        })?;
+        drop(db);
+        let worker = Worker::start(paths.clone(), egui::Context::default())?;
+        library_until(&worker, |data| data.games.is_empty())?;
+        worker.sender.blocking_send(Command::Cancel)?;
+        library_until(&worker, |data| data.games.is_empty())?;
+        drop(worker);
+        let db = wait_closed(&paths.database)?;
+        assert!(db.settings()?.jobs_paused);
+        assert!(db.settings()?.automatic_metadata);
+        assert!(db.settings()?.automatic_hltb);
         Ok(())
     }
     #[test]

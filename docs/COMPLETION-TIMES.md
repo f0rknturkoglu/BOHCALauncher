@@ -7,9 +7,15 @@ source, confidence, author and update time.
 
 ## Native lookup
 
-**Download estimates** queues a bounded native HowLongToBeat lookup. It follows
-the anonymous website search protocol, including a short-lived in-memory search
-token. This is website compatibility rather than a supported official developer
+Missing estimates are downloaded automatically when **Automatically download
+HowLongToBeat estimates** is enabled under **Settings → General → Automatic library
+care**; it is enabled by default. The bell shows progress and pause/retry controls. **Download estimates**
+also queues a lookup manually, while **Search / change match** selects a result.
+Offline mode and paused downloads stop automatic planning and requests.
+
+The bounded native lookup follows the anonymous website search protocol,
+including a short-lived in-memory search token. This is website compatibility
+rather than a supported official developer
 API guarantee. No account login, user cookies or playtime/status uploads are used.
 The request implementation was informed by the MIT-licensed Playnite plugin at
 `809c1890b0ce27942fd92c9b50ae7e38a8c89e30`.

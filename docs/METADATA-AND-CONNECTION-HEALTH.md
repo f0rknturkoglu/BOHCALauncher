@@ -1,4 +1,9 @@
-# Metadata and connection health — 0.6.2 follow-up
+# Metadata and connection health
+
+Version 0.6.3 adds automatic background filling and adaptive health retries. See
+[the 0.6.3 release notes](RELEASE-0.6.3.md) for scheduling, pause behavior and
+generated-placeholder repair. The controls below also remain available for manual
+review or correction.
 
 The bell opens the field-aware metadata manager and connection alerts. Choose
 covers, icons, descriptions/information, optional backgrounds/logos and HLTB.
@@ -10,14 +15,15 @@ Pause/cancel/offline mode and generation checks remain in effect.
 
 | Missing field | Available-source order |
 | --- | --- |
-| Portrait cover | SteamGridDB → Steam library portrait → IGDB |
-| Description / game information | IGDB → Steam Store → GOG product metadata |
+| Portrait cover | SteamGridDB → Steam library portrait → IGDB → Steam title-search portrait |
+| Description / game information | IGDB → known Steam product → known GOG product → Steam title search when no Steam ID exists |
 | Icon | SteamGridDB → GOG product icon |
 | Background | SteamGridDB → Steam → GOG |
 | Transparent logo | SteamGridDB → Steam |
 
-Steam/GOG requests use existing source product IDs. Other provider matching uses
-the best sufficiently similar title, as requested on 2026-10-18; unrelated names
+Direct Steam/GOG requests use existing source product IDs; a public Steam title
+search provides an additional cover/information fallback. Provider matching uses
+the best sufficiently similar title; unrelated names
 are rejected. This association is metadata only, never ownership or a canonical
 game merge. Existing approved provider IDs, usable artwork, artwork locks, manual
 descriptions and field overrides are preserved. Edit game can correct a match.
@@ -49,31 +55,35 @@ These checks did not read accounts or mutate the production library.
 
 ## Connection status
 
-Startup checks are enabled by default and repeat every 15 minutes; General
-settings can disable them. Checks run in the background, respect offline mode and
+Startup checks are enabled by default. Healthy connections are checked every
+15 minutes, while HLTB is checked every six hours; General settings can disable
+automatic checks. Temporary failures retry after 1/2/5/15/30 minutes. Rejected or
+incomplete credentials wait for repair or manual retry. Checks run in the background, respect offline mode and
 use only BOHCA's saved sessions/keys. They validate identity or a small API request,
 not the full game inventory. Epic/Xbox/Amazon refresh valid saved tokens; GOG
-checks its isolated hidden session. Account probes time out after 45 seconds.
+checks its isolated hidden session. Account probes request cancellation after
+45 seconds and retain their guard until the worker has stopped.
 Interactive login is only opened after the user chooses Reconnect.
 
 Only a successful online response produces green **Active**. Saved keys alone
 remain **Not verified**; explicit authorization rejection produces **Reconnect
-required**, while transport/service failures produce **Could not verify**.
-Active status expires after 15 minutes. Replacing/removing a key invalidates
-in-flight old-key results. Notifications and Sources provide retry/repair actions;
+required**, while transport/service failures produce **Retry scheduled**.
+Active status expires after 15 minutes (six hours for HLTB). Replacing/removing a
+key invalidates in-flight old-key checks and metadata verification results.
+Notifications and Sources provide retry/repair actions;
 IGDB/Twitch token replacement still needs the user's own credentials.
 
-Sources use equal 244px cards, concise capability/count information and common
+Sources use equal-height cards, concise capability/count information and common
 Refresh / Sign in / Reconnect / Sync library / Details actions. Advanced snapshot
 imports and synchronization history remain in Details/history. Per-source widget
 scopes remove repeated collapsing-header ID collisions.
 
 ## Library presentation
 
-List mode places a virtualized title/icon list in the 280px sidebar and opens
+List mode places a virtualized title/icon list in the expanded sidebar and opens
 details in the main area. Search, filters, saved views and explicit tag selection
 remain available. The grid button returns to covers. Card cover/footer slots are
-fixed; provider logos have equal 8px left/bottom padding. The redundant Overview
+fixed; provider logos align to a shared footer slot. The redundant Overview
 heading and independent column separators are gone. Playtime sits at the upper
 right of the hero; manually positioned content does not advance the parent cursor.
 
@@ -87,7 +97,10 @@ Native visual/DPI and individual live-account acceptance remain user acceptance;
 successful public metadata probes do not establish account-library completeness.
 
 
-## Verification
+## Historical verification
+
+The checks below describe the preceding implementation baseline. See the
+[0.6.3 release notes](RELEASE-0.6.3.md) for current validation.
 
 Workspace tests passed: 118 passed, one optional live metadata test ignored.
 After the filter-scoped duplicate preference change, the 15 application tests

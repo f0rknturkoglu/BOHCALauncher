@@ -323,7 +323,7 @@ pub(super) fn button(ui: &mut egui::Ui, icon: Icon, label: &str, selected: bool)
     paint_control(ui, &response, selected, false);
     let color = if selected {
         if ui.visuals().dark_mode {
-            GOLD
+            ui.visuals().selection.stroke.color
         } else {
             ui.visuals().text_color()
         }
@@ -376,7 +376,7 @@ pub(super) fn nav(
     paint_control(ui, &response, selected, false);
     let color = if selected {
         if ui.visuals().dark_mode {
-            GOLD
+            ui.visuals().selection.stroke.color
         } else {
             ui.visuals().text_color()
         }

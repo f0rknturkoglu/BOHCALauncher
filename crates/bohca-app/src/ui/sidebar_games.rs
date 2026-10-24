@@ -79,7 +79,7 @@ impl App {
         egui::ScrollArea::vertical()
             .id_salt("steam-style-game-list")
             .auto_shrink([false, false])
-            .show_rows(ui, 30., self.filtered.len(), |ui, range| {
+            .show_rows(ui, 36., self.filtered.len(), |ui, range| {
                 for row in range {
                     let index = self.filtered[row];
                     let id = self.card_meta[index].id.clone();
@@ -87,45 +87,74 @@ impl App {
                     let icon = self.card_meta[index].icon.clone();
                     let texture = self.thumbnail(icon.as_ref());
                     ui.push_id((&id, "sidebar-game"), |ui| {
-                        ui.horizontal(|ui| {
-                            let (rect, _) =
-                                ui.allocate_exact_size(Vec2::splat(18.), egui::Sense::hover());
-                            if let Some(texture) = texture {
-                                self.paint_texture(ui, texture, rect);
+                        let selected = if self.tag_selection_mode {
+                            self.tag_selection.contains(&id)
+                        } else {
+                            self.selected.as_deref() == Some(&id)
+                        };
+                        let (row_rect, response) = ui.allocate_exact_size(
+                            egui::vec2(ui.available_width(), 36.),
+                            egui::Sense::click(),
+                        );
+                        if selected || response.hovered() {
+                            ui.painter().rect_filled(
+                                row_rect,
+                                8,
+                                if selected {
+                                    ui.visuals().selection.bg_fill
+                                } else {
+                                    ui.visuals().widgets.hovered.weak_bg_fill
+                                },
+                            );
+                        }
+                        let icon_rect = egui::Rect::from_center_size(
+                            egui::pos2(row_rect.left() + 18., row_rect.center().y),
+                            Vec2::splat(20.),
+                        );
+                        if let Some(texture) = texture {
+                            self.paint_texture(ui, texture, icon_rect);
+                        } else {
+                            icons::paint(
+                                ui,
+                                icons::Icon::Library,
+                                icon_rect,
+                                ui.visuals().weak_text_color(),
+                            );
+                        }
+                        let text_rect = egui::Rect::from_min_max(
+                            row_rect.min + egui::vec2(36., 0.),
+                            row_rect.max - egui::vec2(8., 0.),
+                        );
+                        let mut text_ui = ui.new_child(
+                            egui::UiBuilder::new()
+                                .max_rect(text_rect)
+                                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                        );
+                        text_ui.set_clip_rect(ui.clip_rect().intersect(text_rect));
+                        text_ui.add(
+                            egui::Label::new(RichText::new(&title).font(if selected {
+                                egui::TextStyle::Button.resolve(ui.style())
                             } else {
-                                icons::paint(
-                                    ui,
-                                    icons::Icon::Library,
-                                    rect,
-                                    ui.visuals().weak_text_color(),
-                                );
-                            }
-                            let response = ui
-                                .add_sized(
-                                    [ui.available_width(), 28.],
-                                    egui::Button::new(&title)
-                                        .right_text("")
-                                        .frame(false)
-                                        .selected(if self.tag_selection_mode {
-                                            self.tag_selection.contains(&id)
-                                        } else {
-                                            self.selected.as_deref() == Some(&id)
-                                        })
-                                        .truncate(),
-                                )
-                                .on_hover_text(&title);
-                            if self.tag_selection_mode && response.clicked() {
-                                if !self.tag_selection.remove(&id) {
-                                    self.tag_selection.insert(id.clone());
-                                }
-                            } else if response.double_clicked() {
-                                if let Some(game) = self.data.games.get(index).cloned() {
-                                    self.launch_game(&game);
-                                }
-                            } else if response.clicked() {
-                                self.open_game_details(id.clone());
-                            }
+                                egui::FontId::proportional(14.5)
+                            }))
+                            .truncate()
+                            .selectable(false),
+                        );
+                        response.widget_info(|| {
+                            egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &title)
                         });
+                        let response = response.on_hover_text(&title);
+                        if self.tag_selection_mode && response.clicked() {
+                            if !self.tag_selection.remove(&id) {
+                                self.tag_selection.insert(id.clone());
+                            }
+                        } else if response.double_clicked() {
+                            if let Some(game) = self.data.games.get(index).cloned() {
+                                self.launch_game(&game);
+                            }
+                        } else if response.clicked() {
+                            self.open_game_details(id.clone());
+                        }
                     });
                 }
             });

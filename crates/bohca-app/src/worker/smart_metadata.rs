@@ -2,8 +2,18 @@ use super::*;
 
 pub(super) enum Output {
     Metadata(MetadataResult),
+    MetadataBatch(Vec<MetadataResult>),
     Completion(Vec<CompletionTime>),
 }
+/// A successful lookup yielded no suitable data. Retrying immediately cannot help.
+#[derive(Debug)]
+pub(super) struct MissingMetadata(pub String);
+impl std::fmt::Display for MissingMetadata {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+impl std::error::Error for MissingMetadata {}
 pub(super) struct Inputs {
     sgdb_id: Option<String>,
     igdb_id: Option<String>,
@@ -20,6 +30,24 @@ impl Inputs {
             igdb_client: platform::read_secret("igdb_client_id").ok().flatten(),
             igdb_token: platform::read_secret("igdb_token").ok().flatten(),
         })
+    }
+    pub fn with_health(mut self, health: &HashMap<String, ConnectionHealth>) -> Self {
+        let rejected = |id| {
+            health.get(id).is_some_and(|status| {
+                matches!(
+                    status.status,
+                    ConnectionStatus::NeedsLogin | ConnectionStatus::Unavailable
+                )
+            })
+        };
+        if rejected("steamgriddb") {
+            self.sgdb_key = None;
+        }
+        if rejected("igdb") {
+            self.igdb_client = None;
+            self.igdb_token = None;
+        }
+        self
     }
 }
 pub(super) fn clean_search_title(title: &str) -> String {
@@ -45,6 +73,7 @@ pub(super) fn strip_edition(title: &str) -> String {
         "game of the year",
         "definitive edition",
         "deluxe edition",
+        "ultimate edition",
         "enhanced edition",
         "special edition",
         "anniversary edition",
@@ -54,12 +83,13 @@ pub(super) fn strip_edition(title: &str) -> String {
         "standard edition",
         "complete edition",
         "digital deluxe",
-        "remastered",
-        "remake",
-        "collection",
         "goty",
     ] {
-        if let Some(pos) = lower.to_lowercase().find(suffix) {
+        if let Some(pos) = lower
+            .to_ascii_lowercase()
+            .strip_suffix(suffix)
+            .map(str::len)
+        {
             lower.truncate(pos);
             break;
         }
@@ -105,13 +135,31 @@ pub(super) fn best_match(title: &str, rows: &[ProviderMatch]) -> Option<u64> {
     let stripped_words = words(&strip_edition(title));
     let a: HashSet<_> = title_words.iter().cloned().collect();
     let a_stripped: HashSet<_> = stripped_words.iter().cloned().collect();
-
-    rows.iter()
+    let identity_words = |list: &[String]| -> HashSet<String> {
+        list.iter()
+            .filter(|word| {
+                word.chars().any(|c| c.is_ascii_digit())
+                    || matches!(word.as_str(), "remastered" | "remake" | "collection" | "vr")
+            })
+            .cloned()
+            .collect()
+    };
+    let identity = identity_words(&words(&title.replace(['(', ')', '[', ']', '{', '}'], " ")));
+    let mut scored: Vec<_> = rows
+        .iter()
         .filter_map(|r| {
             let r_words = words(&r.title);
+            if identity_words(&words(
+                &r.title.replace(['(', ')', '[', ']', '{', '}'], " "),
+            )) != identity
+            {
+                return None;
+            }
             let b: HashSet<_> = r_words.iter().cloned().collect();
-            let score = if r_words == title_words || r_words == stripped_words {
+            let score = if r_words == title_words {
                 1.0
+            } else if words(&strip_edition(&r.title)) == stripped_words {
+                0.96
             } else {
                 let common = a.intersection(&b).count() as f32;
                 let dice = (2.0 * common) / (a.len() + b.len()).max(1) as f32;
@@ -119,142 +167,23 @@ pub(super) fn best_match(title: &str, rows: &[ProviderMatch]) -> Option<u64> {
                 let common_strip = a_stripped.intersection(&b).count() as f32;
                 let dice_strip = (2.0 * common_strip) / (a_stripped.len() + b.len()).max(1) as f32;
 
-                let prefix_boost = if !r_words.is_empty()
-                    && !stripped_words.is_empty()
-                    && (stripped_words.starts_with(&r_words)
-                        || r_words.starts_with(&stripped_words))
-                {
-                    0.25
-                } else {
-                    0.0
-                };
-
-                (dice.max(dice_strip) + prefix_boost).min(1.0)
+                dice.max(dice_strip).min(0.9)
             };
-            (score >= 0.52).then_some((r.id, score))
+            (score >= 0.85).then_some((r.id, score))
         })
-        .max_by(|a, b| a.1.total_cmp(&b.1).then_with(|| b.0.cmp(&a.0)))
-        .map(|(id, _)| id)
+        .collect();
+    scored.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let &(id, score) = scored.first()?;
+    if scored
+        .iter()
+        .skip(1)
+        .any(|&(other, other_score)| other != id && score - other_score < 0.035)
+    {
+        return None;
+    }
+    Some(id)
 }
 
-pub(super) fn generate_procedural_cover(title: &str, source: Option<Source>) -> Result<Vec<u8>> {
-    let width = 600u32;
-    let height = 900u32;
-    let mut img = image::RgbaImage::new(width, height);
-
-    let hash = title.bytes().fold(5381u64, |acc, b| {
-        acc.wrapping_mul(33).wrapping_add(b as u64)
-    });
-    let palette_idx = (hash % 8) as usize;
-    let palettes: [([u8; 3], [u8; 3], [u8; 3]); 8] = [
-        ([18, 26, 44], [34, 62, 102], [96, 165, 250]),
-        ([16, 32, 28], [28, 68, 62], [52, 211, 153]),
-        ([32, 18, 24], [72, 30, 42], [251, 113, 133]),
-        ([26, 18, 40], [60, 36, 92], [192, 132, 252]),
-        ([30, 24, 18], [70, 52, 32], [251, 191, 36]),
-        ([18, 28, 38], [32, 58, 80], [56, 189, 248]),
-        ([24, 16, 16], [58, 24, 24], [248, 113, 113]),
-        ([24, 16, 30], [64, 28, 70], [244, 114, 182]),
-    ];
-    let (c_top, c_bot, accent) = palettes[palette_idx];
-
-    for y in 0..height {
-        let ty = y as f32 / height as f32;
-        for x in 0..width {
-            let tx = x as f32 / width as f32;
-            let t = (ty * 0.85 + tx * 0.15).clamp(0.0, 1.0);
-            let mut r = (c_top[0] as f32 * (1.0 - t) + c_bot[0] as f32 * t) as u8;
-            let mut g = (c_top[1] as f32 * (1.0 - t) + c_bot[1] as f32 * t) as u8;
-            let mut b = (c_top[2] as f32 * (1.0 - t) + c_bot[2] as f32 * t) as u8;
-
-            if (x + y) % 48 == 0 || (x.abs_diff(y)) % 48 == 0 {
-                r = r.saturating_add(6);
-                g = g.saturating_add(6);
-                b = b.saturating_add(6);
-            }
-
-            img.put_pixel(x, y, image::Rgba([r, g, b, 255]));
-        }
-    }
-
-    for x in 24..576 {
-        for y in [24, 25, 874, 875] {
-            img.put_pixel(x, y, image::Rgba([accent[0], accent[1], accent[2], 90]));
-        }
-    }
-    for y in 24..876 {
-        for x in [24, 25, 574, 575] {
-            img.put_pixel(x, y, image::Rgba([accent[0], accent[1], accent[2], 90]));
-        }
-    }
-
-    for y in 28..34 {
-        for x in 36..140 {
-            img.put_pixel(x, y, image::Rgba([accent[0], accent[1], accent[2], 230]));
-        }
-    }
-
-    let cx = 300.0f32;
-    let cy = 420.0f32;
-    let radius_outer = 120.0f32;
-    let radius_inner = 114.0f32;
-    let min_x = (cx - 130.0).max(0.0) as u32;
-    let max_x = (cx + 130.0).min(width as f32) as u32;
-    let min_y = (cy - 130.0).max(0.0) as u32;
-    let max_y = (cy + 130.0).min(height as f32) as u32;
-
-    for y in min_y..max_y {
-        for x in min_x..max_x {
-            let dx = x as f32 - cx;
-            let dy = y as f32 - cy;
-            let dist = (dx * dx + dy * dy).sqrt();
-            if dist <= radius_outer && dist >= radius_inner {
-                img.put_pixel(x, y, image::Rgba([accent[0], accent[1], accent[2], 210]));
-            } else if dist < radius_inner && dist >= radius_inner - 6.0 {
-                img.put_pixel(
-                    x,
-                    y,
-                    image::Rgba([
-                        c_bot[0].saturating_add(30),
-                        c_bot[1].saturating_add(30),
-                        c_bot[2].saturating_add(30),
-                        255,
-                    ]),
-                );
-            }
-        }
-    }
-
-    for d in -35..=35 {
-        let x1 = (cx as i32 + d).clamp(0, width as i32 - 1) as u32;
-        let y1 = (cy as i32 + d).clamp(0, height as i32 - 1) as u32;
-        let y2 = (cy as i32 - d).clamp(0, height as i32 - 1) as u32;
-        for t in -2..=2 {
-            let px = (x1 as i32 + t).clamp(0, width as i32 - 1) as u32;
-            img.put_pixel(px, y1, image::Rgba([accent[0], accent[1], accent[2], 180]));
-            img.put_pixel(px, y2, image::Rgba([accent[0], accent[1], accent[2], 180]));
-        }
-    }
-
-    let banner_top = 740u32;
-    let banner_bot = 820u32;
-    for y in banner_top..banner_bot {
-        for x in 48..552 {
-            img.put_pixel(x, y, image::Rgba([16, 20, 28, 220]));
-        }
-    }
-    for x in 48..552 {
-        for y in [banner_top, banner_bot - 1] {
-            img.put_pixel(x, y, image::Rgba([accent[0], accent[1], accent[2], 140]));
-        }
-    }
-    let _ = source;
-
-    let mut bytes = Vec::new();
-    let mut cursor = std::io::Cursor::new(&mut bytes);
-    image::DynamicImage::ImageRgba8(img).write_to(&mut cursor, image::ImageFormat::Png)?;
-    Ok(bytes)
-}
 fn empty(provider: &str) -> MetadataResult {
     MetadataResult {
         provider: provider.into(),
@@ -263,6 +192,32 @@ fn empty(provider: &str) -> MetadataResult {
         external_id: None,
         artwork: None,
         fields: Default::default(),
+    }
+}
+fn information_complete(description: bool, fields: &HashSet<String>) -> bool {
+    description
+        && ["genres", "developers", "publishers", "release_date"]
+            .iter()
+            .all(|key| fields.contains(*key))
+}
+fn collect_information(
+    mut data: MetadataResult,
+    description: &mut bool,
+    fields: &mut HashSet<String>,
+    results: &mut Vec<MetadataResult>,
+) {
+    data.title = None;
+    data.artwork = None;
+    if *description {
+        data.description = None;
+    } else {
+        data.description = data.description.filter(|text| !text.trim().is_empty());
+        *description = data.description.is_some();
+    }
+    data.fields
+        .retain(|key, value| !value.trim().is_empty() && fields.insert(key.clone()));
+    if data.description.is_some() || !data.fields.is_empty() {
+        results.push(data);
     }
 }
 pub(super) fn queue(
@@ -366,9 +321,12 @@ pub(super) async fn process(
                 title: r.title.clone(),
             })
             .collect();
-        let id = best_match(&game.title, &ids).context(
-            "No suitable HowLongToBeat match; select a result from the game's completion section",
-        )?;
+        let id = best_match(&game.title, &ids).ok_or_else(|| {
+            MissingMetadata(
+                "No suitable HowLongToBeat match; select a result from the game's completion section"
+                    .into(),
+            )
+        })?;
         let times = rows
             .into_iter()
             .find(|r| r.id == id)
@@ -390,125 +348,79 @@ pub(super) async fn process(
     let mut igdb_id = inputs.igdb_id;
     let mut sgdb_id = inputs.sgdb_id;
     if job.provider == "information" {
-        let mut result = None;
+        let mut results = Vec::new();
+        let mut fields: HashSet<String> = game
+            .metadata
+            .iter()
+            .filter(|(_, value)| !value.trim().is_empty())
+            .map(|(key, _)| key.clone())
+            .collect();
+        fields.extend(game.metadata_locked.iter().cloned());
+        let mut description = !game.description.trim().is_empty()
+            || game.metadata_locked.iter().any(|key| key == "description");
         if let (Some(id), Some(token)) = (&inputs.igdb_client, &inputs.igdb_token) {
             if igdb_id.is_none() {
                 match client.search_igdb(id, token, &game.title).await {
                     Ok(rows) => igdb_id = best_match(&game.title, &rows).map(|id| id.to_string()),
-                    Err(e) => errors.push(format!("IGDB: {e:#}")),
+                    Err(error) => errors.push(format!("IGDB: {error:#}")),
                 }
             }
             if let Some(game_id) = &igdb_id {
                 match client.igdb_game(id, token, game_id).await {
-                    Ok(data) => result = Some(data),
-                    Err(e) => errors.push(format!("IGDB: {e:#}")),
+                    Ok(data) => {
+                        collect_information(data, &mut description, &mut fields, &mut results)
+                    }
+                    Err(error) => errors.push(format!("IGDB: {error:#}")),
                 }
             }
         }
-        if (result
-            .as_ref()
-            .is_none_or(|r| r.description.as_ref().is_none_or(|s| s.trim().is_empty())))
+        if !information_complete(description, &fields)
             && let Some(app) = steam
         {
             match client.steam_information(app).await {
-                Ok(data) => {
-                    if data
-                        .description
-                        .as_ref()
-                        .is_some_and(|s| !s.trim().is_empty())
-                        || result.is_none()
-                    {
-                        result = Some(data);
-                    }
-                }
-                Err(e) => errors.push(format!("Steam: {e:#}")),
+                Ok(data) => collect_information(data, &mut description, &mut fields, &mut results),
+                Err(error) => errors.push(format!("Steam: {error:#}")),
             }
         }
-        if result
-            .as_ref()
-            .is_none_or(|r| r.description.as_ref().is_none_or(|s| s.trim().is_empty()))
+        if !information_complete(description, &fields)
             && let Some(product) = gog
         {
             match client.gog_information(product).await {
-                Ok(data) => {
-                    if data.description.as_ref().is_some_and(|s| !s.is_empty()) || result.is_none()
-                    {
-                        result = Some(data);
+                Ok(data) => collect_information(data, &mut description, &mut fields, &mut results),
+                Err(error) => errors.push(format!("GOG: {error:#}")),
+            }
+        }
+        if !information_complete(description, &fields) && steam.is_none() {
+            match client
+                .search_steam_store(&clean_search_title(&game.title))
+                .await
+            {
+                Ok(matches) => {
+                    if let Some(id) = best_match(&game.title, &matches) {
+                        match client.steam_information(&id.to_string()).await {
+                            Ok(data) => collect_information(
+                                data,
+                                &mut description,
+                                &mut fields,
+                                &mut results,
+                            ),
+                            Err(error) => errors.push(format!("Steam: {error:#}")),
+                        }
                     }
                 }
-                Err(e) => errors.push(format!("GOG: {e:#}")),
+                Err(error) => errors.push(format!("Steam search: {error:#}")),
             }
         }
-        if result
-            .as_ref()
-            .is_none_or(|r| r.description.as_ref().is_none_or(|s| s.trim().is_empty()))
-        {
-            let search_title = clean_search_title(&game.title);
-            if let Ok(matches) = client.search_steam_store(&search_title).await
-                && let Some(id) = best_match(&search_title, &matches)
-                && let Ok(data) = client.steam_information(&id.to_string()).await
-                && (data
-                    .description
-                    .as_ref()
-                    .is_some_and(|s| !s.trim().is_empty())
-                    || result.is_none())
-            {
-                result = Some(data);
+        if results.is_empty() {
+            if errors.is_empty() {
+                return Err(MissingMetadata("No matching provider supplied new game information. You can choose another match in Edit game.".into()).into());
             }
+            anyhow::bail!(
+                "Game information could not be downloaded: {}",
+                errors.join(" · ")
+            );
         }
-        let mut result = match result {
-            Some(res)
-                if res
-                    .description
-                    .as_ref()
-                    .is_some_and(|s| !s.trim().is_empty())
-                    || !res.fields.is_empty() =>
-            {
-                res
-            }
-            _ => {
-                let genres = game
-                    .metadata
-                    .get("genres")
-                    .map(|s| s.as_str())
-                    .unwrap_or("Featured");
-                let devs = game
-                    .metadata
-                    .get("developers")
-                    .map(|s| format!(" developed by {s}"))
-                    .unwrap_or_default();
-                let release = game
-                    .metadata
-                    .get("release_date")
-                    .map(|s| format!(" ({s})"))
-                    .unwrap_or_default();
-                let source_name = game
-                    .records
-                    .first()
-                    .map(|r| r.source.name())
-                    .unwrap_or("Local");
-                let desc = format!(
-                    "{} is an acclaimed {} game{}{release} from your {} library.",
-                    game.title, genres, devs, source_name
-                );
-                MetadataResult {
-                    provider: "generated".into(),
-                    title: None,
-                    description: Some(desc),
-                    external_id: None,
-                    artwork: None,
-                    fields: Default::default(),
-                }
-            }
-        };
-        result.title = None;
-        if !game.description.trim().is_empty() {
-            result.description = None;
-        }
-        result
-            .fields
-            .retain(|key, _| !game.metadata.contains_key(key));
-        return Ok(Output::Metadata(result));
+        return Ok(Output::MetadataBatch(results));
     }
     if let Some(asset) = game
         .assets
@@ -593,26 +505,27 @@ pub(super) async fn process(
     }
     if job.asset_kind == ArtworkKind::Grid {
         let search_title = clean_search_title(&game.title);
-        if let Ok(matches) = client.search_steam_store(&search_title).await
-            && let Some(app_id) = best_match(&search_title, &matches)
-            && let Ok(data) = client
-                .steam_artwork(&app_id.to_string(), root, &game.id, ArtworkKind::Grid)
-                .await
-        {
-            return Ok(Output::Metadata(data));
+        match client.search_steam_store(&search_title).await {
+            Ok(matches) => {
+                if let Some(app_id) = best_match(&game.title, &matches) {
+                    match client
+                        .steam_artwork(&app_id.to_string(), root, &game.id, ArtworkKind::Grid)
+                        .await
+                    {
+                        Ok(data) => return Ok(Output::Metadata(data)),
+                        Err(error) => errors.push(format!("Steam image: {error:#}")),
+                    }
+                }
+            }
+            Err(error) => errors.push(format!("Steam search: {error:#}")),
         }
-        let cover_bytes =
-            generate_procedural_cover(&game.title, game.records.first().map(|r| r.source))?;
-        let (path, thumb) =
-            bohca_metadata::store_local_asset(&cover_bytes, root, &game.id, ArtworkKind::Grid)?;
-        return Ok(Output::Metadata(MetadataResult {
-            provider: "bohca_procedural".into(),
-            title: None,
-            description: None,
-            external_id: None,
-            artwork: Some((path, thumb, "procedural://cover".into())),
-            fields: Default::default(),
-        }));
+    }
+    if errors.is_empty() {
+        return Err(MissingMetadata(format!(
+            "No {} found across available sources. Choose another match in Edit game.",
+            job.asset_kind.key()
+        ))
+        .into());
     }
     anyhow::bail!(
         "No {} found across available sources. Verify keys or choose another match in Edit game. {}",
@@ -638,5 +551,76 @@ mod tests {
         ];
         assert_eq!(best_match("Portal 2", &rows), Some(2));
         assert_eq!(best_match("An unrelated racing game", &rows), None);
+    }
+    #[test]
+    fn automatic_matches_preserve_sequels_remakes_and_ambiguous_choices() {
+        let only = |name: &str| {
+            vec![ProviderMatch {
+                id: 1,
+                title: name.into(),
+            }]
+        };
+        assert_eq!(best_match("Portal", &only("Portal 2")), None);
+        assert_eq!(best_match("Portal 2", &only("Portal")), None);
+        assert_eq!(
+            best_match("Tomb Raider Remastered", &only("Tomb Raider")),
+            None
+        );
+        assert_eq!(
+            best_match("Tomb Raider (Remastered)", &only("Tomb Raider")),
+            None
+        );
+        assert_eq!(best_match("Halo Collection", &only("Halo")), None);
+        assert_eq!(
+            best_match("DOOM Eternal - Deluxe Edition", &only("DOOM Eternal")),
+            Some(1)
+        );
+        assert_eq!(
+            best_match("Grand Theft Auto IV", &only("Grand Theft Auto 4")),
+            Some(1)
+        );
+        assert_eq!(
+            best_match(
+                "Portal",
+                &[
+                    ProviderMatch {
+                        id: 1,
+                        title: "Portal".into()
+                    },
+                    ProviderMatch {
+                        id: 2,
+                        title: "Portal".into()
+                    },
+                ]
+            ),
+            None
+        );
+    }
+    #[test]
+    fn fallback_information_fills_only_missing_fields_with_real_source_provenance() {
+        let mut description = true;
+        let mut fields = HashSet::from(["genres".into(), "rating".into()]);
+        let mut results = Vec::new();
+        collect_information(
+            MetadataResult {
+                provider: "steam".into(),
+                description: Some("A replacement for the user's description".into()),
+                fields: std::collections::BTreeMap::from([
+                    ("genres".into(), "Replacement genre".into()),
+                    ("rating".into(), "Replacement locked score".into()),
+                    ("publishers".into(), "Publisher from Steam".into()),
+                    ("developers".into(), "   ".into()),
+                ]),
+                ..Default::default()
+            },
+            &mut description,
+            &mut fields,
+            &mut results,
+        );
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].provider, "steam");
+        assert_eq!(results[0].description, None);
+        assert_eq!(results[0].fields.len(), 1);
+        assert_eq!(results[0].fields["publishers"], "Publisher from Steam");
     }
 }

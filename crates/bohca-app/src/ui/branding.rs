@@ -22,6 +22,7 @@ fn load_system_fonts(ctx: &egui::Context) {
     // Use the installed Windows UI family; no redistribution of Apple's fonts.
     for (name, file) in [
         ("bohca-body", "segoeui.ttf"),
+        ("bohca-semibold", "seguisb.ttf"),
         ("bohca-bold", "segoeuib.ttf"),
     ] {
         if let Ok(bytes) = std::fs::read(root.join("Fonts").join(file)) {
@@ -40,6 +41,9 @@ fn load_system_fonts(ctx: &egui::Context) {
     let mut bold = fonts.families[&egui::FontFamily::Proportional].clone();
     if fonts.font_data.contains_key("bohca-bold") {
         bold.insert(0, "bohca-bold".into());
+    }
+    if fonts.font_data.contains_key("bohca-semibold") {
+        bold.insert(0, "bohca-semibold".into());
     }
     fonts
         .families
@@ -75,20 +79,21 @@ pub(super) fn apply_theme(ctx: &egui::Context, settings: &Settings) {
         egui::Visuals::light()
     };
 
-    // Compact modern spacing & buttons
+    // A shared spacing and surface rhythm keeps every native screen consistent.
     style.spacing.item_spacing = Vec2::new(10., 8.);
-    style.spacing.button_padding = Vec2::new(10., 6.);
-    style.spacing.interact_size.y = 30.;
+    style.spacing.button_padding = Vec2::new(12., 7.);
+    style.spacing.interact_size.y = 34.;
+    style.spacing.window_margin = egui::Margin::same(16);
 
     for (text, size, family) in [
         (
             egui::TextStyle::Heading,
-            24.,
+            26.,
             egui::FontFamily::Name("BOHCA Strong".into()),
         ),
         (
             egui::TextStyle::Button,
-            14.5,
+            15.,
             egui::FontFamily::Name("BOHCA Strong".into()),
         ),
         (egui::TextStyle::Body, 15.5, egui::FontFamily::Proportional),
@@ -217,9 +222,9 @@ pub(super) fn apply_theme(ctx: &egui::Context, settings: &Settings) {
     };
 
     style.visuals.selection.bg_fill = if dark {
-        Color32::from_rgba_premultiplied(accent.r(), accent.g(), accent.b(), 65)
+        Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 32)
     } else {
-        Color32::from_rgba_premultiplied(accent.r(), accent.g(), accent.b(), 45)
+        Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 24)
     };
     style.visuals.selection.stroke = egui::Stroke::new(1., accent);
     style.visuals.hyperlink_color = accent;
@@ -264,6 +269,8 @@ pub(super) fn apply_theme(ctx: &egui::Context, settings: &Settings) {
             bg_tint.b().saturating_add(30),
         );
     } else {
+        style.visuals.weak_text_color = Some(Color32::from_rgb(91, 101, 117));
+        style.visuals.override_text_color = Some(Color32::from_rgb(30, 38, 50));
         style.visuals.panel_fill = bg_tint;
         style.visuals.window_fill = Color32::WHITE;
         style.visuals.faint_bg_color = Color32::from_rgb(
@@ -273,9 +280,42 @@ pub(super) fn apply_theme(ctx: &egui::Context, settings: &Settings) {
         );
         style.visuals.extreme_bg_color = Color32::from_rgb(238, 240, 243);
     }
+    let border = if dark {
+        Color32::from_white_alpha(18)
+    } else {
+        Color32::from_black_alpha(22)
+    };
+    style.visuals.window_corner_radius = egui::CornerRadius::same(12);
+    style.visuals.menu_corner_radius = egui::CornerRadius::same(10);
+    style.visuals.window_stroke = egui::Stroke::new(1., border);
+    for widget in [
+        &mut style.visuals.widgets.noninteractive,
+        &mut style.visuals.widgets.inactive,
+        &mut style.visuals.widgets.hovered,
+        &mut style.visuals.widgets.active,
+        &mut style.visuals.widgets.open,
+    ] {
+        widget.corner_radius = egui::CornerRadius::same(8);
+    }
+    style.visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1., border);
+    style.visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1., border);
     style.visuals.widgets.hovered.bg_stroke = egui::Stroke::NONE;
     style.visuals.widgets.active.bg_stroke = egui::Stroke::new(1., accent);
     ctx.set_global_style(style);
+}
+
+pub(super) fn surface(ui: &egui::Ui) -> egui::Frame {
+    egui::Frame::new()
+        .fill(ui.visuals().faint_bg_color)
+        .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
+        .corner_radius(12)
+        .inner_margin(16)
+}
+
+pub(super) fn page_frame(ui: &egui::Ui) -> egui::Frame {
+    egui::Frame::new()
+        .fill(ui.visuals().panel_fill)
+        .inner_margin(20)
 }
 
 pub(super) fn provider_bytes(source: Source) -> Option<&'static [u8]> {

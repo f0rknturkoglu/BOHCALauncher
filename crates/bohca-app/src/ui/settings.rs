@@ -3,7 +3,7 @@ use super::*;
 
 impl App {
     pub(super) fn settings_page(&mut self, ui: &mut egui::Ui) {
-        egui::CentralPanel::default().show(ui,|ui| {
+        egui::CentralPanel::default().frame(branding::page_frame(ui)).show(ui,|ui| {
             ui.add_space(8.);
             ui.label(RichText::new("Settings").heading().size(30.));
             ui.label(RichText::new("Your accounts, your library, your workspace.").weak());
@@ -87,8 +87,22 @@ impl App {
                         group(ui,"Startup & connectivity","Choose when BOHCA contacts your services.",|ui| {
                             super::setup::store_market(ui,&mut self.settings.store_market);
                             ui.checkbox(&mut self.settings.sync_on_start,"Scan local Steam installations on startup");
-                            ui.checkbox(&mut self.settings.check_connections_on_start,"Check connections at startup and every 15 minutes");
+                            ui.checkbox(&mut self.settings.check_connections_on_start,"Automatically check connections and refresh saved sessions");
+                            ui.small("Healthy connections are checked periodically. Temporary failures retry gradually; expired credentials wait for your action.");
                             ui.checkbox(&mut self.settings.offline,"Offline mode — pause provider requests");
+                        });
+                        group(ui,"Automatic library care","New games and missing details are completed quietly in the background.",|ui| {
+                            ui.checkbox(&mut self.settings.automatic_metadata,"Automatically fill missing covers, icons and game information");
+                            ui.checkbox(&mut self.settings.automatic_hltb,"Automatically download HowLongToBeat estimates");
+                            ui.small("Uses the best matching available source and preserves your edits. Missing backgrounds and logos are added after essential fields.");
+                            ui.small("Downloads run in small batches. Pause or review them from the notification bell.");
+                            if self.settings.jobs_paused {
+                                ui.colored_label(ui.visuals().warn_fg_color,"Background downloads are paused.");
+                                if ui.button("Resume background downloads").clicked() {
+                                    self.settings.jobs_paused=false;
+                                    self.send(Command::Settings(self.settings.clone()));
+                                }
+                            }
                         });
                         group(ui,"Steam & itch.io options","Optional account inventory and additional installation locations.",|ui| {
                             ui.label("SteamID64");ui.add(egui::TextEdit::singleline(&mut self.settings.steam_id).hint_text("17-digit SteamID64").desired_width(320.));

@@ -231,7 +231,7 @@ impl Database {
     }
 
     pub fn library(&self) -> Result<Vec<Game>> {
-        let mut statement=self.conn.prepare("SELECT g.id,COALESCE((SELECT value FROM user_overrides WHERE game_id=g.id AND field='title'),(SELECT value FROM metadata_values WHERE game_id=g.id AND field='title' AND provider='igdb' ORDER BY fetched_at DESC LIMIT 1),g.title),g.favorite,COALESCE((SELECT value FROM user_overrides WHERE game_id=g.id AND field='description'),(SELECT value FROM metadata_values WHERE game_id=g.id AND field='description' ORDER BY fetched_at DESC LIMIT 1),''),COALESCE((SELECT sum(duration_seconds) FROM play_sessions WHERE game_id=g.id AND state='complete'),0),(SELECT max(started_at) FROM play_sessions WHERE game_id=g.id),EXISTS(SELECT 1 FROM user_overrides WHERE game_id=g.id AND field='title') FROM games g WHERE NOT EXISTS(SELECT 1 FROM user_overrides u WHERE u.game_id=g.id AND u.field='hidden') AND EXISTS(SELECT 1 FROM catalog_entries c WHERE c.game_id=g.id) ORDER BY g.normalized_title,g.id")?;
+        let mut statement=self.conn.prepare("SELECT g.id,COALESCE((SELECT value FROM user_overrides WHERE game_id=g.id AND field='title'),(SELECT value FROM metadata_values WHERE game_id=g.id AND field='title' AND provider='igdb' ORDER BY fetched_at DESC LIMIT 1),g.title),g.favorite,COALESCE((SELECT value FROM user_overrides WHERE game_id=g.id AND field='description'),(SELECT value FROM metadata_values WHERE game_id=g.id AND field='description' AND provider<>'generated' AND trim(value)<>'' ORDER BY fetched_at DESC LIMIT 1),''),COALESCE((SELECT sum(duration_seconds) FROM play_sessions WHERE game_id=g.id AND state='complete'),0),(SELECT max(started_at) FROM play_sessions WHERE game_id=g.id),EXISTS(SELECT 1 FROM user_overrides WHERE game_id=g.id AND field='title') FROM games g WHERE NOT EXISTS(SELECT 1 FROM user_overrides u WHERE u.game_id=g.id AND u.field='hidden') AND EXISTS(SELECT 1 FROM catalog_entries c WHERE c.game_id=g.id) ORDER BY g.normalized_title,g.id")?;
         let mut games = statement
             .query_map([], |r| {
                 let title: String = r.get(1)?;
@@ -413,7 +413,7 @@ impl Database {
         }
         let mut q = self
             .conn
-            .prepare("SELECT a.game_id,a.path,a.thumbnail,a.kind,EXISTS(SELECT 1 FROM user_overrides u WHERE u.game_id=a.game_id AND u.field='artwork.'||a.kind) FROM artwork_assets a")?;
+            .prepare("SELECT a.game_id,a.path,a.thumbnail,a.kind,EXISTS(SELECT 1 FROM user_overrides u WHERE u.game_id=a.game_id AND u.field='artwork.'||a.kind) FROM artwork_assets a WHERE (a.provider<>'bohca_procedural' AND a.source_url NOT LIKE 'procedural:%') OR EXISTS(SELECT 1 FROM user_overrides u WHERE u.game_id=a.game_id AND u.field='artwork.'||a.kind)")?;
         for row in q.query_map([], |r| {
             Ok((
                 r.get::<_, String>(0)?,
@@ -440,7 +440,7 @@ impl Database {
         }
         let mut fields = self
             .conn
-            .prepare("SELECT game_id,field,value FROM metadata_values WHERE provider='igdb'")?;
+            .prepare("SELECT game_id,field,value FROM metadata_values WHERE provider IN('igdb','steam','gog') AND trim(value)<>'' ORDER BY CASE provider WHEN 'igdb' THEN 0 ELSE 1 END,fetched_at DESC")?;
         for row in fields.query_map([], |r| {
             Ok((
                 r.get::<_, String>(0)?,
@@ -452,7 +452,7 @@ impl Database {
             if METADATA_FIELDS.contains(&field.as_str())
                 && let Some(&i) = indices.get(&game)
             {
-                games[i].metadata.insert(field, value);
+                games[i].metadata.entry(field).or_insert(value);
             }
         }
         let mut imported = self
@@ -483,11 +483,13 @@ impl Database {
             ))
         })? {
             let (game, field, value) = row?;
-            if METADATA_FIELDS.contains(&field.as_str())
-                && let Some(&i) = indices.get(&game)
-            {
-                games[i].metadata_locked.push(field.clone());
-                games[i].metadata.insert(field, value);
+            if let Some(&i) = indices.get(&game) {
+                if METADATA_FIELDS.contains(&field.as_str()) {
+                    games[i].metadata_locked.push(field.clone());
+                    games[i].metadata.insert(field, value);
+                } else if field == "description" {
+                    games[i].metadata_locked.push(field);
+                }
             }
         }
         let mut completion = self.conn.prepare(
@@ -991,8 +993,33 @@ impl Database {
         Ok(written)
     }
     pub fn claim_job(&mut self) -> Result<Option<Job>> {
+        self.claim_job_preferred(None)
+    }
+    /// Legacy generated fillers are missing metadata, unless the user explicitly
+    /// locked them. Keep their rows for recovery while scheduling real sources.
+    pub fn placeholder_metadata(&self) -> Result<HashMap<String, HashSet<String>>> {
+        let mut result: HashMap<String, HashSet<String>> = HashMap::new();
+        let mut query = self.conn.prepare(
+            "SELECT m.game_id,'description' FROM metadata_values m WHERE m.provider='generated' AND m.field='description' AND NOT EXISTS(SELECT 1 FROM user_overrides u WHERE u.game_id=m.game_id AND u.field='description') AND NOT EXISTS(SELECT 1 FROM metadata_values r WHERE r.game_id=m.game_id AND r.field='description' AND r.provider<>'generated' AND trim(r.value)<>'') UNION SELECT a.game_id,'artwork.'||a.kind FROM artwork_assets a WHERE (a.provider='bohca_procedural' OR a.source_url LIKE 'procedural:%') AND NOT EXISTS(SELECT 1 FROM user_overrides u WHERE u.game_id=a.game_id AND u.field='artwork.'||a.kind)",
+        )?;
+        for row in query.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
+            let (game, field) = row?;
+            result.entry(game).or_default().insert(field);
+        }
+        Ok(result)
+    }
+    /// Give each missing field a turn, while retaining FIFO within that field.
+    /// A large cover backlog must not delay descriptions or completion estimates.
+    pub fn claim_job_preferred(&mut self, purpose: Option<&str>) -> Result<Option<Job>> {
+        ensure!(
+            purpose.is_none_or(|p| matches!(
+                p,
+                "hltb" | "information" | "grid" | "icon" | "hero" | "logo"
+            )),
+            "Invalid preferred metadata field"
+        );
         let tx = self.conn.transaction()?;
-        let mut job=tx.query_row("SELECT id,game_id,provider,state,attempts,error,available_at,asset_kind,generation,selected_url FROM jobs WHERE state='pending' AND attempts<5 AND available_at<=?1 ORDER BY id LIMIT 1",[now()],map_job).optional()?;
+        let mut job=tx.query_row("SELECT id,game_id,provider,state,attempts,error,available_at,asset_kind,generation,selected_url FROM jobs WHERE state='pending' AND attempts<5 AND available_at<=?1 ORDER BY CASE WHEN (provider='hltb' AND ?2='hltb') OR (provider IN('igdb','information') AND ?2='information') OR (provider IN('steamgriddb','artwork') AND asset_kind=?2) THEN 0 ELSE 1 END,id LIMIT 1",params![now(),purpose],map_job).optional()?;
         if let Some(job) = &mut job {
             tx.execute("UPDATE jobs SET state='running',attempts=attempts+1,generation=generation+1 WHERE id=?1",[job.id])?;
             job.state = "running".into();
@@ -1012,7 +1039,30 @@ impl Database {
             "failed"
         };
         let jitter = (Uuid::new_v4().as_u128() % 17) as i64;
-        self.conn.execute("UPDATE jobs SET state=?2,error=?3,available_at=?4 WHERE id=?1 AND state='running' AND generation=?5",params![job.id,state,error,now()+30*(1_i64<<attempt.min(10))+jitter,job.generation])?;
+        let available_at = if state == "pending" {
+            now() + 30 * (1_i64 << attempt.min(10)) + jitter
+        } else {
+            now()
+        };
+        self.conn.execute("UPDATE jobs SET state=?2,error=?3,available_at=?4 WHERE id=?1 AND state='running' AND generation=?5",params![job.id,state,error,available_at,job.generation])?;
+        Ok(())
+    }
+    /// A missing match or rejected credential needs changed input, not five
+    /// immediate attempts. Preserve the actual attempt count and error history.
+    pub fn fail_job_permanently(&self, job: &Job, error: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE jobs SET state='failed',error=?2,available_at=?3 WHERE id=?1 AND state='running' AND generation=?4",
+            params![job.id,error,now(),job.generation],
+        )?;
+        Ok(())
+    }
+    /// An in-flight request used credentials that have since changed. Its
+    /// authorization failure says nothing about the replacement credentials.
+    pub fn requeue_stale_credential_job(&self, job: &Job) -> Result<()> {
+        self.conn.execute(
+            "UPDATE jobs SET state='pending',attempts=0,error=NULL,available_at=?2,generation=generation+1 WHERE id=?1 AND state='running' AND generation=?3",
+            params![job.id,now(),job.generation],
+        )?;
         Ok(())
     }
     pub fn cancel_jobs(&self, game: Option<&str>) -> Result<()> {

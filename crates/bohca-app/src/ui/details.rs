@@ -98,73 +98,75 @@ impl App {
             .and_then(|p| self.filtered.get(p + 1))
             .and_then(|&i| self.data.games.get(i))
             .map(|g| g.id.clone());
-        egui::CentralPanel::default().show(ui, |ui| {
-            ui.horizontal(|ui| {
-                if icons::button(ui, Icon::Back, "Library", false)
-                    .on_hover_text("Back to library · Esc")
-                    .clicked()
-                {
-                    self.close_game_details();
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.add_enabled_ui(next.is_some(), |ui| {
-                        if icons::button(ui, Icon::Forward, "", false)
-                            .on_hover_text("Next game")
-                            .clicked()
-                            && let Some(id) = next
-                        {
-                            self.open_game_details(id);
-                        }
-                    });
-                    ui.add_enabled_ui(previous.is_some(), |ui| {
-                        if icons::button(ui, Icon::Back, "", false)
-                            .on_hover_text("Previous game")
-                            .clicked()
-                            && let Some(id) = previous
-                        {
-                            self.open_game_details(id);
-                        }
-                    });
-                });
-            });
-            ui.add_space(10.);
-            egui::ScrollArea::vertical()
-                .id_salt(("game-details-page", &game.id))
-                .show(ui, |ui| {
-                    self.cinematic_header(ui, &game);
-                    ui.add_space(24.);
-                    let width = ui.available_width();
-                    if width >= 820. {
-                        let left = (width * 0.61).floor();
-                        let gap = 24.;
-                        let right = width - left - gap;
-                        ui.horizontal_top(|ui| {
-                            ui.allocate_ui_with_layout(
-                                egui::vec2(left, 0.),
-                                egui::Layout::top_down(egui::Align::Min),
-                                |ui| {
-                                    ui.set_width(left);
-                                    self.details_reading(ui, &game);
-                                },
-                            );
-                            ui.add_space(gap - ui.spacing().item_spacing.x);
-                            ui.allocate_ui_with_layout(
-                                egui::vec2(right, 0.),
-                                egui::Layout::top_down(egui::Align::Min),
-                                |ui| {
-                                    ui.set_width(right);
-                                    self.details_secondary(ui, &game);
-                                },
-                            );
-                        });
-                    } else {
-                        self.details_reading(ui, &game);
-                        ui.add_space(24.);
-                        self.details_secondary(ui, &game);
+        egui::CentralPanel::default()
+            .frame(branding::page_frame(ui))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    if icons::button(ui, Icon::Back, "Library", false)
+                        .on_hover_text("Back to library · Esc")
+                        .clicked()
+                    {
+                        self.close_game_details();
                     }
-                    ui.add_space(24.);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.add_enabled_ui(next.is_some(), |ui| {
+                            if icons::button(ui, Icon::Forward, "", false)
+                                .on_hover_text("Next game")
+                                .clicked()
+                                && let Some(id) = next
+                            {
+                                self.open_game_details(id);
+                            }
+                        });
+                        ui.add_enabled_ui(previous.is_some(), |ui| {
+                            if icons::button(ui, Icon::Back, "", false)
+                                .on_hover_text("Previous game")
+                                .clicked()
+                                && let Some(id) = previous
+                            {
+                                self.open_game_details(id);
+                            }
+                        });
+                    });
                 });
-        });
+                ui.add_space(10.);
+                egui::ScrollArea::vertical()
+                    .id_salt(("game-details-page", &game.id))
+                    .show(ui, |ui| {
+                        self.cinematic_header(ui, &game);
+                        ui.add_space(24.);
+                        let width = ui.available_width();
+                        if width >= 820. {
+                            let left = (width * 0.61).floor();
+                            let gap = 24.;
+                            let right = width - left - gap;
+                            ui.horizontal_top(|ui| {
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(left, 0.),
+                                    egui::Layout::top_down(egui::Align::Min),
+                                    |ui| {
+                                        ui.set_width(left);
+                                        self.details_reading(ui, &game);
+                                    },
+                                );
+                                ui.add_space(gap - ui.spacing().item_spacing.x);
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(right, 0.),
+                                    egui::Layout::top_down(egui::Align::Min),
+                                    |ui| {
+                                        ui.set_width(right);
+                                        self.details_secondary(ui, &game);
+                                    },
+                                );
+                            });
+                        } else {
+                            self.details_reading(ui, &game);
+                            ui.add_space(24.);
+                            self.details_secondary(ui, &game);
+                        }
+                        ui.add_space(24.);
+                    });
+            });
         if self.details_edit_open {
             let mut open = true;
             egui::Window::new("Edit game")
@@ -312,6 +314,7 @@ impl App {
             egui::pos2(cover.right() + 24., rect.top() + 26.),
             rect.right_bottom() - egui::vec2(20., 16.),
         );
+        let accent = ui.visuals().selection.stroke.color;
         {
             let mut content_ui = ui.new_child(egui::UiBuilder::new().max_rect(content));
             content_ui.set_clip_rect(ui.clip_rect().intersect(rect));
@@ -319,6 +322,7 @@ impl App {
             ui.set_max_width(content.width());
             *ui.visuals_mut() = egui::Visuals::dark();
             ui.visuals_mut().override_text_color = Some(Color32::from_rgb(238, 240, 244));
+            ui.visuals_mut().selection.stroke.color = accent;
             ui.horizontal(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(format!(
@@ -396,9 +400,16 @@ impl App {
                     let clicked = ui
                         .scope(|ui| {
                             ui.visuals_mut().dark_mode = false;
-                            ui.visuals_mut().override_text_color =
-                                Some(Color32::from_rgb(30, 25, 16));
-                            ui.visuals_mut().selection.bg_fill = GOLD;
+                            let brightness = (u32::from(accent.r()) * 299
+                                + u32::from(accent.g()) * 587
+                                + u32::from(accent.b()) * 114)
+                                / 1000;
+                            ui.visuals_mut().override_text_color = Some(if brightness > 150 {
+                                Color32::from_rgb(22, 26, 32)
+                            } else {
+                                Color32::WHITE
+                            });
+                            ui.visuals_mut().selection.bg_fill = accent;
                             icons::button(ui, Icon::Play, "Play", true).clicked()
                         })
                         .inner;
@@ -474,7 +485,7 @@ impl App {
         }
         if response.has_focus() {
             ui.painter()
-                .circle_stroke(rect.center(), 13., egui::Stroke::new(1., GOLD));
+                .circle_stroke(rect.center(), 13., ui.visuals().selection.stroke);
         }
         icons::paint(
             ui,
@@ -548,113 +559,137 @@ impl App {
         }
     }
     fn details_reading(&mut self, ui: &mut egui::Ui, game: &Game) {
-        if game.description.trim().is_empty() {
-            ui.weak("Add a description or match IGDB from Edit game.");
-        } else {
-            ui.label(&game.description);
-        }
-        if !game.tags.is_empty() {
-            ui.add_space(12.);
-            ui.horizontal_wrapped(|ui| {
-                for tag in &game.tags {
-                    egui::Frame::new()
-                        .fill(ui.visuals().faint_bg_color)
-                        .corner_radius(6)
-                        .inner_margin(egui::Margin::symmetric(8, 4))
-                        .show(ui, |ui| {
-                            ui.small(tag);
-                        });
+        branding::surface(ui).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            if game.description.trim().is_empty() {
+                ui.weak("A description will appear when metadata is available.");
+                if ui
+                    .add_enabled(
+                        !self.settings.offline,
+                        egui::Button::new("Find game information"),
+                    )
+                    .clicked()
+                {
+                    self.send(Command::QueueMissing {
+                        games: vec![game.id.clone()],
+                        kinds: vec![],
+                        information: true,
+                        hltb: false,
+                    });
                 }
-            });
-        }
-        ui.add_space(20.);
-        ui.add_space(12.);
-        self.game_completion(ui, game);
-        ui.add_space(20.);
-        ui.add_space(12.);
-        ui.label(RichText::new("Media").strong().size(19.));
-        let url = game
-            .metadata
-            .get("trailer_url")
-            .filter(|s| s.starts_with("https://www.youtube.com/watch?v="))
-            .cloned()
-            .unwrap_or_else(|| {
-                format!(
-                    "https://www.youtube.com/results?search_query={}",
-                    encode_query(&format!("{} official trailer", game.title))
-                )
-            });
-        if icons::button(
-            ui,
-            Icon::External,
-            if game.metadata.contains_key("trailer_url") {
-                "Watch trailer"
             } else {
-                "Find trailer"
-            },
-            false,
-        )
-        .clicked()
-        {
-            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
-        }
-        ui.small("Opens in your browser");
-    }
-    fn details_secondary(&mut self, ui: &mut egui::Ui, game: &Game) {
-        self.personal_rating(ui, game);
-        ui.add_space(14.);
-        ui.add_space(12.);
-        ui.label(RichText::new("Store copies").strong().size(19.));
-        for record in &game.records {
-            ui.horizontal_wrapped(|ui| {
-                branding::source_logo(ui, record.source, 22.);
-                ui.label(RichText::new(record.source.name()).strong());
-                if self.copy_info_button(ui).clicked() {
-                    self.copy_info = Some(record.id.clone());
-                }
-            });
-            if let Some(action) = open_store_action(record)
-                && ui.small_button(action).clicked()
-            {
-                self.send(Command::OpenStore(record.source));
+                ui.label(&game.description);
             }
-            ui.add_space(8.);
-        }
-        if !game.profiles.is_empty() {
-            ui.add_space(10.);
-            ui.add_space(12.);
-            ui.label(RichText::new("Launch profiles").strong().size(19.));
-            for profile in &game.profiles {
+            if !game.tags.is_empty() {
+                ui.add_space(12.);
                 ui.horizontal_wrapped(|ui| {
-                    if ui.radio(profile.preferred, &profile.label).clicked() {
-                        self.send(Command::Prefer {
-                            game: game.id.clone(),
-                            profile: profile.id.clone(),
-                        });
-                    }
-                    if self.can_launch(game, profile)
-                        && icons::button(ui, Icon::Play, "", false)
-                            .on_hover_text("Launch this profile")
-                            .clicked()
-                    {
-                        self.send(Command::Launch {
-                            game: game.id.clone(),
-                            profile: profile.id.clone(),
-                        });
+                    for tag in &game.tags {
+                        egui::Frame::new()
+                            .fill(ui.visuals().faint_bg_color)
+                            .corner_radius(6)
+                            .inner_margin(egui::Margin::symmetric(8, 4))
+                            .show(ui, |ui| {
+                                ui.small(tag);
+                            });
                     }
                 });
-                if let Some(state) = self.data.launch_states.get(&profile.id)
-                    && *state != LaunchAvailability::Ready
-                {
-                    ui.small(state.label());
-                }
             }
+        });
+        ui.add_space(16.);
+        branding::surface(ui).show(ui, |ui| self.game_completion(ui, game));
+        ui.add_space(16.);
+        branding::surface(ui).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new("Media").strong().size(19.));
+            let url = game
+                .metadata
+                .get("trailer_url")
+                .filter(|s| s.starts_with("https://www.youtube.com/watch?v="))
+                .cloned()
+                .unwrap_or_else(|| {
+                    format!(
+                        "https://www.youtube.com/results?search_query={}",
+                        encode_query(&format!("{} official trailer", game.title))
+                    )
+                });
+            if icons::button(
+                ui,
+                Icon::External,
+                if game.metadata.contains_key("trailer_url") {
+                    "Watch trailer"
+                } else {
+                    "Find trailer"
+                },
+                false,
+            )
+            .clicked()
+            {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+            }
+            ui.small("Opens in your browser");
+        });
+    }
+    fn details_secondary(&mut self, ui: &mut egui::Ui, game: &Game) {
+        branding::surface(ui).show(ui, |ui| self.personal_rating(ui, game));
+        ui.add_space(16.);
+        branding::surface(ui).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new("Store copies").strong().size(19.));
+            for record in &game.records {
+                ui.horizontal_wrapped(|ui| {
+                    branding::source_logo(ui, record.source, 22.);
+                    ui.label(RichText::new(record.source.name()).strong());
+                    if self.copy_info_button(ui).clicked() {
+                        self.copy_info = Some(record.id.clone());
+                    }
+                });
+                if let Some(action) = open_store_action(record)
+                    && ui.small_button(action).clicked()
+                {
+                    self.send(Command::OpenStore(record.source));
+                }
+                ui.add_space(8.);
+            }
+        });
+        if !game.profiles.is_empty() {
+            ui.add_space(16.);
+            branding::surface(ui).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(RichText::new("Launch profiles").strong().size(19.));
+                for profile in &game.profiles {
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.radio(profile.preferred, &profile.label).clicked() {
+                            self.send(Command::Prefer {
+                                game: game.id.clone(),
+                                profile: profile.id.clone(),
+                            });
+                        }
+                        if self.can_launch(game, profile)
+                            && icons::button(ui, Icon::Play, "", false)
+                                .on_hover_text("Launch this profile")
+                                .clicked()
+                        {
+                            self.send(Command::Launch {
+                                game: game.id.clone(),
+                                profile: profile.id.clone(),
+                            });
+                        }
+                    });
+                    if let Some(state) = self.data.launch_states.get(&profile.id)
+                        && *state != LaunchAvailability::Ready
+                    {
+                        ui.small(state.label());
+                    }
+                }
+            });
         }
-        ui.add_space(14.);
-        ui.add_space(12.);
-        library_tools::accordion("Game facts & activity")
-            .default_open(true)
-            .show(ui, |ui| self.game_overview(ui, game));
+        ui.add_space(16.);
+        branding::surface(ui).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            library_tools::accordion("Game facts & activity")
+                .default_open(true)
+                .show(ui, |ui| self.game_overview(ui, game));
+        });
     }
 }
 fn provenance(game: &Game, source: Source) -> String {

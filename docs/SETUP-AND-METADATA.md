@@ -16,9 +16,15 @@ registration and app-token instructions are separate, and Steam explains the
 key page plus public Game details requirement. BOHCA does not accept a Twitch
 Client Secret in place of an access token.
 
+Automatic library care is enabled by default for missing metadata and HLTB.
+General settings can disable either independently. Work runs in small background
+batches and respects offline mode, paused downloads, user locks and cancellations.
+New games enter the next planning pass. No-match outcomes wait seven days or an
+explicit retry; replacing metadata credentials permits earlier failures to retry.
+
 The notification bell opens a field-aware metadata manager for the current
 filtered library view. Choose covers, descriptions/information and icons first;
-backgrounds, logos and HowLongToBeat are optional. Missing items can be inspected
+backgrounds, logos and HowLongToBeat can also be requested explicitly. Missing items can be inspected
 per game, with Retry / Fill missing and Edit match actions. The queue interleaves
 cover/information/icon work rather than leaving every description behind all
 artwork. Existing source IDs or the best suitable provider title match are used;
@@ -30,7 +36,7 @@ fall back from SteamGridDB to Steam and IGDB; descriptions use IGDB, Steam and
 GOG; GOG also supplies verified product icons/backgrounds. Missing files and
 missing text remain visible until resolved. Keys are stored securely, then
 checked online: only successful verification displays green Active. Startup and
-15-minute checks refresh BOHCA sessions where supported and report failures in
+periodic checks refresh BOHCA sessions where supported and report failures in
 the bell; no inventory is silently replaced by these probes. Offline mode pauses
 provider work. See [metadata and connection health](METADATA-AND-CONNECTION-HEALTH.md)
 for source order, HLTB caching, matching provenance and limits.
