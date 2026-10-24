@@ -60,7 +60,7 @@ impl App {
             self.notifications_open = !self.notifications_open;
             if self.notifications_open {
                 self.job_filter = if failed > 0 { "failed" } else { "all" }.into();
-                self.notification_pos = Some(response.rect.right_bottom());
+                self.notification_pos = Some(response.rect.right_top());
             }
         }
     }
@@ -77,28 +77,34 @@ impl App {
             return;
         }
         let mut open = true;
-        let default_w = 680_f32.min((ctx.content_rect().width() - 32.).max(260.));
-        let mut window = egui::Window::new("Notifications & downloads")
+        let default_w = 390_f32.min((ctx.content_rect().width() - 32.).max(260.));
+        let default_h = 420_f32.min((ctx.content_rect().height() - 60.).max(240.));
+        let mut window = egui::Window::new("Notifications & Tasks")
             .id(egui::Id::unique("notifications-center"))
             .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
             .default_width(default_w)
-            .max_width((ctx.content_rect().width() - 32.).max(260.));
+            .max_width(default_w + 20.);
         if let Some(pos) = self.notification_pos {
             let target_x = (pos.x - default_w)
                 .clamp(16., (ctx.content_rect().width() - default_w - 16.).max(16.));
             let target_y = if pos.y > ctx.content_rect().center().y {
-                ctx.content_rect().top() + 24.
+                (pos.y - default_h - 10.).clamp(
+                    16.,
+                    (ctx.content_rect().height() - default_h - 16.).max(16.),
+                )
             } else {
-                (pos.y + 6.).clamp(16., (ctx.content_rect().height() - 250.).max(16.))
+                (pos.y + 6.).clamp(16., (ctx.content_rect().height() - default_h).max(16.))
             };
             window = window.current_pos(egui::pos2(target_x, target_y));
         }
         window.show(ctx, |ui| {
             egui::ScrollArea::vertical()
                 .id_salt("notifications-scroll")
-                .max_height((ctx.content_rect().height() - 160.).max(200.))
+                .max_height(default_h - 40.)
                 .show(ui, |ui| {
-                    ui.label(RichText::new("Activity").heading().size(22.));
+                    ui.label(RichText::new("Activity").heading().size(17.));
                     ui.label(RichText::new(&self.status).small().weak());
                     if let Some(error) = self.error.clone() {
                         ui.colored_label(Color32::from_rgb(235, 146, 130), error);

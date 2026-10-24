@@ -102,58 +102,64 @@ impl App {
                     self.send(Command::SteamOwned);
                 }
             }
-            9 => {
-                group(
-                    ui,
-                    "Discover your installed games",
-                    "Scan one source at a time. Existing accounts and manual edits stay intact.",
-                    |ui| {
-                        for source in [
-                            Source::Steam,
-                            Source::Epic,
-                            Source::Gog,
-                            Source::Amazon,
-                            Source::Ubisoft,
-                            Source::BattleNet,
-                            Source::Itch,
-                            Source::Ea,
-                            Source::Rockstar,
-                        ] {
-                            let busy = self
-                                .data
-                                .sources
-                                .iter()
-                                .any(|s| s.source == source.key() && s.state == "running");
-                            if ui
-                                .add_enabled(
-                                    !busy,
-                                    egui::Button::new(format!(
-                                        "Scan {} installations",
-                                        source.name()
-                                    )),
-                                )
-                                .clicked()
-                            {
-                                self.send(Command::Scan(source));
-                            }
+            9 => group(
+                ui,
+                "Discover your installed games",
+                "Scan one source at a time. Existing accounts and manual edits stay intact.",
+                |ui| {
+                    for source in [
+                        Source::Steam,
+                        Source::Epic,
+                        Source::Gog,
+                        Source::Amazon,
+                        Source::Ubisoft,
+                        Source::BattleNet,
+                        Source::Itch,
+                        Source::Ea,
+                        Source::Rockstar,
+                    ] {
+                        let busy = self
+                            .data
+                            .sources
+                            .iter()
+                            .any(|s| s.source == source.key() && s.state == "running");
+                        if ui
+                            .add_enabled(
+                                !busy,
+                                egui::Button::new(format!("Scan {} installations", source.name())),
+                            )
+                            .clicked()
+                        {
+                            self.send(Command::Scan(source));
                         }
-                        if ui.button("Choose Xbox / Windows applications").clicked() {
-                            self.send(Command::Packages);
-                        }
-                        ui.label(format!("{} games in your library", self.data.games.len()));
-                        egui::CollapsingHeader::new("itch.io · optional account key").show(ui,|ui| {
-                        self.setup_key(ui,"itch_key","itch.io inventory","Add your own key only if you use itch.io account synchronization.","https://itch.io/user/settings/api-keys");
-                        ui.label("Your itch.io OAuth Client ID (optional alternative to an API key)");
-                        ui.text_edit_singleline(&mut self.settings.itch_client_id);
-                        ui.hyperlink_to("Register your own OAuth application", "https://itch.io/user/settings/applications");
-                    });
-                        ui.checkbox(
-                            &mut self.settings.sync_on_start,
-                            "Discover Steam installations when BOHCA starts",
+                    }
+                    if ui.button("Choose Xbox / Windows applications").clicked() {
+                        self.send(Command::Packages);
+                    }
+                    ui.label(format!("{} games in your library", self.data.games.len()));
+                    library_tools::accordion("itch.io · optional account key").show(ui, |ui| {
+                        self.setup_key(
+                            ui,
+                            "itch_key",
+                            "itch.io inventory",
+                            "Add your own key only if you use itch.io account synchronization.",
+                            "https://itch.io/user/settings/api-keys",
                         );
-                    },
-                )
-            }
+                        ui.label(
+                            "Your itch.io OAuth Client ID (optional alternative to an API key)",
+                        );
+                        ui.text_edit_singleline(&mut self.settings.itch_client_id);
+                        ui.hyperlink_to(
+                            "Register your own OAuth application",
+                            "https://itch.io/user/settings/applications",
+                        );
+                    });
+                    ui.checkbox(
+                        &mut self.settings.sync_on_start,
+                        "Discover Steam installations when BOHCA starts",
+                    );
+                },
+            ),
             _ => group(
                 ui,
                 "Your library is ready",

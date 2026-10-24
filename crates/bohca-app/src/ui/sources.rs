@@ -41,7 +41,7 @@ impl App {
                             if run.count_version==1 {ui.label("Legacy v0.2 history: observed means existing records seen, not meaningful updates. Field-level details were not recorded.");return;}
                             if self.history_fields.is_empty(){ui.label("No field changes on this page. Unchanged observations do not produce field entries.");}
                             for (_,change) in &self.history_fields {
-                                ui.collapsing(format!("{} · {} · {}",change.title,change.source_id,change.field),|ui|{
+                                library_tools::accordion(format!("{} · {} · {}",change.title,change.source_id,change.field)).show(ui,|ui|{
                                     ui.small(format!("{} · Catalog {}",change.kind,change.catalog_id));
                                     ui.label(format!("Previous: {}",change.previous.as_deref().unwrap_or("unknown / absent")));
                                     ui.label(format!("Current: {}",change.current.as_deref().unwrap_or("absent")));
@@ -290,7 +290,7 @@ impl App {
                             if let Some(a)=&account {
                                 ui.label(format!("{}: {}",if a.mode==ConnectionMode::Legendary{"Previous account (historical)"}else{"Account"},a.label));
                                 ui.small(format!("Last verification: {} · Last inventory: {} · Complete requested query: {}",ago(a.verified_at),ago(a.last_sync),a.complete));
-                                ui.collapsing("Connection details",|ui|{ui.small(format!("Stored scope: {} · {:?} · Identity: {}",a.account_key,a.mode,a.identity_kind));});
+                                library_tools::accordion("Connection details").show(ui,|ui|{ui.small(format!("Stored scope: {} · {:?} · Identity: {}",a.account_key,a.mode,a.identity_kind));});
                                 if let Some(error)=&a.error {ui.label(error);}
                             }
                             ui.horizontal_wrapped(|ui|{
@@ -307,7 +307,7 @@ impl App {
                                     if let Some(text)=&coverage.error {ui.small(text);}
                                 }
                             }
-                            ui.collapsing("Advanced: import an existing JSON snapshot (unverified)",|ui|{
+                            library_tools::accordion("Advanced: import an existing JSON snapshot (unverified)").show(ui,|ui|{
                             ui.horizontal_wrapped(|ui|{
                                 ui.label("Snapshot account label:");let label=self.account_labels.entry(source).or_default();ui.add(egui::TextEdit::singleline(label).desired_width(160.).char_limit(64));
                                 let label=label.clone();

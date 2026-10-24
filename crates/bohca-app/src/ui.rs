@@ -2958,15 +2958,6 @@ impl eframe::App for App {
         {
             self.open_game_details(id);
         }
-        if self.surface != Surface::Library {
-            egui::Panel::top("notifications-toolbar")
-                .resizable(false)
-                .show(ui, |ui| {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        self.notification_bell(ui)
-                    });
-                });
-        }
         match self.surface {
             Surface::Library => self.library(ui),
             Surface::GameDetails => self.game_details_page(ui),

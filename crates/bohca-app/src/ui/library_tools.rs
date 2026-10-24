@@ -396,16 +396,21 @@ impl App {
 }
 
 pub(super) fn chevron(ui: &mut egui::Ui, openness: f32, response: &egui::Response) {
-    icons::paint(
-        ui,
-        if openness > 0.5 {
-            icons::Icon::ChevronDown
-        } else {
-            icons::Icon::ChevronRight
-        },
-        egui::Rect::from_center_size(response.rect.center(), Vec2::splat(18.)),
-        ui.style().interact(response).fg_stroke.color,
-    );
+    let color = ui.style().interact(response).fg_stroke.color;
+    let center = response.rect.center();
+    let size = 4.2;
+    let angle = openness * std::f32::consts::FRAC_PI_2;
+    let cos = angle.cos();
+    let sin = angle.sin();
+    let rotate = |x: f32, y: f32| -> egui::Pos2 {
+        egui::pos2(center.x + x * cos - y * sin, center.y + x * sin + y * cos)
+    };
+    let p1 = rotate(-size * 0.6, -size);
+    let p2 = rotate(size * 0.6, 0.0);
+    let p3 = rotate(-size * 0.6, size);
+    let stroke = egui::Stroke::new(2.0, color);
+    ui.painter().line_segment([p1, p2], stroke);
+    ui.painter().line_segment([p2, p3], stroke);
 }
 pub(super) fn accordion(text: impl Into<egui::WidgetText>) -> egui::CollapsingHeader {
     egui::CollapsingHeader::new(text).icon(chevron)
