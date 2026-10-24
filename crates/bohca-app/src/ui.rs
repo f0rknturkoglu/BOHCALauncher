@@ -132,6 +132,20 @@ pub struct App {
     filter_name: String,
     status: String,
     error: Option<String>,
+    gamepad_navigator: bohca_platform_windows::GamepadNavigator,
+    gamepad_active: bool,
+    gamepad_focus_index: Option<usize>,
+    tray: bohca_platform_windows::TrayIcon,
+    minimize_to_tray: bool,
+    new_collection_input: String,
+    show_new_collection: bool,
+    save_backups: Option<(
+        String,
+        Option<PathBuf>,
+        Vec<bohca_platform_windows::SaveSnapshot>,
+    )>,
+    custom_save_dir_input: String,
+    custom_save_dir_editing: bool,
     credentials: HashMap<String, bool>,
     secret_slot: String,
     secret_value: String,
@@ -278,6 +292,16 @@ impl App {
             filter_name: String::new(),
             status: "Opening your local library…".into(),
             error: None,
+            gamepad_navigator: bohca_platform_windows::GamepadNavigator::new(),
+            gamepad_active: false,
+            gamepad_focus_index: None,
+            tray: bohca_platform_windows::TrayIcon::new(),
+            minimize_to_tray: true,
+            new_collection_input: String::new(),
+            show_new_collection: false,
+            save_backups: None,
+            custom_save_dir_input: String::new(),
+            custom_save_dir_editing: false,
             credentials: HashMap::new(),
             secret_slot: "steamgriddb".into(),
             secret_value: String::new(),
@@ -628,6 +652,13 @@ impl App {
                     self.playnite_preview = Some(preview);
                     self.playnite_open = true;
                 }
+                Event::SaveBackups {
+                    game,
+                    detected_path,
+                    backups,
+                } => {
+                    self.save_backups = Some((game, detected_path, backups));
+                }
                 Event::Thumbnail { path, result } => {
                     self.pending.remove(&path);
                     match result {
@@ -707,7 +738,11 @@ impl App {
             self.title_edit = game.title.clone();
             self.description_edit = game.description.clone();
             self.tags_edit = game.tags.join(", ");
-            self.selected = Some(id);
+            self.selected = Some(id.clone());
+            self.send(Command::LoadSaveBackups {
+                game: id,
+                title: game.title.clone(),
+            });
             self.merge_confirm = false;
         }
     }
@@ -932,6 +967,79 @@ impl App {
                         self.sidebar_preset_row(ui, Preset::Favorites, icons::Icon::HeartFilled);
                         self.sidebar_preset_row(ui, Preset::Recent, icons::Icon::Clock);
                         self.sidebar_preset_row(ui, Preset::Unplayed, icons::Icon::Play);
+                        ui.add_space(8.);
+                        ui.label(RichText::new("SMART PLAYLISTS").small().weak());
+                        ui.add_space(4.);
+                        self.sidebar_preset_row(ui, Preset::ReadyToPlay, icons::Icon::Play);
+                        self.sidebar_preset_row(ui, Preset::QuickBites, icons::Icon::Clock);
+                        self.sidebar_preset_row(ui, Preset::EpicJourneys, icons::Icon::Stats);
+                        ui.add_space(8.);
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("MY COLLECTIONS").small().weak());
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if ui
+                                        .small_button(if self.show_new_collection {
+                                            "✖"
+                                        } else {
+                                            "➕ New"
+                                        })
+                                        .clicked()
+                                    {
+                                        self.show_new_collection = !self.show_new_collection;
+                                    }
+                                },
+                            );
+                        });
+                        if self.show_new_collection {
+                            ui.add_space(2.);
+                            ui.horizontal(|ui| {
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.new_collection_input)
+                                        .hint_text("Collection name…")
+                                        .desired_width(110.),
+                                );
+                                if ui.button("Create").clicked()
+                                    && !self.new_collection_input.trim().is_empty()
+                                {
+                                    let name = self.new_collection_input.trim().to_string();
+                                    if !self.known_tags.contains(&name) {
+                                        self.known_tags.push(name.clone());
+                                        self.known_tags.sort();
+                                    }
+                                    self.library_filters.tag = name;
+                                    self.new_collection_input.clear();
+                                    self.show_new_collection = false;
+                                    self.surface = Surface::Library;
+                                    self.refilter();
+                                }
+                            });
+                        }
+                        ui.add_space(4.);
+                        for tag in &self.known_tags.clone() {
+                            let count = self
+                                .data
+                                .games
+                                .iter()
+                                .filter(|g| g.tags.contains(tag))
+                                .count();
+                            let is_selected = self.library_filters.tag == *tag
+                                && self.surface == Surface::Library;
+                            if ui
+                                .selectable_label(is_selected, format!("📁 {} ({})", tag, count))
+                                .clicked()
+                            {
+                                if is_selected {
+                                    self.library_filters.tag.clear();
+                                } else {
+                                    self.library_filters.tag = tag.clone();
+                                }
+                                self.surface = Surface::Library;
+                                self.refilter();
+                            }
+                        }
+                        ui.add_space(8.);
                         ui.add_space(4.);
                         library_tools::accordion("More collections").show(ui, |ui| {
                             for preset in Preset::ALL {
@@ -1001,6 +1109,34 @@ impl App {
                 .filter(|g| g.observed_seconds == 0)
                 .count(),
             Preset::NotInstalled => self.data.games.iter().filter(|g| !g.installed()).count(),
+            Preset::ReadyToPlay => self
+                .data
+                .games
+                .iter()
+                .filter(|g| g.installed() && g.observed_seconds == 0 && g.last_played.is_none())
+                .count(),
+            Preset::QuickBites => self
+                .data
+                .games
+                .iter()
+                .filter(|g| {
+                    g.completion_times.iter().any(|t| {
+                        t.style == CompletionStyle::MainStory
+                            && t.seconds > 0
+                            && t.seconds <= 5 * 3600
+                    })
+                })
+                .count(),
+            Preset::EpicJourneys => self
+                .data
+                .games
+                .iter()
+                .filter(|g| {
+                    g.completion_times
+                        .iter()
+                        .any(|t| t.style == CompletionStyle::MainStory && t.seconds >= 30 * 3600)
+                })
+                .count(),
             _ => self.data.games.len(),
         }
     }
@@ -1300,7 +1436,16 @@ impl App {
                 ui.visuals().faint_bg_color
             },
         );
-        if tag_selected || selected || card_response.hovered() {
+        let is_gamepad_focused = self.gamepad_active && self.gamepad_focus_index == Some(index);
+        if is_gamepad_focused {
+            ui.scroll_to_rect(card_rect, Some(egui::Align::Center));
+            ui.painter().rect_stroke(
+                card_rect.expand(3.),
+                12,
+                egui::Stroke::new(3.0, ui.visuals().selection.stroke.color),
+                egui::StrokeKind::Outside,
+            );
+        } else if tag_selected || selected || card_response.hovered() {
             ui.painter().rect_stroke(
                 card_rect,
                 10,
@@ -1953,6 +2098,36 @@ impl App {
             });
     }
     fn game_overview(&mut self, ui: &mut egui::Ui, game: &Game) {
+        let total_seconds = game.observed_seconds.max(
+            game.records
+                .iter()
+                .filter_map(|r| r.imported_playtime_seconds)
+                .sum(),
+        );
+        if total_seconds > 0 || game.last_played.is_some() {
+            ui.horizontal(|ui| {
+                if total_seconds > 0 {
+                    let hours = total_seconds as f64 / 3600.0;
+                    ui.label(RichText::new(format!("⏱ Playtime: {:.1} hrs", hours)).strong());
+                }
+                if let Some(ts) = game.last_played {
+                    let now = std::time::SystemTime::now()
+                        .duration_since(std::time::SystemTime::UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_secs() as i64;
+                    let diff = (now - ts).max(0);
+                    let rel = if diff < 3600 {
+                        "Just now".to_string()
+                    } else if diff < 86400 {
+                        format!("{}h ago", diff / 3600)
+                    } else {
+                        format!("{}d ago", diff / 86400)
+                    };
+                    ui.label(RichText::new(format!("· Last played: {}", rel)).weak());
+                }
+            });
+            ui.add_space(8.);
+        }
         let metadata_rows: Vec<(&str, &str, String)> = [
             ("Release date", "release_date"),
             ("Genres", "genres"),
@@ -2535,7 +2710,106 @@ impl App {
             }
         }
     }
+
+    fn handle_gamepad_action(
+        &mut self,
+        ui: &mut egui::Ui,
+        action: bohca_platform_windows::GamepadAction,
+    ) {
+        use bohca_platform_windows::{GamepadAction, NavDirection};
+        match action {
+            GamepadAction::PrevTab => {
+                self.surface = match self.surface {
+                    Surface::Library => Surface::Settings,
+                    Surface::Stats => Surface::Library,
+                    Surface::Sources => Surface::Stats,
+                    Surface::Health => Surface::Sources,
+                    Surface::Settings => Surface::Health,
+                    Surface::GameDetails => Surface::Library,
+                };
+            }
+            GamepadAction::NextTab => {
+                self.surface = match self.surface {
+                    Surface::Library => Surface::Stats,
+                    Surface::Stats => Surface::Sources,
+                    Surface::Sources => Surface::Health,
+                    Surface::Health => Surface::Settings,
+                    Surface::Settings => Surface::Library,
+                    Surface::GameDetails => Surface::Library,
+                };
+            }
+            GamepadAction::Back => {
+                if self.surface == Surface::GameDetails {
+                    self.close_game_details();
+                } else if !self.query.is_empty() {
+                    self.query.clear();
+                    self.refilter();
+                } else if !self.library_filters.tag.is_empty() {
+                    self.library_filters.tag.clear();
+                    self.refilter();
+                }
+            }
+            GamepadAction::Search => {
+                self.surface = Surface::Library;
+            }
+            GamepadAction::ToggleFav => {
+                if let Some(pos) = self.gamepad_focus_index
+                    && let Some(&game_idx) = self.filtered.get(pos)
+                    && let Some(meta) = self.card_meta.get(game_idx)
+                {
+                    let id = meta.id.clone();
+                    let fav = meta.favorite;
+                    self.toggle_favorite(&id, fav);
+                }
+            }
+            GamepadAction::Select => {
+                if self.surface == Surface::GameDetails
+                    && let Some(selected_id) = self.selected.clone()
+                    && let Some(game) = self.data.games.iter().find(|g| g.id == selected_id)
+                    && let Some(profile) = game
+                        .profiles
+                        .iter()
+                        .find(|p| p.preferred)
+                        .or_else(|| game.profiles.first())
+                {
+                    self.send(Command::Launch {
+                        game: game.id.clone(),
+                        profile: profile.id.clone(),
+                    });
+                } else if self.surface == Surface::Library
+                    && let Some(pos) = self.gamepad_focus_index
+                    && let Some(&game_idx) = self.filtered.get(pos)
+                    && let Some(meta) = self.card_meta.get(game_idx)
+                {
+                    self.open_game_details(meta.id.clone());
+                }
+            }
+            GamepadAction::Navigate(dir) => {
+                if self.surface == Surface::Library && !self.filtered.is_empty() {
+                    let cols =
+                        ((ui.available_width() / (self.card_width + 12.0)).floor() as usize).max(1);
+                    let mut pos = self.gamepad_focus_index.unwrap_or(0);
+                    match dir {
+                        NavDirection::Left => {
+                            pos = pos.saturating_sub(1);
+                        }
+                        NavDirection::Right => {
+                            pos = (pos + 1).min(self.filtered.len().saturating_sub(1));
+                        }
+                        NavDirection::Up => {
+                            pos = pos.saturating_sub(cols);
+                        }
+                        NavDirection::Down => {
+                            pos = (pos + cols).min(self.filtered.len().saturating_sub(1));
+                        }
+                    }
+                    self.gamepad_focus_index = Some(pos);
+                }
+            }
+        }
+    }
 }
+
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         if let Some(interval) = self.pacer.begin(
@@ -2547,6 +2821,26 @@ impl eframe::App for App {
             self.cadence.push(interval);
         }
         let frame_started = Instant::now();
+        if ui.ctx().input(|i| i.viewport().close_requested()) && self.minimize_to_tray {
+            ui.ctx()
+                .send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            ui.ctx()
+                .send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            self.tray.show_notification(
+                "BOHCA Launcher",
+                "BOHCA is running in the background. Click tray icon to restore.",
+            );
+        }
+        if let Some(action) = self.gamepad_navigator.update() {
+            self.gamepad_active = true;
+            self.handle_gamepad_action(ui, action);
+        }
+        if ui
+            .ctx()
+            .input(|i| i.pointer.has_pointer() && i.pointer.delta().length() > 2.0)
+        {
+            self.gamepad_active = false;
+        }
         let ctx = ui.ctx().clone();
         self.clock += 1;
         self.events(&ctx);

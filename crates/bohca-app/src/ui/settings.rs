@@ -86,6 +86,8 @@ impl App {
                         });
                         group(ui,"Startup & connectivity","Choose when BOHCA contacts your services.",|ui| {
                             super::setup::store_market(ui,&mut self.settings.store_market);
+                            ui.checkbox(&mut self.minimize_to_tray, "Minimize to system tray on close");
+                            ui.small("Keep BOHCA running quietly in the Windows notification area when closing the window.");
                             ui.checkbox(&mut self.settings.sync_on_start,"Scan local Steam installations on startup");
                             ui.checkbox(&mut self.settings.check_connections_on_start,"Automatically check connections and refresh saved sessions");
                             ui.small("Healthy connections are checked periodically. Temporary failures retry gradually; expired credentials wait for your action.");

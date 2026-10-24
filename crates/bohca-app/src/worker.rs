@@ -82,8 +82,30 @@ pub enum Event {
         path: PathBuf,
         result: Result<(usize, usize, Vec<u8>), String>,
     },
+    SaveBackups {
+        game: String,
+        detected_path: Option<PathBuf>,
+        backups: Vec<bohca_platform_windows::SaveSnapshot>,
+    },
 }
 pub enum Command {
+    LoadSaveBackups {
+        game: String,
+        title: String,
+    },
+    CreateSaveBackup {
+        game: String,
+        title: String,
+        source_dir: Option<PathBuf>,
+    },
+    RestoreSaveBackup {
+        game: String,
+        snapshot: bohca_platform_windows::SaveSnapshot,
+    },
+    DeleteSaveBackup {
+        game: String,
+        snapshot: bohca_platform_windows::SaveSnapshot,
+    },
     CheckConnections(Option<String>),
     OpenDesktopLibrary,
     AutoMetadata,
@@ -1038,9 +1060,58 @@ async fn run(
                                     let tracked=matches!(profile.target,LaunchTarget::Executable{..});let session=db.start_session(&game.id,&profile.id,tracked)?;let started=Instant::now();
                                     match platform::launch(&profile.target) {
                                         Ok(Some(mut child))=>{tasks.spawn(async move{let result=loop{match child.try_wait(){Ok(Some(_))=>break Ok(started.elapsed().as_secs() as i64),Ok(None)=>tokio::time::sleep(Duration::from_millis(500)).await,Err(e)=>break Err(e).context("Observe launched process")}};Task::Session{session,result}});},
-                                        Ok(None)=>{emit(&events,&ctx,Event::Notice("Launch handed to Windows/store client. URI playtime is not tracked.".into()));},
+                                        Ok(None)=>{
+                                            let install_dirs: Vec<PathBuf> = game
+                                                .records
+                                                .iter()
+                                                .flat_map(|r| r.installations.clone())
+                                                .collect();
+                                            if !install_dirs.is_empty() {
+                                                emit(&events, &ctx, Event::Notice("Launched. Universal tracker active in background…".into()));
+                                                tasks.spawn(async move {
+                                                    let result = platform::observe_game_installations(
+                                                        install_dirs,
+                                                        Duration::from_secs(60),
+                                                    )
+                                                    .await;
+                                                    Task::Session { session, result }
+                                                });
+                                            } else {
+                                                emit(&events, &ctx, Event::Notice("Launch handed to store protocol.".into()));
+                                            }
+                                        },
                                         Err(error)=>{db.end_session(&session,None)?;return Err(error);}
                                     }
+                                },
+                                Command::LoadSaveBackups { game, title } => {
+                                    let detected = platform::detect_save_path(&title);
+                                    let backups = platform::list_backups(&game, &paths.backups)?;
+                                    emit(&events, &ctx, Event::SaveBackups { game, detected_path: detected, backups });
+                                },
+                                Command::CreateSaveBackup { game, title, source_dir } => {
+                                    let detected = platform::detect_save_path(&title);
+                                    let target_src = source_dir.or(detected.clone());
+                                    if let Some(src) = target_src {
+                                        let snapshot = platform::create_backup(&game, &title, &src, &paths.backups)?;
+                                        emit(&events, &ctx, Event::Notice(format!("Save snapshot created: {}", snapshot.formatted_size())));
+                                        let backups = platform::list_backups(&game, &paths.backups)?;
+                                        emit(&events, &ctx, Event::SaveBackups { game, detected_path: Some(src), backups });
+                                    } else {
+                                        emit(&events, &ctx, Event::Notice("Could not auto-detect save folder. Please specify folder manually.".into()));
+                                    }
+                                },
+                                Command::RestoreSaveBackup { game, snapshot } => {
+                                    platform::restore_backup(&snapshot)?;
+                                    emit(&events, &ctx, Event::Notice(format!("Save backup restored from {}", snapshot.id)));
+                                    let backups = platform::list_backups(&game, &paths.backups)?;
+                                    emit(&events, &ctx, Event::SaveBackups { game, detected_path: Some(snapshot.source_dir), backups });
+                                },
+                                Command::DeleteSaveBackup { game, snapshot } => {
+                                    platform::delete_backup(&snapshot)?;
+                                    emit(&events, &ctx, Event::Notice("Snapshot deleted".into()));
+                                    let detected = platform::detect_save_path(&snapshot.title);
+                                    let backups = platform::list_backups(&game, &paths.backups)?;
+                                    emit(&events, &ctx, Event::SaveBackups { game, detected_path: detected, backups });
                                 },
                                 Command::Merge{into,other}=>{
                                     ensure!(jobs.is_empty(),"Wait for metadata work or cancel it before merging");db.merge(&into,&other)?;

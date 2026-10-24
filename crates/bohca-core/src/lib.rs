@@ -780,9 +780,12 @@ pub enum Preset {
     OwnedUninstalled,
     Subscription,
     DuplicateCandidates,
+    ReadyToPlay,
+    QuickBites,
+    EpicJourneys,
 }
 impl Preset {
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 25] = [
         Self::All,
         Self::Installed,
         Self::NotInstalled,
@@ -805,6 +808,9 @@ impl Preset {
         Self::OwnedUninstalled,
         Self::Subscription,
         Self::DuplicateCandidates,
+        Self::ReadyToPlay,
+        Self::QuickBites,
+        Self::EpicJourneys,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -830,6 +836,9 @@ impl Preset {
             Self::OwnedUninstalled => "Owned but not installed",
             Self::Subscription => "Game Pass access",
             Self::DuplicateCandidates => "Duplicate candidates",
+            Self::ReadyToPlay => "Ready to play (installed backlog)",
+            Self::QuickBites => "Quick bites (< 5 hours)",
+            Self::EpicJourneys => "Epic journeys (> 30 hours)",
         }
     }
     pub fn accepts(self, g: &Game) -> bool {
@@ -844,6 +853,21 @@ impl Preset {
                         .iter()
                         .any(|r| r.imported_playtime_seconds.is_some_and(|v| v > 0))
             }
+            Self::ReadyToPlay => {
+                g.installed()
+                    && g.last_played.is_none()
+                    && !g
+                        .records
+                        .iter()
+                        .any(|r| r.imported_playtime_seconds.is_some_and(|v| v > 0))
+            }
+            Self::QuickBites => g.completion_times.iter().any(|t| {
+                t.style == CompletionStyle::MainStory && t.seconds > 0 && t.seconds <= 5 * 3600
+            }),
+            Self::EpicJourneys => g
+                .completion_times
+                .iter()
+                .any(|t| t.style == CompletionStyle::MainStory && t.seconds >= 30 * 3600),
             Self::Recent => g.last_played.is_some(),
             Self::Favorites => g.favorite,
             Self::Duplicates => g.records.len() > 1,

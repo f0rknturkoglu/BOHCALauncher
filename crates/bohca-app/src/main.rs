@@ -124,6 +124,20 @@ fn start() -> Result<()> {
         );
         return Ok(());
     }
+    let _instance_guard = if !smoke && !diagnose && !scan_local {
+        match bohca_platform_windows::acquire_single_instance(
+            "Local\\BOHCALauncher_SingleInstance_Mutex",
+        )? {
+            bohca_platform_windows::SingleInstanceStatus::AlreadyRunning => {
+                tracing::info!("BOHCA is already running. Existing window activated.");
+                println!("BOHCA is already running. Existing window activated.");
+                return Ok(());
+            }
+            bohca_platform_windows::SingleInstanceStatus::Acquired(guard) => Some(guard),
+        }
+    } else {
+        None
+    };
     let mut options = eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,
         viewport: eframe::egui::ViewportBuilder::default()

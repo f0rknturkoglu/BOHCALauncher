@@ -4,7 +4,7 @@ use super::*;
 pub(super) struct LibraryFilters {
     source: Option<Source>,
     installed: u8,
-    tag: String,
+    pub(super) tag: String,
     favorite: bool,
     minimum_rating: u8,
 }

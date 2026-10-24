@@ -736,6 +736,98 @@ impl App {
                 .default_open(true)
                 .show(ui, |ui| self.game_overview(ui, game));
         });
+        ui.add_space(16.);
+        branding::surface(ui).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new("💾 Save game backups").strong().size(19.));
+            ui.add_space(4.);
+            let detected = self
+                .save_backups
+                .as_ref()
+                .filter(|(id, _, _)| id == &game.id)
+                .and_then(|(_, p, _)| p.clone());
+            if let Some(path) = &detected {
+                ui.label(RichText::new(format!("📁 Save directory: {}", path.display())).weak());
+            } else {
+                ui.label(
+                    RichText::new("📁 Save directory: Auto-detecting in common locations…").weak(),
+                );
+            }
+            ui.add_space(4.);
+            ui.horizontal(|ui| {
+                if ui.button("➕ Create backup now").clicked() {
+                    let custom = if !self.custom_save_dir_input.trim().is_empty() {
+                        Some(std::path::PathBuf::from(self.custom_save_dir_input.trim()))
+                    } else {
+                        None
+                    };
+                    self.send(Command::CreateSaveBackup {
+                        game: game.id.clone(),
+                        title: game.title.clone(),
+                        source_dir: custom,
+                    });
+                }
+                if ui.small_button("📁 Custom folder…").clicked() {
+                    self.custom_save_dir_editing = !self.custom_save_dir_editing;
+                }
+            });
+            if self.custom_save_dir_editing {
+                ui.add_space(2.);
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.custom_save_dir_input)
+                            .hint_text("Absolute path to save folder…")
+                            .desired_width(260.),
+                    );
+                });
+            }
+            ui.add_space(8.);
+            let snapshots = self
+                .save_backups
+                .as_ref()
+                .filter(|(id, _, _)| id == &game.id)
+                .map(|(_, _, s)| s.clone())
+                .unwrap_or_default();
+            if snapshots.is_empty() {
+                ui.label(
+                    RichText::new("No save backups yet for this game.")
+                        .small()
+                        .weak()
+                        .italics(),
+                );
+            } else {
+                ui.label(
+                    RichText::new(format!("Saved snapshots ({})", snapshots.len()))
+                        .strong()
+                        .small(),
+                );
+                for snap in snapshots {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new(&snap.id).strong());
+                        ui.label(
+                            RichText::new(format!(
+                                "· {} · {} files",
+                                snap.formatted_size(),
+                                snap.file_count
+                            ))
+                            .weak(),
+                        );
+                        if ui.small_button("⟲ Restore").clicked() {
+                            self.send(Command::RestoreSaveBackup {
+                                game: game.id.clone(),
+                                snapshot: snap.clone(),
+                            });
+                        }
+                        if ui.small_button("🗑 Delete").clicked() {
+                            self.send(Command::DeleteSaveBackup {
+                                game: game.id.clone(),
+                                snapshot: snap.clone(),
+                            });
+                        }
+                    });
+                }
+            }
+        });
     }
 }
 fn provenance(game: &Game, source: Source) -> String {
