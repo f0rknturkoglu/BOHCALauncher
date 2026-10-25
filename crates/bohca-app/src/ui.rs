@@ -1264,7 +1264,7 @@ impl App {
                     if ui.add(egui::Button::new(RichText::new("+ Add game").strong().color(ui.visuals().selection.stroke.color)).min_size(Vec2::new(100., 32.))).clicked() {
                         self.send(Command::PickExecutable(None));
                     }
-                    if ui.add(egui::Button::new("📊 Stats").min_size(Vec2::new(76., 32.))).on_hover_text("View library analytics, backlog hours and storefront breakdown").clicked() {
+                    if ui.add(egui::Button::new("Stats").min_size(Vec2::new(76., 32.))).on_hover_text("View library analytics, backlog hours and storefront breakdown").clicked() {
                         self.surface = Surface::Stats;
                     }
                     if ui.add(egui::Button::new("Scan Steam").min_size(Vec2::new(92., 32.))).clicked() {
@@ -1291,13 +1291,13 @@ impl App {
                 if ui.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::F)) {
                     search.request_focus();
                 }
-                if !self.query.is_empty() && ui.small_button("✕").on_hover_text("Clear search query").clicked() {
+                if !self.query.is_empty() && ui.small_button("Clear").on_hover_text("Clear search query").clicked() {
                     self.query.clear();
                     self.refilter();
                 }
                 let mut changed = search.changed();
                 let is_filter_active = self.library_filters.is_active();
-                let filter_label = if is_filter_active { "⚙ Filters (Active)" } else { "⚙ Filters" };
+                let filter_label = if is_filter_active { "Filters (Active)" } else { "Filters" };
                 if ui.selectable_label(self.library_filter_open || is_filter_active, filter_label).clicked() {
                     self.library_filter_open = !self.library_filter_open;
                 }
@@ -1305,7 +1305,7 @@ impl App {
                     self.preset = if self.preset == Preset::Installed { Preset::All } else { Preset::Installed };
                     changed = true;
                 }
-                if ui.selectable_label(self.preset == Preset::Favorites, "Favorites ⭐").clicked() {
+                if ui.selectable_label(self.preset == Preset::Favorites, "Favorites").clicked() {
                     self.preset = if self.preset == Preset::Favorites { Preset::All } else { Preset::Favorites };
                     changed = true;
                 }
@@ -2155,7 +2155,7 @@ impl App {
             ui.horizontal(|ui| {
                 if total_seconds > 0 {
                     let hours = total_seconds as f64 / 3600.0;
-                    ui.label(RichText::new(format!("⏱ Playtime: {:.1} hrs", hours)).strong());
+                    ui.label(RichText::new(format!("Playtime: {:.1} hrs", hours)).strong());
                 }
                 if let Some(ts) = game.last_played {
                     let now = std::time::SystemTime::now()

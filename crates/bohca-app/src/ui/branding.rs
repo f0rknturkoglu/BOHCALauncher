@@ -24,6 +24,7 @@ fn load_system_fonts(ctx: &egui::Context) {
         ("bohca-body", "segoeui.ttf"),
         ("bohca-semibold", "seguisb.ttf"),
         ("bohca-bold", "segoeuib.ttf"),
+        ("bohca-symbols", "seguisym.ttf"),
     ] {
         if let Ok(bytes) = std::fs::read(root.join("Fonts").join(file)) {
             fonts
@@ -37,6 +38,13 @@ fn load_system_fonts(ctx: &egui::Context) {
             .entry(egui::FontFamily::Proportional)
             .or_default()
             .insert(0, "bohca-body".into());
+    }
+    if fonts.font_data.contains_key("bohca-symbols") {
+        fonts
+            .families
+            .entry(egui::FontFamily::Proportional)
+            .or_default()
+            .push("bohca-symbols".into());
     }
     let mut bold = fonts.families[&egui::FontFamily::Proportional].clone();
     if fonts.font_data.contains_key("bohca-bold") {

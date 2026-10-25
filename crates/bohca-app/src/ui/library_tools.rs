@@ -143,7 +143,7 @@ impl App {
                 .on_hover_text("0 includes unrated games")
                 .changed();
             if ui
-                .button(RichText::new("✕ Reset all").small())
+                .button(RichText::new("Reset all").small())
                 .on_hover_text("Reset all filters and presets to All")
                 .clicked()
             {

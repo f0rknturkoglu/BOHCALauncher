@@ -115,7 +115,7 @@ impl App {
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
                                         if self.error.is_some()
-                                            && ui.small_button("✕ Clear error").clicked()
+                                            && ui.small_button("Dismiss error").clicked()
                                         {
                                             self.error = None;
                                         }

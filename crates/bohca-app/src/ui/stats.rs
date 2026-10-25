@@ -426,7 +426,7 @@ impl App {
                 if ui
                     .add_enabled(
                         !self.settings.offline,
-                        egui::Button::new("✨ Fill Missing Metadata & Artwork"),
+                        egui::Button::new("Fill Missing Metadata & Artwork"),
                     )
                     .on_hover_text("Automatically query SteamGridDB and IGDB for games lacking artwork or details")
                     .clicked()

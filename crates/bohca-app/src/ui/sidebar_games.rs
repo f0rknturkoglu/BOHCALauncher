@@ -60,7 +60,7 @@ impl App {
                 });
             let is_filter_active = self.library_filters.is_active();
             let filter_text = if is_filter_active {
-                "Filters ●"
+                "Filters (Active)"
             } else {
                 "Filters"
             };

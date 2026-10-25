@@ -47,7 +47,7 @@ impl App {
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 egui::ComboBox::from_id_salt("setup-jump-top")
-                    .selected_text("Jump to stepâ€¦")
+                    .selected_text("Jump to step...")
                     .show_ui(ui, |ui| {
                         for (i, title) in STEPS.iter().enumerate() {
                             if ui
@@ -78,7 +78,7 @@ impl App {
             0 => group(
                 ui,
                 "Welcome to BOHCA Launcher",
-                "Your games, your saves, your artwork â€” local, private, and unified.",
+                "Your games, your saves, your artwork — local, private, and unified.",
                 |ui| {
                     ui.horizontal_wrapped(|ui| {
                         let card_w = ((ui.available_width() - 16.) / 3.).max(180.);
@@ -150,14 +150,14 @@ impl App {
                 self.setup_key(
                     ui,
                     "igdb_client_id",
-                    "Game information Â· Client ID",
+                    "Game information · Client ID",
                     "IGDB uses your own Twitch application. Register an application, then save its Client ID.",
                     "https://dev.twitch.tv/console/apps",
                 );
                 self.setup_key(
                     ui,
                     "igdb_token",
-                    "Game information Â· Access token",
+                    "Game information · Access token",
                     "Save your Twitch app access token. If it expires, replace it here. Keep the application secret out of BOHCA.",
                     "https://api-docs.igdb.com/#account-creation",
                 );
@@ -198,7 +198,7 @@ impl App {
                 |ui| {
                     ui.label(
                         RichText::new(format!(
-                            "ðŸŽ® {} games currently discovered in your library",
+                            "{} games currently discovered in your library",
                             self.data.games.len()
                         ))
                         .strong(),
@@ -240,7 +240,7 @@ impl App {
                         self.send(Command::Packages);
                     }
                     ui.add_space(10.);
-                    library_tools::accordion("itch.io Â· optional account key").show(ui, |ui| {
+                    library_tools::accordion("itch.io · optional account key").show(ui, |ui| {
                         self.setup_key(
                             ui,
                             "itch_key",
@@ -399,7 +399,7 @@ pub(super) fn key_instructions(ui: &mut egui::Ui, slot: &str, url: &str) {
             "Open SteamGridDB API keys",
             &[
                 "Sign in to SteamGridDB with your Steam account.",
-                "Open Profile â†’ Preferences â†’ API. Copy your API key (generate one if needed).",
+                "Open Profile -> Preferences -> API. Copy your API key (generate one if needed).",
                 "Paste the key into the field above and choose Save securely. Covers and other artwork are now available.",
             ],
         ),
@@ -414,7 +414,7 @@ pub(super) fn key_instructions(ui: &mut egui::Ui, slot: &str, url: &str) {
         "igdb_token" => (
             "Open IGDB account & token guide",
             &[
-                "Use the same Twitch application's Client ID and Client Secret from Manage â†’ New Secret.",
+                "Use the same Twitch application's Client ID and Client Secret from Manage -> New Secret.",
                 "Follow the official token guide below: send a POST to https://id.twitch.tv/oauth2/token with client_id, client_secret and grant_type=client_credentials.",
                 "Copy only access_token from the response into the field above and save it. Replace it here when it expires; BOHCA does not need your Client Secret.",
             ],
@@ -424,13 +424,13 @@ pub(super) fn key_instructions(ui: &mut egui::Ui, slot: &str, url: &str) {
             &[
                 "Sign in to Steam on the official key page. Copy the existing key, or complete the registration form if offered.",
                 "Paste the Key value below and save it. Steam sign-in alone does not supply an API key.",
-                "In Steam â†’ Edit Profile â†’ Privacy Settings, make Game details Public. Then check your SteamID64 below and sync owned games.",
+                "In Steam -> Edit Profile -> Privacy Settings, make Game details Public. Then check your SteamID64 below and sync owned games.",
             ],
         ),
         "itch_key" => (
             "Open itch.io API keys",
             &[
-                "Sign in to itch.io and open User Settings â†’ API keys.",
+                "Sign in to itch.io and open User Settings -> API keys.",
                 "Click Generate new API key, then copy the generated key string.",
                 "Paste the key above and save it in Windows Credential Manager. Then use Sync itch.io owned library in Accounts or Sources.",
             ],
@@ -454,7 +454,7 @@ pub(super) fn key_instructions(ui: &mut egui::Ui, slot: &str, url: &str) {
         ui.label(format!("{}. {step}", index + 1));
     }
     if slot == "igdb_token" {
-        ui.hyperlink_to("Twitch Â· Create an app access token", "https://dev.twitch.tv/docs/authentication/getting-tokens-oauth/#client-credentials-grant-flow");
+        ui.hyperlink_to("Twitch · Create an app access token", "https://dev.twitch.tv/docs/authentication/getting-tokens-oauth/#client-credentials-grant-flow");
     }
     ui.add_space(12.);
 }
@@ -465,7 +465,7 @@ pub(super) fn store_market(ui: &mut egui::Ui, market: &mut String) {
             .selected_text(market.as_str())
             .show_ui(ui, |ui| {
                 for (code, label) in [
-                    ("TR", "TÃ¼rkiye"),
+                    ("TR", "Türkiye"),
                     ("US", "United States"),
                     ("GB", "United Kingdom"),
                     ("DE", "Germany"),
@@ -496,7 +496,7 @@ fn credential_heading(ui: &mut egui::Ui, slot: &str) {
             include_bytes!("../../assets/providers/steamgriddb.png"),
         ),
         "igdb_client_id" | "igdb_token" => (
-            "IGDB Â· Twitch",
+            "IGDB · Twitch",
             include_bytes!("../../assets/providers/twitch.png"),
         ),
         "steam_key" => ("Steam", include_bytes!("../../assets/providers/steam.png")),

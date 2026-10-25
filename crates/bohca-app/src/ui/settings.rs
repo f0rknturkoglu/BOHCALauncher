@@ -10,22 +10,21 @@ impl App {
             ui.add_space(16.);
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.;
-                for (index, (icon, label)) in [
-                    ("🚀", "Setup"),
-                    ("🔑", "Accounts"),
-                    ("⚙", "General"),
-                    ("🏷", "Metadata & Keys"),
-                    ("💾", "Library & Storage"),
-                    ("🔄", "Background Jobs"),
+                for (index, label) in [
+                    "Setup",
+                    "Accounts",
+                    "General",
+                    "Metadata & Keys",
+                    "Library & Storage",
+                    "Background Jobs",
                 ]
                 .into_iter()
                 .enumerate()
                 {
                     let selected = self.settings_section == index;
-                    let text = format!("{icon} {label}");
                     let response = ui.add(
                         egui::Button::new(
-                            RichText::new(text)
+                            RichText::new(label)
                                 .size(13.)
                                 .color(if selected {
                                     ui.visuals().selection.stroke.color

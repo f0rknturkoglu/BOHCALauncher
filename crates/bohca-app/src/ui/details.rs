@@ -411,12 +411,10 @@ impl App {
                             });
                             ui.visuals_mut().selection.bg_fill = accent;
                             ui.add(
-                                egui::Button::new(RichText::new("▶  Play").font(
-                                    egui::FontId::new(
-                                        15.,
-                                        egui::FontFamily::Name("BOHCA Strong".into()),
-                                    ),
-                                ))
+                                egui::Button::new(RichText::new("Play").font(egui::FontId::new(
+                                    15.,
+                                    egui::FontFamily::Name("BOHCA Strong".into()),
+                                )))
                                 .min_size(Vec2::new(130., 40.))
                                 .corner_radius(8),
                             )
@@ -455,11 +453,12 @@ impl App {
                     if ui
                         .add(
                             egui::Button::new(
-                                RichText::new(format!("⬇  Install on {}", record.source.name()))
-                                    .font(egui::FontId::new(
+                                RichText::new(format!("Install on {}", record.source.name())).font(
+                                    egui::FontId::new(
                                         14.,
                                         egui::FontFamily::Name("BOHCA Strong".into()),
-                                    )),
+                                    ),
+                                ),
                             )
                             .min_size(Vec2::new(140., 40.))
                             .corner_radius(8),
@@ -757,7 +756,7 @@ impl App {
         ui.add_space(16.);
         branding::surface(ui).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new("💾 Save game backups").strong().size(19.));
+            ui.label(RichText::new("Save game backups").strong().size(19.));
             ui.add_space(4.);
             let detected = self
                 .save_backups
@@ -765,15 +764,15 @@ impl App {
                 .filter(|(id, _, _)| id == &game.id)
                 .and_then(|(_, p, _)| p.clone());
             if let Some(path) = &detected {
-                ui.label(RichText::new(format!("📁 Save directory: {}", path.display())).weak());
+                ui.label(RichText::new(format!("Save directory: {}", path.display())).weak());
             } else {
                 ui.label(
-                    RichText::new("📁 Save directory: Auto-detecting in common locations…").weak(),
+                    RichText::new("Save directory: Auto-detecting in common locations…").weak(),
                 );
             }
             ui.add_space(4.);
             ui.horizontal(|ui| {
-                if ui.button("➕ Create backup now").clicked() {
+                if ui.button("Create backup now").clicked() {
                     let custom = if !self.custom_save_dir_input.trim().is_empty() {
                         Some(std::path::PathBuf::from(self.custom_save_dir_input.trim()))
                     } else {
@@ -785,7 +784,7 @@ impl App {
                         source_dir: custom,
                     });
                 }
-                if ui.small_button("📁 Custom folder…").clicked() {
+                if ui.small_button("Custom folder…").clicked() {
                     self.custom_save_dir_editing = !self.custom_save_dir_editing;
                 }
             });
@@ -830,13 +829,13 @@ impl App {
                             ))
                             .weak(),
                         );
-                        if ui.small_button("⟲ Restore").clicked() {
+                        if ui.small_button("Restore").clicked() {
                             self.send(Command::RestoreSaveBackup {
                                 game: game.id.clone(),
                                 snapshot: snap.clone(),
                             });
                         }
-                        if ui.small_button("🗑 Delete").clicked() {
+                        if ui.small_button("Delete").clicked() {
                             self.send(Command::DeleteSaveBackup {
                                 game: game.id.clone(),
                                 snapshot: snap.clone(),
