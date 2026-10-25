@@ -46,7 +46,7 @@ impl App {
         }
         ui.horizontal(|ui| {
             egui::ComboBox::from_id_salt("sidebar-list-preset")
-                .width((ui.available_width() - 80.).max(90.))
+                .width((ui.available_width() - 90.).max(80.))
                 .selected_text(self.preset.label())
                 .show_ui(ui, |ui| {
                     for preset in Preset::ALL {
@@ -58,11 +58,29 @@ impl App {
                         }
                     }
                 });
-            ui.menu_button("Filters", |ui| {
-                ui.set_width(360.);
-                self.library_filter_bar(ui);
-            });
+            let is_filter_active = self.library_filters.is_active();
+            let filter_text = if is_filter_active {
+                "Filters ●"
+            } else {
+                "Filters"
+            };
+            if ui
+                .selectable_label(self.sidebar_filter_open, filter_text)
+                .clicked()
+            {
+                self.sidebar_filter_open = !self.sidebar_filter_open;
+            }
         });
+        if self.sidebar_filter_open {
+            egui::Frame::group(ui.style())
+                .corner_radius(8)
+                .inner_margin(8)
+                .fill(ui.visuals().faint_bg_color)
+                .show(ui, |ui| {
+                    self.library_filter_bar(ui);
+                });
+            ui.add_space(4.);
+        }
         if !self.settings.saved_filters.is_empty() {
             ui.menu_button("Saved views", |ui| {
                 for view in self.settings.saved_filters.clone() {

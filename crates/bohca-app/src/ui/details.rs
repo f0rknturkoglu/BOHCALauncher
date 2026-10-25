@@ -410,7 +410,17 @@ impl App {
                                 Color32::WHITE
                             });
                             ui.visuals_mut().selection.bg_fill = accent;
-                            icons::button(ui, Icon::Play, "Play", true).clicked()
+                            ui.add(
+                                egui::Button::new(RichText::new("▶  Play").font(
+                                    egui::FontId::new(
+                                        15.,
+                                        egui::FontFamily::Name("BOHCA Strong".into()),
+                                    ),
+                                ))
+                                .min_size(Vec2::new(130., 40.))
+                                .corner_radius(8),
+                            )
+                            .clicked()
                         })
                         .inner;
                     if clicked {
@@ -441,22 +451,30 @@ impl App {
                             | Source::Xbox
                             | Source::Rockstar
                     ) && !r.source_id.is_empty()
-                }) && icons::button(
-                    ui,
-                    Icon::Download,
-                    &format!("Install on {}", record.source.name()),
-                    true,
-                )
-                .on_hover_text(format!(
-                    "Launch {} installation protocol directly for this game",
-                    record.source.name()
-                ))
-                .clicked()
-                {
-                    self.send(Command::InstallGame {
-                        source: record.source,
-                        source_id: record.source_id.clone(),
-                    });
+                }) {
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new(format!("⬇  Install on {}", record.source.name()))
+                                    .font(egui::FontId::new(
+                                        14.,
+                                        egui::FontFamily::Name("BOHCA Strong".into()),
+                                    )),
+                            )
+                            .min_size(Vec2::new(140., 40.))
+                            .corner_radius(8),
+                        )
+                        .on_hover_text(format!(
+                            "Launch {} installation protocol directly for this game",
+                            record.source.name()
+                        ))
+                        .clicked()
+                    {
+                        self.send(Command::InstallGame {
+                            source: record.source,
+                            source_id: record.source_id.clone(),
+                        });
+                    }
                 } else if let Some(record) =
                     game.records.iter().find(|r| open_store_action(r).is_some())
                     && icons::button(ui, Icon::External, "Open store", false)

@@ -9,14 +9,15 @@ impl App {
     pub(super) fn sources(&mut self, ui: &mut egui::Ui) {
         egui::CentralPanel::default().frame(branding::page_frame(ui)).show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.heading("Connections");
+                ui.label(RichText::new("Connections & Store Accounts").heading().size(22.));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.add_enabled(!self.settings.offline, egui::Button::new("Check connections")).clicked() {
+                    if ui.add_enabled(!self.settings.offline, egui::Button::new("Check all connections").min_size(Vec2::new(140., 32.))).clicked() {
                         self.send(Command::CheckConnections(None));
                     }
                 });
             });
-            ui.weak("Manage your game libraries and verify saved accounts.");
+            ui.label(RichText::new("Manage your game storefront accounts, library synchronizations, and local discovery.").weak());
+            ui.add_space(8.);
             library_tools::accordion("Connection health").id_salt("source-health").show(ui,|ui|self.connection_overview(ui,true));
             ui.add_space(12.);
             egui::ScrollArea::vertical().id_salt("source-cards-scroll").show(ui,|ui| {
@@ -61,7 +62,7 @@ impl App {
         });
     }
     fn source_card(&mut self, ui: &mut egui::Ui, source: Source, width: f32) {
-        let card_height = 228.;
+        let card_height = 236.;
         let (rect, _) = ui.allocate_exact_size(Vec2::new(width, card_height), egui::Sense::hover());
         ui.painter()
             .rect_filled(rect, 12, ui.visuals().faint_bg_color);
@@ -80,8 +81,8 @@ impl App {
         card.set_clip_rect(card.clip_rect().intersect(rect.shrink(8.)));
         let ui = &mut card;
         ui.horizontal(|ui| {
-            branding::source_logo(ui, source, 32.);
-            ui.label(RichText::new(source.name()).strong().size(18.));
+            branding::source_logo(ui, source, 28.);
+            ui.label(RichText::new(source.name()).strong().size(16.));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let account = matches!(
                     source,
@@ -95,15 +96,25 @@ impl App {
                 if account {
                     self.connection_status(ui, super::connection_health::source_id(source));
                 } else {
-                    ui.weak(if source == Source::Manual {
-                        "Local manual"
-                    } else {
-                        "Local client"
-                    });
+                    egui::Frame::new()
+                        .fill(ui.visuals().extreme_bg_color)
+                        .corner_radius(6)
+                        .inner_margin(egui::Margin::symmetric(6, 2))
+                        .show(ui, |ui| {
+                            ui.label(
+                                RichText::new(if source == Source::Manual {
+                                    "Local manual"
+                                } else {
+                                    "Local client"
+                                })
+                                .size(11.)
+                                .weak(),
+                            );
+                        });
                 }
             });
         });
-        ui.add_space(10.);
+        ui.add_space(8.);
         let (owned, installed, _) = self
             .data
             .counts
@@ -111,32 +122,51 @@ impl App {
             .copied()
             .unwrap_or_default();
         ui.horizontal(|ui| {
-            ui.label(RichText::new(owned.to_string()).font(egui::FontId::new(
-                23.,
-                egui::FontFamily::Name("BOHCA Strong".into()),
-            )));
-            ui.weak("in library");
-            ui.add_space(8.);
-            ui.label(RichText::new(installed.to_string()).font(egui::FontId::new(
-                23.,
-                egui::FontFamily::Name("BOHCA Strong".into()),
-            )));
-            ui.weak("installed");
+            egui::Frame::new()
+                .fill(ui.visuals().extreme_bg_color)
+                .corner_radius(6)
+                .inner_margin(egui::Margin::symmetric(8, 3))
+                .show(ui, |ui| {
+                    ui.label(
+                        RichText::new(format!("{owned} in library"))
+                            .small()
+                            .strong(),
+                    );
+                });
+            egui::Frame::new()
+                .fill(ui.visuals().extreme_bg_color)
+                .corner_radius(6)
+                .inner_margin(egui::Margin::symmetric(8, 3))
+                .show(ui, |ui| {
+                    ui.label(
+                        RichText::new(format!("{installed} installed"))
+                            .small()
+                            .color(if installed > 0 {
+                                Color32::from_rgb(133, 185, 153)
+                            } else {
+                                ui.visuals().weak_text_color()
+                            }),
+                    );
+                });
         });
-        ui.add_space(4.);
+        ui.add_space(6.);
         ui.add(
-            egui::Label::new(match source {
-                Source::Manual => "Add a Windows executable and manage launch profiles.",
-                Source::Steam => "Owned-library API, installed games and Steam launch.",
-                Source::Epic => "Epic account library and installed-game discovery.",
-                Source::Gog => "GOG account library, local games and executable launch.",
-                Source::Xbox => "Microsoft Store licenses and PC Game Pass access.",
-                Source::Amazon => "Amazon game library and installed game launch.",
-                Source::Itch => "itch.io API/OAuth and installed butler games.",
-                Source::Ubisoft | Source::BattleNet | Source::Ea | Source::Rockstar => {
-                    "Local installations and client launch."
-                }
-            })
+            egui::Label::new(
+                RichText::new(match source {
+                    Source::Manual => "Add a Windows executable and manage launch profiles.",
+                    Source::Steam => "Owned-library API, installed games and Steam launch.",
+                    Source::Epic => "Epic account library and installed-game discovery.",
+                    Source::Gog => "GOG account library, local games and executable launch.",
+                    Source::Xbox => "Microsoft Store licenses and PC Game Pass access.",
+                    Source::Amazon => "Amazon game library and installed game launch.",
+                    Source::Itch => "itch.io API/OAuth and installed butler games.",
+                    Source::Ubisoft | Source::BattleNet | Source::Ea | Source::Rockstar => {
+                        "Local installations and client launch."
+                    }
+                })
+                .small()
+                .weak(),
+            )
             .wrap(),
         );
 
@@ -167,43 +197,74 @@ impl App {
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
         );
         let ui = &mut actions;
-        ui.spacing_mut().item_spacing.x = 8.;
+        ui.spacing_mut().item_spacing.x = 6.;
         if account {
             let is_signed_in = self.data.accounts.iter().any(|a| a.source == source);
-            let sign_label = if is_signed_in { "Reconnect" } else { "Sign in" };
-            if ui
-                .add_enabled(
-                    !busy && !self.settings.offline,
-                    egui::Button::new(sign_label),
-                )
-                .clicked()
-            {
-                if source == Source::Steam {
-                    self.send(Command::NativeAccount {
-                        source,
-                        interactive: Some(true),
-                    });
-                } else if source == Source::Itch {
-                    self.surface = Surface::Settings;
-                    self.settings_section = 3;
-                } else {
-                    self.send(Command::ConnectAccount {
-                        source,
-                        interactive: true,
-                    });
+            if is_signed_in {
+                if ui
+                    .add_enabled(
+                        !busy && !self.settings.offline,
+                        egui::Button::new(RichText::new("Sync").strong())
+                            .min_size(Vec2::new(56., 30.)),
+                    )
+                    .clicked()
+                {
+                    if source == Source::Steam {
+                        self.send(Command::SteamOwned);
+                    } else {
+                        self.send(Command::ConnectAccount {
+                            source,
+                            interactive: false,
+                        });
+                    }
                 }
-            }
-            if ui
-                .add_enabled(!busy && !self.settings.offline, egui::Button::new("Sync"))
-                .clicked()
-            {
-                if source == Source::Steam {
-                    self.send(Command::SteamOwned);
-                } else {
-                    self.send(Command::ConnectAccount {
-                        source,
-                        interactive: false,
-                    });
+                if ui
+                    .add_enabled(
+                        !busy && !self.settings.offline,
+                        egui::Button::new("Reconnect").min_size(Vec2::new(76., 30.)),
+                    )
+                    .clicked()
+                {
+                    if source == Source::Steam {
+                        self.send(Command::NativeAccount {
+                            source,
+                            interactive: Some(true),
+                        });
+                    } else if source == Source::Itch {
+                        self.surface = Surface::Settings;
+                        self.settings_section = 3;
+                    } else {
+                        self.send(Command::ConnectAccount {
+                            source,
+                            interactive: true,
+                        });
+                    }
+                }
+            } else {
+                let sign_button = egui::Button::new(
+                    RichText::new("Sign in")
+                        .strong()
+                        .color(ui.visuals().selection.stroke.color),
+                )
+                .min_size(Vec2::new(80., 30.));
+                if ui
+                    .add_enabled(!busy && !self.settings.offline, sign_button)
+                    .clicked()
+                {
+                    if source == Source::Steam {
+                        self.send(Command::NativeAccount {
+                            source,
+                            interactive: Some(true),
+                        });
+                    } else if source == Source::Itch {
+                        self.surface = Surface::Settings;
+                        self.settings_section = 3;
+                    } else {
+                        self.send(Command::ConnectAccount {
+                            source,
+                            interactive: true,
+                        });
+                    }
                 }
             }
             ui.add_enabled_ui(!busy && !self.settings.offline, |ui| {
@@ -217,16 +278,28 @@ impl App {
                 }
             });
         } else if source == Source::Manual {
-            if ui.button("+ Add game").clicked() {
+            if ui
+                .add(egui::Button::new("+ Add game").min_size(Vec2::new(88., 30.)))
+                .clicked()
+            {
                 self.send(Command::PickExecutable(None));
             }
         } else {
-            if ui.add_enabled(!busy, egui::Button::new("Scan")).clicked() {
+            if ui
+                .add_enabled(
+                    !busy,
+                    egui::Button::new("Scan").min_size(Vec2::new(60., 30.)),
+                )
+                .clicked()
+            {
                 self.send(Command::Scan(source));
             }
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.button("Details").clicked() {
+            if ui
+                .add(egui::Button::new("Details").min_size(Vec2::new(60., 30.)))
+                .clicked()
+            {
                 self.source_details = Some(source);
             }
         });

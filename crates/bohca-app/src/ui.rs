@@ -92,6 +92,8 @@ pub struct App {
     metadata_busy: bool,
     query: String,
     library_filters: library_tools::LibraryFilters,
+    pub(super) sidebar_filter_open: bool,
+    pub(super) library_filter_open: bool,
     known_tags: Vec<String>,
     tag_old: String,
     tag_new: String,
@@ -252,6 +254,8 @@ impl App {
             metadata_busy: false,
             query: String::new(),
             library_filters: Default::default(),
+            sidebar_filter_open: false,
+            library_filter_open: false,
             known_tags: vec![],
             tag_old: String::new(),
             tag_new: String::new(),
@@ -1240,24 +1244,35 @@ impl App {
     fn library(&mut self, ui: &mut egui::Ui) {
         egui::CentralPanel::default().frame(branding::page_frame(ui)).show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.heading(self.preset.label());
-                ui.label(RichText::new(format!("{} games", self.filtered.len())).weak());
+                ui.label(RichText::new(self.preset.label()).heading().size(22.));
+                egui::Frame::new()
+                    .fill(ui.visuals().extreme_bg_color)
+                    .corner_radius(10)
+                    .inner_margin(egui::Margin::symmetric(8, 3))
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new(format!("{} titles", self.filtered.len()))
+                                .small()
+                                .color(ui.visuals().selection.stroke.color),
+                        );
+                    });
                 if self.settings.hide_lower_priority_duplicates && !self.hidden_duplicate_ids.is_empty() {
-                    ui.small(format!("{} duplicates hidden",self.hidden_duplicate_ids.len())).on_hover_text("Steam → Xbox → Epic → GOG. Show every entry from Settings → General; all records are preserved.");
+                    ui.small(format!("{} duplicates hidden", self.hidden_duplicate_ids.len()))
+                        .on_hover_text("Steam → Xbox → Epic → GOG. Show every entry from Settings → General; all records are preserved.");
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button(RichText::new("+ Add game").color(ui.visuals().selection.stroke.color)).clicked() {
+                    if ui.add(egui::Button::new(RichText::new("+ Add game").strong().color(ui.visuals().selection.stroke.color)).min_size(Vec2::new(100., 32.))).clicked() {
                         self.send(Command::PickExecutable(None));
                     }
-                    if ui.button("📊 Stats").on_hover_text("View library analytics, backlog hours and storefront breakdown").clicked() {
+                    if ui.add(egui::Button::new("📊 Stats").min_size(Vec2::new(76., 32.))).on_hover_text("View library analytics, backlog hours and storefront breakdown").clicked() {
                         self.surface = Surface::Stats;
                     }
-                    if ui.button("Scan Steam").clicked() {
+                    if ui.add(egui::Button::new("Scan Steam").min_size(Vec2::new(92., 32.))).clicked() {
                         self.send(Command::Scan(Source::Steam));
                     }
                 });
             });
-            ui.add_space(12.);
+            ui.add_space(10.);
             ui.horizontal_wrapped(|ui| {
                 let (search_icon, _) =
                     ui.allocate_exact_size(Vec2::splat(19.), egui::Sense::hover());
@@ -1267,24 +1282,42 @@ impl App {
                     search_icon,
                     ui.visuals().weak_text_color(),
                 );
+                let search_width = (ui.available_width() - 360.).clamp(140., 360.);
                 let search = ui.add(
                     egui::TextEdit::singleline(&mut self.query)
                         .hint_text("Search titles and tags…   Ctrl+F")
-                        .desired_width((ui.available_width() - 320.).max(100.)),
+                        .desired_width(search_width),
                 );
                 if ui.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::F)) {
                     search.request_focus();
                 }
+                if !self.query.is_empty() && ui.small_button("✕").on_hover_text("Clear search query").clicked() {
+                    self.query.clear();
+                    self.refilter();
+                }
                 let mut changed = search.changed();
+                let is_filter_active = self.library_filters.is_active();
+                let filter_label = if is_filter_active { "⚙ Filters (Active)" } else { "⚙ Filters" };
+                if ui.selectable_label(self.library_filter_open || is_filter_active, filter_label).clicked() {
+                    self.library_filter_open = !self.library_filter_open;
+                }
+                if ui.selectable_label(self.preset == Preset::Installed, "Installed").clicked() {
+                    self.preset = if self.preset == Preset::Installed { Preset::All } else { Preset::Installed };
+                    changed = true;
+                }
+                if ui.selectable_label(self.preset == Preset::Favorites, "Favorites ⭐").clicked() {
+                    self.preset = if self.preset == Preset::Favorites { Preset::All } else { Preset::Favorites };
+                    changed = true;
+                }
                 changed |= ui.checkbox(&mut self.sort_recent, "Recent first").changed();
                 if icons::button(ui, icons::Icon::Grid, "", self.settings.grid)
-                    .on_hover_text("Cover grid")
+                    .on_hover_text("Cover grid view")
                     .clicked()
                 {
                     self.set_library_view(true);
                 }
                 if icons::button(ui, icons::Icon::List, "", !self.settings.grid)
-                    .on_hover_text("List view")
+                    .on_hover_text("Details list view")
                     .clicked()
                 {
                     self.set_library_view(false);
@@ -1294,8 +1327,17 @@ impl App {
                     self.refilter();
                 }
             });
-            self.library_filter_bar(ui);
-            ui.add_space(14.);
+            if self.library_filter_open || self.library_filters.is_active() {
+                ui.add_space(6.);
+                egui::Frame::group(ui.style())
+                    .corner_radius(8)
+                    .inner_margin(10)
+                    .fill(ui.visuals().faint_bg_color)
+                    .show(ui, |ui| {
+                        self.library_filter_bar(ui);
+                    });
+            }
+            ui.add_space(10.);
             if !self.loaded {
                 ui.horizontal(|ui| {
                     ui.spinner();
@@ -2297,25 +2339,30 @@ impl App {
     fn health(&mut self, ui: &mut egui::Ui) {
         egui::CentralPanel::default().frame(branding::page_frame(ui)).show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.heading("Library health");
-                if icons::button(ui, icons::Icon::Refresh, "Recheck", false).clicked() {
-                    self.failed_images.clear();
-                    self.send(Command::Reload);
-                    self.send(Command::CheckConnections(None));
-                }
-                if ui
-                    .add_enabled(
-                        !self.settings.offline,
-                        egui::Button::new("Fill missing metadata"),
-                    )
-                    .clicked()
-                {
-                    self.fill_missing(self.data.games.iter().map(|g| g.id.clone()).collect(), true);
-                }
-                if ui.button("Retry failed downloads").clicked() {
-                    self.send(Command::RetryFailed);
-                }
+                ui.label(RichText::new("Library Health & Diagnostics").heading().size(22.));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.add(egui::Button::new("Retry failed downloads").min_size(Vec2::new(140., 32.))).clicked() {
+                        self.send(Command::RetryFailed);
+                    }
+                    if ui
+                        .add_enabled(
+                            !self.settings.offline,
+                            egui::Button::new(RichText::new("Fill missing metadata").strong().color(ui.visuals().selection.stroke.color))
+                                .min_size(Vec2::new(140., 32.)),
+                        )
+                        .clicked()
+                    {
+                        self.fill_missing(self.data.games.iter().map(|g| g.id.clone()).collect(), true);
+                    }
+                    if icons::button(ui, icons::Icon::Refresh, "Recheck", false).clicked() {
+                        self.failed_images.clear();
+                        self.send(Command::Reload);
+                        self.send(Command::CheckConnections(None));
+                    }
+                });
             });
+            ui.label(RichText::new("Automated health checks, metadata gap detection, and cross-store duplicate reviews.").weak());
+            ui.add_space(8.);
             egui::ScrollArea::vertical()
                 .id_salt("health-sections")
                 .show(ui, |ui| {

@@ -12,6 +12,13 @@ impl LibraryFilters {
     pub(super) fn source(&self) -> Option<Source> {
         self.source
     }
+    pub(super) fn is_active(&self) -> bool {
+        self.source.is_some()
+            || self.installed != 0
+            || !self.tag.is_empty()
+            || self.favorite
+            || self.minimum_rating > 0
+    }
     pub(super) fn accepts(&self, g: &Game) -> bool {
         source_install_matches(g, self.source, self.installed)
             && (self.tag.is_empty() || g.tags.contains(&self.tag))
@@ -72,11 +79,26 @@ impl App {
                 let selected = self.library_filters.source == Some(source);
                 if ui.selectable_label(selected, source.name()).clicked() {
                     self.library_filters.source = if selected { None } else { Some(source) };
+                    if matches!(
+                        self.preset,
+                        Preset::SteamOwned
+                            | Preset::EpicOwned
+                            | Preset::GogOwned
+                            | Preset::AmazonOwned
+                            | Preset::XboxOwned
+                            | Preset::UbisoftLibrary
+                            | Preset::BattleNetLibrary
+                            | Preset::ItchOwned
+                            | Preset::EaLibrary
+                            | Preset::RockstarLibrary
+                    ) {
+                        self.preset = Preset::All;
+                    }
                     changed = true;
                 }
             }
         });
-        ui.add_space(4.);
+        ui.add_space(6.);
         ui.horizontal_wrapped(|ui| {
             egui::ComboBox::from_id_salt(ui.scope_id().with("library-install"))
                 .selected_text(
@@ -120,7 +142,11 @@ impl App {
                 )
                 .on_hover_text("0 includes unrated games")
                 .changed();
-            if ui.small_button("Reset filters").clicked() {
+            if ui
+                .button(RichText::new("✕ Reset all").small())
+                .on_hover_text("Reset all filters and presets to All")
+                .clicked()
+            {
                 self.library_filters = Default::default();
                 self.preset = Preset::All;
                 self.query.clear();

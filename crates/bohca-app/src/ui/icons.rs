@@ -418,10 +418,8 @@ pub(super) fn paint(ui: &egui::Ui, icon: Icon, rect: egui::Rect, color: Color32)
                 .circle_stroke(c + egui::vec2(-4.0 * s, 0.0), 3.0 * s, stroke);
             ui.painter()
                 .circle_stroke(c + egui::vec2(4.0 * s, 0.0), 3.0 * s, stroke);
-            ui.painter().line_segment(
-                [c + egui::vec2(-s, 0.0), c + egui::vec2(s, 0.0)],
-                stroke,
-            );
+            ui.painter()
+                .line_segment([c + egui::vec2(-s, 0.0), c + egui::vec2(s, 0.0)], stroke);
         }
         Icon::Health => {
             let p1 = c + egui::vec2(-6.0 * s, 0.0);

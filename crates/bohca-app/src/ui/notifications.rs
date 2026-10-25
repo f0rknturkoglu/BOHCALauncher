@@ -104,14 +104,29 @@ impl App {
                 .id_salt("notifications-scroll")
                 .max_height(default_h - 40.)
                 .show(ui, |ui| {
-                    ui.label(RichText::new("Activity").heading().size(17.));
-                    ui.label(RichText::new(&self.status).small().weak());
-                    if let Some(error) = self.error.clone() {
-                        ui.colored_label(Color32::from_rgb(235, 146, 130), error);
-                        if ui.small_button("Dismiss error").clicked() {
-                            self.error = None;
-                        }
-                    }
+                    egui::Frame::new()
+                        .fill(ui.visuals().faint_bg_color)
+                        .corner_radius(8)
+                        .inner_margin(10)
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("Activity").strong());
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if self.error.is_some()
+                                            && ui.small_button("✕ Clear error").clicked()
+                                        {
+                                            self.error = None;
+                                        }
+                                    },
+                                );
+                            });
+                            ui.label(RichText::new(&self.status).small().weak());
+                            if let Some(error) = &self.error {
+                                ui.colored_label(Color32::from_rgb(235, 146, 130), error);
+                            }
+                        });
                     ui.add_space(8.);
                     library_tools::accordion("Connection alerts")
                         .id_salt("notification-connections")

@@ -9,8 +9,46 @@ impl App {
             ui.label(RichText::new("Your accounts, your library, your workspace.").weak());
             ui.add_space(16.);
             ui.horizontal_wrapped(|ui| {
-                for (index,label) in ["Setup","Accounts","General","Metadata & keys","Library & storage","Background jobs"].into_iter().enumerate() {
-                    ui.selectable_value(&mut self.settings_section,index,label);
+                ui.spacing_mut().item_spacing.x = 6.;
+                for (index, (icon, label)) in [
+                    ("🚀", "Setup"),
+                    ("🔑", "Accounts"),
+                    ("⚙", "General"),
+                    ("🏷", "Metadata & Keys"),
+                    ("💾", "Library & Storage"),
+                    ("🔄", "Background Jobs"),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let selected = self.settings_section == index;
+                    let text = format!("{icon} {label}");
+                    let response = ui.add(
+                        egui::Button::new(
+                            RichText::new(text)
+                                .size(13.)
+                                .color(if selected {
+                                    ui.visuals().selection.stroke.color
+                                } else {
+                                    ui.visuals().text_color()
+                                }),
+                        )
+                        .fill(if selected {
+                            ui.visuals().selection.bg_fill
+                        } else {
+                            ui.visuals().faint_bg_color
+                        })
+                        .stroke(if selected {
+                            egui::Stroke::new(1.0, ui.visuals().selection.stroke.color)
+                        } else {
+                            egui::Stroke::NONE
+                        })
+                        .corner_radius(8)
+                        .min_size(Vec2::new(90., 32.)),
+                    );
+                    if response.clicked() {
+                        self.settings_section = index;
+                    }
                 }
             });
             ui.add_space(16.);
@@ -72,6 +110,37 @@ impl App {
                                             }
                                         }
                                     });
+                            });
+                            ui.horizontal_wrapped(|ui| {
+                                for palette in ThemePalette::ALL {
+                                    let selected = self.settings.theme_palette == palette;
+                                    let (c_bg, c_accent) = match palette {
+                                        ThemePalette::Default => (Color32::from_rgb(22, 27, 34), Color32::from_rgb(88, 166, 255)),
+                                        ThemePalette::OledBlack => (Color32::from_rgb(0, 0, 0), Color32::from_rgb(0, 200, 255)),
+                                        ThemePalette::Emerald => (Color32::from_rgb(16, 30, 24), Color32::from_rgb(60, 190, 120)),
+                                        ThemePalette::Crimson => (Color32::from_rgb(32, 18, 20), Color32::from_rgb(235, 80, 90)),
+                                        ThemePalette::Amethyst => (Color32::from_rgb(26, 16, 36), Color32::from_rgb(190, 80, 240)),
+                                        ThemePalette::NordicFrost => (Color32::from_rgb(18, 28, 38), Color32::from_rgb(100, 185, 230)),
+                                        ThemePalette::CleanPorcelain => (Color32::from_rgb(240, 242, 245), Color32::from_rgb(40, 100, 200)),
+                                        ThemePalette::WarmSepia => (Color32::from_rgb(36, 28, 22), Color32::from_rgb(210, 140, 60)),
+                                        ThemePalette::SystemAdaptive => (Color32::from_rgb(20, 24, 30), Color32::from_rgb(0, 120, 215)),
+                                    };
+                                    let btn = ui.add(
+                                        egui::Button::new(RichText::new(palette.label()).size(12.))
+                                            .min_size(Vec2::new(96., 28.))
+                                            .corner_radius(6)
+                                            .stroke(if selected {
+                                                egui::Stroke::new(1.5, c_accent)
+                                            } else {
+                                                egui::Stroke::NONE
+                                            })
+                                            .fill(if selected { c_bg } else { ui.visuals().extreme_bg_color }),
+                                    );
+                                    if btn.clicked() {
+                                        self.settings.theme_palette = palette;
+                                        super::branding::apply_theme(ui.ctx(), &self.settings);
+                                    }
+                                }
                             });
                             if self.settings.theme_palette == ThemePalette::SystemAdaptive {
                                 ui.small("System Harmonized adapts dynamically to Windows accent color and DWM background tint.");

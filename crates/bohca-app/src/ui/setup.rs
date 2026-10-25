@@ -18,35 +18,106 @@ const STEPS: [&str; 11] = [
 impl App {
     pub(super) fn setup_page(&mut self, ui: &mut egui::Ui) {
         let step = self.settings.setup_step.min(STEPS.len() - 1);
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("SET UP YOUR LIBRARY").small().color(GOLD));
-            ui.weak("Optional integrations · saved as you go");
+        ui.add_space(8.);
+        ui.horizontal(|ui| {
+            let (badge_rect, _) =
+                ui.allocate_exact_size(egui::vec2(110., 22.), egui::Sense::hover());
+            ui.painter()
+                .rect_filled(badge_rect, 11., GOLD.linear_multiply(0.2));
+            ui.painter().text(
+                badge_rect.center(),
+                egui::Align2::CENTER_CENTER,
+                "SETUP WIZARD",
+                egui::FontId::new(10.5, egui::FontFamily::Name("BOHCA Strong".into())),
+                GOLD,
+            );
+            ui.weak("Configure accounts, metadata providers, and game scanning at your own pace.");
         });
-        ui.label(
-            RichText::new(format!(
-                "Step {} of {} · {}",
-                step + 1,
-                STEPS.len(),
-                STEPS[step]
-            ))
-            .heading(),
+        ui.add_space(6.);
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(format!(
+                    "Step {} of {}: {}",
+                    step + 1,
+                    STEPS.len(),
+                    STEPS[step]
+                ))
+                .heading()
+                .size(20.),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                egui::ComboBox::from_id_salt("setup-jump-top")
+                    .selected_text("Jump to stepâ€¦")
+                    .show_ui(ui, |ui| {
+                        for (i, title) in STEPS.iter().enumerate() {
+                            if ui
+                                .selectable_label(i == step, format!("{}. {title}", i + 1))
+                                .clicked()
+                            {
+                                self.advance_setup(i);
+                            }
+                        }
+                    });
+            });
+        });
+        ui.add_space(6.);
+        let progress = (step + 1) as f32 / STEPS.len() as f32;
+        let (bar_rect, _) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 6.), egui::Sense::hover());
+        ui.painter()
+            .rect_filled(bar_rect, 3., ui.visuals().faint_bg_color);
+        let filled_w = bar_rect.width() * progress;
+        ui.painter().rect_filled(
+            egui::Rect::from_min_size(bar_rect.min, egui::vec2(filled_w, bar_rect.height())),
+            3.,
+            ui.visuals().selection.stroke.color,
         );
-        ui.add(egui::ProgressBar::new((step + 1) as f32 / STEPS.len() as f32).show_percentage());
-        ui.label("Connect only the services you use. Every integration and API key is optional; you can return to any step later.");
-        ui.add_space(12.);
+        ui.add_space(14.);
+
         match step {
             0 => group(
                 ui,
-                "Make yourself at home",
-                "Your library works locally, with or without accounts.",
+                "Welcome to BOHCA Launcher",
+                "Your games, your saves, your artwork â€” local, private, and unified.",
                 |ui| {
-                    ui.label("1. Connect your game accounts.\n2. Add your own metadata keys.\n3. Discover games and download missing artwork.");
-                    ui.add_space(12.);
-                    ui.checkbox(&mut self.settings.offline, "Offline mode");
-                    ui.checkbox(&mut self.settings.dark_mode, "Dark appearance");
+                    ui.horizontal_wrapped(|ui| {
+                        let card_w = ((ui.available_width() - 16.) / 3.).max(180.);
+                        for (title, desc, icon) in [
+                            ("Store Accounts", "Connect Steam, Epic, GOG, Xbox & Amazon to aggregate all your libraries.", icons::Icon::Connections),
+                            ("Artwork & Details", "Automatic high-res covers, logos, and descriptions via IGDB & SGDB.", icons::Icon::Grid),
+                            ("Local & Offline First", "Your library runs completely standalone. No cloud lock-in, zero telemetry.", icons::Icon::Library),
+                        ] {
+                            egui::Frame::new()
+                                .fill(ui.visuals().faint_bg_color)
+                                .corner_radius(10)
+                                .stroke(egui::Stroke::new(1., ui.visuals().widgets.noninteractive.bg_stroke.color))
+                                .inner_margin(12)
+                                .show(ui, |ui| {
+                                    ui.set_width(card_w);
+                                    ui.horizontal(|ui| {
+                                        let (r, _) = ui.allocate_exact_size(Vec2::splat(20.), egui::Sense::hover());
+                                        icons::paint(ui, icon, r, ui.visuals().selection.stroke.color);
+                                        ui.label(RichText::new(title).strong().size(14.));
+                                    });
+                                    ui.add_space(4.);
+                                    ui.label(RichText::new(desc).small().weak());
+                                });
+                        }
+                    });
+                    ui.add_space(16.);
+                    ui.separator();
+                    ui.add_space(8.);
+                    ui.label(RichText::new("Preferences & Appearance").strong());
+                    ui.add_space(6.);
+                    ui.horizontal(|ui| {
+                        ui.checkbox(&mut self.settings.dark_mode, "Dark appearance");
+                        ui.add_space(16.);
+                        ui.checkbox(&mut self.settings.offline, "Offline mode");
+                    });
                     super::branding::apply_theme(ui.ctx(), &self.settings);
+                    ui.add_space(8.);
                     store_market(ui, &mut self.settings.store_market);
-                    ui.small("Use the region of your Microsoft Store account. It determines the catalog and Game Pass availability.");
+                    ui.small("Microsoft Store region determines local catalog and Game Pass availability.");
                 },
             ),
             1..=5 => {
@@ -76,11 +147,29 @@ impl App {
                 "https://www.steamgriddb.com/profile/preferences/api",
             ),
             7 => {
-                self.setup_key(ui,"igdb_client_id","Game information · Client ID","IGDB uses your own Twitch application. Register an application, then save its Client ID.","https://dev.twitch.tv/console/apps");
-                self.setup_key(ui,"igdb_token","Game information · Access token","Save your Twitch app access token. If it expires, replace it here. Keep the application secret out of BOHCA.","https://api-docs.igdb.com/#account-creation");
+                self.setup_key(
+                    ui,
+                    "igdb_client_id",
+                    "Game information Â· Client ID",
+                    "IGDB uses your own Twitch application. Register an application, then save its Client ID.",
+                    "https://dev.twitch.tv/console/apps",
+                );
+                self.setup_key(
+                    ui,
+                    "igdb_token",
+                    "Game information Â· Access token",
+                    "Save your Twitch app access token. If it expires, replace it here. Keep the application secret out of BOHCA.",
+                    "https://api-docs.igdb.com/#account-creation",
+                );
             }
             8 => {
-                self.setup_key(ui,"steam_key","Steam account inventory","Steam OpenID identifies your account. Listing owned games also needs your API key and public game details.","https://steamcommunity.com/dev/apikey");
+                self.setup_key(
+                    ui,
+                    "steam_key",
+                    "Steam account inventory",
+                    "Steam OpenID identifies your account. Listing owned games also needs your API key and public game details.",
+                    "https://steamcommunity.com/dev/apikey",
+                );
                 ui.label("SteamID64");
                 ui.add(
                     egui::TextEdit::singleline(&mut self.settings.steam_id)
@@ -107,37 +196,51 @@ impl App {
                 "Discover your installed games",
                 "Scan one source at a time. Existing accounts and manual edits stay intact.",
                 |ui| {
-                    for source in [
-                        Source::Steam,
-                        Source::Epic,
-                        Source::Gog,
-                        Source::Amazon,
-                        Source::Ubisoft,
-                        Source::BattleNet,
-                        Source::Itch,
-                        Source::Ea,
-                        Source::Rockstar,
-                    ] {
-                        let busy = self
-                            .data
-                            .sources
-                            .iter()
-                            .any(|s| s.source == source.key() && s.state == "running");
-                        if ui
-                            .add_enabled(
-                                !busy,
-                                egui::Button::new(format!("Scan {} installations", source.name())),
-                            )
-                            .clicked()
-                        {
-                            self.send(Command::Scan(source));
+                    ui.label(
+                        RichText::new(format!(
+                            "ðŸŽ® {} games currently discovered in your library",
+                            self.data.games.len()
+                        ))
+                        .strong(),
+                    );
+                    ui.add_space(10.);
+                    ui.horizontal_wrapped(|ui| {
+                        for source in [
+                            Source::Steam,
+                            Source::Epic,
+                            Source::Gog,
+                            Source::Amazon,
+                            Source::Ubisoft,
+                            Source::BattleNet,
+                            Source::Itch,
+                            Source::Ea,
+                            Source::Rockstar,
+                        ] {
+                            let busy = self
+                                .data
+                                .sources
+                                .iter()
+                                .any(|s| s.source == source.key() && s.state == "running");
+                            if ui
+                                .add_enabled(
+                                    !busy,
+                                    egui::Button::new(format!(
+                                        "Scan {} installations",
+                                        source.name()
+                                    )),
+                                )
+                                .clicked()
+                            {
+                                self.send(Command::Scan(source));
+                            }
                         }
-                    }
+                    });
+                    ui.add_space(10.);
                     if ui.button("Choose Xbox / Windows applications").clicked() {
                         self.send(Command::Packages);
                     }
-                    ui.label(format!("{} games in your library", self.data.games.len()));
-                    library_tools::accordion("itch.io · optional account key").show(ui, |ui| {
+                    ui.add_space(10.);
+                    library_tools::accordion("itch.io Â· optional account key").show(ui, |ui| {
                         self.setup_key(
                             ui,
                             "itch_key",
@@ -154,6 +257,7 @@ impl App {
                             "https://itch.io/user/settings/applications",
                         );
                     });
+                    ui.add_space(8.);
                     ui.checkbox(
                         &mut self.settings.sync_on_start,
                         "Discover Steam installations when BOHCA starts",
@@ -162,12 +266,29 @@ impl App {
             ),
             _ => group(
                 ui,
-                "Your library is ready",
+                "Your library is ready!",
                 "Complete missing metadata for the entire library with one action.",
                 |ui| {
                     ui.label("BOHCA uses existing provider IDs and unique exact title matches. Ambiguous games remain available for manual review. Locked artwork and your edits are protected.");
+                    ui.add_space(8.);
                     self.metadata_action(ui);
-                    if ui.button("Finish setup & open library").clicked() {
+                    ui.add_space(16.);
+                    let (rect, response) =
+                        ui.allocate_exact_size(egui::vec2(240., 44.), egui::Sense::click());
+                    let fill = if response.hovered() {
+                        ui.visuals().selection.stroke.color
+                    } else {
+                        ui.visuals().selection.bg_fill
+                    };
+                    ui.painter().rect_filled(rect, 8., fill);
+                    ui.painter().text(
+                        rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        "Open My Library",
+                        egui::FontId::new(16., egui::FontFamily::Name("BOHCA Strong".into())),
+                        Color32::WHITE,
+                    );
+                    if response.clicked() {
                         self.settings.setup_complete = true;
                         self.send(Command::Settings(self.settings.clone()));
                         self.surface = Surface::Library;
@@ -178,31 +299,44 @@ impl App {
     }
     pub(super) fn setup_navigation(&mut self, ui: &mut egui::Ui) {
         let step = self.settings.setup_step.min(STEPS.len() - 1);
-        ui.add_space(8.);
-        ui.horizontal_wrapped(|ui| {
+        ui.add_space(12.);
+        ui.horizontal(|ui| {
             if ui
-                .add_enabled(step > 0, egui::Button::new("Back"))
+                .add_enabled(
+                    step > 0,
+                    egui::Button::new("← Back").min_size(egui::vec2(80., 34.)),
+                )
                 .clicked()
             {
                 self.advance_setup(step.saturating_sub(1));
             }
-            if step + 1 < STEPS.len() {
-                if ui.button("Save & continue").clicked() {
-                    self.advance_setup(step + 1);
-                }
-                if ui.button("Skip this step").clicked() {
-                    self.advance_setup(step + 1);
-                }
+            if step + 1 < STEPS.len() && ui.small_button("Skip this step").clicked() {
+                self.advance_setup(step + 1);
             }
-            egui::ComboBox::from_id_salt("setup-jump")
-                .selected_text("Go to step…")
-                .show_ui(ui, |ui| {
-                    for (i, title) in STEPS.iter().enumerate() {
-                        if ui.selectable_label(i == step, *title).clicked() {
-                            self.advance_setup(i);
-                        }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if step + 1 < STEPS.len() {
+                    let next_label = format!("Continue to {} →", STEPS[step + 1]);
+                    if ui
+                        .add(
+                            egui::Button::new(RichText::new(next_label).strong())
+                                .min_size(egui::vec2(140., 34.)),
+                        )
+                        .clicked()
+                    {
+                        self.advance_setup(step + 1);
                     }
-                });
+                } else if ui
+                    .add(
+                        egui::Button::new(RichText::new("Finish Setup ->").strong())
+                            .min_size(egui::vec2(140., 34.)),
+                    )
+                    .clicked()
+                {
+                    self.settings.setup_complete = true;
+                    self.send(Command::Settings(self.settings.clone()));
+                    self.surface = Surface::Library;
+                }
+            });
         });
     }
     fn advance_setup(&mut self, step: usize) {
@@ -230,8 +364,6 @@ impl App {
                     )));
                 }
             });
-            // One explicit slot per input prevents a token being saved under a
-            // different integration when moving between setup steps.
             let id = egui::Id::unique(("setup-secret", slot));
             let mut value = ui
                 .ctx()
@@ -267,7 +399,7 @@ pub(super) fn key_instructions(ui: &mut egui::Ui, slot: &str, url: &str) {
             "Open SteamGridDB API keys",
             &[
                 "Sign in to SteamGridDB with your Steam account.",
-                "Open Profile → Preferences → API. Copy your API key (generate one if needed).",
+                "Open Profile â†’ Preferences â†’ API. Copy your API key (generate one if needed).",
                 "Paste the key into the field above and choose Save securely. Covers and other artwork are now available.",
             ],
         ),
@@ -282,7 +414,7 @@ pub(super) fn key_instructions(ui: &mut egui::Ui, slot: &str, url: &str) {
         "igdb_token" => (
             "Open IGDB account & token guide",
             &[
-                "Use the same Twitch application's Client ID and Client Secret from Manage → New Secret.",
+                "Use the same Twitch application's Client ID and Client Secret from Manage â†’ New Secret.",
                 "Follow the official token guide below: send a POST to https://id.twitch.tv/oauth2/token with client_id, client_secret and grant_type=client_credentials.",
                 "Copy only access_token from the response into the field above and save it. Replace it here when it expires; BOHCA does not need your Client Secret.",
             ],
@@ -292,13 +424,13 @@ pub(super) fn key_instructions(ui: &mut egui::Ui, slot: &str, url: &str) {
             &[
                 "Sign in to Steam on the official key page. Copy the existing key, or complete the registration form if offered.",
                 "Paste the Key value below and save it. Steam sign-in alone does not supply an API key.",
-                "In Steam → Edit Profile → Privacy Settings, make Game details Public. Then check your SteamID64 below and sync owned games.",
+                "In Steam â†’ Edit Profile â†’ Privacy Settings, make Game details Public. Then check your SteamID64 below and sync owned games.",
             ],
         ),
         "itch_key" => (
             "Open itch.io API keys",
             &[
-                "Sign in to itch.io and open User Settings → API keys.",
+                "Sign in to itch.io and open User Settings â†’ API keys.",
                 "Click Generate new API key, then copy the generated key string.",
                 "Paste the key above and save it in Windows Credential Manager. Then use Sync itch.io owned library in Accounts or Sources.",
             ],
@@ -322,7 +454,7 @@ pub(super) fn key_instructions(ui: &mut egui::Ui, slot: &str, url: &str) {
         ui.label(format!("{}. {step}", index + 1));
     }
     if slot == "igdb_token" {
-        ui.hyperlink_to("Twitch · Create an app access token", "https://dev.twitch.tv/docs/authentication/getting-tokens-oauth/#client-credentials-grant-flow");
+        ui.hyperlink_to("Twitch Â· Create an app access token", "https://dev.twitch.tv/docs/authentication/getting-tokens-oauth/#client-credentials-grant-flow");
     }
     ui.add_space(12.);
 }
@@ -333,7 +465,7 @@ pub(super) fn store_market(ui: &mut egui::Ui, market: &mut String) {
             .selected_text(market.as_str())
             .show_ui(ui, |ui| {
                 for (code, label) in [
-                    ("TR", "Türkiye"),
+                    ("TR", "TÃ¼rkiye"),
                     ("US", "United States"),
                     ("GB", "United Kingdom"),
                     ("DE", "Germany"),
@@ -364,7 +496,7 @@ fn credential_heading(ui: &mut egui::Ui, slot: &str) {
             include_bytes!("../../assets/providers/steamgriddb.png"),
         ),
         "igdb_client_id" | "igdb_token" => (
-            "IGDB · Twitch",
+            "IGDB Â· Twitch",
             include_bytes!("../../assets/providers/twitch.png"),
         ),
         "steam_key" => ("Steam", include_bytes!("../../assets/providers/steam.png")),

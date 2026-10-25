@@ -9,10 +9,10 @@ impl App {
             .frame(branding::page_frame(ui))
             .show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    ui.heading("Library Statistics & Analytics");
+                    ui.label(RichText::new("Library Statistics & Analytics").heading().size(22.));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
-                            .button("← Back to Library")
+                            .add(egui::Button::new("← Back to Library").min_size(Vec2::new(130., 32.)))
                             .on_hover_text("Return to your games library")
                             .clicked()
                         {
