@@ -565,7 +565,8 @@ impl App {
                                 .assets
                                 .iter()
                                 .find(|a| a.kind == ArtworkKind::Icon)
-                                .map(|a| a.thumbnail.clone()),
+                                .map(|a| a.thumbnail.clone())
+                                .or_else(|| g.thumbnail.clone()),
                         })
                         .collect();
                     self.missing_artwork_count =
@@ -862,10 +863,7 @@ impl App {
             !collapsed,
             duration,
         );
-        let width = egui::lerp(
-            64.0..=if self.settings.grid { 216.0 } else { 280.0 },
-            expanded,
-        );
+        let width = egui::lerp(64.0..=260.0, expanded);
         let compact = width < 170.;
         let brand_color = ui.visuals().selection.stroke.color;
         egui::Panel::left("navigation")
@@ -873,39 +871,28 @@ impl App {
             .exact_size(width)
             .show(ui, |ui| {
                 let (header, _) = ui.allocate_exact_size(
-                    egui::vec2(ui.available_width(), 68.),
+                    egui::vec2(ui.available_width(), 56.),
                     egui::Sense::hover(),
                 );
                 if !compact {
                     ui.painter().text(
-                        header.center() - egui::vec2(20., 0.),
-                        egui::Align2::CENTER_CENTER,
+                        header.left_center() + egui::vec2(16., 0.),
+                        egui::Align2::LEFT_CENTER,
                         "BOHCA",
-                        egui::FontId::new(25., egui::FontFamily::Name("BOHCA Strong".into())),
-                        brand_color,
-                    );
-                } else {
-                    ui.painter().text(
-                        egui::pos2(header.center().x, header.top() + 13.),
-                        egui::Align2::CENTER_CENTER,
-                        "B",
-                        egui::FontId::new(20., egui::FontFamily::Name("BOHCA Strong".into())),
+                        egui::FontId::new(22., egui::FontFamily::Name("BOHCA Strong".into())),
                         brand_color,
                     );
                 }
-                let toggle = egui::Rect::from_min_size(
-                    egui::pos2(
-                        if compact {
-                            header.center().x - 18.
-                        } else {
-                            header.right() - 38.
-                        },
-                        header.top() + if compact { 29. } else { 16. },
-                    ),
-                    Vec2::splat(36.),
+                let toggle_rect = egui::Rect::from_center_size(
+                    if compact {
+                        header.center()
+                    } else {
+                        egui::pos2(header.right() - 22., header.center().y)
+                    },
+                    Vec2::splat(32.),
                 );
                 {
-                    let mut toggle_ui = ui.new_child(egui::UiBuilder::new().max_rect(toggle));
+                    let mut toggle_ui = ui.new_child(egui::UiBuilder::new().max_rect(toggle_rect));
                     let ui = &mut toggle_ui;
                     if icons::button(
                         ui,
@@ -929,7 +916,7 @@ impl App {
                         self.send(Command::Settings(self.settings.clone()));
                     }
                 }
-                ui.add_space(6.);
+                ui.add_space(4.);
                 for (surface, label, icon) in [
                     (Surface::Library, "Library", icons::Icon::Library),
                     (Surface::Stats, "Library stats", icons::Icon::Stats),
@@ -947,7 +934,7 @@ impl App {
                         }
                     }
                 }
-                if width < 200. {
+                if width < 180. {
                     return;
                 }
                 if !self.settings.grid
@@ -981,9 +968,9 @@ impl App {
                                 |ui| {
                                     if ui
                                         .small_button(if self.show_new_collection {
-                                            "✖"
+                                            "Cancel"
                                         } else {
-                                            "➕ New"
+                                            "+ New"
                                         })
                                         .clicked()
                                     {
@@ -998,9 +985,9 @@ impl App {
                                 ui.add(
                                     egui::TextEdit::singleline(&mut self.new_collection_input)
                                         .hint_text("Collection name…")
-                                        .desired_width(110.),
+                                        .desired_width((ui.available_width() - 56.).max(80.)),
                                 );
-                                if ui.button("Create").clicked()
+                                if ui.button("Add").clicked()
                                     && !self.new_collection_input.trim().is_empty()
                                 {
                                     let name = self.new_collection_input.trim().to_string();
@@ -1026,21 +1013,9 @@ impl App {
                                 .count();
                             let is_selected = self.library_filters.tag == *tag
                                 && self.surface == Surface::Library;
-                            if ui
-                                .selectable_label(is_selected, format!("📁 {} ({})", tag, count))
-                                .clicked()
-                            {
-                                if is_selected {
-                                    self.library_filters.tag.clear();
-                                } else {
-                                    self.library_filters.tag = tag.clone();
-                                }
-                                self.surface = Surface::Library;
-                                self.refilter();
-                            }
+                            self.sidebar_tag_row(ui, tag, count, is_selected);
                         }
                         ui.add_space(8.);
-                        ui.add_space(4.);
                         library_tools::accordion("More collections").show(ui, |ui| {
                             for preset in Preset::ALL {
                                 if [
@@ -1049,19 +1024,15 @@ impl App {
                                     Preset::Favorites,
                                     Preset::Recent,
                                     Preset::Unplayed,
+                                    Preset::ReadyToPlay,
+                                    Preset::QuickBites,
+                                    Preset::EpicJourneys,
                                 ]
                                 .contains(&preset)
                                 {
                                     continue;
                                 }
-                                if ui
-                                    .selectable_label(self.preset == preset, preset.label())
-                                    .clicked()
-                                {
-                                    self.preset = preset;
-                                    self.surface = Surface::Library;
-                                    self.refilter();
-                                }
+                                self.sidebar_preset_row(ui, preset, icons::Icon::Library);
                             }
                         });
                         if !self.settings.saved_filters.is_empty() {
@@ -1140,9 +1111,13 @@ impl App {
             _ => self.data.games.len(),
         }
     }
-    fn sidebar_preset_row(&mut self, ui: &mut egui::Ui, preset: Preset, icon: icons::Icon) {
-        let count = self.preset_count(preset);
-        let is_selected = self.preset == preset;
+    fn sidebar_row_layout(
+        ui: &mut egui::Ui,
+        icon: icons::Icon,
+        label: &str,
+        count: usize,
+        is_selected: bool,
+    ) -> egui::Response {
         let width = ui.available_width();
         let height = 32.;
         let (rect, response) =
@@ -1177,32 +1152,15 @@ impl App {
         };
         icons::paint(ui, icon, icon_rect, icon_color);
 
-        let text_color = if is_selected {
-            if ui.visuals().dark_mode {
-                ui.visuals().selection.stroke.color
-            } else {
-                ui.visuals().text_color()
-            }
-        } else {
-            ui.visuals().text_color()
-        };
-        let label_font = egui::FontId::new(14., egui::FontFamily::Name("BOHCA Strong".into()));
-        ui.painter().text(
-            egui::pos2(rect.left() + 36., rect.center().y),
-            egui::Align2::LEFT_CENTER,
-            preset.label(),
-            label_font,
-            text_color,
-        );
-
+        // Safe right-aligned count pill badge: clamped and buffered so it never overflows or clips
         let count_str = count.to_string();
-        let badge_font = egui::FontId::proportional(11.5);
-        let galley =
+        let badge_font = egui::FontId::proportional(11.0);
+        let count_galley =
             ui.painter()
                 .layout_no_wrap(count_str, badge_font, ui.visuals().weak_text_color());
-        let pill_w = (galley.size().x + 12.).max(20.);
+        let pill_w = (count_galley.size().x + 12.).max(22.);
         let pill_rect = egui::Rect::from_center_size(
-            egui::pos2(rect.right() - (pill_w / 2. + 8.), rect.center().y),
+            egui::pos2(rect.right() - (pill_w / 2. + 6.), rect.center().y),
             egui::vec2(pill_w, 18.),
         );
         let pill_bg = if is_selected {
@@ -1213,10 +1171,10 @@ impl App {
         ui.painter().rect_filled(pill_rect, 9.0, pill_bg);
         ui.painter().galley(
             egui::pos2(
-                pill_rect.center().x - galley.size().x / 2.,
-                pill_rect.center().y - galley.size().y / 2.,
+                pill_rect.center().x - count_galley.size().x / 2.,
+                pill_rect.center().y - count_galley.size().y / 2.,
             ),
-            galley,
+            count_galley,
             if is_selected {
                 ui.visuals().text_color()
             } else {
@@ -1224,8 +1182,55 @@ impl App {
             },
         );
 
+        // Text label layout bounded to prevent any overlap with the count badge
+        let text_color = if is_selected {
+            if ui.visuals().dark_mode {
+                ui.visuals().selection.stroke.color
+            } else {
+                ui.visuals().text_color()
+            }
+        } else {
+            ui.visuals().text_color()
+        };
+        let label_font = egui::FontId::new(13.5, egui::FontFamily::Name("BOHCA Strong".into()));
+        let max_text_w = (pill_rect.left() - (rect.left() + 36.) - 6.).max(40.);
+        let label_galley =
+            ui.painter()
+                .layout(label.to_string(), label_font, text_color, max_text_w);
+        ui.painter().galley(
+            egui::pos2(
+                rect.left() + 36.,
+                rect.center().y - label_galley.size().y / 2.,
+            ),
+            label_galley,
+            text_color,
+        );
+
+        response
+    }
+
+    fn sidebar_preset_row(&mut self, ui: &mut egui::Ui, preset: Preset, icon: icons::Icon) {
+        let count = self.preset_count(preset);
+        let is_selected = self.preset == preset && self.surface == Surface::Library;
+        let response = Self::sidebar_row_layout(ui, icon, preset.label(), count, is_selected);
         if response.clicked() {
             self.preset = preset;
+            self.surface = Surface::Library;
+            self.library_scroll_offset = 0.;
+            self.restore_library_scroll = true;
+            self.refilter();
+        }
+    }
+
+    fn sidebar_tag_row(&mut self, ui: &mut egui::Ui, tag: &str, count: usize, is_selected: bool) {
+        let response =
+            Self::sidebar_row_layout(ui, icons::Icon::Collections, tag, count, is_selected);
+        if response.clicked() {
+            if is_selected {
+                self.library_filters.tag.clear();
+            } else {
+                self.library_filters.tag = tag.to_string();
+            }
             self.surface = Surface::Library;
             self.library_scroll_offset = 0.;
             self.restore_library_scroll = true;

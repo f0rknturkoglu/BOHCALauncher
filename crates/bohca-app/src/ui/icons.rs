@@ -107,7 +107,7 @@ impl Icon {
         }
     }
 }
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Assets {
     icons: HashMap<String, egui::TextureHandle>,
     providers: HashMap<(Source, u16), egui::TextureHandle>,
@@ -223,6 +223,10 @@ pub(super) fn install(ctx: &egui::Context) {
             for &(icon, bytes) in icons {
                 load(&ctx, &mut assets, icon.key(), bytes);
             }
+            // Publish UI icons immediately so navigation/sidebar never renders blank while provider logos resize
+            ctx.data_mut(|d| d.insert_temp(registry_id(), Arc::new(assets.clone())));
+            ctx.request_repaint();
+
             for source in Source::ALL {
                 if let Some(bytes) = super::branding::provider_bytes(source)
                     && let Ok(image) = image::load_from_memory(bytes)
@@ -312,24 +316,133 @@ pub(super) fn paint(ui: &egui::Ui, icon: Icon, rect: egui::Rect, color: Color32)
             egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
             color,
         );
-    } else if icon == Icon::Stats {
-        let s = rect.height() / 16.0;
-        let c = rect.center();
-        let b1 = egui::Rect::from_min_max(
-            c + egui::vec2(-6.0 * s, 1.0 * s),
-            c + egui::vec2(-2.5 * s, 6.5 * s),
-        );
-        let b2 = egui::Rect::from_min_max(
-            c + egui::vec2(-1.5 * s, -3.5 * s),
-            c + egui::vec2(2.0 * s, 6.5 * s),
-        );
-        let b3 = egui::Rect::from_min_max(
-            c + egui::vec2(3.0 * s, -6.5 * s),
-            c + egui::vec2(6.5 * s, 6.5 * s),
-        );
-        ui.painter().rect_filled(b1, 1.0 * s, color);
-        ui.painter().rect_filled(b2, 1.0 * s, color);
-        ui.painter().rect_filled(b3, 1.0 * s, color);
+        return;
+    }
+    // High-fidelity vector fallbacks so no icon ever appears blank or missing
+    let stroke = egui::Stroke::new(1.8, color);
+    let c = rect.center();
+    let s = rect.height() / 16.0;
+    match icon {
+        Icon::Stats => {
+            let b1 = egui::Rect::from_min_max(
+                c + egui::vec2(-6.0 * s, 1.0 * s),
+                c + egui::vec2(-2.5 * s, 6.5 * s),
+            );
+            let b2 = egui::Rect::from_min_max(
+                c + egui::vec2(-1.5 * s, -3.5 * s),
+                c + egui::vec2(2.0 * s, 6.5 * s),
+            );
+            let b3 = egui::Rect::from_min_max(
+                c + egui::vec2(3.0 * s, -6.5 * s),
+                c + egui::vec2(6.5 * s, 6.5 * s),
+            );
+            ui.painter().rect_filled(b1, 1.0 * s, color);
+            ui.painter().rect_filled(b2, 1.0 * s, color);
+            ui.painter().rect_filled(b3, 1.0 * s, color);
+        }
+        Icon::Library => {
+            let r1 = egui::Rect::from_min_max(
+                c + egui::vec2(-6.0 * s, -6.0 * s),
+                c + egui::vec2(-2.0 * s, 6.0 * s),
+            );
+            let r2 = egui::Rect::from_min_max(
+                c + egui::vec2(-s, -6.0 * s),
+                c + egui::vec2(2.5 * s, 6.0 * s),
+            );
+            let r3 = egui::Rect::from_min_max(
+                c + egui::vec2(3.5 * s, -6.0 * s),
+                c + egui::vec2(6.5 * s, 6.0 * s),
+            );
+            ui.painter()
+                .rect_stroke(r1, 1.0, stroke, egui::StrokeKind::Inside);
+            ui.painter()
+                .rect_stroke(r2, 1.0, stroke, egui::StrokeKind::Inside);
+            ui.painter()
+                .rect_stroke(r3, 1.0, stroke, egui::StrokeKind::Inside);
+        }
+        Icon::Play => {
+            let p1 = c + egui::vec2(-4.0 * s, -5.5 * s);
+            let p2 = c + egui::vec2(5.5 * s, 0.0);
+            let p3 = c + egui::vec2(-4.0 * s, 5.5 * s);
+            ui.painter().add(egui::Shape::convex_polygon(
+                vec![p1, p2, p3],
+                color,
+                egui::Stroke::NONE,
+            ));
+        }
+        Icon::Clock => {
+            ui.painter().circle_stroke(c, 6.5 * s, stroke);
+            ui.painter()
+                .line_segment([c, c + egui::vec2(0.0, -3.5 * s)], stroke);
+            ui.painter()
+                .line_segment([c, c + egui::vec2(3.0 * s, 0.0)], stroke);
+        }
+        Icon::Installed => {
+            ui.painter().circle_stroke(c, 6.5 * s, stroke);
+            let p1 = c + egui::vec2(-3.5 * s, 0.0);
+            let p2 = c + egui::vec2(-s, 2.5 * s);
+            let p3 = c + egui::vec2(4.0 * s, -2.5 * s);
+            ui.painter().line_segment([p1, p2], stroke);
+            ui.painter().line_segment([p2, p3], stroke);
+        }
+        Icon::Heart | Icon::HeartFilled => {
+            let top_left = c + egui::vec2(-2.5 * s, -2.5 * s);
+            let top_right = c + egui::vec2(2.5 * s, -2.5 * s);
+            ui.painter().circle_filled(top_left, 3.2 * s, color);
+            ui.painter().circle_filled(top_right, 3.2 * s, color);
+            let p1 = c + egui::vec2(-5.5 * s, -s);
+            let p2 = c + egui::vec2(5.5 * s, -s);
+            let p3 = c + egui::vec2(0.0, 5.5 * s);
+            ui.painter().add(egui::Shape::convex_polygon(
+                vec![p1, p2, p3],
+                color,
+                egui::Stroke::NONE,
+            ));
+        }
+        Icon::Collections => {
+            let r1 = egui::Rect::from_min_max(
+                c + egui::vec2(-6.0 * s, -5.5 * s),
+                c + egui::vec2(6.0 * s, -s),
+            );
+            let r2 = egui::Rect::from_min_max(
+                c + egui::vec2(-6.0 * s, s),
+                c + egui::vec2(6.0 * s, 5.5 * s),
+            );
+            ui.painter()
+                .rect_stroke(r1, 1.5, stroke, egui::StrokeKind::Inside);
+            ui.painter()
+                .rect_stroke(r2, 1.5, stroke, egui::StrokeKind::Inside);
+        }
+        Icon::Connections => {
+            ui.painter()
+                .circle_stroke(c + egui::vec2(-4.0 * s, 0.0), 3.0 * s, stroke);
+            ui.painter()
+                .circle_stroke(c + egui::vec2(4.0 * s, 0.0), 3.0 * s, stroke);
+            ui.painter().line_segment(
+                [c + egui::vec2(-s, 0.0), c + egui::vec2(s, 0.0)],
+                stroke,
+            );
+        }
+        Icon::Health => {
+            let p1 = c + egui::vec2(-6.0 * s, 0.0);
+            let p2 = c + egui::vec2(-2.0 * s, 0.0);
+            let p3 = c + egui::vec2(-0.5 * s, -5.0 * s);
+            let p4 = c + egui::vec2(1.0 * s, 5.0 * s);
+            let p5 = c + egui::vec2(2.5 * s, 0.0);
+            let p6 = c + egui::vec2(6.0 * s, 0.0);
+            ui.painter().line_segment([p1, p2], stroke);
+            ui.painter().line_segment([p2, p3], stroke);
+            ui.painter().line_segment([p3, p4], stroke);
+            ui.painter().line_segment([p4, p5], stroke);
+            ui.painter().line_segment([p5, p6], stroke);
+        }
+        Icon::Settings => {
+            ui.painter().circle_stroke(c, 5.5 * s, stroke);
+            ui.painter().circle_filled(c, 2.2 * s, color);
+        }
+        _ => {
+            ui.painter().circle_stroke(c, 5.0 * s, stroke);
+        }
     }
 }
 pub(super) fn button(ui: &mut egui::Ui, icon: Icon, label: &str, selected: bool) -> egui::Response {

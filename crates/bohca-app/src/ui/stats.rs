@@ -397,11 +397,29 @@ impl App {
                     .filter(|g| !g.description.trim().is_empty())
                     .count();
 
+                let avail = ui.available_width();
+                let card_w = if avail > 560. {
+                    (avail - 16.0) / 2.0
+                } else {
+                    avail - 8.0
+                };
                 ui.horizontal_wrapped(|ui| {
-                    coverage_bar(ui, "Cover Artwork (Grids)", grid_covers, total_games);
-                    coverage_bar(ui, "Hero Backgrounds", hero_backgrounds, total_games);
-                    coverage_bar(ui, "Clear Logos", logos, total_games);
-                    coverage_bar(ui, "Descriptions", descriptions, total_games);
+                    coverage_bar(
+                        ui,
+                        card_w,
+                        "Cover Artwork (Grids)",
+                        grid_covers,
+                        total_games,
+                    );
+                    coverage_bar(
+                        ui,
+                        card_w,
+                        "Hero Backgrounds",
+                        hero_backgrounds,
+                        total_games,
+                    );
+                    coverage_bar(ui, card_w, "Clear Logos", logos, total_games);
+                    coverage_bar(ui, card_w, "Descriptions", descriptions, total_games);
                 });
 
                 ui.add_space(10.);
@@ -530,7 +548,7 @@ fn duration_tag(ui: &mut egui::Ui, title: &str, count: usize, color: Color32) {
         });
 }
 
-fn coverage_bar(ui: &mut egui::Ui, label: &str, count: usize, total: usize) {
+fn coverage_bar(ui: &mut egui::Ui, width: f32, label: &str, count: usize, total: usize) {
     let pct = if total > 0 {
         (count as f32 / total as f32 * 100.0).round() as u32
     } else {
@@ -538,26 +556,32 @@ fn coverage_bar(ui: &mut egui::Ui, label: &str, count: usize, total: usize) {
     };
     egui::Frame::new()
         .fill(ui.visuals().faint_bg_color)
-        .corner_radius(6)
-        .inner_margin(egui::Margin::symmetric(10, 8))
+        .corner_radius(8)
+        .stroke(egui::Stroke::new(
+            1.0,
+            ui.visuals().widgets.noninteractive.bg_stroke.color,
+        ))
+        .inner_margin(egui::Margin::symmetric(12, 10))
         .show(ui, |ui| {
+            ui.set_width(width);
             ui.vertical(|ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(label).small());
+                    ui.label(RichText::new(label).strong().size(13.));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(
                             RichText::new(format!("{pct}% ({count}/{total})"))
-                                .strong()
-                                .small(),
+                                .small()
+                                .weak(),
                         );
                     });
                 });
-                ui.add_space(3.0);
+                ui.add_space(8.0);
+                let bar_w = (width - 24.0).max(180.0);
                 let (rect, _) =
-                    ui.allocate_exact_size(egui::vec2(220.0, 6.0), egui::Sense::hover());
+                    ui.allocate_exact_size(egui::vec2(bar_w, 6.0), egui::Sense::hover());
                 ui.painter()
                     .rect_filled(rect, 3.0, Color32::from_black_alpha(40));
-                let filled_w = rect.width() * (pct as f32 / 100.0);
+                let filled_w = (rect.width() * (pct as f32 / 100.0)).clamp(0.0, rect.width());
                 if filled_w > 0.0 {
                     let filled_rect = egui::Rect::from_min_max(
                         rect.min,
