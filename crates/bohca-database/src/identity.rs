@@ -41,16 +41,21 @@ impl Database {
             })
             .collect();
         let mut report = identity::candidates(&records);
+        let mut decisions: HashMap<(String, String), String> = HashMap::new();
         let mut q = self.conn.prepare_cached(
-            "SELECT decision FROM identity_decisions WHERE left_catalog=?1 AND right_catalog=?2",
+            "SELECT left_catalog, right_catalog, decision FROM identity_decisions",
         )?;
+        for row in q.query_map([], |r| Ok(((r.get(0)?, r.get(1)?), r.get(2)?)))? {
+            let (key, dec) = row?;
+            decisions.insert(key, dec);
+        }
         for candidate in &mut report.candidates {
-            candidate.decision = q
-                .query_row(
-                    params![candidate.left.catalog_id, candidate.right.catalog_id],
-                    |r| r.get(0),
-                )
-                .optional()?;
+            candidate.decision = decisions
+                .get(&(
+                    candidate.left.catalog_id.clone(),
+                    candidate.right.catalog_id.clone(),
+                ))
+                .cloned();
         }
         report
             .candidates

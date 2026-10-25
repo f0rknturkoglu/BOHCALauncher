@@ -141,6 +141,14 @@ impl Database {
         conn.execute("UPDATE store_accounts SET state='NeedsUserAction' WHERE connection_mode IN('legendary','gog_web','epic_native','amazon_native','xbox_store','itch_api') AND state IN('Connected','Connecting','Refreshing')",[])?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
+        conn.pragma_update(None, "cache_size", -64000)?;
+        conn.pragma_update(None, "mmap_size", 268435456)?;
+        conn.pragma_update(None, "temp_store", "MEMORY")?;
+        conn.execute_batch(
+            "CREATE INDEX IF NOT EXISTS idx_play_sessions_game_state ON play_sessions(game_id, state, duration_seconds);
+             CREATE INDEX IF NOT EXISTS idx_jobs_pending_claim ON jobs(state, available_at, provider, asset_kind, id);
+             CREATE INDEX IF NOT EXISTS idx_metadata_values_provider_fetched ON metadata_values(game_id, field, provider, fetched_at DESC);"
+        )?;
         // Never count downtime as playtime. Interrupted sessions remain visible in exports.
         conn.execute(
             "UPDATE play_sessions SET state='interrupted' WHERE state='running'",
@@ -1019,7 +1027,26 @@ impl Database {
             "Invalid preferred metadata field"
         );
         let tx = self.conn.transaction()?;
-        let mut job=tx.query_row("SELECT id,game_id,provider,state,attempts,error,available_at,asset_kind,generation,selected_url FROM jobs WHERE state='pending' AND attempts<5 AND available_at<=?1 ORDER BY CASE WHEN (provider='hltb' AND ?2='hltb') OR (provider IN('igdb','information') AND ?2='information') OR (provider IN('steamgriddb','artwork') AND asset_kind=?2) THEN 0 ELSE 1 END,id LIMIT 1",params![now(),purpose],map_job).optional()?;
+        let mut job = if let Some(p) = purpose {
+            let (provider_cond, kind_cond) = match p {
+                "hltb" => ("provider='hltb'", "?2='hltb'"),
+                "information" => ("provider IN('igdb','information')", "?2='information'"),
+                _ => ("provider IN('steamgriddb','artwork')", "asset_kind=?2"),
+            };
+            let sql = format!(
+                "SELECT id,game_id,provider,state,attempts,error,available_at,asset_kind,generation,selected_url FROM jobs WHERE state='pending' AND attempts<5 AND available_at<=?1 AND {provider_cond} AND {kind_cond} ORDER BY id LIMIT 1"
+            );
+            tx.query_row(&sql, params![now(), p], map_job).optional()?
+        } else {
+            None
+        };
+        if job.is_none() {
+            job = tx.query_row(
+                "SELECT id,game_id,provider,state,attempts,error,available_at,asset_kind,generation,selected_url FROM jobs WHERE state='pending' AND attempts<5 AND available_at<=?1 ORDER BY id LIMIT 1",
+                params![now()],
+                map_job,
+            ).optional()?;
+        }
         if let Some(job) = &mut job {
             tx.execute("UPDATE jobs SET state='running',attempts=attempts+1,generation=generation+1 WHERE id=?1",[job.id])?;
             job.state = "running".into();

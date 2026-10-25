@@ -10,9 +10,9 @@ use std::{
 };
 
 const GOLD: Color32 = Color32::from_rgb(225, 184, 95);
-const MAX_GRID_TEXTURES: usize = 512;
-const MAX_TEXTURE_BYTES: usize = 160 * 1024 * 1024;
-const MAX_UPLOADS_PER_FRAME: usize = 2;
+const MAX_GRID_TEXTURES: usize = 768;
+const MAX_TEXTURE_BYTES: usize = 384 * 1024 * 1024;
+const MAX_UPLOADS_PER_FRAME: usize = 6;
 
 mod branding;
 mod connection_health;
@@ -231,6 +231,12 @@ impl App {
         branding::install_fonts(&cc.egui_ctx);
         icons::install(&cc.egui_ctx);
         branding::apply_theme_quick(&cc.egui_ctx, true);
+        cc.egui_ctx.tessellation_options_mut(|to| {
+            to.feathering = true;
+            to.feathering_size_in_pixels = 1.0;
+            to.bezier_tolerance = 0.02;
+            to.prerasterized_discs = true;
+        });
         Ok(Self {
             worker: Worker::start(paths.clone(), cc.egui_ctx.clone())?,
             paths,
@@ -404,11 +410,7 @@ impl App {
                 break;
             }
         }
-        let handle = ctx.load_texture(
-            path.display().to_string(),
-            image,
-            egui::TextureOptions::LINEAR,
-        );
+        let handle = ctx.load_texture(path.display().to_string(), image, icons::SMOOTH_TEXTURE);
         let size = handle.size_vec2();
         let id = handle.id();
         self.texture_sizes.insert(id, size);

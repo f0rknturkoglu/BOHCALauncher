@@ -278,7 +278,6 @@ impl Providers {
     ) -> Result<MetadataResult> {
         Uuid::parse_str(game_id).context("Invalid canonical game ID")?;
         let url = asset_url(url)?;
-        self.throttle().await;
         let bytes = self
             .receive_bytes(
                 self.client
@@ -306,7 +305,6 @@ impl Providers {
     }
     pub async fn preview(&self, url: &str) -> Result<(usize, usize, Vec<u8>)> {
         let url = asset_url(url)?;
-        self.throttle().await;
         let bytes = self
             .receive_bytes(
                 self.client.get(url).send().await.map_err(safe_http)?,
@@ -520,7 +518,6 @@ pub fn repair_thumbnail(path: &Path) -> Result<()> {
     image
         .thumbnail(max_w, max_h)
         .write_to(&mut temporary, image::ImageFormat::Png)?;
-    temporary.as_file().sync_all()?;
     match temporary.persist_noclobber(path) {
         Ok(_) => Ok(()),
         Err(_) if path.is_file() => Ok(()),
@@ -578,13 +575,11 @@ fn store_asset(
     let thumb = root.join(format!("{key}.png"));
     let mut original = tempfile::NamedTempFile::new_in(root)?;
     original.write_all(bytes)?;
-    original.as_file().sync_all()?;
     let mut thumbnail = tempfile::NamedTempFile::new_in(root)?;
     let (width, height) = kind.thumbnail_size();
     image
         .thumbnail(width, height)
         .write_to(&mut thumbnail, image::ImageFormat::Png)?;
-    thumbnail.as_file().sync_all()?;
     original
         .persist_noclobber(&path)
         .context("Commit original artwork")?;

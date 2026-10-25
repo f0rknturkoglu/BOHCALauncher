@@ -248,7 +248,7 @@ pub(super) fn install(ctx: &egui::Context) {
                             ctx.load_texture(
                                 format!("{}-{pixels}px", provider_key(source)),
                                 color,
-                                egui::TextureOptions::LINEAR,
+                                SMOOTH_TEXTURE,
                             ),
                         );
                     }
@@ -258,6 +258,13 @@ pub(super) fn install(ctx: &egui::Context) {
             ctx.request_repaint();
         });
 }
+pub const SMOOTH_TEXTURE: egui::TextureOptions = egui::TextureOptions {
+    magnification: egui::TextureFilter::Linear,
+    minification: egui::TextureFilter::Linear,
+    wrap_mode: egui::TextureWrapMode::ClampToEdge,
+    mipmap_mode: Some(egui::TextureFilter::Linear),
+};
+
 fn load(ctx: &egui::Context, assets: &mut Assets, key: &str, bytes: &[u8]) {
     if let Ok(image) = image::load_from_memory(bytes) {
         let rgba = image.to_rgba8();
@@ -267,11 +274,7 @@ fn load(ctx: &egui::Context, assets: &mut Assets, key: &str, bytes: &[u8]) {
         );
         assets.icons.insert(
             key.into(),
-            ctx.load_texture(
-                format!("bohca-ui-{key}"),
-                image,
-                egui::TextureOptions::LINEAR,
-            ),
+            ctx.load_texture(format!("bohca-ui-{key}"), image, SMOOTH_TEXTURE),
         );
     }
 }

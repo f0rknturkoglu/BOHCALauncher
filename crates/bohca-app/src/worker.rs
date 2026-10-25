@@ -538,7 +538,12 @@ fn emit(events: &SyncSender<Event>, ctx: &egui::Context, event: Event) {
     let _ = events.send(event);
     ctx.request_repaint();
 }
-fn refresh(db: &Database, events: &SyncSender<Event>, ctx: &egui::Context) -> Result<()> {
+fn refresh(
+    db: &Database,
+    events: &SyncSender<Event>,
+    ctx: &egui::Context,
+    cached_identity: &mut Option<bohca_core::identity::CandidateReport>,
+) -> Result<()> {
     let games = db.library()?;
     let mut counts: HashMap<String, (usize, usize, usize)> = HashMap::new();
     for record in games.iter().flat_map(|g| &g.records) {
@@ -592,7 +597,13 @@ fn refresh(db: &Database, events: &SyncSender<Event>, ctx: &egui::Context) -> Re
             });
         }
     }
-    let identity = db.identity_candidates_for(&games, true)?;
+    let identity = if let Some(existing) = cached_identity.as_ref() {
+        existing.clone()
+    } else {
+        let computed = db.identity_candidates_for(&games, true)?;
+        *cached_identity = Some(computed.clone());
+        computed
+    };
     let suggested = identity
         .candidates
         .iter()
@@ -641,11 +652,7 @@ fn refresh(db: &Database, events: &SyncSender<Event>, ctx: &egui::Context) -> Re
                         g.id.clone(),
                         ArtworkKind::ALL
                             .into_iter()
-                            .filter(|kind| {
-                                !g.assets.iter().any(|a| {
-                                    a.kind == *kind && a.path.is_file() && a.thumbnail.is_file()
-                                })
-                            })
+                            .filter(|kind| !g.assets.iter().any(|a| a.kind == *kind))
                             .collect(),
                     )
                 })
@@ -821,10 +828,11 @@ async fn run(
     let mut cache_running = false;
     let mut last_cache = Instant::now();
     let mut last_access_refresh = Instant::now();
-    let network = Arc::new(Semaphore::new(2));
+    let mut cached_identity: Option<bohca_core::identity::CandidateReport> = None;
+    let network = Arc::new(Semaphore::new(6));
     emit(&events, &ctx, Event::Settings(settings.clone()));
     credentials(&events, &ctx);
-    refresh(&db, &events, &ctx)?;
+    refresh(&db, &events, &ctx, &mut cached_identity)?;
     if settings.sync_on_start {
         start_scan(Source::Steam, &settings, &db, &mut scans, &mut tasks, false)?;
     }
@@ -1217,7 +1225,7 @@ async fn run(
                                 },
                             }Ok(true)
                         })();
-                        match result{Ok(true)=>{if let Err(e)=refresh(&db,&events,&ctx){emit(&events,&ctx,Event::Error(format!("{e:#}")));}},Ok(false)=>{},Err(e)=>emit(&events,&ctx,Event::Error(format!("{e:#}")))}
+                        match result{Ok(true)=>{cached_identity = None; if let Err(e)=refresh(&db,&events,&ctx,&mut cached_identity){emit(&events,&ctx,Event::Error(format!("{e:#}")));}},Ok(false)=>{},Err(e)=>emit(&events,&ctx,Event::Error(format!("{e:#}")))}
                     },
                     task=tasks.join_next(),if !tasks.is_empty()=>{
                         let Some(Ok(task))=task else {continue};
@@ -1248,6 +1256,7 @@ async fn run(
                                 emit(&events,&ctx,Event::AccountProgress(AccountProgress{source,state:AccountState::NotConnected,message:"BOHCA account session cleared. Games and historical observations retained; other launcher sessions are unchanged.".into()}));
                             },
                             Task::AccountSync{run,source,result}=>{
+                                cached_identity = None;
                                 active_accounts.remove(&source);
                                 let cancelled=scans.remove(&source).is_some_and(|c|c.load(Ordering::Relaxed));
                                 if source==Source::Gog {gog_verify=None;}
@@ -1276,6 +1285,7 @@ async fn run(
                                 }
                             },
                             Task::AccountImport{run,source,label,result}=>{
+                                cached_identity = None;
                                 let cancelled=scans.remove(&source).is_some_and(|c|c.load(Ordering::Relaxed));
                                 let result=if cancelled{Err(anyhow::anyhow!("Import cancelled; previous library preserved"))}else{result};
                                 match result {
@@ -1285,6 +1295,7 @@ async fn run(
                                 }
                             },
                             Task::Scan{run,source,allow_large_removals,steam_id,result}=>{
+                                cached_identity = None;
                                 let cancelled=scans.remove(&source).is_some_and(|c|c.load(Ordering::Relaxed));
                                 let result=if cancelled{Err(anyhow::anyhow!("Scan cancelled; previous records retained"))}else{result};
                                 match result {Ok(snapshot)=>{
@@ -1379,9 +1390,9 @@ async fn run(
                             },
                             Task::Session{session,result}=>{match result{Ok(seconds)=>db.end_session(&session,Some(seconds))?,Err(e)=>{db.end_session(&session,None)?;return Err(e);}}},
                             Task::Thumbnail{path,result}=>{emit(&events,&ctx,Event::Thumbnail{path,result:result.map_err(|e|format!("{e:#}"))});return Ok(false);},
-                            Task::File{action,path}=>{if let Some(path)=path {if matches!(action,FileAction::Import|FileAction::Restore){metadata_plan=None;emit(&events,&ctx,Event::MetadataActivity(false));ensure!(!cache_running,"Wait for cache maintenance before importing or restoring");}match action{FileAction::Export=>db.export_json(&path)?,FileAction::Import=>{db.import_json(&path)?;},FileAction::Backup=>db.backup(&path)?,FileAction::Restore=>{ensure!(jobs.is_empty()&&scans.is_empty(),"Cancel active operations before restoring");let recovery=paths.backups.join(format!("before-restore-{}-{}.sqlite3",now(),Uuid::new_v4()));db.restore(&path,&recovery)?;settings=db.settings()?;emit(&events,&ctx,Event::Settings(settings.clone()));}}emit(&events,&ctx,Event::Notice(format!("Completed: {}",path.display())));}},
+                            Task::File{action,path}=>{cached_identity = None; if let Some(path)=path {if matches!(action,FileAction::Import|FileAction::Restore){metadata_plan=None;emit(&events,&ctx,Event::MetadataActivity(false));ensure!(!cache_running,"Wait for cache maintenance before importing or restoring");}match action{FileAction::Export=>db.export_json(&path)?,FileAction::Import=>{db.import_json(&path)?;},FileAction::Backup=>db.backup(&path)?,FileAction::Restore=>{ensure!(jobs.is_empty()&&scans.is_empty(),"Cancel active operations before restoring");let recovery=paths.backups.join(format!("before-restore-{}-{}.sqlite3",now(),Uuid::new_v4()));db.restore(&path,&recovery)?;settings=db.settings()?;emit(&events,&ctx,Event::Settings(settings.clone()));}}emit(&events,&ctx,Event::Notice(format!("Completed: {}",path.display())));}},
                         }Ok(true)})();
-                        match result {Ok(true)=>{if let Err(e)=refresh(&db,&events,&ctx){emit(&events,&ctx,Event::Error(format!("{e:#}")));}},Ok(false)=>{},Err(e)=>emit(&events,&ctx,Event::Error(format!("{e:#}")))}
+                        match result {Ok(true)=>{if let Err(e)=refresh(&db,&events,&ctx,&mut cached_identity){emit(&events,&ctx,Event::Error(format!("{e:#}")));}},Ok(false)=>{},Err(e)=>emit(&events,&ctx,Event::Error(format!("{e:#}")))}
                     },
                     _=interval.tick()=>{
                         if !cfg!(test) && (settings.check_connections_on_start || health_pending.has_requested()) && last_health.elapsed()>=Duration::from_secs(5) {
@@ -1395,7 +1406,7 @@ async fn run(
                             match automatic_metadata::queue(&mut db,options,health_pending.results(),now()) {
                                 Ok(queued) if queued>0=>{
                                     tracing::info!(queued,"Automatic library care queued missing fields");
-                                    refresh(&db,&events,&ctx)?;
+                                    refresh(&db,&events,&ctx,&mut cached_identity)?;
                                 },
                                 Ok(_)=>{},
                                 Err(error)=>tracing::warn!(error=%error,"Automatic metadata planning deferred"),
@@ -1405,7 +1416,7 @@ async fn run(
                         if last_access_refresh.elapsed()>=Duration::from_secs(60) {
                             // Re-evaluate local Game Pass expiry even if the user
                             // leaves the same library view open overnight.
-                            if db.store_accounts()?.iter().any(|a|a.source==Source::Xbox){refresh(&db,&events,&ctx)?;}
+                            if db.store_accounts()?.iter().any(|a|a.source==Source::Xbox){refresh(&db,&events,&ctx,&mut cached_identity)?;}
                             last_access_refresh=Instant::now();
                         }
                         if !settings.offline && !settings.jobs_paused
@@ -1431,14 +1442,14 @@ async fn run(
                             start_cache(&paths,&db,settings.cache_limit_mib,false,&mut tasks)?;cache_running=true;last_cache=Instant::now();
                         }
                         let metadata_fields=["hltb","information","grid","icon","hero","logo"];
-                        if !settings.offline && !settings.jobs_paused && jobs.len()<2 && let Some(job)=db.claim_job_preferred(Some(metadata_fields[metadata_turn%metadata_fields.len()]))? {
+                        if !settings.offline && !settings.jobs_paused && jobs.len()<4 && let Some(job)=db.claim_job_preferred(Some(metadata_fields[metadata_turn%metadata_fields.len()]))? {
                             metadata_turn=metadata_turn.wrapping_add(1);
                             if matches!(job.provider.as_str(),"igdb"|"steamgriddb")
                                 && health_pending.results().get(&job.provider).is_some_and(|h|h.status==ConnectionStatus::NeedsLogin) {
                                 db.fail_job_permanently(&job,"Provider authorization needs updating; automatic fallback sources remain available")?;
-                                refresh(&db,&events,&ctx)?;continue;
+                                refresh(&db,&events,&ctx,&mut cached_identity)?;continue;
                             }
-                            if matches!(job.provider.as_str(),"steamgriddb"|"artwork") && job.selected_url.is_none() && db.artwork_locked(&job.game_id,job.asset_kind)? {db.finish_job(&job,None)?;refresh(&db,&events,&ctx)?;continue;}
+                            if matches!(job.provider.as_str(),"steamgriddb"|"artwork") && job.selected_url.is_none() && db.artwork_locked(&job.game_id,job.asset_kind)? {db.finish_job(&job,None)?;refresh(&db,&events,&ctx,&mut cached_identity)?;continue;}
                             let client=providers.clone();let root=paths.artwork.clone();let permit=network.clone();
                             let current=match find_game(&db,&job.game_id){Ok(game)=>game,Err(_)=>{db.cancel_jobs(Some(&job.game_id))?;continue;}};
                             let external=db.external_id(&job.game_id,&job.provider)?;
@@ -1448,17 +1459,17 @@ async fn run(
                         let message=format!("{error:#}; add this provider's credentials or use automatic fallback sources");
                         db.fail_job_permanently(&job,&message)?;
                         let health=ConnectionHealth{id:job.provider.clone(),source:None,label:job.provider.clone(),status:ConnectionStatus::Unchecked,message:"Add this provider's credentials in Metadata & keys. Other sources can keep downloading.".into(),checked_at:now()};
-                        health_pending.observe(health.clone());emit(&events,&ctx,Event::ConnectionHealth(health));refresh(&db,&events,&ctx)?;continue;
+                        health_pending.observe(health.clone());emit(&events,&ctx,Event::ConnectionHealth(health));refresh(&db,&events,&ctx,&mut cached_identity)?;continue;
                     }
                             let smart_inputs=smart_metadata::Inputs::read(&db,&current)?.with_health(health_pending.results());
                             let task_job=job.clone();
                             let handle=tasks.spawn(async move {let _permit=permit.acquire_owned().await;
-                                let result=if matches!(task_job.provider.as_str(),"artwork"|"information"|"hltb") {
+                                 let result=if matches!(task_job.provider.as_str(),"artwork"|"information"|"hltb") {
                                     smart_metadata::process(&client,&task_job,&current,smart_inputs,&root).await
                                 } else {process_job(&client,&task_job,&current,external,key,client_id,&root).await.map(smart_metadata::Output::Metadata)};
                                 Task::Job{job:Box::new(task_job),result,credential_revision}
                             });
-                            jobs.insert(job.id,(job,handle));refresh(&db,&events,&ctx)?;
+                            jobs.insert(job.id,(job,handle));
                         }
                     }
                 }

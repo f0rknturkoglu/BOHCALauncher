@@ -140,6 +140,7 @@ fn start() -> Result<()> {
     };
     let mut options = eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,
+        multisampling: 4,
         viewport: eframe::egui::ViewportBuilder::default()
             .with_inner_size([1280., 820.])
             .with_min_inner_size([880., 600.])
