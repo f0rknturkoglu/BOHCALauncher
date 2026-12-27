@@ -87,8 +87,8 @@ listed for completeness and are not targets.
 
 1. **Nobody can install it.** There is no public release, installer, updater or CI.
    All nine launchers above have a download.
-2. **Playtime is incomplete.** Games are followed wherever they were started (steps 1.1
-   to 1.3), but not across a BOHCA restart. See Phase 1.
+2. **Playtime is incomplete.** Games are followed wherever they were started and across
+   a BOHCA restart (steps 1.1 to 1.4), but this is not confirmed with real store games yet.
 3. **No achievements, fullscreen mode, command palette or second language**, which
    most of the field treats as basic.
 4. **No store installs, emulators or mods.** Irori and Heronite lead here by a
@@ -143,8 +143,8 @@ Fix what would lose a new user's trust on day one, then let them have the app.
 | 1.1 | ✅ Follow the whole game, not the first process | M | A session follows every process from the game's folders and ends 20 seconds after the last one exits. Time asleep is not counted, and a second launch joins the open session. Still to be confirmed with real games from each store |
 | 1.2 | ✅ Stop recording failed detection as play | S | A game that does not appear within three minutes is stored as not observed, and BOHCA says so |
 | 1.3 | ✅ Track games started anywhere | M | While BOHCA is open or in the tray, it looks every five seconds for new programs in the folders of known games. Under 30 seconds is not play, and games sharing a folder are left out. A switch in Settings turns it off. Still to be confirmed with real games from each store |
-| 1.4 | Separate idle time; survive a restart | M | Resume a running session after BOHCA restarts instead of marking it interrupted |
-| 1.5 | Start with Windows, to the tray | S | Off by default |
+| 1.4 | ✅ Separate idle time; survive a restart | M | A session is saved every ten seconds and continues after a restart if the same game still runs. Ten minutes without input are noted as idle and stay part of the playtime. Schema 10 |
+| 1.5 | ✅ Start with Windows, to the tray | S | Off by default. The tray icon never appeared before; it now opens BOHCA and offers to quit |
 | 1.6 | Find saves reliably | M | Detection currently looks for a folder named exactly like the game. Use a maintained save-path database such as the Ludusavi manifest, after checking its data licence |
 | 1.7 | Continuous checks on GitHub | S | Format, clippy and tests on every push; the repository has no workflows |
 | 1.8 | ✅ Repair performance measurement | S | `--smoke-scroll` opens the cover grid and logs frame times; `measure-windows.ps1` refuses a run that showed no covers and fails when a given budget is exceeded |

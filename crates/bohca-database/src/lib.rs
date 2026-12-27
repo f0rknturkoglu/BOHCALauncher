@@ -14,7 +14,9 @@ mod accounts;
 mod identity;
 mod playnite;
 mod sync;
-const VERSION: i64 = 9;
+const VERSION: i64 = 10;
+/// Closes sessions whose game cannot be followed any more, keeping the time saved so far.
+const CLOSE_SESSIONS: &str = "UPDATE play_sessions SET state=CASE WHEN duration_seconds>0 THEN 'complete' ELSE 'interrupted' END,ended_at=seen_at WHERE state='running'";
 const APP_ID: i64 = 0x424F4843;
 const ENQUEUE_SQL: &str = "INSERT INTO jobs(game_id,provider,state,available_at,asset_kind,selected_url) VALUES(?1,?2,'pending',?3,?4,?5) ON CONFLICT(game_id,provider,asset_kind) DO UPDATE SET state='pending',attempts=0,error=NULL,available_at=excluded.available_at,generation=jobs.generation+1,selected_url=excluded.selected_url WHERE jobs.state<>'running'";
 const EXPORT_TABLES: &[&str] = &[
@@ -44,6 +46,21 @@ const EXPORT_TABLES: &[&str] = &[
 pub struct GameLocations {
     pub folders: Vec<(String, std::path::PathBuf)>,
     pub executables: Vec<(String, std::path::PathBuf)>,
+}
+
+/// A play session that BOHCA did not see end.
+#[derive(Debug, PartialEq, Eq)]
+pub struct OpenSession {
+    pub id: String,
+    pub game: String,
+    /// Not started from BOHCA.
+    pub outside: bool,
+    pub played: i64,
+    pub idle: i64,
+    /// Unix seconds of the last save.
+    pub seen_at: i64,
+    /// How long the PC had been awake by then.
+    pub awake_ms: Option<i64>,
 }
 
 pub struct Database {
@@ -91,6 +108,7 @@ impl Database {
             tx.execute_batch(include_str!("migrate_v7.sql"))?;
             tx.execute_batch(include_str!("migrate_v8.sql"))?;
             tx.execute_batch(include_str!("migrate_v9.sql"))?;
+            tx.execute_batch(include_str!("migrate_v10.sql"))?;
             tx.pragma_update(None, "user_version", VERSION)?;
             tx.pragma_update(None, "application_id", APP_ID)?;
             tx.commit()?;
@@ -145,6 +163,12 @@ impl Database {
             conn.backup(rusqlite::MAIN_DB, &recovery, None)?;
             migrate_v9(&mut conn)?;
         }
+        if (1..10).contains(&version) {
+            let recovery =
+                path.with_file_name(format!("before-schema-10-{}.sqlite3", Uuid::new_v4()));
+            conn.backup(rusqlite::MAIN_DB, &recovery, None)?;
+            migrate_v10(&mut conn)?;
+        }
         conn.execute("UPDATE store_accounts SET state='NeedsUserAction' WHERE connection_mode IN('legendary','gog_web','epic_native','amazon_native','xbox_store','itch_api') AND state IN('Connected','Connecting','Refreshing')",[])?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
@@ -156,9 +180,10 @@ impl Database {
              CREATE INDEX IF NOT EXISTS idx_jobs_pending_claim ON jobs(state, available_at, provider, asset_kind, id);
              CREATE INDEX IF NOT EXISTS idx_metadata_values_provider_fetched ON metadata_values(game_id, field, provider, fetched_at DESC);"
         )?;
-        // Never count downtime as playtime. Interrupted sessions remain visible in exports.
+        // Sessions with saved progress stay open: the caller finds out whether the game still
+        // runs. Without any, nothing is claimed; those remain visible in exports.
         conn.execute(
-            "UPDATE play_sessions SET state='interrupted' WHERE state='running'",
+            "UPDATE play_sessions SET state='interrupted' WHERE state='running' AND seen_at IS NULL",
             [],
         )?;
         conn.execute("UPDATE jobs SET state=CASE WHEN attempts>=5 THEN 'failed' ELSE 'pending' END,generation=generation+1 WHERE state='running'", [])?;
@@ -246,7 +271,7 @@ impl Database {
     }
 
     pub fn library(&self) -> Result<Vec<Game>> {
-        let mut statement=self.conn.prepare("SELECT g.id,COALESCE((SELECT value FROM user_overrides WHERE game_id=g.id AND field='title'),(SELECT value FROM metadata_values WHERE game_id=g.id AND field='title' AND provider='igdb' ORDER BY fetched_at DESC LIMIT 1),g.title),g.favorite,COALESCE((SELECT value FROM user_overrides WHERE game_id=g.id AND field='description'),(SELECT value FROM metadata_values WHERE game_id=g.id AND field='description' AND provider<>'generated' AND trim(value)<>'' ORDER BY fetched_at DESC LIMIT 1),''),COALESCE((SELECT sum(duration_seconds) FROM play_sessions WHERE game_id=g.id AND state='complete'),0),(SELECT max(started_at) FROM play_sessions WHERE game_id=g.id),EXISTS(SELECT 1 FROM user_overrides WHERE game_id=g.id AND field='title') FROM games g WHERE NOT EXISTS(SELECT 1 FROM user_overrides u WHERE u.game_id=g.id AND u.field='hidden') AND EXISTS(SELECT 1 FROM catalog_entries c WHERE c.game_id=g.id) ORDER BY g.normalized_title,g.id")?;
+        let mut statement=self.conn.prepare("SELECT g.id,COALESCE((SELECT value FROM user_overrides WHERE game_id=g.id AND field='title'),(SELECT value FROM metadata_values WHERE game_id=g.id AND field='title' AND provider='igdb' ORDER BY fetched_at DESC LIMIT 1),g.title),g.favorite,COALESCE((SELECT value FROM user_overrides WHERE game_id=g.id AND field='description'),(SELECT value FROM metadata_values WHERE game_id=g.id AND field='description' AND provider<>'generated' AND trim(value)<>'' ORDER BY fetched_at DESC LIMIT 1),''),COALESCE((SELECT sum(duration_seconds) FROM play_sessions WHERE game_id=g.id AND state='complete'),0),(SELECT max(started_at) FROM play_sessions WHERE game_id=g.id),EXISTS(SELECT 1 FROM user_overrides WHERE game_id=g.id AND field='title'),COALESCE((SELECT sum(idle_seconds) FROM play_sessions WHERE game_id=g.id AND state='complete'),0) FROM games g WHERE NOT EXISTS(SELECT 1 FROM user_overrides u WHERE u.game_id=g.id AND u.field='hidden') AND EXISTS(SELECT 1 FROM catalog_entries c WHERE c.game_id=g.id) ORDER BY g.normalized_title,g.id")?;
         let mut games = statement
             .query_map([], |r| {
                 let title: String = r.get(1)?;
@@ -257,6 +282,7 @@ impl Database {
                     favorite: r.get(2)?,
                     description: r.get(3)?,
                     observed_seconds: r.get(4)?,
+                    idle_seconds: r.get(7)?,
                     last_played: r.get(5)?,
                     title_locked: r.get(6)?,
                     tags: vec![],
@@ -904,9 +930,10 @@ impl Database {
         self.conn.execute("INSERT INTO play_sessions(id,game_id,profile_id,started_at,state) VALUES(?1,?2,?3,?4,?5)",params![id,game,profile,now(),if tracked {"running"} else {"untracked"}])?;
         Ok(id)
     }
-    pub fn end_session(&self, id: &str, elapsed: Option<i64>) -> Result<()> {
+    /// `idle` is the part of `elapsed` during which nobody touched the PC.
+    pub fn end_session(&self, id: &str, elapsed: Option<i64>, idle: i64) -> Result<()> {
         self.conn.execute(
-            "UPDATE play_sessions SET ended_at=?2,duration_seconds=?3,state=?4 WHERE id=?1",
+            "UPDATE play_sessions SET ended_at=?2,duration_seconds=?3,state=?4,idle_seconds=?5 WHERE id=?1",
             params![
                 id,
                 now(),
@@ -915,9 +942,53 @@ impl Database {
                     "complete"
                 } else {
                     "interrupted"
-                }
+                },
+                idle
             ],
         )?;
+        Ok(())
+    }
+
+    /// Remembers how far a running session got, so that it survives a restart.
+    pub fn save_session(
+        &self,
+        id: &str,
+        played: i64,
+        idle: i64,
+        awake_ms: Option<i64>,
+    ) -> Result<()> {
+        self.conn.execute(
+            "UPDATE play_sessions SET duration_seconds=?2,idle_seconds=?3,awake_ms=?4,seen_at=?5 WHERE id=?1 AND state='running'",
+            params![id, played, idle, awake_ms, now()],
+        )?;
+        Ok(())
+    }
+
+    /// Sessions that were still running when BOHCA last saved them.
+    pub fn open_sessions(&self) -> Result<Vec<OpenSession>> {
+        let mut q = self.conn.prepare(
+            "SELECT id,game_id,profile_id IS NULL,COALESCE(duration_seconds,0),idle_seconds,seen_at,awake_ms FROM play_sessions WHERE state='running' AND seen_at IS NOT NULL ORDER BY started_at,id",
+        )?;
+        let open = q
+            .query_map([], |r| {
+                Ok(OpenSession {
+                    id: r.get(0)?,
+                    game: r.get(1)?,
+                    outside: r.get(2)?,
+                    played: r.get(3)?,
+                    idle: r.get(4)?,
+                    seen_at: r.get(5)?,
+                    awake_ms: r.get(6)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(open)
+    }
+
+    /// Ends a session of a game that closed while BOHCA was not running.
+    pub fn close_open_session(&self, id: &str) -> Result<()> {
+        self.conn
+            .execute(&format!("{CLOSE_SESSIONS} AND id=?1"), [id])?;
         Ok(())
     }
 
@@ -1367,6 +1438,9 @@ impl Database {
             if conn.pragma_query_value::<i64, _>(None, "user_version", |r| r.get(0))? == 8 {
                 migrate_v9(&mut conn)?;
             }
+            if conn.pragma_query_value::<i64, _>(None, "user_version", |r| r.get(0))? == 9 {
+                migrate_v10(&mut conn)?;
+            }
         }
         self.conn
             .restore(
@@ -1378,10 +1452,7 @@ impl Database {
         self.invalidate_account_sessions()?;
         self.conn
             .execute("UPDATE jobs SET state=CASE WHEN attempts>=5 THEN 'failed' ELSE 'pending' END,generation=generation+1 WHERE state='running'", [])?;
-        self.conn.execute(
-            "UPDATE play_sessions SET state='interrupted' WHERE state='running'",
-            [],
-        )?;
+        self.conn.execute(CLOSE_SESSIONS, [])?;
         Ok(())
     }
     pub fn export_json(&mut self, path: &Path) -> Result<()> {
@@ -1552,8 +1623,21 @@ impl Database {
                         "complete" => serde_json::json!(0),
                         _ => serde_json::Value::Null,
                     };
+                    // Exports from before schema 10 do not have these.
+                    let session_default = match column.as_str() {
+                        "idle_seconds" => serde_json::json!(0),
+                        _ => serde_json::Value::Null,
+                    };
                     let value = object
                         .get(column)
+                        .or_else(|| {
+                            (*table == "play_sessions"
+                                && matches!(
+                                    column.as_str(),
+                                    "idle_seconds" | "seen_at" | "awake_ms"
+                                ))
+                            .then_some(&session_default)
+                        })
                         .or_else(|| {
                             (*table == "launch_profiles" && column == "source_available")
                                 .then_some(&default_available)
@@ -1596,10 +1680,7 @@ impl Database {
         tx.execute("INSERT OR IGNORE INTO entitlement_observations SELECT e.catalog_id,e.kind,'unknown',CASE WHEN c.source='amazon' THEN 'cached' ELSE 'legacy' END,e.observed_at,e.observed_at FROM entitlements e JOIN catalog_entries c ON c.id=e.catalog_id WHERE e.active=1 AND NOT EXISTS(SELECT 1 FROM entitlement_observations o WHERE o.catalog_id=e.catalog_id AND o.kind=e.kind)",[])?;
         tx.execute("UPDATE store_accounts SET state='NeedsUserAction' WHERE connection_mode IN('legendary','gog_web','epic_native','amazon_native','xbox_store','itch_api') AND state<>'NotConnected'",[])?;
         validate_domain_rows(&tx)?;
-        tx.execute(
-            "UPDATE play_sessions SET state='interrupted' WHERE state='running'",
-            [],
-        )?;
+        tx.execute(CLOSE_SESSIONS, [])?;
         tx.commit()?;
         Ok(inserted)
     }
@@ -1907,6 +1988,12 @@ fn migrate_v8(conn: &mut Connection) -> Result<()> {
 fn migrate_v9(conn: &mut Connection) -> Result<()> {
     let tx = conn.transaction()?;
     tx.execute_batch(include_str!("migrate_v9.sql"))?;
+    tx.commit()?;
+    Ok(())
+}
+fn migrate_v10(conn: &mut Connection) -> Result<()> {
+    let tx = conn.transaction()?;
+    tx.execute_batch(include_str!("migrate_v10.sql"))?;
     tx.commit()?;
     Ok(())
 }

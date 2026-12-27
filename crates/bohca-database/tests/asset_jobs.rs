@@ -113,6 +113,7 @@ fn version_one_upgrade_and_restore_preserve_library_and_legacy_jobs() -> Result<
     conn.execute_batch("DROP TABLE entitlement_observations; DROP TABLE store_accounts; DROP TABLE catalog_identity; DROP TABLE sync_fields; DROP TABLE identity_decisions; DROP TABLE completion_times; DROP INDEX sync_runs_source_scope;
       ALTER TABLE sync_runs DROP COLUMN unchanged; ALTER TABLE sync_runs DROP COLUMN count_version;
       ALTER TABLE launch_profiles DROP COLUMN source_available;
+      ALTER TABLE play_sessions DROP COLUMN idle_seconds; ALTER TABLE play_sessions DROP COLUMN seen_at; ALTER TABLE play_sessions DROP COLUMN awake_ms;
       ALTER TABLE jobs RENAME TO new_jobs; DROP INDEX jobs_due;
       CREATE TABLE jobs(id INTEGER PRIMARY KEY,game_id TEXT NOT NULL REFERENCES games(id),provider TEXT NOT NULL,state TEXT NOT NULL,attempts INTEGER NOT NULL DEFAULT 0,error TEXT,available_at INTEGER NOT NULL,UNIQUE(game_id,provider));
       INSERT INTO jobs(id,game_id,provider,state,attempts,error,available_at) SELECT id,game_id,provider,state,attempts,error,available_at FROM new_jobs;

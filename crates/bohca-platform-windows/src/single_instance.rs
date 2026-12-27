@@ -82,3 +82,55 @@ pub fn activate_existing_window(title: &str) {
         let _ = title;
     }
 }
+
+/// Hides a window completely; only the tray icon or a second start brings it back.
+pub fn hide_window(handle: isize) {
+    #[cfg(windows)]
+    {
+        use windows::Win32::{
+            Foundation::HWND,
+            UI::WindowsAndMessaging::{SW_HIDE, ShowWindowAsync},
+        };
+        // SAFETY: only queues a request; an invalid handle is reported, not used.
+        let _ = unsafe { ShowWindowAsync(HWND(handle as *mut _), SW_HIDE) };
+    }
+    #[cfg(not(windows))]
+    let _ = handle;
+}
+
+/// Shows a hidden or minimized window again.
+pub fn show_window(handle: isize) {
+    #[cfg(windows)]
+    {
+        use windows::Win32::{
+            Foundation::HWND,
+            UI::WindowsAndMessaging::{IsIconic, SW_RESTORE, SW_SHOW, ShowWindowAsync},
+        };
+        let window = HWND(handle as *mut _);
+        // SAFETY: both calls accept any handle and only query or queue a request.
+        unsafe {
+            let how = if IsIconic(window).as_bool() {
+                SW_RESTORE
+            } else {
+                SW_SHOW
+            };
+            let _ = ShowWindowAsync(window, how);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = handle;
+}
+
+pub fn window_is_visible(handle: isize) -> bool {
+    #[cfg(windows)]
+    {
+        use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::IsWindowVisible};
+        // SAFETY: a query that accepts any handle.
+        unsafe { IsWindowVisible(HWND(handle as *mut _)) }.as_bool()
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = handle;
+        true
+    }
+}

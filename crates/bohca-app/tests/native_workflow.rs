@@ -27,7 +27,7 @@ fn manual_game_reopens_and_launches_explicit_system_test_process() -> Result<()>
     let mut process = bohca_platform_windows::launch(&profile.target)?
         .context("Direct process was not returned")?;
     assert!(process.wait()?.success());
-    db.end_session(&session, Some(0))?;
+    db.end_session(&session, Some(0), 0)?;
     assert!(db.library()?[0].last_played.is_some());
     Ok(())
 }

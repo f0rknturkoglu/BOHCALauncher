@@ -237,3 +237,16 @@ backup before advancing the schema version to `9` in a single transaction.
   canonical BOHCA copies across Steam, Epic, GOG, Amazon, Xbox, Ubisoft Connect,
   Battle.net, and itch.io when both `(source, source_id)` match exactly.
 
+## Schema 10 playtime across restarts
+
+Schema 1–9 upgrades create a `before-schema-10-<id>.sqlite3` backup first. Older BOHCA
+versions refuse a schema 10 library. `play_sessions` gains three columns:
+
+- `idle_seconds`: the part of `duration_seconds` without any input.
+- `seen_at`: Unix time of the last save while the session was running.
+- `awake_ms`: how long the PC had been awake by then, without sleep. It measures the gap
+  after a restart, and only when the same game process is still running.
+
+A `running` session with `seen_at` is left open when the library is opened; the worker
+continues or closes it. One without it becomes `interrupted`, as before. JSON exports made
+before schema 10 can still be imported.

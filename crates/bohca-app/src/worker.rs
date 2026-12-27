@@ -22,6 +22,7 @@ mod auto_metadata;
 mod automatic_metadata;
 mod connection_health;
 mod outside_play;
+mod sessions;
 mod smart_metadata;
 
 pub struct LibraryData {
@@ -45,6 +46,8 @@ pub enum Event {
         error: Option<String>,
     },
     Storage(platform::StorageContext),
+    /// Whether Windows starts this copy of BOHCA at sign-in.
+    StartsWithWindows(bool),
     MetadataActivity(bool),
     AccountProgress(AccountProgress),
     AccountActivity {
@@ -94,6 +97,7 @@ pub enum Event {
     },
 }
 pub enum Command {
+    StartWithWindows(bool),
     LoadSaveBackups {
         game: String,
         title: String,
@@ -893,10 +897,17 @@ async fn run(
         &ctx,
         Event::Storage(platform::inspect_storage_context(&paths)),
     );
+    // A library in another folder has to be named again when Windows starts BOHCA.
+    let default_root = DataPaths::resolve(None).map(|default| default.root).ok();
+    let custom_data_dir =
+        (default_root.as_ref() != Some(&paths.root)).then_some(paths.root.as_path());
+    match platform::starts_with_windows(custom_data_dir) {
+        Ok(enabled) => emit(&events, &ctx, Event::StartsWithWindows(enabled)),
+        Err(error) => tracing::warn!(error = %error, "Windows startup list is not readable"),
+    }
     let mut settings = db.settings()?;
     let providers = Providers::new()?;
-    // Games whose processes are being followed; a second launch joins that session.
-    let mut playing = HashSet::<String>::new();
+    let mut sessions = sessions::Sessions::default();
     let mut outside = outside_play::Watch::default();
     let mut tasks = JoinSet::new();
     let mut health_pending = connection_health::State::default();
@@ -922,6 +933,9 @@ async fn run(
     let network = Arc::new(Semaphore::new(6));
     emit(&events, &ctx, Event::Settings(settings.clone()));
     credentials(&events, &ctx);
+    if let Err(error) = sessions.resume(&db, &mut tasks) {
+        tracing::warn!(error=%error, "Playtime from before the restart could not be continued");
+    }
     refresh(&db, &events, &ctx, &mut cached_identity)?;
     if settings.sync_on_start {
         start_scan(Source::Steam, &settings, &db, &mut scans, &mut tasks, false)?;
@@ -1173,6 +1187,13 @@ async fn run(
                                 Command::Favorite{game,value}=>db.set_favorite(&game,value)?,
                                 Command::Rate{game,score}=>db.set_user_rating(&game,score)?,
                                 Command::SetTags{game,tags}=>db.set_tags(&game,&tags)?,
+                                Command::StartWithWindows(enabled)=>{
+                                    let changed=platform::set_start_with_windows(enabled,custom_data_dir);
+                                    // Show what Windows really has, also after a failure.
+                                    emit(&events,&ctx,Event::StartsWithWindows(platform::starts_with_windows(custom_data_dir)?));
+                                    changed?;
+                                    return Ok(false);
+                                },
                                 Command::TagView{games,tag}=>db.tag_view(&games,&tag)?,
                                 Command::RenameTag{old,new}=>db.rename_tag(&old,new.as_deref())?,
                                 Command::Profile{game,target}=>db.set_profile(&game,"Custom executable",&target)?,
@@ -1180,33 +1201,27 @@ async fn run(
                                 Command::Launch{game,profile}=>{
                                     let game=find_game(&db,&game)?;let profile=game.profiles.iter().find(|p|p.id==profile).context("Launch profile not found")?;ensure!(game.launchable(profile),"Store copy is not observed installed; use Open Store or add an explicit executable profile");
                                     let availability=platform::launch_availability(&game,profile); ensure!(availability==LaunchAvailability::Ready,"{}",availability.label());
-                                    if playing.contains(&game.id) { platform::launch(&profile.target)?; return Ok(false); }
-                                    let tracked=matches!(profile.target,LaunchTarget::Executable{..});let session=db.start_session(&game.id,Some(&profile.id),tracked)?;
+                                    if sessions.is_followed(&game.id) { platform::launch(&profile.target)?; return Ok(false); }
+                                    let mut folders: Vec<PathBuf> = game
+                                        .records
+                                        .iter()
+                                        // For added programs this is whatever folder they lie in.
+                                        .filter(|r| r.source != Source::Manual)
+                                        .flat_map(|r| r.installations.clone())
+                                        .collect();
+                                    if let LaunchTarget::Executable { path, .. } = &profile.target {
+                                        folders.push(platform::place_of_executable(path));
+                                    }
+                                    let session = db.start_session(&game.id, Some(&profile.id), !folders.is_empty())?;
                                     match platform::launch(&profile.target) {
-                                        Ok(child)=>{
-                                            let mut folders: Vec<PathBuf> = game
-                                                .records
-                                                .iter()
-                                                // For added programs this is whatever folder they lie in.
-                                                .filter(|r| r.source != Source::Manual)
-                                                .flat_map(|r| r.installations.clone())
-                                                .collect();
-                                            if let LaunchTarget::Executable { path, .. } = &profile.target {
-                                                folders.push(platform::place_of_executable(path));
-                                            }
-                                            if child.is_none() && folders.is_empty() {
-                                                emit(&events, &ctx, Event::Notice("Launched. BOHCA does not know this copy's folder, so it cannot count playtime.".into()));
-                                                return Ok(true);
-                                            }
+                                        Ok(child) if child.is_none() && folders.is_empty() => {
+                                            emit(&events, &ctx, Event::Notice("Launched. BOHCA does not know this copy's folder, so it cannot count playtime.".into()));
+                                        }
+                                        Ok(child) => {
                                             emit(&events, &ctx, Event::Notice("Launched. Playtime is counted while the game runs.".into()));
-                                            playing.insert(game.id.clone());
-                                            let game = game.id.clone();
-                                            tasks.spawn(async move {
-                                                let result = platform::observe_game(child, folders).await;
-                                                Task::Session { game, session, outside: false, result }
-                                            });
-                                        },
-                                        Err(error)=>{db.end_session(&session,None)?;return Err(error);}
+                                            sessions.follow(sessions::Start { game: game.id.clone(), session, outside: false, child, folders }, &mut tasks);
+                                        }
+                                        Err(error) => { db.end_session(&session, None, 0)?; return Err(error); }
                                     }
                                 },
                                 Command::LoadSaveBackups { game, title } => {
@@ -1506,7 +1521,9 @@ async fn run(
                                     }
                                 }
                             },
-                            Task::Session{game,session,outside,result}=>{playing.remove(&game);match result{Ok(seconds) if outside && !outside_play::is_play(seconds)=>db.discard_session(&session)?,Ok(Some(seconds))=>db.end_session(&session,Some(seconds))?,Ok(None)=>{db.session_not_observed(&session)?;emit(&events,&ctx,Event::Notice("The game was not seen running, so no playtime was added.".into()));},Err(e)=>{db.end_session(&session,None)?;return Err(e);}}},
+                            Task::Session{game,session,outside,result}=>if sessions.finish(&db,&game,&session,outside,result)? {
+                                emit(&events,&ctx,Event::Notice("The game was not seen running, so no playtime was added.".into()));
+                            },
                             Task::Thumbnail{path,result}=>{emit(&events,&ctx,Event::Thumbnail{path,result:result.map(|(w,h,rgba)|decode_with_ambient(w,h,rgba,false)).map_err(|e|format!("{e:#}"))});return Ok(false);},
                             Task::GameMedia{game,result}=>{if let Ok(bundle)=&result{media_cache.insert(game.clone(),bundle.clone());}emit(&events,&ctx,Event::GameMedia{game,media:result.map_err(|e|format!("{e:#}"))});return Ok(false);},
                             Task::File{action,path}=>{cached_identity = None; if let Some(path)=path {if matches!(action,FileAction::Import|FileAction::Restore){metadata_plan=None;emit(&events,&ctx,Event::MetadataActivity(false));ensure!(!cache_running,"Wait for cache maintenance before importing or restoring");}match action{FileAction::Export=>db.export_json(&path)?,FileAction::Import=>{db.import_json(&path)?;},FileAction::Backup=>db.backup(&path)?,FileAction::Restore=>{ensure!(jobs.is_empty()&&scans.is_empty(),"Cancel active operations before restoring");let recovery=paths.backups.join(format!("before-restore-{}-{}.sqlite3",now(),Uuid::new_v4()));db.restore(&path,&recovery)?;settings=db.settings()?;emit(&events,&ctx,Event::Settings(settings.clone()));}}emit(&events,&ctx,Event::Notice(format!("Completed: {}",path.display())));}},
@@ -1532,8 +1549,11 @@ async fn run(
                             }
                             last_automatic=Instant::now();
                         }
+                        if let Err(error)=sessions.save_if_due(&db) {
+                            tracing::warn!(error=%error,"Saving playtime so far failed");
+                        }
                         if settings.track_outside_games {
-                            match outside.start_sessions(&db,&mut playing,&mut tasks) {
+                            match outside.start_sessions(&db,&mut sessions,&mut tasks) {
                                 Ok(true)=>refresh(&db,&events,&ctx,&mut cached_identity)?,
                                 Ok(false)=>{},
                                 Err(error)=>tracing::warn!(error=%error,"Looking for games started outside BOHCA failed"),
@@ -1603,6 +1623,8 @@ async fn run(
     for cancel in scans.values() {
         cancel.store(true, Ordering::Relaxed);
     }
+    // Open games keep running; the next start continues their sessions from here.
+    sessions.save(&db)?;
     db.pause_jobs()?;
     tasks.abort_all();
     Ok(())
@@ -2037,6 +2059,68 @@ mod tests {
         // It runs for about 10 s and is noticed after at most 3 s.
         let played = library.games[0].observed_seconds;
         assert!((5..=11).contains(&played), "counted {played} s");
+        Ok(())
+    }
+    /// A library with one game, and that game started by something other than BOHCA.
+    fn game_running_elsewhere(
+        seconds: u32,
+    ) -> Result<(tempfile::TempDir, DataPaths, std::process::Child)> {
+        let dir = tempfile::tempdir()?;
+        let folder = dir.path().join("Some Game");
+        std::fs::create_dir(&folder)?;
+        let executable = folder.join("game.exe");
+        let system = PathBuf::from(std::env::var("SystemRoot")?).join("System32");
+        std::fs::copy(system.join("PING.EXE"), &executable)?;
+        let paths = DataPaths::resolve(Some(dir.path().join("data")))?;
+        paths.create()?;
+        Database::open(&paths.database)?.add_manual(
+            "Some Game",
+            LaunchTarget::Executable {
+                path: executable.clone(),
+                args: vec![],
+                working_dir: None,
+            },
+        )?;
+        let game = std::process::Command::new(&executable)
+            .args(["-n", &(seconds + 1).to_string(), "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()?;
+        Ok((dir, paths, game))
+    }
+    /// Follows the game for a few seconds, then closes BOHCA while it still runs.
+    fn play_then_close_bohca(paths: &DataPaths) -> Result<i64> {
+        let worker = Worker::start(paths.clone(), Arc::new(|| {}))?;
+        library_until(&worker, |d| d.games[0].last_played.is_some())?;
+        std::thread::sleep(Duration::from_secs(5));
+        drop(worker);
+        let open = wait_closed(&paths.database)?.open_sessions()?;
+        assert_eq!(open.len(), 1, "the session must stay open");
+        Ok(open[0].played)
+    }
+    #[test]
+    fn a_game_that_outlives_bohca_keeps_its_session() -> Result<()> {
+        let (_dir, paths, mut game) = game_running_elsewhere(20)?;
+        let before = play_then_close_bohca(&paths)?;
+        assert!((3..=8).contains(&before), "saved {before} s");
+        std::thread::sleep(Duration::from_secs(5));
+        let worker = Worker::start(paths, Arc::new(|| {}))?;
+        let library = library_state_until(&worker, |d| d.games[0].observed_seconds > 0)?;
+        game.wait()?;
+        // 20 s of game, noticed after at most 3 s; the time without BOHCA is included.
+        let played = library.games[0].observed_seconds;
+        assert!((15..=21).contains(&played), "counted {played} s");
+        Ok(())
+    }
+    #[test]
+    fn a_game_closed_while_bohca_was_away_keeps_the_saved_time() -> Result<()> {
+        let (_dir, paths, mut game) = game_running_elsewhere(60)?;
+        let before = play_then_close_bohca(&paths)?;
+        game.kill()?;
+        game.wait()?;
+        std::thread::sleep(Duration::from_secs(3));
+        let worker = Worker::start(paths, Arc::new(|| {}))?;
+        let library = library_state_until(&worker, |_| true)?;
+        assert_eq!(library.games[0].observed_seconds, before);
         Ok(())
     }
     fn library_until(worker: &Worker, predicate: impl Fn(&LibraryData) -> bool) -> Result<()> {

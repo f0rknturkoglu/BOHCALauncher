@@ -1,5 +1,8 @@
 //! Opens a playtime session when a library game was started outside BOHCA.
-use super::{Database, HashMap, HashSet, Instant, JoinSet, PathBuf, Result, Task, platform};
+use super::{
+    Database, HashMap, Instant, JoinSet, PathBuf, Result, Task, platform,
+    sessions::{Sessions, Start, places},
+};
 use std::time::Duration;
 
 const LOOK_EVERY: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 5 });
@@ -25,7 +28,7 @@ impl Watch {
     pub fn start_sessions(
         &mut self,
         db: &Database,
-        playing: &mut HashSet<String>,
+        sessions: &mut Sessions,
         tasks: &mut JoinSet<Task>,
     ) -> Result<bool> {
         let due = |last: Option<Instant>, every| last.is_none_or(|t| t.elapsed() >= every);
@@ -35,42 +38,29 @@ impl Watch {
         self.looked = Some(Instant::now());
         if due(self.loaded, RELOAD_EVERY) {
             self.loaded = Some(Instant::now());
-            let locations = db.game_locations()?;
-            let mut games = locations.folders;
-            games.extend(
-                locations
-                    .executables
-                    .into_iter()
-                    .map(|(game, path)| (game, platform::place_of_executable(&path))),
-            );
-            self.folders.clear();
-            for (game, folder) in &games {
-                self.folders
-                    .entry(game.clone())
-                    .or_default()
-                    .push(folder.clone());
-            }
-            self.watcher.watch(games);
+            self.folders = places(db)?;
+            let all = self.folders.iter().flat_map(|(game, folders)| {
+                folders.iter().map(|folder| (game.clone(), folder.clone()))
+            });
+            self.watcher.watch(all.collect());
         }
         let mut opened = false;
         for game in self.watcher.look() {
-            if playing.contains(&game) {
+            if sessions.is_followed(&game) {
                 continue;
             }
             let folders = self.folders.get(&game).cloned().unwrap_or_default();
             let session = db.start_session(&game, None, true)?;
             tracing::info!("Counting a game that was started outside BOHCA");
-            playing.insert(game.clone());
             opened = true;
-            tasks.spawn(async move {
-                let result = platform::observe_game(None, folders).await;
-                Task::Session {
-                    game,
-                    session,
-                    outside: true,
-                    result,
-                }
-            });
+            let start = Start {
+                game,
+                session,
+                outside: true,
+                child: None,
+                folders,
+            };
+            sessions.follow(start, tasks);
         }
         Ok(opened)
     }

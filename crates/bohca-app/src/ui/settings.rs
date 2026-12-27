@@ -1157,11 +1157,24 @@ impl BohcaApp {
             checkbox(
                 "set-min-tray",
                 theme,
-                "Minimize to system tray on close",
-                self.minimize_to_tray,
+                "Keep running beside the clock when the window is closed",
+                self.settings.close_to_tray,
             )
             .on_click(cx.listener(|this, _, _, cx| {
-                this.minimize_to_tray = !this.minimize_to_tray;
+                this.settings.close_to_tray = !this.settings.close_to_tray;
+                this.send(Command::Settings(this.settings.clone()));
+                cx.notify();
+            })),
+        )
+        .child(
+            checkbox(
+                "set-autostart",
+                theme,
+                "Start with Windows, hidden beside the clock",
+                self.starts_with_windows,
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.send(Command::StartWithWindows(!this.starts_with_windows));
                 cx.notify();
             })),
         )

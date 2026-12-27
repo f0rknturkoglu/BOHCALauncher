@@ -175,6 +175,36 @@ impl GamepadNavigator {
     }
 }
 
+/// Whether any button, trigger or stick is being used; `None` when nothing is connected.
+pub(crate) fn controller_in_use(user_index: u32) -> Option<bool> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::Input::XboxController::{XINPUT_STATE, XInputGetState};
+        // Well above the drift of a worn stick, which would otherwise look like play.
+        const STICK: u16 = 12_000;
+        const TRIGGER: u8 = 60;
+        let mut state = XINPUT_STATE::default();
+        // SAFETY: `state` is live and writable for the duration of the call.
+        if unsafe { XInputGetState(user_index, &mut state) } != 0 {
+            return None;
+        }
+        let pad = state.Gamepad;
+        Some(
+            pad.wButtons.0 != 0
+                || pad.bLeftTrigger > TRIGGER
+                || pad.bRightTrigger > TRIGGER
+                || [pad.sThumbLX, pad.sThumbLY, pad.sThumbRX, pad.sThumbRY]
+                    .iter()
+                    .any(|axis| axis.unsigned_abs() > STICK),
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = user_index;
+        None
+    }
+}
+
 pub fn poll_controller(user_index: u32) -> GamepadState {
     #[cfg(windows)]
     {
@@ -192,18 +222,18 @@ pub fn poll_controller(user_index: u32) -> GamepadState {
         }
 
         let buttons = state.Gamepad.wButtons;
-        let deadzone: i16 = 7849; // XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE
+        let deadzone: u16 = 7849; // XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE
 
         let lx = state.Gamepad.sThumbLX;
         let ly = state.Gamepad.sThumbLY;
 
-        let norm_lx = if lx.abs() > deadzone {
+        let norm_lx = if lx.unsigned_abs() > deadzone {
             lx as f32 / 32767.0
         } else {
             0.0
         };
 
-        let norm_ly = if ly.abs() > deadzone {
+        let norm_ly = if ly.unsigned_abs() > deadzone {
             ly as f32 / 32767.0
         } else {
             0.0

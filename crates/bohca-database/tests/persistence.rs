@@ -20,12 +20,69 @@ fn a_launch_that_was_never_seen_running_claims_no_playtime() -> Result<()> {
     assert!(after.last_played.is_some());
 
     let played = db.start_session(&game.id, Some(profile), false)?;
-    db.end_session(&played, Some(90))?;
+    db.end_session(&played, Some(90), 0)?;
     assert_eq!(db.library()?.remove(0).observed_seconds, 90);
 
     let updater = db.start_session(&game.id, None, true)?;
     db.discard_session(&updater)?;
     assert_eq!(db.library()?.remove(0).observed_seconds, 90);
+    Ok(())
+}
+
+#[test]
+fn a_running_session_survives_a_restart() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("restart.db");
+    let mut db = Database::open(&path)?;
+    apply(&mut db, &snapshot(Source::Steam, "10", "Saved", true))?;
+    apply(&mut db, &snapshot(Source::Epic, "20", "Unsaved", true))?;
+    let games = db.library()?;
+    let id = |title: &str| {
+        let game = games.iter().find(|g| g.title == title);
+        game.map(|g| g.id.clone()).unwrap_or_default()
+    };
+    let saved = db.start_session(&id("Saved"), None, true)?;
+    db.save_session(&saved, 900, 600, Some(5_000))?;
+    db.start_session(&id("Unsaved"), None, true)?;
+    drop(db);
+
+    let mut db = Database::open(&path)?;
+    let open = db.open_sessions()?;
+    assert_eq!(open.len(), 1, "nothing is known about the unsaved one");
+    assert_eq!((open[0].id.as_str(), open[0].played), (saved.as_str(), 900));
+    assert_eq!((open[0].idle, open[0].awake_ms), (600, Some(5_000)));
+    assert!(open[0].outside);
+
+    db.close_open_session(&saved)?;
+    assert!(db.open_sessions()?.is_empty());
+    let totals = |db: &Database| -> Result<Vec<(i64, i64)>> {
+        let games = db.library()?;
+        Ok(games
+            .iter()
+            .map(|g| (g.observed_seconds, g.idle_seconds))
+            .collect())
+    };
+    assert_eq!(totals(&db)?, [(900, 600), (0, 0)]);
+
+    // Exports made before idle time existed can still be imported.
+    let export = dir.path().join("export.json");
+    db.export_json(&export)?;
+    let mut old: serde_json::Value = serde_json::from_slice(&std::fs::read(&export)?)?;
+    for row in old["tables"]["play_sessions"]
+        .as_array_mut()
+        .into_iter()
+        .flatten()
+    {
+        if let Some(row) = row.as_object_mut() {
+            for column in ["idle_seconds", "seen_at", "awake_ms"] {
+                assert!(row.remove(column).is_some());
+            }
+        }
+    }
+    std::fs::write(&export, serde_json::to_vec(&old)?)?;
+    let mut other = Database::open(&dir.path().join("other.db"))?;
+    other.import_json(&export)?;
+    assert_eq!(totals(&other)?, [(900, 0), (0, 0)]);
     Ok(())
 }
 

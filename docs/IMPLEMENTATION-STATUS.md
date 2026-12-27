@@ -1,7 +1,7 @@
 # Implementation status — 2026-10-20
 
-Current development build: **0.6.3**, **schema 9**. Native Windows
-Rust/egui/wgpu library. Prior release notes and binaries remain historical;
+Current development build: **0.6.3**, **schema 10**. Native Windows
+Rust/GPUI library. Prior release notes and binaries remain historical;
 these source changes do not publish a new tagged/binary release.
 
 The 0.6.3 update adds automatic missing metadata/HLTB batches, fair field scheduling,

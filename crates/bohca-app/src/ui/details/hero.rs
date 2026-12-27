@@ -518,10 +518,12 @@ impl BohcaApp {
                 played > 0,
             ))
             .when_some(game.last_played, |d, ts| {
-                d.child(stat_note(
-                    theme,
-                    format!("Last played {}", format_relative_time(ts).to_lowercase()),
-                ))
+                let when = format_relative_time(ts).to_lowercase();
+                let note = match format_playtime(game.idle_seconds / 60) {
+                    Some(idle) => format!("Last played {when} · {idle} idle"),
+                    None => format!("Last played {when}"),
+                };
+                d.child(stat_note(theme, note))
             });
 
         let (match_id, match_title) = (game.id.clone(), game.title.clone());
@@ -551,10 +553,11 @@ impl BohcaApp {
         }));
         let value = target.map(|seconds| {
             let hours = seconds as f64 / 3600.0;
-            let played_hours = played as f64 / 3600.0;
+            // Rounded down like the playtime beside it.
+            let played_hours = played / 3600;
             match progress_percent(played, seconds) {
-                Some(percent) => format!("{played_hours:.0} h / {hours:.0} h · {percent}%"),
-                None if played > 0 => format!("{played_hours:.0} h / {hours:.0} h"),
+                Some(percent) => format!("{played_hours} h / {hours:.0} h · {percent}%"),
+                None if played > 0 => format!("{played_hours} h / {hours:.0} h"),
                 None => format!("{hours:.0} h"),
             }
         });

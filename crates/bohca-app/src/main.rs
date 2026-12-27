@@ -25,6 +25,7 @@ fn start() -> Result<()> {
     let mut smoke_seconds = 5;
     let mut diagnose = false;
     let mut scan_local = false;
+    let mut start_in_tray = false;
     let mut fps_override = None;
     let mut _frame_latency = None;
     let mut _present_mode = None;
@@ -61,6 +62,7 @@ fn start() -> Result<()> {
             }
             "--diagnose" => diagnose = true,
             "--scan-local" => scan_local = true,
+            "--tray" => start_in_tray = true,
             "--fps" => {
                 fps_override = Some(bohca_core::FrameRate::parse(
                     &args.next().context("--fps needs 60, 120, 144 or 240")?,
@@ -84,7 +86,7 @@ fn start() -> Result<()> {
             }
             "--help" | "-h" => {
                 println!(
-                    "BOHCA Launcher\n  --data-dir <absolute path>  Isolated library directory\n  --diagnose                  Validate/open storage without launching a window\n  --scan-local                Import Steam/Epic/GOG/Amazon local records, without launching games\n  --smoke-ui                  Close an idle native window after 5 seconds\n  --smoke-seconds <1-600>     Like --smoke-ui, but stay open this long\n  --smoke-scroll              Close after an 8-second native scrolling measurement\n  --smoke-review              Review saved library surfaces offline, close after 8 seconds\n  --fps <60|120|144|240>       Temporary UI frame cap\n  --frame-latency <1|2|3>      Temporary swapchain latency override\n  --present-mode <vsync|immediate>  Temporary presentation diagnostic"
+                    "BOHCA Launcher\n  --data-dir <absolute path>  Isolated library directory\n  --diagnose                  Validate/open storage without launching a window\n  --scan-local                Import Steam/Epic/GOG/Amazon local records, without launching games\n  --tray                      Start hidden, with only the tray icon\n  --smoke-ui                  Close an idle native window after 5 seconds\n  --smoke-seconds <1-600>     Like --smoke-ui, but stay open this long\n  --smoke-scroll              Close after an 8-second native scrolling measurement\n  --smoke-review              Review saved library surfaces offline, close after 8 seconds\n  --fps <60|120|144|240>       Temporary UI frame cap\n  --frame-latency <1|2|3>      Temporary swapchain latency override\n  --present-mode <vsync|immediate>  Temporary presentation diagnostic"
                 );
                 return Ok(());
             }
@@ -191,8 +193,8 @@ fn start() -> Result<()> {
                     appears_transparent: true,
                     ..Default::default()
                 }),
-                focus: true,
-                show: true,
+                focus: !start_in_tray,
+                show: !start_in_tray,
                 app_id: Some("org.bohca.launcher".into()),
                 window_min_size: Some(size(px(880.0), px(600.0))),
                 ..Default::default()
@@ -208,6 +210,7 @@ fn start() -> Result<()> {
                             smoke: smoke_options,
                             launch_started,
                             fps_override,
+                            start_in_tray,
                         },
                         window,
                         cx,
@@ -215,7 +218,9 @@ fn start() -> Result<()> {
                 })
             })
             .detach_and_log_err(cx);
-            cx.activate(true);
+            if !start_in_tray {
+                cx.activate(true);
+            }
         });
 
     Ok(())

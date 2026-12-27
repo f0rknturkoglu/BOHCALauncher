@@ -3,10 +3,12 @@
 //! Store launches return no process handle, and many games begin with a short-lived
 //! starter (launcher, anti-cheat, bootstrapper). So a session follows every process that
 //! runs from the game's folders and ends only once none has been seen for a while.
+use crate::activity::InputWatch;
 use anyhow::Result;
 use std::{
     path::{Component, Path, PathBuf},
     process::Child,
+    sync::atomic::{AtomicU64, Ordering},
     time::Duration,
 };
 
@@ -17,6 +19,32 @@ const START_WAIT: Duration = Duration::from_secs(180);
 const HANDOVER: Duration = Duration::from_secs(20);
 /// A larger step between two looks means the PC slept, which is not play.
 const MAX_STEP: Duration = Duration::from_secs(5);
+/// This long without any input means the player left. Long enough for a cutscene.
+const IDLE_AFTER: Duration = Duration::from_secs(600);
+
+/// Seconds counted so far, readable while the game is still running.
+#[derive(Debug, Default)]
+pub struct PlayProgress {
+    played: AtomicU64,
+    idle: AtomicU64,
+}
+
+impl PlayProgress {
+    /// Continues a session that already counted this much.
+    pub fn resumed(played: i64, idle: i64) -> Self {
+        Self {
+            played: AtomicU64::new(played.max(0) as u64),
+            idle: AtomicU64::new(idle.max(0) as u64),
+        }
+    }
+    pub fn played(&self) -> i64 {
+        self.played.load(Ordering::Relaxed) as i64
+    }
+    /// The part of `played` during which nobody touched the PC.
+    pub fn idle(&self) -> i64 {
+        self.idle.load(Ordering::Relaxed) as i64
+    }
+}
 
 #[derive(Debug, PartialEq, Eq)]
 enum Step {
@@ -29,18 +57,32 @@ enum Step {
 #[derive(Debug, Default)]
 struct PlayClock {
     played: Duration,
+    idle: Duration,
+    /// Play since the last input; it only turns into idle time once it is long enough.
+    untouched: Duration,
     absent: Duration,
     seen: bool,
     running: bool,
 }
 
 impl PlayClock {
-    fn observe(&mut self, elapsed: Duration, running: bool) -> Step {
+    fn resume(progress: &PlayProgress) -> Self {
+        Self {
+            played: Duration::from_secs(progress.played() as u64),
+            idle: Duration::from_secs(progress.idle() as u64),
+            seen: progress.played() > 0,
+            ..Self::default()
+        }
+    }
+
+    /// `touched`: whether there was any input since the last look.
+    fn observe(&mut self, elapsed: Duration, running: bool, touched: bool) -> Step {
         let step = elapsed.min(MAX_STEP);
         if running {
             // The interval counts when it began with the game already running.
             if self.running {
                 self.played += step;
+                self.untouched += step;
             }
             self.seen = true;
             self.absent = Duration::ZERO;
@@ -48,24 +90,51 @@ impl PlayClock {
             self.absent += step;
         }
         self.running = running;
+        if touched || !running {
+            self.idle = self.idle_so_far();
+            self.untouched = Duration::ZERO;
+        }
         match (self.seen, running) {
             (true, false) if self.absent >= HANDOVER => Step::Finished(self.played),
             (false, false) if self.absent >= START_WAIT => Step::NeverSeen,
             _ => Step::Continue,
         }
     }
+
+    fn idle_so_far(&self) -> Duration {
+        if self.untouched >= IDLE_AFTER {
+            self.idle + self.untouched
+        } else {
+            self.idle
+        }
+    }
+
+    fn report(&self, progress: &PlayProgress) {
+        progress
+            .played
+            .store(self.played.as_secs(), Ordering::Relaxed);
+        progress
+            .idle
+            .store(self.idle_so_far().as_secs(), Ordering::Relaxed);
+    }
 }
 
 /// Follows a launched game until it closes and returns the seconds it ran, or `None` when
-/// no process of the game ever appeared.
-pub async fn observe_game(child: Option<Child>, folders: Vec<PathBuf>) -> Result<Option<i64>> {
+/// no process of the game ever appeared. `progress` is kept up to date meanwhile, and what it
+/// already holds is continued.
+pub async fn observe_game(
+    child: Option<Child>,
+    folders: Vec<PathBuf>,
+    progress: &PlayProgress,
+) -> Result<Option<i64>> {
     let folders = game_folders(&folders);
     if child.is_none() && folders.is_empty() {
         return Ok(None);
     }
     let mut child = child;
     let mut known = Vec::new();
-    let mut clock = PlayClock::default();
+    let mut clock = PlayClock::resume(progress);
+    let mut input = InputWatch::default();
     let mut last = std::time::Instant::now();
     loop {
         let child_alive = match child.as_mut().map(Child::try_wait) {
@@ -85,7 +154,9 @@ pub async fn observe_game(child: Option<Child>, folders: Vec<PathBuf>) -> Result
             !known.is_empty()
         };
         let now = std::time::Instant::now();
-        let step = clock.observe(now.duration_since(last), running);
+        let elapsed = now.duration_since(last);
+        let step = clock.observe(elapsed, running, input.touched_within(elapsed));
+        clock.report(progress);
         last = now;
         match step {
             Step::Finished(played) => return Ok(Some((played.as_secs() as i64).max(1))),
@@ -97,6 +168,15 @@ pub async fn observe_game(child: Option<Child>, folders: Vec<PathBuf>) -> Result
             Step::Continue => tokio::time::sleep(POLL).await,
         }
     }
+}
+
+/// Whether a program of the game that was already running at `seen_at` (Unix seconds) still
+/// runs. Then the game was open all along, and the PC has not been restarted since.
+pub fn runs_since(folders: &[PathBuf], seen_at: i64) -> bool {
+    processes_in(&game_folders(folders))
+        .into_iter()
+        .filter_map(process_started)
+        .any(|started| started <= seen_at)
 }
 
 /// What to follow for a manually added program: its folder, or only the program itself when
@@ -239,6 +319,36 @@ pub(crate) fn process_path(pid: u32) -> Option<String> {
     found.then(|| String::from_utf16_lossy(&buffer[..length as usize]))
 }
 
+/// When a running process started, in Unix seconds.
+#[cfg(windows)]
+fn process_started(pid: u32) -> Option<i64> {
+    use windows::Win32::{
+        Foundation::{CloseHandle, FILETIME},
+        System::Threading::{GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
+    };
+    /// Seconds from 1601, where Windows starts counting, to 1970.
+    const EPOCH: i64 = 11_644_473_600;
+    // SAFETY: requests a handle with query rights only; it is closed below.
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
+    let mut started = FILETIME::default();
+    let (mut ended, mut kernel, mut user) = (started, started, started);
+    // SAFETY: `handle` is open and all four values are live and writable.
+    let known =
+        unsafe { GetProcessTimes(handle, &mut started, &mut ended, &mut kernel, &mut user) };
+    // SAFETY: `handle` came from OpenProcess above and is closed exactly once.
+    unsafe {
+        let _ = CloseHandle(handle);
+    }
+    known.ok()?;
+    let ticks = (i64::from(started.dwHighDateTime) << 32) | i64::from(started.dwLowDateTime);
+    Some(ticks / 10_000_000 - EPOCH)
+}
+
+#[cfg(not(windows))]
+fn process_started(_: u32) -> Option<i64> {
+    None
+}
+
 #[cfg(not(windows))]
 pub(crate) fn process_ids() -> Vec<u32> {
     Vec::new()
@@ -257,7 +367,7 @@ mod tests {
 
     fn run(clock: &mut PlayClock, seconds: u64, running: bool) -> Step {
         for _ in 0..seconds {
-            let step = clock.observe(TICK, running);
+            let step = clock.observe(TICK, running, true);
             if step != Step::Continue {
                 return step;
             }
@@ -290,8 +400,39 @@ mod tests {
     fn sleeping_is_not_counted_as_play() {
         let mut clock = PlayClock::default();
         run(&mut clock, 11, true);
-        clock.observe(Duration::from_secs(8 * 3600), true);
+        clock.observe(Duration::from_secs(8 * 3600), true, true);
         assert_eq!(clock.played, Duration::from_secs(10) + MAX_STEP);
+    }
+
+    #[test]
+    fn only_a_long_pause_without_input_is_idle() {
+        let mut clock = PlayClock::default();
+        run(&mut clock, 61, true);
+        for _ in 0..599 {
+            clock.observe(TICK, true, false);
+        }
+        assert_eq!(clock.idle_so_far(), Duration::ZERO);
+        // The whole pause counts once it is long enough, and it stays part of the playtime.
+        clock.observe(TICK, true, false);
+        assert_eq!(clock.idle_so_far(), Duration::from_secs(600));
+        run(&mut clock, 60, true);
+        assert_eq!(clock.idle_so_far(), Duration::from_secs(601));
+        assert_eq!(clock.played, Duration::from_secs(720));
+    }
+
+    #[test]
+    fn a_resumed_session_adds_to_what_it_had() {
+        let progress = PlayProgress::resumed(100, 30);
+        let mut clock = PlayClock::resume(&progress);
+        run(&mut clock, 11, true);
+        clock.report(&progress);
+        assert_eq!((progress.played(), progress.idle()), (110, 30));
+        // Already closed again: the earlier time is kept, not reported as never seen.
+        let mut closed = PlayClock::resume(&progress);
+        assert_eq!(
+            run(&mut closed, 60, false),
+            Step::Finished(Duration::from_secs(110))
+        );
     }
 
     #[test]
@@ -347,7 +488,12 @@ mod tests {
         };
         let starter = spawn("2")?;
         let mut real = spawn("5")?;
-        let played = observe_game(Some(starter), vec![dir.path().to_path_buf()]).await?;
+        let played = observe_game(
+            Some(starter),
+            vec![dir.path().to_path_buf()],
+            &PlayProgress::default(),
+        )
+        .await?;
         real.wait()?;
         // The game runs about 4 s, the starter only 1 s.
         assert!(

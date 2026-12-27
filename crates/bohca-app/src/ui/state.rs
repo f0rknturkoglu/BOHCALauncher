@@ -913,6 +913,7 @@ mod tests {
             favorite,
             last_played,
             observed_seconds: 0,
+            idle_seconds: 0,
             title_locked: false,
             tags: if favorite { vec!["RPG".into()] } else { vec![] },
             records: vec![CatalogRecord {

@@ -178,9 +178,28 @@ shorter than 30 seconds is ignored as an updater or settings tool. Turn this off
 **Settings → General → Count playtime of games started outside BOHCA**. Nothing about
 running programs leaves the PC, and other programs are not recorded.
 
-Not counted: copies whose folder BOHCA does not know, a session that is still open when
-BOHCA itself closes, and, when started outside BOHCA, games that share one folder, such
-as Half-Life and Counter-Strike, because the folder does not tell which one runs.
+You can close or restart BOHCA while a game runs. If the game is still open when BOHCA
+comes back, its session goes on and the time in between is added. If it has closed
+meanwhile, the time up to BOHCA's last save is kept; it saves every ten seconds.
+
+After ten minutes without keyboard, mouse or Xbox-compatible controller input, the whole
+pause is noted as idle, for example "21 min idle" under Playtime on the game page. Idle
+time stays part of the playtime. BOHCA only sees that there was input, not what it was.
+Controllers that Windows does not present as an Xbox controller are not noticed.
+
+Not counted: copies whose folder BOHCA does not know, and, when started outside BOHCA,
+games that share one folder, such as Half-Life and Counter-Strike, because the folder
+does not tell which one runs.
+
+## Tray and starting with Windows
+
+Closing the window leaves BOHCA running beside the clock. Click its icon to open it, or
+right-click it to quit. **Settings → General → Keep running beside the clock when the
+window is closed** turns this off, so that closing the window quits BOHCA.
+
+**Start with Windows, hidden beside the clock** is off at first. It applies to your
+Windows account and to this copy of BOHCA; after moving the program, turn it on again.
+Turning BOHCA off in Task Manager's startup list works too.
 
 ## Automatic metadata and manual corrections
 

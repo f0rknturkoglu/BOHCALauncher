@@ -259,6 +259,7 @@ mod tests {
             artwork: None,
             thumbnail: None,
             observed_seconds: 0,
+            idle_seconds: 0,
             last_played: None,
             title_locked: false,
             assets: vec![],

@@ -45,7 +45,7 @@ use bohca_core::{
 use bohca_metadata::{GameMediaBundle, cache::CacheReport};
 use bohca_platform_windows::{
     DataPaths, GamepadAction, GamepadNavigator, PackagedApp, SaveSnapshot, StorageContext,
-    SystemThemeInfo, TrayIcon, query_system_theme,
+    SystemThemeInfo, TrayEvent, TrayIcon, query_system_theme,
 };
 use gpui::{
     App, Context, Entity, FocusHandle, Focusable, KeyBinding, ListAlignment, ListState,
@@ -99,6 +99,7 @@ pub struct AppLaunchConfig {
     pub smoke: SmokeOptions,
     pub launch_started: Instant,
     pub fps_override: Option<FrameRate>,
+    pub start_in_tray: bool,
 }
 
 pub struct BohcaApp {
@@ -275,8 +276,15 @@ pub struct BohcaApp {
     system_theme: SystemThemeInfo,
     images: ImageCache,
     backdrop: Option<backdrop::Backdrop>,
-    tray: TrayIcon,
-    minimize_to_tray: bool,
+    /// Missing in test windows, or when Windows refused it.
+    tray: Option<TrayIcon>,
+    tray_rx: mpsc::Receiver<TrayEvent>,
+    tray_explained: bool,
+    /// The window is hidden, so nothing is drawn and events must be handled elsewhere.
+    in_tray: bool,
+    native_window: isize,
+    starts_with_windows: bool,
+    /// Controllers are only read while BOHCA is in front, never while a game is.
     window_minimized: Arc<AtomicBool>,
     gamepad_rx: mpsc::Receiver<GamepadAction>,
     gamepad_stop: Arc<AtomicBool>,
@@ -313,6 +321,7 @@ impl BohcaApp {
             smoke,
             launch_started,
             fps_override,
+            start_in_tray,
         } = config;
 
         let initial_appearance = window.appearance();
@@ -424,11 +433,37 @@ impl BohcaApp {
             })
         });
 
+        let main_window = window.window_handle();
+        let native_window = match raw_window_handle::HasWindowHandle::window_handle(window)
+            .map(|handle| handle.as_raw())
+        {
+            Ok(raw_window_handle::RawWindowHandle::Win32(handle)) => handle.hwnd.get(),
+            _ => 0,
+        };
+        let (tray_tx, tray_rx) = mpsc::channel();
+        // Test windows stay out of the user's tray unless one is being tested.
+        let tray = (!smoke.enabled || start_in_tray)
+            .then(|| {
+                let wakeup = wakeup.clone();
+                TrayIcon::new(move |event| {
+                    let _ = tray_tx.send(event);
+                    wakeup.notify_one();
+                })
+            })
+            .and_then(|icon| {
+                icon.inspect_err(|error| tracing::warn!(error = %error, "No tray icon"))
+                    .ok()
+            });
+
         let wakeup_listener = wakeup.clone();
         let wakeup_task = cx.spawn(async move |this, cx| {
             loop {
                 wakeup_listener.notified().await;
-                let alive = this.update(cx, |_app, cx| cx.notify()).is_ok();
+                let alive = main_window
+                    .update(cx, |_, window, cx| {
+                        this.update(cx, |app, cx| app.wake(window, cx)).is_ok()
+                    })
+                    .unwrap_or(false);
                 if !alive {
                     break;
                 }
@@ -537,6 +572,7 @@ impl BohcaApp {
                         cache_evictions = app.images.evictions,
                         "GPUI smoke run completed; exiting cleanly"
                     );
+                    app.tray = None;
                     cx.quit();
                 });
             }))
@@ -546,27 +582,15 @@ impl BohcaApp {
 
         let weak_close = cx.entity().downgrade();
         window.on_window_should_close(cx, move |window, cx| {
-            let minimize = weak_close
-                .update(cx, |app, _cx| {
-                    if !app.smoke.enabled && app.minimize_to_tray {
-                        app.window_minimized.store(true, Ordering::Relaxed);
-                        app.images.drop_all(Some(window));
-                        app.tray.show_notification(
-                            "BOHCA Launcher",
-                            "BOHCA is running in the background. Restore from the taskbar or tray.",
-                        );
-                        true
-                    } else {
-                        false
+            weak_close
+                .update(cx, |app, _| {
+                    let hidden = app.settings.close_to_tray && app.hide_to_tray(window);
+                    if !hidden {
+                        app.tray = None;
                     }
+                    !hidden
                 })
-                .unwrap_or(false);
-            if minimize {
-                window.minimize_window();
-                false
-            } else {
-                true
-            }
+                .unwrap_or(true)
         });
 
         let mut app = Self {
@@ -731,8 +755,12 @@ impl BohcaApp {
             system_theme,
             images: ImageCache::default(),
             backdrop: None,
-            tray: TrayIcon::new(),
-            minimize_to_tray: true,
+            tray,
+            tray_rx,
+            tray_explained: false,
+            in_tray: start_in_tray,
+            native_window,
+            starts_with_windows: false,
             window_minimized,
             gamepad_rx,
             gamepad_stop,
@@ -751,6 +779,49 @@ impl BohcaApp {
         app
     }
 
+    /// Something happened outside the window: worker events, a controller or the tray icon.
+    fn wake(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        while let Ok(event) = self.tray_rx.try_recv() {
+            match event {
+                TrayEvent::Open => self.leave_tray(window),
+                TrayEvent::Quit => {
+                    self.tray = None;
+                    cx.quit();
+                }
+            }
+        }
+        if self.in_tray {
+            // Nothing is drawn now, and a full queue would stop the worker.
+            self.drain_worker_events(Some(window), cx);
+        }
+        cx.notify();
+    }
+
+    /// Returns false when there is no icon to come back with.
+    fn hide_to_tray(&mut self, window: &mut Window) -> bool {
+        let Some(tray) = self.tray.as_ref().filter(|tray| tray.is_shown()) else {
+            return false;
+        };
+        if !self.tray_explained {
+            self.tray_explained = true;
+            tray.show_notification(
+                "BOHCA is still running",
+                "It keeps counting playtime. Click the icon to open it, right-click to quit.",
+            );
+        }
+        self.in_tray = true;
+        self.window_minimized.store(true, Ordering::Relaxed);
+        self.images.drop_all(Some(window));
+        bohca_platform_windows::hide_window(self.native_window);
+        true
+    }
+
+    fn leave_tray(&mut self, window: &Window) {
+        self.in_tray = false;
+        bohca_platform_windows::show_window(self.native_window);
+        window.activate_window();
+    }
+
     pub fn send(&mut self, command: Command) {
         // Test windows run on copies of real libraries; they must not start real games.
         if self.smoke.enabled
@@ -760,9 +831,10 @@ impl BohcaApp {
                     | Command::InstallGame { .. }
                     | Command::OpenStore(_)
                     | Command::OpenDesktopLibrary
+                    | Command::StartWithWindows(_)
             )
         {
-            self.status = "Test window: nothing was started.".into();
+            self.status = "Test window: nothing was started or changed.".into();
             return;
         }
         if self.worker.sender.try_send(command).is_err() {
@@ -1186,6 +1258,7 @@ impl BohcaApp {
                     }
                 }
                 Event::Storage(storage) => self.storage_context = Some(storage),
+                Event::StartsWithWindows(enabled) => self.starts_with_windows = enabled,
                 Event::MetadataActivity(busy) => self.metadata_busy = busy,
                 Event::AccountProgress(progress) => {
                     self.status = progress.message.clone();
@@ -1503,8 +1576,12 @@ impl BohcaApp {
         }
     }
 
-    fn poll_gamepad(&mut self, cx: &mut Context<Self>) {
+    fn poll_gamepad(&mut self, in_front: bool, cx: &mut Context<Self>) {
         while let Ok(action) = self.gamepad_rx.try_recv() {
+            // Meant for the game that is being played, not for the window behind it.
+            if !in_front {
+                continue;
+            }
             self.gamepad_active = true;
             self.handle_gamepad_action(action, cx);
         }
@@ -1733,7 +1810,12 @@ impl Render for BohcaApp {
         if let Some(frames) = &mut self.perf.frames {
             frames.push(Instant::now());
         }
-        self.window_minimized.store(false, Ordering::Relaxed);
+        // A second start of BOHCA shows the window without asking this one.
+        if self.in_tray && bohca_platform_windows::window_is_visible(self.native_window) {
+            self.in_tray = false;
+        }
+        let in_front = window.is_window_active() && !self.in_tray;
+        self.window_minimized.store(!in_front, Ordering::Relaxed);
         let appearance = window.appearance();
         if appearance != self.last_appearance {
             self.last_appearance = appearance;
@@ -1741,7 +1823,7 @@ impl Render for BohcaApp {
         }
         self.images.flush_gpu_drops(window);
         self.images.begin_frame(&self.worker.thumbnails);
-        self.poll_gamepad(cx);
+        self.poll_gamepad(in_front, cx);
         self.drain_worker_events(Some(window), cx);
 
         let theme = cx.try_global::<ThemeTokens>().copied().unwrap_or_else(|| {

@@ -336,6 +336,9 @@ pub struct Game {
     pub artwork: Option<PathBuf>,
     pub thumbnail: Option<PathBuf>,
     pub observed_seconds: i64,
+    /// The part of `observed_seconds` without any input.
+    #[serde(default)]
+    pub idle_seconds: i64,
     pub last_played: Option<i64>,
     pub title_locked: bool,
     #[serde(default)]
@@ -1036,6 +1039,8 @@ pub struct Settings {
     pub sync_on_start: bool,
     /// Count playtime of library games that were not started from BOHCA.
     pub track_outside_games: bool,
+    /// Closing the window keeps BOHCA running beside the clock.
+    pub close_to_tray: bool,
     pub check_connections_on_start: bool,
     pub automatic_metadata: bool,
     pub automatic_hltb: bool,
@@ -1064,6 +1069,7 @@ impl Default for Settings {
             steam_roots: vec![],
             sync_on_start: false,
             track_outside_games: true,
+            close_to_tray: true,
             check_connections_on_start: true,
             automatic_metadata: true,
             automatic_hltb: true,

@@ -1,0 +1,165 @@
+//! Playtime sessions of the games that are running now, including ones from before a restart.
+use super::{Arc, Database, HashMap, Instant, JoinSet, PathBuf, Result, Task, outside_play};
+use bohca_platform_windows::{self as platform, PlayProgress};
+use std::{process::Child, time::Duration};
+
+/// A crash loses at most this much. A normal close saves once more.
+const SAVE_EVERY: Duration = Duration::from_secs(10);
+
+struct Live {
+    session: String,
+    progress: Arc<PlayProgress>,
+}
+
+/// Games whose processes are being followed, by game id. Another launch joins that session.
+#[derive(Default)]
+pub struct Sessions {
+    live: HashMap<String, Live>,
+    saved: Option<Instant>,
+}
+
+/// What to follow, and where it came from.
+pub struct Start {
+    pub game: String,
+    pub session: String,
+    /// Not started from BOHCA.
+    pub outside: bool,
+    pub child: Option<Child>,
+    pub folders: Vec<PathBuf>,
+}
+
+impl Sessions {
+    pub fn is_followed(&self, game: &str) -> bool {
+        self.live.contains_key(game)
+    }
+
+    pub fn follow(&mut self, start: Start, tasks: &mut JoinSet<Task>) {
+        self.follow_from(start, PlayProgress::default(), tasks);
+    }
+
+    fn follow_from(&mut self, start: Start, progress: PlayProgress, tasks: &mut JoinSet<Task>) {
+        let Start {
+            game,
+            session,
+            outside,
+            child,
+            folders,
+        } = start;
+        let progress = Arc::new(progress);
+        self.live.insert(
+            game.clone(),
+            Live {
+                session: session.clone(),
+                progress: progress.clone(),
+            },
+        );
+        tasks.spawn(async move {
+            let result = platform::observe_game(child, folders, &progress).await;
+            Task::Session {
+                game,
+                session,
+                outside,
+                result,
+            }
+        });
+    }
+
+    /// Picks up the sessions that were open when BOHCA last closed. A game that kept running
+    /// goes on counting; one that has closed since keeps the time saved until then.
+    pub fn resume(&mut self, db: &Database, tasks: &mut JoinSet<Task>) -> Result<()> {
+        let open = db.open_sessions()?;
+        if open.is_empty() {
+            return Ok(());
+        }
+        let mut places = places(db)?;
+        for session in open {
+            let folders = places.remove(&session.game).unwrap_or_default();
+            if platform::runs_since(&folders, session.seen_at) {
+                let missed = awake_since(session.awake_ms, session.seen_at);
+                tracing::info!(missed, "Continuing a playtime session from before");
+                let progress = PlayProgress::resumed(session.played + missed, session.idle);
+                let start = Start {
+                    game: session.game,
+                    session: session.id,
+                    outside: session.outside,
+                    child: None,
+                    folders,
+                };
+                self.follow_from(start, progress, tasks);
+            } else if session.outside && !outside_play::is_play(Some(session.played)) {
+                db.discard_session(&session.id)?;
+            } else {
+                db.close_open_session(&session.id)?;
+            }
+        }
+        self.save(db)
+    }
+
+    pub fn save_if_due(&mut self, db: &Database) -> Result<()> {
+        if self.live.is_empty() || self.saved.is_some_and(|t| t.elapsed() < SAVE_EVERY) {
+            return Ok(());
+        }
+        self.save(db)
+    }
+
+    pub fn save(&mut self, db: &Database) -> Result<()> {
+        self.saved = Some(Instant::now());
+        let awake = platform::awake_ms();
+        for live in self.live.values() {
+            let (played, idle) = (live.progress.played(), live.progress.idle());
+            db.save_session(&live.session, played, idle, awake)?;
+        }
+        Ok(())
+    }
+
+    /// Stores how a session ended. Returns whether the game was never seen running.
+    pub fn finish(
+        &mut self,
+        db: &Database,
+        game: &str,
+        session: &str,
+        outside: bool,
+        result: Result<Option<i64>>,
+    ) -> Result<bool> {
+        let idle = self.live.remove(game).map_or(0, |l| l.progress.idle());
+        match result {
+            Ok(seconds) if outside && !outside_play::is_play(seconds) => {
+                db.discard_session(session)?;
+            }
+            Ok(Some(seconds)) => db.end_session(session, Some(seconds), idle)?,
+            Ok(None) => {
+                db.session_not_observed(session)?;
+                return Ok(true);
+            }
+            Err(error) => {
+                db.end_session(session, None, 0)?;
+                return Err(error);
+            }
+        }
+        Ok(false)
+    }
+}
+
+/// Where each game's programs lie, by game id.
+pub fn places(db: &Database) -> Result<HashMap<String, Vec<PathBuf>>> {
+    let locations = db.game_locations()?;
+    let programs = locations
+        .executables
+        .into_iter()
+        .map(|(game, path)| (game, platform::place_of_executable(&path)));
+    let mut places = HashMap::<String, Vec<PathBuf>>::new();
+    for (game, folder) in locations.folders.into_iter().chain(programs) {
+        places.entry(game).or_default().push(folder);
+    }
+    Ok(places)
+}
+
+/// Seconds since the last save, without the time the PC slept. Only meaningful while the PC
+/// has not been restarted. Never more than the calendar says; unknown counts as nothing.
+fn awake_since(saved_ms: Option<i64>, seen_at: i64) -> i64 {
+    let (Some(before), Some(now)) = (saved_ms, platform::awake_ms()) else {
+        return 0;
+    };
+    let by_calendar = super::now() - seen_at;
+    ((now - before) / 1000).min(by_calendar).max(0)
+}

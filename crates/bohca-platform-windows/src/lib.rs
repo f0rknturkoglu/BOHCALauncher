@@ -8,6 +8,8 @@ use std::{
     path::PathBuf,
     process::{Child, Command},
 };
+pub mod activity;
+pub mod autostart;
 pub mod game_watcher;
 pub mod gamepad;
 pub mod process_monitor;
@@ -15,17 +17,20 @@ pub mod save_backup;
 pub mod single_instance;
 pub mod tray;
 
+pub use activity::awake_ms;
+pub use autostart::{set_start_with_windows, starts_with_windows};
 pub use game_watcher::GameWatcher;
 pub use gamepad::{GamepadAction, GamepadNavigator, GamepadState, NavDirection, poll_controller};
-pub use process_monitor::{observe_game, place_of_executable};
+pub use process_monitor::{PlayProgress, observe_game, place_of_executable, runs_since};
 pub use save_backup::{
     SaveSnapshot, create_backup, delete_backup, detect_save_path, list_backups, restore_backup,
 };
 pub use single_instance::{
     SingleInstanceGuard, SingleInstanceStatus, acquire_single_instance, activate_existing_window,
+    hide_window, show_window, window_is_visible,
 };
 pub use storage_context::{StorageContext, inspect_storage_context, open_desktop_library};
-pub use tray::TrayIcon;
+pub use tray::{TrayEvent, TrayIcon};
 #[cfg(windows)]
 mod auth_window;
 #[cfg(windows)]
