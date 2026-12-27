@@ -23,7 +23,7 @@ fn manual_game_reopens_and_launches_explicit_system_test_process() -> Result<()>
         .context("Persisted game missing")?;
     assert!(game.installed());
     let profile = game.profiles.first().context("Missing launch profile")?;
-    let session = db.start_session(&game.id, &profile.id, true)?;
+    let session = db.start_session(&game.id, Some(&profile.id), true)?;
     let mut process = bohca_platform_windows::launch(&profile.target)?
         .context("Direct process was not returned")?;
     assert!(process.wait()?.success());

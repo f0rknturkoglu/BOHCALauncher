@@ -1,165 +1,359 @@
-//! Universal process tracker for games launched via protocol or external launchers.
+//! Measures how long a game really runs, whatever started it.
+//!
+//! Store launches return no process handle, and many games begin with a short-lived
+//! starter (launcher, anti-cheat, bootstrapper). So a session follows every process that
+//! runs from the game's folders and ends only once none has been seen for a while.
 use anyhow::Result;
 use std::{
-    path::PathBuf,
-    time::{Duration, Instant},
+    path::{Component, Path, PathBuf},
+    process::Child,
+    time::Duration,
 };
 
-/// Polls for up to `wait_timeout` to detect a process whose executable lives inside one of `install_dirs`.
-/// Once detected, waits for the process to exit and returns the total active play duration in seconds.
-pub async fn observe_game_installations(
-    install_dirs: Vec<PathBuf>,
-    wait_timeout: Duration,
-) -> Result<i64> {
-    if install_dirs.is_empty() {
-        return Ok(0);
-    }
+const POLL: Duration = Duration::from_secs(1);
+/// How long a game may take to appear after a store launch; stores often update first.
+const START_WAIT: Duration = Duration::from_secs(180);
+/// Longest pause between a starter closing and the game itself opening.
+const HANDOVER: Duration = Duration::from_secs(20);
+/// A larger step between two looks means the PC slept, which is not play.
+const MAX_STEP: Duration = Duration::from_secs(5);
 
-    #[cfg(windows)]
-    {
-        let start_wait = Instant::now();
-        let mut detected_pid = None;
+#[derive(Debug, PartialEq, Eq)]
+enum Step {
+    Continue,
+    Finished(Duration),
+    NeverSeen,
+}
 
-        while start_wait.elapsed() < wait_timeout {
-            if let Some(pid) = find_running_in_dirs(&install_dirs) {
-                detected_pid = Some(pid);
-                break;
+/// Adds up the time during which a game was seen running.
+#[derive(Debug, Default)]
+struct PlayClock {
+    played: Duration,
+    absent: Duration,
+    seen: bool,
+    running: bool,
+}
+
+impl PlayClock {
+    fn observe(&mut self, elapsed: Duration, running: bool) -> Step {
+        let step = elapsed.min(MAX_STEP);
+        if running {
+            // The interval counts when it began with the game already running.
+            if self.running {
+                self.played += step;
             }
-            tokio::time::sleep(Duration::from_millis(500)).await;
+            self.seen = true;
+            self.absent = Duration::ZERO;
+        } else {
+            self.absent += step;
         }
-
-        let pid = match detected_pid {
-            Some(pid) => pid,
-            None => return Ok(0), // No game process observed within the wait window
-        };
-
-        let session_start = Instant::now();
-        // Wait for process to exit
-        loop {
-            if !is_process_alive(pid) {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(500)).await;
+        self.running = running;
+        match (self.seen, running) {
+            (true, false) if self.absent >= HANDOVER => Step::Finished(self.played),
+            (false, false) if self.absent >= START_WAIT => Step::NeverSeen,
+            _ => Step::Continue,
         }
-
-        let elapsed = session_start.elapsed().as_secs() as i64;
-        Ok(elapsed.max(1))
-    }
-
-    #[cfg(not(windows))]
-    {
-        let _ = (install_dirs, wait_timeout);
-        Ok(0)
     }
 }
 
-#[cfg(windows)]
-fn find_running_in_dirs(install_dirs: &[PathBuf]) -> Option<u32> {
-    use windows::Win32::{
-        Foundation::CloseHandle,
-        System::{
-            ProcessStatus::EnumProcesses,
-            Threading::{
-                OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
-                QueryFullProcessImageNameW,
-            },
-        },
-    };
-
-    let mut process_ids = [0u32; 1024];
-    let mut bytes_returned = 0u32;
-
-    let success = unsafe {
-        EnumProcesses(
-            process_ids.as_mut_ptr(),
-            std::mem::size_of_val(&process_ids) as u32,
-            &mut bytes_returned,
-        )
-    };
-
-    if success.is_err() {
-        return None;
+/// Follows a launched game until it closes and returns the seconds it ran, or `None` when
+/// no process of the game ever appeared.
+pub async fn observe_game(child: Option<Child>, folders: Vec<PathBuf>) -> Result<Option<i64>> {
+    let folders = game_folders(&folders);
+    if child.is_none() && folders.is_empty() {
+        return Ok(None);
     }
-
-    let count = (bytes_returned as usize) / std::mem::size_of::<u32>();
-    let clean_dirs: Vec<PathBuf> = install_dirs
-        .iter()
-        .filter_map(|p| p.canonicalize().ok().or_else(|| Some(p.clone())))
-        .collect();
-
-    for &pid in &process_ids[..count] {
-        if pid <= 4 {
-            continue;
-        }
-
-        let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) };
-        if let Ok(handle) = handle {
-            let mut buffer = [0u16; 1024];
-            let mut size = buffer.len() as u32;
-
-            let query_res = unsafe {
-                QueryFullProcessImageNameW(
-                    handle,
-                    PROCESS_NAME_WIN32,
-                    windows::core::PWSTR(buffer.as_mut_ptr()),
-                    &mut size,
-                )
-            };
-
-            unsafe {
-                let _ = CloseHandle(handle);
+    let mut child = child;
+    let mut known = Vec::new();
+    let mut clock = PlayClock::default();
+    let mut last = std::time::Instant::now();
+    loop {
+        let child_alive = match child.as_mut().map(Child::try_wait) {
+            Some(Ok(None)) => true,
+            Some(_) => {
+                child = None;
+                false
             }
+            None => false,
+        };
+        let running = child_alive || {
+            // Checking the processes already found is far cheaper than looking at all of them.
+            known.retain(|&pid| runs_from(pid, &folders));
+            if known.is_empty() && !folders.is_empty() {
+                known = processes_in(&folders);
+            }
+            !known.is_empty()
+        };
+        let now = std::time::Instant::now();
+        let step = clock.observe(now.duration_since(last), running);
+        last = now;
+        match step {
+            Step::Finished(played) => return Ok(Some((played.as_secs() as i64).max(1))),
+            Step::NeverSeen => return Ok(None),
+            // Nothing but the child can be followed, so there is no handover to wait for.
+            Step::Continue if child.is_none() && folders.is_empty() => {
+                return Ok(Some((clock.played.as_secs() as i64).max(1)));
+            }
+            Step::Continue => tokio::time::sleep(POLL).await,
+        }
+    }
+}
 
-            if query_res.is_ok() && size > 0 {
-                let path_str = String::from_utf16_lossy(&buffer[..size as usize]);
-                let proc_path = PathBuf::from(&path_str);
-                let clean_proc = proc_path.canonicalize().unwrap_or(proc_path);
+/// What to follow for a manually added program: its folder, or only the program itself when
+/// that folder also holds unrelated ones, such as Downloads.
+pub fn place_of_executable(executable: &Path) -> PathBuf {
+    folder_of_executable(executable).unwrap_or_else(|| executable.to_path_buf())
+}
 
-                // Check if executable is inside any of the installation directories
-                for dir in &clean_dirs {
-                    if clean_proc.starts_with(dir) {
-                        let file_name = clean_proc
-                            .file_name()
-                            .and_then(|n| n.to_str())
-                            .unwrap_or("")
-                            .to_ascii_lowercase();
+fn folder_of_executable(executable: &Path) -> Option<PathBuf> {
+    const SHARED: [&str; 9] = [
+        "desktop",
+        "downloads",
+        "documents",
+        "windows",
+        "system32",
+        "program files",
+        "program files (x86)",
+        "games",
+        "bin",
+    ];
+    let folder = executable.parent()?;
+    let depth = folder
+        .components()
+        .filter(|c| matches!(c, Component::Normal(_)))
+        .count();
+    let name = folder.file_name()?.to_string_lossy().to_lowercase();
+    (depth >= 2 && !SHARED.contains(&name.as_str())).then(|| folder.to_path_buf())
+}
 
-                        // Filter out common launcher helpers / crash reporters
-                        if !file_name.contains("crash")
-                            && !file_name.contains("report")
-                            && !file_name.contains("redist")
-                            && !file_name.contains("installer")
-                            && file_name.ends_with(".exe")
-                        {
-                            return Some(pid);
-                        }
-                    }
+/// Lower-case path prefixes, as Windows reports process paths: folders end in a separator,
+/// a single program is its complete path.
+pub(crate) fn game_folders(folders: &[PathBuf]) -> Vec<String> {
+    let mut prefixes = Vec::new();
+    for folder in folders {
+        // The recorded folder may be a link; processes report the real location.
+        for path in [Some(folder.clone()), folder.canonicalize().ok()]
+            .into_iter()
+            .flatten()
+        {
+            let text = path.to_string_lossy().replace('/', "\\").to_lowercase();
+            let text = text
+                .strip_prefix(r"\\?\")
+                .unwrap_or(&text)
+                .trim_end_matches('\\');
+            // A drive root would match everything that runs from it.
+            if text.len() > 3 {
+                let prefix = if text.ends_with(".exe") {
+                    text.to_owned()
+                } else {
+                    format!("{text}\\")
+                };
+                if !prefixes.contains(&prefix) {
+                    prefixes.push(prefix);
                 }
             }
         }
     }
+    prefixes
+}
 
-    None
+/// Programs in a game's folder that are not the game and may outlive it; `path` is lower case.
+pub(crate) fn is_helper(path: &str) -> bool {
+    const HELPERS: [&str; 6] = ["crash", "report", "redist", "installer", "unins", "setup"];
+    let name = path.rsplit('\\').next().unwrap_or(path);
+    !name.ends_with(".exe") || HELPERS.iter().any(|helper| name.contains(helper))
+}
+
+fn is_game_process(executable: &str, folders: &[String]) -> bool {
+    let path = executable.to_lowercase();
+    let path = path.strip_prefix(r"\\?\").unwrap_or(&path);
+    folders
+        .iter()
+        .any(|folder| path.starts_with(folder.as_str()))
+        && !is_helper(path)
+}
+
+fn runs_from(pid: u32, folders: &[String]) -> bool {
+    process_path(pid).is_some_and(|path| is_game_process(&path, folders))
+}
+
+fn processes_in(folders: &[String]) -> Vec<u32> {
+    process_ids()
+        .into_iter()
+        .filter(|&pid| pid > 4 && runs_from(pid, folders))
+        .collect()
 }
 
 #[cfg(windows)]
-fn is_process_alive(pid: u32) -> bool {
+pub(crate) fn process_ids() -> Vec<u32> {
+    use windows::Win32::System::ProcessStatus::EnumProcesses;
+    let mut ids = vec![0u32; 1024];
+    loop {
+        let capacity = std::mem::size_of_val(ids.as_slice()) as u32;
+        let mut written = 0u32;
+        // SAFETY: the pointer and byte size describe the live, writable `ids` buffer.
+        if unsafe { EnumProcesses(ids.as_mut_ptr(), capacity, &mut written) }.is_err() {
+            return Vec::new();
+        }
+        // A completely filled buffer may have been too small.
+        if written < capacity || ids.len() >= 65_536 {
+            ids.truncate(written as usize / std::mem::size_of::<u32>());
+            return ids;
+        }
+        ids.resize(ids.len() * 2, 0);
+    }
+}
+
+/// Executable path of a running process; `None` once it has exited.
+#[cfg(windows)]
+pub(crate) fn process_path(pid: u32) -> Option<String> {
     use windows::Win32::{
         Foundation::CloseHandle,
-        System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
+        System::Threading::{
+            GetExitCodeProcess, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+            QueryFullProcessImageNameW,
+        },
     };
+    const STILL_ACTIVE: u32 = 259;
+    // SAFETY: requests a handle with query rights only; it is closed below.
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
+    let mut exit_code = 0u32;
+    let mut buffer = [0u16; 1024];
+    let mut length = buffer.len() as u32;
+    // SAFETY: `handle` is open, and `length` is the capacity of the live `buffer`.
+    let found = unsafe {
+        GetExitCodeProcess(handle, &mut exit_code).is_ok()
+            && exit_code == STILL_ACTIVE
+            && QueryFullProcessImageNameW(
+                handle,
+                PROCESS_NAME_WIN32,
+                windows::core::PWSTR(buffer.as_mut_ptr()),
+                &mut length,
+            )
+            .is_ok()
+    };
+    // SAFETY: `handle` came from OpenProcess above and is closed exactly once.
+    unsafe {
+        let _ = CloseHandle(handle);
+    }
+    found.then(|| String::from_utf16_lossy(&buffer[..length as usize]))
+}
 
-    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) };
-    match handle {
-        Ok(h) => {
-            let mut exit_code = 0u32;
-            let res = unsafe { GetExitCodeProcess(h, &mut exit_code) };
-            unsafe {
-                let _ = CloseHandle(h);
+#[cfg(not(windows))]
+pub(crate) fn process_ids() -> Vec<u32> {
+    Vec::new()
+}
+
+#[cfg(not(windows))]
+pub(crate) fn process_path(_: u32) -> Option<String> {
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TICK: Duration = Duration::from_secs(1);
+
+    fn run(clock: &mut PlayClock, seconds: u64, running: bool) -> Step {
+        for _ in 0..seconds {
+            let step = clock.observe(TICK, running);
+            if step != Step::Continue {
+                return step;
             }
-            // STILL_ACTIVE is 259
-            res.is_ok() && exit_code == 259
         }
-        Err(_) => false,
+        Step::Continue
+    }
+
+    #[test]
+    fn a_starter_that_hands_over_does_not_end_the_session() {
+        let mut clock = PlayClock::default();
+        assert_eq!(run(&mut clock, 5, false), Step::Continue);
+        assert_eq!(run(&mut clock, 11, true), Step::Continue);
+        assert_eq!(run(&mut clock, 15, false), Step::Continue);
+        assert_eq!(run(&mut clock, 61, true), Step::Continue);
+        // 10 s of starter and 60 s of game; the gap between them is not play.
+        assert_eq!(
+            run(&mut clock, 60, false),
+            Step::Finished(Duration::from_secs(70))
+        );
+    }
+
+    #[test]
+    fn a_game_that_never_appears_is_not_a_session() {
+        let mut clock = PlayClock::default();
+        assert_eq!(run(&mut clock, 179, false), Step::Continue);
+        assert_eq!(run(&mut clock, 1, false), Step::NeverSeen);
+    }
+
+    #[test]
+    fn sleeping_is_not_counted_as_play() {
+        let mut clock = PlayClock::default();
+        run(&mut clock, 11, true);
+        clock.observe(Duration::from_secs(8 * 3600), true);
+        assert_eq!(clock.played, Duration::from_secs(10) + MAX_STEP);
+    }
+
+    #[test]
+    fn only_the_games_own_processes_match() {
+        let folders = game_folders(&[PathBuf::from("D:/Games/Portal 2/")]);
+        assert_eq!(folders, [r"d:\games\portal 2\"]);
+        assert!(is_game_process(
+            r"D:\Games\Portal 2\bin\portal2.exe",
+            &folders
+        ));
+        assert!(!is_game_process(
+            r"D:\Games\Portal 2 Mods\tool.exe",
+            &folders
+        ));
+        assert!(!is_game_process(
+            r"D:\Games\Portal 2\UnityCrashHandler64.exe",
+            &folders
+        ));
+        assert!(game_folders(&[PathBuf::from("D:\\")]).is_empty());
+    }
+
+    #[test]
+    fn shared_folders_are_not_mistaken_for_a_game() {
+        let folder = |path: &str| folder_of_executable(Path::new(path));
+        assert_eq!(
+            folder("D:/Games/Celeste/Celeste.exe"),
+            Some(PathBuf::from("D:/Games/Celeste"))
+        );
+        assert_eq!(folder("C:/Users/me/Downloads/game.exe"), None);
+        assert_eq!(folder("D:/game.exe"), None);
+        assert_eq!(folder("D:/Games/game.exe"), None);
+
+        let place = place_of_executable(Path::new("D:/Games/game.exe"));
+        let only = game_folders(&[place]);
+        assert!(is_game_process(r"D:\Games\Game.exe", &only));
+        assert!(!is_game_process(r"D:\Games\other.exe", &only));
+    }
+
+    /// Runs a copy of a system tool from a temporary "game folder" that hands over to a
+    /// second process, the way launchers and anti-cheat starters do.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn follows_a_real_process_after_its_starter_exits() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let system = PathBuf::from(std::env::var("SystemRoot")?).join("System32");
+        let game = dir.path().join("game.exe");
+        std::fs::copy(system.join("PING.EXE"), &game)?;
+        let spawn = |count: &str| {
+            std::process::Command::new(&game)
+                .args(["-n", count, "127.0.0.1"])
+                .stdout(std::process::Stdio::null())
+                .spawn()
+        };
+        let starter = spawn("2")?;
+        let mut real = spawn("5")?;
+        let played = observe_game(Some(starter), vec![dir.path().to_path_buf()]).await?;
+        real.wait()?;
+        // The game runs about 4 s, the starter only 1 s.
+        assert!(
+            played.is_some_and(|seconds| (2..=8).contains(&seconds)),
+            "{played:?}"
+        );
+        Ok(())
     }
 }

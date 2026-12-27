@@ -39,6 +39,13 @@ const EXPORT_TABLES: &[&str] = &[
     "settings",
 ];
 
+/// Where the library's games live on this PC.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct GameLocations {
+    pub folders: Vec<(String, std::path::PathBuf)>,
+    pub executables: Vec<(String, std::path::PathBuf)>,
+}
+
 pub struct Database {
     conn: Connection,
     // Keep the OS lock until after SQLite closes; crash recovery must have one owner.
@@ -887,7 +894,12 @@ impl Database {
         Ok(())
     }
 
-    pub fn start_session(&self, game: &str, profile: &str, tracked: bool) -> Result<String> {
+    pub fn start_session(
+        &self,
+        game: &str,
+        profile: Option<&str>,
+        tracked: bool,
+    ) -> Result<String> {
         let id = Uuid::new_v4().to_string();
         self.conn.execute("INSERT INTO play_sessions(id,game_id,profile_id,started_at,state) VALUES(?1,?2,?3,?4,?5)",params![id,game,profile,now(),if tracked {"running"} else {"untracked"}])?;
         Ok(id)
@@ -905,6 +917,48 @@ impl Database {
                     "interrupted"
                 }
             ],
+        )?;
+        Ok(())
+    }
+
+    /// Forgets a session that turned out not to be play.
+    pub fn discard_session(&self, id: &str) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM play_sessions WHERE id=?1", [id])?;
+        Ok(())
+    }
+
+    /// Folders of installed copies and programs that start a game, each with its game id.
+    /// Added programs are only listed as programs: they may lie in a folder like Downloads.
+    /// Much cheaper than `library`, so it can be asked for regularly.
+    pub fn game_locations(&self) -> Result<GameLocations> {
+        const VISIBLE: &str =
+            "NOT EXISTS(SELECT 1 FROM user_overrides u WHERE u.game_id=g.id AND u.field='hidden')";
+        let mut found = GameLocations::default();
+        let mut q = self.conn.prepare(&format!(
+            "SELECT DISTINCT g.id,i.path FROM installations i JOIN catalog_entries c ON c.id=i.catalog_id JOIN games g ON g.id=c.game_id WHERE i.present=1 AND c.source<>'manual' AND {VISIBLE} ORDER BY g.id,i.path"
+        ))?;
+        for row in q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
+            let (game, path) = row?;
+            found.folders.push((game, path.into()));
+        }
+        let mut q = self.conn.prepare(&format!(
+            "SELECT DISTINCT g.id,p.target_json FROM launch_profiles p JOIN games g ON g.id=p.game_id WHERE p.source_available=1 AND {VISIBLE} ORDER BY g.id,p.target_json"
+        ))?;
+        for row in q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
+            let (game, target) = row?;
+            if let Ok(LaunchTarget::Executable { path, .. }) = serde_json::from_str(&target) {
+                found.executables.push((game, path));
+            }
+        }
+        Ok(found)
+    }
+
+    /// The game was started but never seen running: keep when, claim no duration.
+    pub fn session_not_observed(&self, id: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE play_sessions SET ended_at=NULL,duration_seconds=NULL,state='untracked' WHERE id=?1",
+            [id],
         )?;
         Ok(())
     }

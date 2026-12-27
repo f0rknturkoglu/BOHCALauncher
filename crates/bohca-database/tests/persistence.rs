@@ -3,6 +3,60 @@ use bohca_core::*;
 use bohca_database::Database;
 
 #[test]
+fn a_launch_that_was_never_seen_running_claims_no_playtime() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut db = Database::open(&dir.path().join("sessions.db"))?;
+    apply(
+        &mut db,
+        &snapshot(Source::Steam, "10", "Session game", true),
+    )?;
+    let game = db.library()?.remove(0);
+    let profile = &game.profiles[0].id;
+
+    let missed = db.start_session(&game.id, Some(profile), false)?;
+    db.session_not_observed(&missed)?;
+    let after = db.library()?.remove(0);
+    assert_eq!(after.observed_seconds, 0);
+    assert!(after.last_played.is_some());
+
+    let played = db.start_session(&game.id, Some(profile), false)?;
+    db.end_session(&played, Some(90))?;
+    assert_eq!(db.library()?.remove(0).observed_seconds, 90);
+
+    let updater = db.start_session(&game.id, None, true)?;
+    db.discard_session(&updater)?;
+    assert_eq!(db.library()?.remove(0).observed_seconds, 90);
+    Ok(())
+}
+
+#[test]
+fn game_locations_follow_installations_and_added_programs() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut db = Database::open(&dir.path().join("places.db"))?;
+    let mut installed = snapshot(Source::Steam, "10", "Installed game", true);
+    installed.games[0].install_path = Some("D:/Steam/common/Installed game".into());
+    apply(&mut db, &installed)?;
+    let steam = db.library()?.remove(0).id;
+    let path = dir.path().join("added.exe");
+    std::fs::write(&path, b"")?;
+    let added = db.add_manual(
+        "Added game",
+        LaunchTarget::Executable {
+            path: path.clone(),
+            args: vec![],
+            working_dir: None,
+        },
+    )?;
+    let places = db.game_locations()?;
+    assert_eq!(
+        places.folders,
+        [(steam, "D:/Steam/common/Installed game".into())]
+    );
+    assert_eq!(places.executables, [(added, path)]);
+    Ok(())
+}
+
+#[test]
 fn personal_rating_survives_metadata_unlock_and_export() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let mut db = Database::open(&dir.path().join("rating.db"))?;

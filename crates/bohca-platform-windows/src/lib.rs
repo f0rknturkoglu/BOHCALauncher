@@ -8,14 +8,16 @@ use std::{
     path::PathBuf,
     process::{Child, Command},
 };
+pub mod game_watcher;
 pub mod gamepad;
 pub mod process_monitor;
 pub mod save_backup;
 pub mod single_instance;
 pub mod tray;
 
+pub use game_watcher::GameWatcher;
 pub use gamepad::{GamepadAction, GamepadNavigator, GamepadState, NavDirection, poll_controller};
-pub use process_monitor::observe_game_installations;
+pub use process_monitor::{observe_game, place_of_executable};
 pub use save_backup::{
     SaveSnapshot, create_backup, delete_backup, detect_save_path, list_backups, restore_backup,
 };

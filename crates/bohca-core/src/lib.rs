@@ -1034,6 +1034,8 @@ pub struct Settings {
     pub grid: bool,
     pub steam_roots: Vec<PathBuf>,
     pub sync_on_start: bool,
+    /// Count playtime of library games that were not started from BOHCA.
+    pub track_outside_games: bool,
     pub check_connections_on_start: bool,
     pub automatic_metadata: bool,
     pub automatic_hltb: bool,
@@ -1061,6 +1063,7 @@ impl Default for Settings {
             grid: true,
             steam_roots: vec![],
             sync_on_start: false,
+            track_outside_games: true,
             check_connections_on_start: true,
             automatic_metadata: true,
             automatic_hltb: true,
