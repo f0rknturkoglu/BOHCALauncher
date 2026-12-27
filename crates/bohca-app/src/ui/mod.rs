@@ -34,7 +34,10 @@ use crate::{
         },
         theme::{TITLEBAR_HEIGHT, ThemeTokens, font_family, init_fonts},
     },
-    worker::{Command, Event, LibraryData, Worker},
+    worker::{
+        Command, Event, LibraryData, Worker,
+        saves::{self, SavesView},
+    },
 };
 use bohca_core::{
     AccountProgress, ArtworkKind, ConnectionHealth, FrameRate, Preset, Settings, Source,
@@ -44,8 +47,8 @@ use bohca_core::{
 };
 use bohca_metadata::{GameMediaBundle, cache::CacheReport};
 use bohca_platform_windows::{
-    DataPaths, GamepadAction, GamepadNavigator, PackagedApp, SaveSnapshot, StorageContext,
-    SystemThemeInfo, TrayEvent, TrayIcon, query_system_theme,
+    DataPaths, GamepadAction, GamepadNavigator, PackagedApp, StorageContext, SystemThemeInfo,
+    TrayEvent, TrayIcon, query_system_theme,
 };
 use gpui::{
     App, Context, Entity, FocusHandle, Focusable, KeyBinding, ListAlignment, ListState,
@@ -55,7 +58,6 @@ use gpui::{
 };
 use std::{
     collections::{HashMap, HashSet},
-    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -263,7 +265,10 @@ pub struct BohcaApp {
     metadata_field_inputs: Vec<(String, Entity<TextInput>)>,
     completion_edit: Option<CompletionEditState>,
     completion_hours_input: Entity<TextInput>,
-    save_backups: Option<(String, Option<PathBuf>, Vec<SaveSnapshot>)>,
+    /// The saves of one game, by its id.
+    saves: Option<(String, SavesView)>,
+    /// The save backup whose deletion was asked for once; a second click deletes it.
+    save_delete_armed: Option<String>,
     history_run: Option<i64>,
     history_after: i64,
     history_fields: Vec<(i64, SyncFieldChange)>,
@@ -746,7 +751,8 @@ impl BohcaApp {
             metadata_field_inputs: Vec::new(),
             completion_edit: None,
             completion_hours_input,
-            save_backups: None,
+            saves: None,
+            save_delete_armed: None,
             history_run: None,
             history_after: 0,
             history_fields: Vec::new(),
@@ -832,6 +838,10 @@ impl BohcaApp {
                     | Command::OpenStore(_)
                     | Command::OpenDesktopLibrary
                     | Command::StartWithWindows(_)
+                    | Command::Saves {
+                        work: saves::Work::Restore(_),
+                        ..
+                    }
             )
         {
             self.status = "Test window: nothing was started or changed.".into();
@@ -922,12 +932,26 @@ impl BohcaApp {
     }
 
     pub(super) fn select_game(&mut self, id: String) {
-        if let Some(game) = self.data.games.iter().find(|g| g.id == id) {
+        if self.data.games.iter().any(|g| g.id == id) {
             self.selected = Some(id.clone());
             self.images.drop_originals_except(Some(&id), None);
-            self.send(Command::LoadSaveBackups {
-                game: id,
-                title: game.title.clone(),
+            self.save_delete_armed = None;
+            self.look_for_saves();
+        }
+    }
+
+    pub(super) fn look_for_saves(&mut self) {
+        let selected = self.selected.as_deref();
+        if let Some(game) = self
+            .data
+            .games
+            .iter()
+            .find(|g| Some(g.id.as_str()) == selected)
+        {
+            let game = Box::new(game.clone());
+            self.send(Command::Saves {
+                game,
+                work: saves::Work::Look,
             });
         }
     }
@@ -1109,6 +1133,10 @@ impl BohcaApp {
         self.select_game(id);
         if self.selected.is_some() {
             self.detail_tab = details::DetailTab::default();
+            // A folder typed for one game must never be backed up as another game's saves.
+            self.custom_save_dir_editing = false;
+            self.custom_save_dir_input
+                .update(cx, |input, cx| input.set_text("", cx));
             self.detail_media_index = 0;
             self.detail_lightbox_index = None;
             self.details_desc_expanded = false;
@@ -1425,13 +1453,13 @@ impl BohcaApp {
                     self.playnite_preview = Some(preview);
                     self.playnite_open = true;
                 }
-                Event::SaveBackups {
-                    game,
-                    detected_path,
-                    backups,
-                } => {
-                    self.save_backups = Some((game, detected_path, backups));
+                Event::Saves { game, view } => {
+                    // Looking takes a moment; the user may have moved on to another game.
+                    if self.selected.as_ref() == Some(&game) {
+                        self.saves = Some((game, view));
+                    }
                 }
+                Event::SaveLocationsUpdated => self.look_for_saves(),
                 Event::Thumbnail { path, result } => {
                     self.images.pending.remove(&path);
                     match result {

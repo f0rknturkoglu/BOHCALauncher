@@ -10,6 +10,7 @@ pub use uuid::Uuid;
 pub mod display;
 pub mod identity;
 pub mod playnite;
+pub mod saves;
 
 pub fn now() -> i64 {
     SystemTime::now()

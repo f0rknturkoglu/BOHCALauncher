@@ -14,6 +14,7 @@ pub mod game_watcher;
 pub mod gamepad;
 pub mod process_monitor;
 pub mod save_backup;
+pub mod save_places;
 pub mod single_instance;
 pub mod tray;
 
@@ -23,8 +24,9 @@ pub use game_watcher::GameWatcher;
 pub use gamepad::{GamepadAction, GamepadNavigator, GamepadState, NavDirection, poll_controller};
 pub use process_monitor::{PlayProgress, observe_game, place_of_executable, runs_since};
 pub use save_backup::{
-    SaveSnapshot, create_backup, delete_backup, detect_save_path, list_backups, restore_backup,
+    SaveSnapshot, create_backup, delete_backup, format_size, list_backups, restore_backup,
 };
+pub use save_places::{FoundBy, FoundSaves, SavePlace, chosen_saves, find_saves};
 pub use single_instance::{
     SingleInstanceGuard, SingleInstanceStatus, acquire_single_instance, activate_existing_window,
     hide_window, show_window, window_is_visible,

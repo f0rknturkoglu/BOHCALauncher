@@ -8,16 +8,20 @@ use crate::{
         components::{
             btn_compact, btn_danger, btn_icon, btn_standard, icon_svg, provider_mark, section_title,
         },
-        state::record_status,
+        state::{format_relative_time, record_status},
         theme::{
             RADIUS_MD, RADIUS_SM, SPACE_1, SPACE_2, SPACE_3, SPACE_4, TEXT_BASE, TEXT_LG, TEXT_SM,
             ThemeTokens,
         },
     },
-    worker::Command,
+    worker::{
+        Command,
+        saves::{SavesView, Work},
+    },
 };
 use bohca_core::{Game, LaunchAvailability};
 use bohca_metadata::GameMediaBundle;
+use bohca_platform_windows::{FoundBy, format_size};
 use gpui::{Context, FontWeight, SharedString, div, prelude::*, px};
 use std::path::PathBuf;
 
@@ -45,10 +49,12 @@ pub(super) fn has_requirements(media: Option<&GameMediaBundle>) -> bool {
 
 impl BohcaApp {
     pub(super) fn save_snapshot_count(&self, game: &Game) -> usize {
-        self.save_backups
-            .as_ref()
-            .filter(|(id, _, _)| id == &game.id)
-            .map_or(0, |(_, _, snapshots)| snapshots.len())
+        self.saves_of(game).map_or(0, |view| view.backups.len())
+    }
+
+    fn saves_of(&self, game: &Game) -> Option<&SavesView> {
+        let (id, view) = self.saves.as_ref()?;
+        (id == &game.id).then_some(view)
     }
 
     pub(in crate::ui) fn show_detail_tab(&mut self, tab: DetailTab, cx: &mut Context<Self>) {
@@ -524,20 +530,9 @@ impl BohcaApp {
         theme: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
-        let detected = self
-            .save_backups
-            .as_ref()
-            .filter(|(id, _, _)| id == &game.id)
-            .and_then(|(_, p, _)| p.clone());
-        let snapshots = self
-            .save_backups
-            .as_ref()
-            .filter(|(id, _, _)| id == &game.id)
-            .map(|(_, _, s)| s.clone())
-            .unwrap_or_default();
-
-        let gid_backup = game.id.clone();
-        let gtitle_backup = game.title.clone();
+        let view = self.saves_of(game);
+        let snapshots = view.map(|v| v.backups.clone()).unwrap_or_default();
+        let target = Box::new(game.clone());
         let mut backups_card = page_card(theme)
             .gap(SPACE_2)
             .child(
@@ -545,17 +540,9 @@ impl BohcaApp {
                     .text_size(TEXT_LG)
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme.text)
-                    .child("Save game backups"),
+                    .child("Save backups"),
             )
-            .child(
-                div()
-                    .text_size(px(12.5))
-                    .text_color(theme.text_muted)
-                    .child(match &detected {
-                        Some(path) => format!("Save directory: {}", path.display()),
-                        None => "Save directory: Auto-detecting in common locations…".into(),
-                    }),
-            )
+            .child(render_found_saves(view, theme))
             .child(
                 div()
                     .flex()
@@ -563,7 +550,7 @@ impl BohcaApp {
                     .flex_wrap()
                     .gap(SPACE_2)
                     .child(
-                        btn_standard("save-backup-now", theme, "Create backup now", None, false)
+                        btn_standard("save-backup-now", theme, "Back up now", None, false)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 let raw = this
                                     .custom_save_dir_input
@@ -571,17 +558,17 @@ impl BohcaApp {
                                     .text()
                                     .trim()
                                     .to_string();
-                                let source_dir = (!raw.is_empty()).then(|| PathBuf::from(raw));
-                                this.send(Command::CreateSaveBackup {
-                                    game: gid_backup.clone(),
-                                    title: gtitle_backup.clone(),
-                                    source_dir,
+                                let folder = (this.custom_save_dir_editing && !raw.is_empty())
+                                    .then(|| PathBuf::from(raw));
+                                this.send(Command::Saves {
+                                    game: target.clone(),
+                                    work: Work::Back { folder },
                                 });
                                 cx.notify();
                             })),
                     )
                     .child(
-                        btn_compact(
+                        btn_standard(
                             "save-custom-dir-toggle",
                             theme,
                             if self.custom_save_dir_editing {
@@ -592,7 +579,6 @@ impl BohcaApp {
                             None,
                             self.custom_save_dir_editing,
                         )
-                        .h(px(32.0))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.custom_save_dir_editing = !this.custom_save_dir_editing;
                             cx.notify();
@@ -608,7 +594,7 @@ impl BohcaApp {
                 div()
                     .text_size(px(12.5))
                     .text_color(theme.text_muted)
-                    .child("No save backups yet for this game."),
+                    .child("No backups yet."),
             );
         } else {
             backups_card = backups_card.child(
@@ -616,13 +602,17 @@ impl BohcaApp {
                     .text_size(px(12.5))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme.text)
-                    .child(format!("Saved snapshots ({})", snapshots.len())),
+                    .child(format!("Backups ({})", snapshots.len())),
             );
             for (idx, snap) in snapshots.into_iter().enumerate() {
-                let gid_restore = game.id.clone();
-                let gid_delete = game.id.clone();
-                let snap_restore = snap.clone();
-                let snap_delete = snap.clone();
+                let (for_restore, for_delete) = (Box::new(game.clone()), Box::new(game.clone()));
+                let snap_restore = Box::new(snap.clone());
+                let snap_delete = Box::new(snap.clone());
+                let armed = self.save_delete_armed.as_ref() == Some(&snap.id);
+                let mut detail = format!("{} files · {}", snap.file_count, snap.formatted_size());
+                if snap.before_restore {
+                    detail.push_str(" · made before a restore");
+                }
 
                 backups_card = backups_card.child(
                     div()
@@ -644,17 +634,13 @@ impl BohcaApp {
                                         .text_size(px(12.5))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(theme.text)
-                                        .child(snap.id.clone()),
+                                        .child(format_relative_time(snap.timestamp)),
                                 )
                                 .child(
                                     div()
                                         .text_size(px(11.5))
                                         .text_color(theme.text_muted)
-                                        .child(format!(
-                                            "{} · {} files",
-                                            snap.formatted_size(),
-                                            snap.file_count
-                                        )),
+                                        .child(detail),
                                 ),
                         )
                         .child(
@@ -672,24 +658,38 @@ impl BohcaApp {
                                     )
                                     .on_click(cx.listener(
                                         move |this, _, _, cx| {
-                                            this.send(Command::RestoreSaveBackup {
-                                                game: gid_restore.clone(),
-                                                snapshot: snap_restore.clone(),
+                                            this.send(Command::Saves {
+                                                game: for_restore.clone(),
+                                                work: Work::Restore(snap_restore.clone()),
                                             });
                                             cx.notify();
                                         },
                                     )),
                                 )
                                 .child(
-                                    btn_danger(("snap-delete", idx), theme, "Delete")
-                                        .h(px(28.0))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.send(Command::DeleteSaveBackup {
-                                                game: gid_delete.clone(),
-                                                snapshot: snap_delete.clone(),
-                                            });
+                                    btn_danger(
+                                        ("snap-delete", idx),
+                                        theme,
+                                        if armed { "Delete for good?" } else { "Delete" },
+                                    )
+                                    .h(px(28.0))
+                                    .on_click(cx.listener(
+                                        move |this, _, _, cx| {
+                                            if this.save_delete_armed.as_ref()
+                                                == Some(&snap_delete.id)
+                                            {
+                                                this.save_delete_armed = None;
+                                                this.send(Command::Saves {
+                                                    game: for_delete.clone(),
+                                                    work: Work::Delete(snap_delete.clone()),
+                                                });
+                                            } else {
+                                                this.save_delete_armed =
+                                                    Some(snap_delete.id.clone());
+                                            }
                                             cx.notify();
-                                        })),
+                                        },
+                                    )),
                                 ),
                         ),
                 );
@@ -698,4 +698,59 @@ impl BohcaApp {
 
         backups_card
     }
+}
+
+/// Where the saves are, how sure that is, and what is not covered.
+fn render_found_saves(view: Option<&SavesView>, theme: &ThemeTokens) -> gpui::Div {
+    let line = |text: String| {
+        div()
+            .text_size(px(12.5))
+            .text_color(theme.text_muted)
+            .child(text)
+    };
+    let list = div().flex().flex_col().gap(SPACE_1);
+    let Some(view) = view else {
+        return list.child(line("Looking for saves…".into()));
+    };
+    let found = &view.found;
+    let amount = format!("{} files · {}", found.files, format_size(found.bytes));
+    let summary = match found.by {
+        FoundBy::KnownLocation | FoundBy::FolderName if found.files == 0 => {
+            "The save folder exists, but it is still empty.".into()
+        }
+        FoundBy::KnownLocation => format!("Found in the known save location: {amount}"),
+        FoundBy::Chosen => format!("From the folder you chose: {amount}"),
+        FoundBy::FolderName => {
+            format!("Found only by folder name, so check that it is right: {amount}")
+        }
+        FoundBy::Nothing if found.registry => "No save files found on this PC.".into(),
+        FoundBy::Nothing => {
+            "No saves found on this PC. Play the game once, or choose the folder yourself.".into()
+        }
+    };
+    list.child(line(summary).text_color(theme.text))
+        .children(found.places.iter().map(|place| {
+            line(match place.only.as_slice() {
+                [] => place.folder.display().to_string(),
+                [name] => place.folder.join(name).display().to_string(),
+                names => format!("{} ({} files)", place.folder.display(), names.len()),
+            })
+        }))
+        .when(found.registry, |d| {
+            d.child(line(
+                "This game also keeps saves in the Windows registry. They are not backed up."
+                    .into(),
+            ))
+        })
+        .when(!view.has_list, |d| {
+            d.child(line(
+                "The list of known save locations is downloaded once BOHCA is online.".into(),
+            ))
+        })
+        .when(found.by == FoundBy::KnownLocation, |d| {
+            d.child(
+                line("Save locations from PCGamingWiki, through the Ludusavi Manifest.".into())
+                    .text_size(px(11.5)),
+            )
+        })
 }

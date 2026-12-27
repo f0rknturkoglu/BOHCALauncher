@@ -127,7 +127,7 @@ store instead. The tabs below are:
 
 - **Overview:** trailers and screenshots, the description, installation details and facts.
 - **Install & launch:** each store copy with its status, and the launch profiles.
-- **Saves:** backups of the save folder.
+- **Saves:** where the saves are, and backups of them. See [Save backups](#save-backups).
 - **Requirements:** shown when the store publishes them.
 
 The page performs no blocking work on the render thread and keeps your search context
@@ -190,6 +190,28 @@ Controllers that Windows does not present as an Xbox controller are not noticed.
 Not counted: copies whose folder BOHCA does not know, and, when started outside BOHCA,
 games that share one folder, such as Half-Life and Counter-Strike, because the folder
 does not tell which one runs.
+
+## Save backups
+
+The Saves tab shows which folders and files hold a game's saves, and how sure that is:
+
+- **Known save location:** the game is in the Ludusavi Manifest, a public list made from
+  PCGamingWiki. It is matched by Steam or GOG id first, then by title.
+- **Folder you chose:** open **Custom folder…**, enter the full path and choose **Back up
+  now**. BOHCA uses that folder again while a backup of it exists.
+- **Folder name:** only a folder named like the game was found. Check that it is right.
+
+BOHCA downloads the list when you first open a game, and looks for a newer one at most
+once a week. The request does not say which games you have. In offline mode nothing is
+downloaded, and saves are found by folder name until the list is there.
+
+**Back up now** copies every place shown. **Restore** first makes a backup of the files it
+is about to replace, so it can be undone, and it is refused while BOHCA sees the game
+running. Files that are not in the backup stay where they are. **Delete** asks once more and
+removes only the backup.
+
+Not covered: saves in the Windows registry (the tab says so when a game uses them), saves
+that exist only online, and automatic backups.
 
 ## Tray and starting with Windows
 

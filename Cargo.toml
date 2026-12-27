@@ -21,7 +21,7 @@ serde_json = "1.0.154"
 uuid = { version = "1.28.0", features = ["v4", "serde"] }
 rusqlite = { version = "0.40.2", features = ["bundled", "backup"] }
 tokio = { version = "1.53.3", features = ["rt-multi-thread", "sync", "time", "macros", "fs"] }
-reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json", "query", "stream"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json", "query", "stream", "gzip"] }
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "ico"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }

@@ -49,3 +49,13 @@ Its actual LICENSE is MIT, copyright 2020 Lacro59. No plugin runtime or source
 files are bundled. Provider game artwork/description data is fetched on demand
 and remains provider/rights-holder content; the plugin's MIT license is not a
 license for that data.
+
+## Save locations
+
+Known save locations come from the
+[Ludusavi Manifest](https://github.com/mtkennerly/ludusavi-manifest) (MIT), which is
+compiled from [PCGamingWiki](https://www.pcgamingwiki.com). PCGamingWiki content is
+licensed for non-commercial use with attribution, so this data must never be added to the
+repository, the installer or the portable package. BOHCA downloads it to the user's PC at
+run time and names both sources next to the results. Test data in
+`crates/bohca-metadata/src/save_locations.rs` is made up.

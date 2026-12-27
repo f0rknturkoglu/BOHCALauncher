@@ -12,6 +12,7 @@ use std::{
 use tokio::sync::Mutex;
 pub mod cache;
 pub mod hltb;
+pub mod save_locations;
 mod storefront;
 
 #[derive(Clone, Debug)]

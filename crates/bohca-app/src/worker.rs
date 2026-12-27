@@ -22,6 +22,7 @@ mod auto_metadata;
 mod automatic_metadata;
 mod connection_health;
 mod outside_play;
+pub mod saves;
 mod sessions;
 mod smart_metadata;
 
@@ -86,11 +87,12 @@ pub enum Event {
         path: PathBuf,
         result: Result<DecodedImage, String>,
     },
-    SaveBackups {
+    Saves {
         game: String,
-        detected_path: Option<PathBuf>,
-        backups: Vec<bohca_platform_windows::SaveSnapshot>,
+        view: saves::SavesView,
     },
+    /// The list of save locations arrived; saves may be found now that were not before.
+    SaveLocationsUpdated,
     GameMedia {
         game: String,
         media: Result<bohca_metadata::GameMediaBundle, String>,
@@ -98,22 +100,9 @@ pub enum Event {
 }
 pub enum Command {
     StartWithWindows(bool),
-    LoadSaveBackups {
-        game: String,
-        title: String,
-    },
-    CreateSaveBackup {
-        game: String,
-        title: String,
-        source_dir: Option<PathBuf>,
-    },
-    RestoreSaveBackup {
-        game: String,
-        snapshot: bohca_platform_windows::SaveSnapshot,
-    },
-    DeleteSaveBackup {
-        game: String,
-        snapshot: bohca_platform_windows::SaveSnapshot,
+    Saves {
+        game: Box<Game>,
+        work: saves::Work,
     },
     CheckConnections(Option<String>),
     OpenDesktopLibrary,
@@ -869,6 +858,12 @@ enum Task {
         result: Result<bohca_metadata::GameMediaBundle>,
     },
     Cache(Result<bohca_metadata::cache::CacheReport>),
+    Saves {
+        game: String,
+        exclusive: bool,
+        result: Result<saves::Outcome>,
+    },
+    SaveLocations(Result<()>),
     UploadArtwork {
         game: String,
         kind: ArtworkKind,
@@ -908,6 +903,7 @@ async fn run(
     let mut settings = db.settings()?;
     let providers = Providers::new()?;
     let mut sessions = sessions::Sessions::default();
+    let mut saves = saves::Saves::new(&paths.root, &paths.backups);
     let mut outside = outside_play::Watch::default();
     let mut tasks = JoinSet::new();
     let mut health_pending = connection_health::State::default();
@@ -1224,35 +1220,15 @@ async fn run(
                                         Err(error) => { db.end_session(&session, None, 0)?; return Err(error); }
                                     }
                                 },
-                                Command::LoadSaveBackups { game, title } => {
-                                    let detected = platform::detect_save_path(&title);
-                                    let backups = platform::list_backups(&game, &paths.backups)?;
-                                    emit(&events, &ctx, Event::SaveBackups { game, detected_path: detected, backups });
-                                },
-                                Command::CreateSaveBackup { game, title, source_dir } => {
-                                    let detected = platform::detect_save_path(&title);
-                                    let target_src = source_dir.or(detected.clone());
-                                    if let Some(src) = target_src {
-                                        let snapshot = platform::create_backup(&game, &title, &src, &paths.backups)?;
-                                        emit(&events, &ctx, Event::Notice(format!("Save snapshot created: {}", snapshot.formatted_size())));
-                                        let backups = platform::list_backups(&game, &paths.backups)?;
-                                        emit(&events, &ctx, Event::SaveBackups { game, detected_path: Some(src), backups });
-                                    } else {
-                                        emit(&events, &ctx, Event::Notice("Could not auto-detect save folder. Please specify folder manually.".into()));
+                                Command::Saves { game, work } => {
+                                    if matches!(work, saves::Work::Restore(_)) {
+                                        ensure!(!sessions.is_followed(&game.id), "Close the game before restoring its saves");
                                     }
-                                },
-                                Command::RestoreSaveBackup { game, snapshot } => {
-                                    platform::restore_backup(&snapshot)?;
-                                    emit(&events, &ctx, Event::Notice(format!("Save backup restored from {}", snapshot.id)));
-                                    let backups = platform::list_backups(&game, &paths.backups)?;
-                                    emit(&events, &ctx, Event::SaveBackups { game, detected_path: Some(snapshot.source_dir), backups });
-                                },
-                                Command::DeleteSaveBackup { game, snapshot } => {
-                                    platform::delete_backup(&snapshot)?;
-                                    emit(&events, &ctx, Event::Notice("Snapshot deleted".into()));
-                                    let detected = platform::detect_save_path(&snapshot.title);
-                                    let backups = platform::list_backups(&game, &paths.backups)?;
-                                    emit(&events, &ctx, Event::SaveBackups { game, detected_path: detected, backups });
+                                    if !cfg!(test) && !settings.offline {
+                                        saves.refresh_list(&providers, &mut tasks);
+                                    }
+                                    saves.start(game, work, &mut tasks)?;
+                                    return Ok(false);
                                 },
                                 Command::Merge{into,other}=>{
                                     ensure!(jobs.is_empty(),"Wait for metadata work or cancel it before merging");db.merge(&into,&other)?;
@@ -1520,6 +1496,21 @@ async fn run(
                                         return Ok(false);
                                     }
                                 }
+                            },
+                            Task::Saves{game,exclusive,result}=>{
+                                if exclusive {saves.finished(&game);}
+                                let saves::Outcome{notice,view}=result?;
+                                if let Some(notice)=notice {emit(&events,&ctx,Event::Notice(notice));}
+                                emit(&events,&ctx,Event::Saves{game,view});
+                                return Ok(false);
+                            },
+                            Task::SaveLocations(result)=>{
+                                match result {
+                                    Ok(())=>emit(&events,&ctx,Event::SaveLocationsUpdated),
+                                    // Not worth a message: saves are still found by folder name.
+                                    Err(error)=>tracing::warn!(error=%format!("{error:#}"),"Save locations could not be updated"),
+                                }
+                                return Ok(false);
                             },
                             Task::Session{game,session,outside,result}=>if sessions.finish(&db,&game,&session,outside,result)? {
                                 emit(&events,&ctx,Event::Notice("The game was not seen running, so no playtime was added.".into()));
@@ -2121,6 +2112,57 @@ mod tests {
         let worker = Worker::start(paths, Arc::new(|| {}))?;
         let library = library_state_until(&worker, |_| true)?;
         assert_eq!(library.games[0].observed_seconds, before);
+        Ok(())
+    }
+    #[test]
+    fn a_chosen_save_folder_is_backed_up_and_remembered() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let folder = dir.path().join("My saves");
+        std::fs::create_dir(&folder)?;
+        std::fs::write(folder.join("a.sav"), "one")?;
+        let paths = DataPaths::resolve(Some(dir.path().join("data")))?;
+        paths.create()?;
+        let mut db = Database::open(&paths.database)?;
+        db.add_manual(
+            "A game no save list knows 7391",
+            LaunchTarget::Executable {
+                path: std::env::current_exe()?,
+                args: vec![],
+                working_dir: None,
+            },
+        )?;
+        let game = db.library()?.remove(0);
+        drop(db);
+        let worker = Worker::start(paths, Arc::new(|| {}))?;
+        let ask = |work| -> Result<saves::SavesView> {
+            let game = Box::new(game.clone());
+            worker.sender.blocking_send(Command::Saves { game, work })?;
+            let deadline = Instant::now() + Duration::from_secs(20);
+            while Instant::now() < deadline {
+                match worker.events.recv_timeout(Duration::from_millis(500)) {
+                    Ok(Event::Saves { view, .. }) => return Ok(view),
+                    Ok(Event::Error(error)) => anyhow::bail!("{error}"),
+                    _ => {}
+                }
+            }
+            anyhow::bail!("No answer about saves")
+        };
+        assert!(ask(saves::Work::Look)?.found.places.is_empty());
+        assert!(ask(saves::Work::Back { folder: None }).is_err());
+        let view = ask(saves::Work::Back {
+            folder: Some(folder.clone()),
+        })?;
+        assert_eq!(view.found.by, platform::FoundBy::Chosen);
+        // The next backup uses that folder without asking.
+        std::fs::write(folder.join("a.sav"), "two")?;
+        let view = ask(saves::Work::Back { folder: None })?;
+        assert_eq!(view.backups.len(), 2);
+
+        let first = Box::new(view.backups[1].clone());
+        let view = ask(saves::Work::Restore(first.clone()))?;
+        assert_eq!(std::fs::read_to_string(folder.join("a.sav"))?, "one");
+        assert!(view.backups[0].before_restore);
+        assert_eq!(ask(saves::Work::Delete(first))?.backups.len(), 2);
         Ok(())
     }
     fn library_until(worker: &Worker, predicate: impl Fn(&LibraryData) -> bool) -> Result<()> {
