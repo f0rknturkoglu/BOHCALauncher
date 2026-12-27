@@ -24,7 +24,7 @@ JosefNemec/PlayniteExtensions source at the commit recorded in
 `crates/bohca-app/assets/providers/README.md`. Its full license is retained beside
 the assets. `third-party-notices.ps1` includes both provenance and license in
 portable/installer notices. Marks identify their respective service owners;
-they do not imply provider endorsement. Segoe UI is loaded from the user's
+they do not imply provider endorsement. Segoe UI, the fallback font, is loaded from the user's
 Windows installation, never bundled; no Apple font files are distributed.
 
 The SteamGridDB and Twitch identification icons are unchanged files from their
@@ -34,11 +34,11 @@ this separate provenance in its bundled asset notices.
 
 ## 0.6.2 interface icons and design references
 
-Lucide SVG paths and derived monochrome PNGs are bundled with their full ISC
-license and the upstream Feather MIT notice in
-`crates/bohca-app/assets/icons/LICENSE-Lucide.txt`; revision and source are recorded
-beside them. Packaging includes these notices. No SVG renderer/runtime dependency
-was added. Helium, Stardust and Harmony's actual MIT licenses were reviewed;
+Interface icons are unchanged Phosphor Icons SVGs (MIT), and the interface font is
+Geist (SIL Open Font License 1.1). Licenses, versions and sources are recorded in
+`crates/bohca-app/assets/icons` and `crates/bohca-app/assets/fonts`, and packaging
+includes these notices. They replaced the Lucide icons and Segoe UI of 0.6.2.
+Helium, Stardust and Harmony's actual MIT licenses were reviewed;
 only design principles were translated. No theme code, screenshots, Playnite marks
 or reference-game artwork is redistributed. See DESIGN-0.6.2.md.
 

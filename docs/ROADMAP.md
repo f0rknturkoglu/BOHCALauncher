@@ -1,34 +1,282 @@
-# Roadmap — 0.6.2 development scope
+# Roadmap
 
-| Area | Status | Decision / remaining acceptance |
+Written 2026-12-27 against BOHCA 0.6.3 (GPUI "Sahne" interface) and eleven
+projects chosen by the owner. It replaces the 0.6.2 scope table; what that table
+still had open is carried into the phases below.
+
+**Goal:** be the best game library on Windows, then widen. The two strongest
+rivals are far larger than BOHCA today, so the plan is to win one area at a time,
+in an order where every phase is useful on its own.
+
+## How this comparison was made
+
+- Rival features come from each project's README on 2026-12-27. For the notable
+  claims, the matching modules were located in the source tree. **No rival was
+  installed or run**, so nothing here says how well a feature works.
+- BOHCA's column was checked in this repository's code, not in its older docs.
+- Rival performance figures are the projects' own. Only BOHCA's were measured here.
+- Most rivals are GPL-3.0, Gameyfin is AGPL-3.0 and Kuro is source-available,
+  noncommercial. BOHCA is MIT OR Apache-2.0: **compare behaviour, never copy their
+  code**. CouchDesk and Arnav Games are MIT.
+
+## The field
+
+| Project | Built with | Runs on | Stars | What it is best at |
+| --- | --- | --- | ---: | --- |
+| [Heronite](https://github.com/RafaelGoulartB/Heronite) | Rust, GPUI | Windows, Linux | 803 | The closest rival: same toolkit, broad library, achievements, console mode, sync, add-ons |
+| [Irori](https://github.com/irori-app/irori) | Rust, GPUI | Windows, Linux, macOS | 510 | Widest scope: store installs, emulators, mods, deals, tuning; published benchmarks |
+| [Kuro](https://github.com/kurolauncher/kuro-launcher) | Rust, Tauri | Windows, Linux, macOS | 29 | Instant replay, automatic clips, per-game performance boost |
+| [OpenPlay](https://github.com/Screamycat/OpenPlay) | Electron, Rust core | Windows, Linux, Android | 3 | Animated covers, achievement hub, device sync, themes |
+| [Hearth](https://github.com/koubayashi/Hearth) | Rust, Tauri | Windows | 2 | Accurate playtime, with idle time separated |
+| [Hex Launcher](https://github.com/HexArchy/hex-launcher) | Rust, web UI | Windows, macOS, Linux | 1 | "What to play", "will it run", family profiles, phone remote |
+| [Arnav Games](https://github.com/Arnav-Dugad/arnav-games) | C#, WebView2 | Windows | 1 | Library health, launch pre-flight, performance journal |
+| [CouchDesk](https://github.com/pablonolascoo/couchdesk) | Rust, Tauri | Windows | 1 | Replaces the desktop with a console screen |
+| [Vitra](https://github.com/MindlZ/Vitra) | Electron | Windows | 0 | Simple library with friends and captures |
+| [Gameyfin](https://github.com/gameyfin/gameyfin) | Kotlin server | Browser | 1186 | Self-hosted library sharing |
+| [Retrom](https://github.com/retrom-project/retrom) | Go, Next.js server | Browser | 3 | Self-hosted emulation in the browser |
+
+Gameyfin and Retrom are servers for sharing game files, not PC launchers. They are
+listed for completeness and are not targets.
+
+## Features side by side
+
+✅ present · ◐ partial · — not present (BOHCA), or not found in the README and file tree (rivals)
+
+| | BOHCA | Irori | Heronite | Hex | OpenPlay | Kuro | Hearth | Arnav | Vitra | CouchDesk |
+| --- | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
+| **Library** | | | | | | | | | | |
+| Many PC stores in one library | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ◐ | ✅ | ✅ | ◐ |
+| Owned but not installed games | ✅ | ✅ | ✅ | ✅ | ✅ | — | ✅ | ◐ | ✅ | — |
+| One entry for duplicate copies | ✅ | ✅ | ◐ | ✅ | ✅ | — | ✅ | ✅ | ✅ | — |
+| Shows where each metadata value came from | ✅ | — | — | — | — | — | — | — | — | — |
+| Library health and repair page | ✅ | ◐ | — | — | — | — | — | ✅ | — | — |
+| Command palette | — | ✅ | ✅ | — | — | — | — | ✅ | — | — |
+| Playnite import | ✅ | ✅ | ✅ | ✅ | ✅ | — | — | — | — | — |
+| **Playing** | | | | | | | | | | |
+| Playtime for games started in the app | ◐ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — |
+| Playtime for games started anywhere | ◐ | — | — | — | — | ◐ | ✅ | ✅ | ✅ | — |
+| Achievements | — | ✅ | ✅ | ✅ | ✅ | ✅ | — | ✅ | ✅ | — |
+| Local save backups | ◐ | ✅ | ✅ | ✅ | ✅ | — | ◐ | — | — | — |
+| Sync between PCs | — | ◐ | ✅ | ✅ | ✅ | — | — | — | — | — |
+| **Couch** | | | | | | | | | | |
+| Controller navigation | ◐ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Fullscreen console mode | — | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **Beyond the library** | | | | | | | | | | |
+| Installs or updates some store games itself | — | ✅ | ✅ | ✅ | — | — | — | — | — | — |
+| Emulators and ROMs | — | ✅ | ✅ | ✅ | ✅ | ◐ | — | — | — | ✅ |
+| Mods | — | ✅ | ◐ | ✅ | — | ◐ | — | — | — | — |
+| Deals or prices | — | ✅ | — | ✅ | — | — | — | ✅ | — | — |
+| Friends | — | ◐ | — | ✅ | — | ✅ | — | ✅ | ✅ | — |
+| **Product** | | | | | | | | | | |
+| Public download | — | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Updates itself | — | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — |
+| Interface languages | 1 | 19 | 9 | 12 | — | 5 | — | — | — | 6 |
+| Turkish interface | — | ✅ | ✅ | ✅ | — | — | — | — | — | — |
+| Permissive licence | ✅ | — | — | — | — | — | — | ✅ | — | ✅ |
+
+### Where BOHCA is ahead
+
+- **Trustworthy data.** Similar titles are proposed, never silently merged; every
+  metadata value has a visible source; failed syncs do not erase good data.
+- **No browser runtime in the main window**, a trait shared only with Irori and
+  Heronite. WebView2 is used just for isolated sign-in.
+- **Permissive licence**, unlike both of them.
+- **Artwork-first interface.** This is a design goal that users have not judged yet.
+
+### Where BOHCA is behind
+
+1. **Nobody can install it.** There is no public release, installer, updater or CI.
+   All nine launchers above have a download.
+2. **Playtime is incomplete.** Games are followed wherever they were started (steps 1.1
+   to 1.3), but not across a BOHCA restart. See Phase 1.
+3. **No achievements, fullscreen mode, command palette or second language**, which
+   most of the field treats as basic.
+4. **No store installs, emulators or mods.** Irori and Heronite lead here by a
+   wide margin.
+
+## Performance
+
+BOHCA was measured on 2026-12-27 with a release build on Windows 11, an Intel
+i7-7700HQ, 32 GB RAM and a 2017 laptop GPU (GTX 1050 Ti / HD 630), on isolated library
+copies in offline mode. Memory is the Windows working set.
+
+| BOHCA 0.6.3 | Result | Runs |
+| --- | ---: | ---: |
+| Executable | 27.8 MiB | — |
+| Process start to window, 0 / 246 / 1,000 games | 1.18–1.26 s / 1.07 s / 1.08 s | 2 each |
+| Memory idle on Home, 0 / 246 / 1,000 games | 70 / 94 / 86 MiB | 2 each |
+| Memory after scrolling about 150 of 1,000 covers in the grid | 239 MiB peak, 231 MiB after 12 s | 1 |
+| Memory after scrolling about 80 of 1,000 games in the list | 163 MiB, not released after 12 s | 1 |
+| Idle CPU, share of one core | about 1–3 % | 8 s samples |
+
+What rivals publish about themselves:
+
+| Rival's own figure | Memory idle | Idle CPU | Start | App size |
+| --- | ---: | ---: | ---: | ---: |
+| Irori 1.6.5, Linux, 1,000 games | 131 MiB (199 MiB while browsing 1.6.0) | 0.07 % | — | 86.7 MiB |
+| Heronite, 200 games | about 150 MB, 80 MB in tray | about 0.1 % | about 215 ms | 64 MB |
+| OpenPlay | about 180–240 MB | — | — | 308 MB installer |
+
+These are **not** a ranking: hardware, operating system, memory metric and library
+differ. Reading them carefully:
+
+- BOHCA is small on disk and light before browsing.
+- **Idle CPU is a clear gap.** The two GPUI rivals report 0.1 % or less.
+- **Opening is probably slower** than Heronite's, though its hardware is not stated.
+- Memory grows while browsing and is kept afterwards.
+- Scrolling is smooth. With the measurement repaired (step 1.8), 1,000 covers scrolled
+  at 120 frames per second on a 120 Hz display: 95 % of frames came within 9.3 ms and
+  the slowest took 11 ms (2 runs, offline copy). Memory peaked at 248 MiB, above the
+  200 MiB budget of step 1.9.
+
+## Phases
+
+Sizes are relative: S, M, L. Each phase ends in a release, and the next one does not
+start until the exit check passes.
+
+### Phase 1 — Correct and installable (0.7)
+
+Fix what would lose a new user's trust on day one, then let them have the app.
+
+| # | Step | Size | Notes |
+| --- | --- | :-: | --- |
+| 1.1 | ✅ Follow the whole game, not the first process | M | A session follows every process from the game's folders and ends 20 seconds after the last one exits. Time asleep is not counted, and a second launch joins the open session. Still to be confirmed with real games from each store |
+| 1.2 | ✅ Stop recording failed detection as play | S | A game that does not appear within three minutes is stored as not observed, and BOHCA says so |
+| 1.3 | ✅ Track games started anywhere | M | While BOHCA is open or in the tray, it looks every five seconds for new programs in the folders of known games. Under 30 seconds is not play, and games sharing a folder are left out. A switch in Settings turns it off. Still to be confirmed with real games from each store |
+| 1.4 | Separate idle time; survive a restart | M | Resume a running session after BOHCA restarts instead of marking it interrupted |
+| 1.5 | Start with Windows, to the tray | S | Off by default |
+| 1.6 | Find saves reliably | M | Detection currently looks for a folder named exactly like the game. Use a maintained save-path database such as the Ludusavi manifest, after checking its data licence |
+| 1.7 | Continuous checks on GitHub | S | Format, clippy and tests on every push; the repository has no workflows |
+| 1.8 | ✅ Repair performance measurement | S | `--smoke-scroll` opens the cover grid and logs frame times; `measure-windows.ps1` refuses a run that showed no covers and fails when a given budget is exceeded |
+| 1.9 | Meet the performance budget | M | On the PC above: idle CPU at most 0.1 % of a core, window within 500 ms, at most 200 MiB while browsing 1,000 games, artwork memory released in the tray. Stricter than the 250 MiB accepted in 0.6.2 |
+| 1.10 | Per-user installer, portable ZIP, checksums | M | No administrator rights |
+| 1.11 | Signed update check | M | Off-switch included; sends no library data |
+
+**Exit check:** a clean Windows 10 and a clean Windows 11 PC can install, update and
+uninstall. The 1.9 budget is met. Recorded playtime is within one minute of real time
+for one game each from Steam, Epic, GOG and Xbox, started inside and outside BOHCA.
+
+### Phase 2 — Daily use (0.8)
+
+| # | Step | Size | Notes |
+| --- | --- | :-: | --- |
+| 2.1 | Ctrl+K command palette | M | Games, pages and actions |
+| 2.2 | Typo-tolerant search | S | Shared by the palette and the library |
+| 2.3 | Turkish and English interface | L | Move all text to message files; more languages later |
+| 2.4 | Smart collections | M | Today there are fixed presets and tags. Add saved rules: store, tag, playtime, installed, status, time to beat |
+| 2.5 | Status, notes and bulk edit with undo | M | Playing, Backlog, Completed, Dropped |
+| 2.6 | "What should I play?" | S | From own library, by free time and HowLongToBeat |
+| 2.7 | Sortable columns in the list view | M | The list exists; columns do not. Open request at Heronite |
+| 2.8 | Accessibility pass | M | Full keyboard use, larger text, contrast, reduced motion |
+
+**Exit check:** any game launches within three key presses after typing its name, and
+no untranslated text remains in either language.
+
+### Phase 3 — Achievements and your year (0.9)
+
+| # | Step | Size | Notes |
+| --- | --- | :-: | --- |
+| 3.1 | Achievement model with sources and rarity | M | Same visible-source rule as metadata |
+| 3.2 | Steam, then GOG, Epic and Xbox | L | One provider at a time; Epic and Xbox need their own feasibility check first |
+| 3.3 | Achievements on the game page and a hub | M | Hidden ones stay hidden until revealed |
+| 3.4 | 365-day activity calendar and sessions | M | Depends on Phase 1 data |
+| 3.5 | Year in review with a share image | M | Created locally, never uploaded |
+| 3.6 | Screenshots and clips gallery | M | Reads Steam and Xbox Game Bar folders |
+
+**Exit check:** Steam achievements match the Steam client for ten games, including
+games with none.
+
+### Phase 4 — Couch mode (1.0)
+
+| # | Step | Size | Notes |
+| --- | --- | :-: | --- |
+| 4.1 | Fullscreen console layout | L | Extends Sahne; opens with F11 or the controller |
+| 4.2 | All controllers | M | Today only XInput is read. Add PlayStation and generic pads, hot-plugging and matching button icons |
+| 4.3 | On-screen keyboard | M | |
+| 4.4 | System menu | S | Volume, sleep, restart, shut down; destructive items need holding |
+| 4.5 | Animated covers and sound cues | M | Must stay inside the performance budget; off on battery |
+
+**Exit check:** first run, finding, launching and leaving a game all work without
+touching a keyboard, with an Xbox and a PlayStation controller.
+
+### Phase 5 — Install without the store client (1.x)
+
+**Needs a decision first:** `PRODUCT-CONTRACT.md` excludes a downloader.
+
+| # | Step | Size | Notes |
+| --- | --- | :-: | --- |
+| 5.1 | One download queue | L | Pause, resume, verify, disk-space check, survives a restart |
+| 5.2 | GOG | L | Best first target: DRM-free, and BOHCA already has the library |
+| 5.3 | itch.io | M | Through butler, itch.io's own tool |
+| 5.4 | Epic, then Amazon | L | Account risk and provider terms reviewed before each |
+| 5.5 | Update, repair, move, uninstall | L | |
+| 5.6 | Storage map | M | |
+
+**Exit check:** an install interrupted by a power cut resumes and verifies correctly.
+
+### Phase 6 — Emulators (1.x)
+
+**Needs a decision first:** `PRODUCT-CONTRACT.md` excludes an emulator frontend.
+
+| # | Step | Size | Notes |
+| --- | --- | :-: | --- |
+| 6.1 | Detect installed emulators, scan ROM folders | L | Start with RetroArch, Dolphin, PCSX2, DuckStation, PPSSPP |
+| 6.2 | Platforms, artwork and playtime | M | ROMs behave like any other game |
+| 6.3 | RetroAchievements | M | Uses the Phase 3 model |
+| 6.4 | Install and update emulators, with rollback | M | Official sources only. No ROMs, BIOS files or keys |
+
+### Phase 7 — Reach (2.0)
+
+Independent items; order by demand once there are users.
+
+- Sync library, playtime and saves through a folder the user chooses, encrypted.
+- Mods: Thunderstore first, then others with an official API.
+- Deals and wishlist from official stores; news for owned games.
+- Friends: Steam first. Discord status.
+- Replay and clips. Kuro shows the demand, but this is a large project of its own.
+- Community themes and metadata sources.
+
+## Not planned
+
+- **Linux and macOS.** Irori and Heronite already serve Linux well, and doing it
+  properly means Wine and Proton support. Revisit after 1.0.
+- **Torrent and debrid downloads.** Too close to piracy for this project.
+- **System "boost" tweaks and binary patching.** Small, hard-to-prove gains with
+  real risk.
+- **Self-hosted server, cloud account, telemetry, ads.**
+
+## Beating them: honest targets
+
+| Rival | Realistic claim | After |
 | --- | --- | --- |
-| 0.6.1 stabilization | Implemented | Connector validation, library controls, cache recovery and hybrid-GPU fix completed; historical evidence in RELEASE-0.6.1.md |
-| 0.6.2 visual maturity | Implemented; user acceptance pending | Cinematic full-page details, larger cover, shared Lucide/provider icons, compact animated sidebar, readable editing and provenance |
-| Metadata and connection health | Implemented; user acceptance pending | Field-aware fallback queue, per-game retry, live key status, startup/session checks, notifications and repair shortcuts; see METADATA-AND-CONNECTION-HEALTH.md |
-| Launch and import correctness | Implemented | Cached worker validation plus click-time checks, Battle.net product matching, persistent conflict-checked Playnite identity, source-scoped installation filters |
-| Storage context | Implemented | Final Windows database path and package-virtualization warning; desktop-shell launcher retained; no automatic data movement |
-| Responsiveness | Preserved architecture; new acceptance pending | User-confirmed 120 FPS-class baseline; unchanged low-power selection, frame pacing, bounded texture queue and visible-row rendering |
-| Memory budget | Revised | Old 150 MiB requirement retired. Around 250 MiB normal RAM is acceptable, with bounded temporary artwork overhead; not a newly measured guarantee |
-| Ubisoft / Battle.net / itch.io acceptance | Deferred to user | Real installations/accounts will be tested by the user; no live acceptance is required for this build |
-| Installer, signing, public binaries | Deferred | Existing packaging remains available; no installer/signing/public release is part of 0.6.2 |
-| Native HowLongToBeat | Implemented; user acceptance pending | Anonymous site search, suggested/selected match provenance, cached completion times, manual/import preservation; protocol changes may require maintenance |
-| Embedded video | Deferred | Validated trailer links open in the browser |
-| EA / Rockstar / further connectors | Deferred | No new connector or backend proxy in this milestone |
+| Vitra, Hearth, Arnav Games, CouchDesk | More complete library | Phases 1–2; CouchDesk's own area needs Phase 4 |
+| OpenPlay, Hex | Same essentials without a web interface | Phases 3–4 |
+| Kuro | Better library; clips remain its advantage | Phases 2–3 |
+| Heronite | Better on Windows: tracking, data quality, design | Phase 4, then 5–6 for coverage |
+| Irori | Better focused Windows library. Matching its full scope is not a goal | Phases 5–7 |
 
-## Eight ecosystems and capability limits
+## Store coverage and limits
 
-| Ecosystem | Current capability | Limit |
+BOHCA reads ten stores plus manual games.
+
+| Store | Current capability | Limit |
 | --- | --- | --- |
-| Steam | Local discovery, native identity, owned-library API sync and launch | User key/profile visibility and client required |
-| Epic | Native account library and local discovery/launch | Provider permissions, MFA and region coverage still apply |
-| GOG | Native library and local discovery/EXE launch | Broader federated/MFA and extras acceptance remains open |
-| Amazon | Native live inventory and separate cache/local observations | No fabricated install/launch protocol; cached observations remain labelled |
-| Xbox / Microsoft Store | Direct perpetual licenses and bounded PC Game Pass/Ultimate observations | Partial catalog coverage disclosed; subscription is not permanent ownership |
-| Ubisoft Connect | Verified local installations and native launch | No uninstalled online account inventory |
-| Battle.net | Verified local product database/uninstall discovery and product-specific launch | No online account inventory; generic WoW URIs cannot safely select classic/beta branches and remain repairable |
-| itch.io | Local butler/manifests plus API-key or configured PKCE account sync | User acceptance pending; no unrelated client secrets copied |
+| Steam | Local discovery, owned-library sync, launch | Needs the user's key, profile visibility and the client |
+| Epic | Account library, local discovery, launch | Provider permissions, MFA and region coverage still apply |
+| GOG | Account library, local discovery, direct launch | Wider MFA and extras acceptance remains open |
+| Amazon | Live inventory and separate local observations | No invented install or launch protocol; cached data stays labelled |
+| Xbox / Microsoft Store | Perpetual licences and bounded PC Game Pass observations | Partial catalog coverage is disclosed; a subscription is not ownership |
+| Ubisoft Connect | Installed games and launch | No account inventory |
+| Battle.net | Installed games and per-product launch | No account inventory; ambiguous WoW branches stay repairable |
+| itch.io | Local data plus API-key or configured PKCE sync | User acceptance pending |
+| EA app | Installed games and launch | No account inventory; user acceptance pending |
+| Rockstar | Installed games and launch | No account inventory; user acceptance pending |
 
-Future release gates include clean-machine installation, wider DPI/accessibility
-and provider/region acceptance. Earlier account observations and source formats
-remain documented in CONNECTORS.md; no broad completeness claim is inferred from
-a successful partial sync. Development delivery is separate from a tagged release.
+Not covered and worth adding by demand: Riot, Humble, Game Jolt, HoYoPlay and
+Minecraft launchers. A partial sync is never presented as a complete library.
+
+## Carried over from 0.6.2
+
+Still waiting for the user's acceptance: Ubisoft, Battle.net and itch.io with real
+accounts; metadata fallback and connection health; HowLongToBeat matching. Wider DPI
+testing moves to Phase 2.8 and clean-machine installation to Phase 1.

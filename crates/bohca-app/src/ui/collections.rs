@@ -418,13 +418,13 @@ impl BohcaApp {
                 .child(match icon {
                     Some(image) => img(image)
                         .size(px(26.0))
-                        .rounded(px(7.0))
+                        .rounded(px(5.0))
                         .object_fit(ObjectFit::Cover)
                         .flex_shrink_0()
                         .into_any_element(),
                     None => div()
                         .size(px(26.0))
-                        .rounded(px(7.0))
+                        .rounded(px(5.0))
                         .flex_shrink_0()
                         .flex()
                         .items_center()
@@ -485,7 +485,7 @@ fn panel_row(
         .w_full()
         .h(px(36.0))
         .px(SPACE_3)
-        .rounded(px(10.0))
+        .rounded(RADIUS_SM)
         .cursor_pointer()
         .map(|d| {
             if selected {

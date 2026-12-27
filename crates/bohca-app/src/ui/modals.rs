@@ -2,6 +2,7 @@ use crate::{
     ui::{
         BohcaApp,
         assets::Icon,
+        cards::format_playtime,
         components::{
             btn_compact, btn_danger, btn_primary_md, btn_standard, checkbox, modal_backdrop, pill,
             provider_mark, surface_elevated,
@@ -857,8 +858,9 @@ impl BohcaApp {
                     .text_size(px(12.0))
                     .text_color(theme.text_muted)
                     .child(format!(
-                        "BOHCA observed: {} min · Store URI launches have untracked playtime",
-                        game.observed_seconds / 60
+                        "Counted by BOHCA: {}",
+                        format_playtime(game.observed_seconds / 60)
+                            .unwrap_or_else(|| "nothing yet".into())
                     )),
             );
 

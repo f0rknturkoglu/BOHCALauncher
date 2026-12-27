@@ -18,265 +18,236 @@ pub const MAX_DETAIL_MEDIA_TEXTURES: usize = 32;
 pub const MAX_DETAIL_MEDIA_BYTES: usize = 48 * 1024 * 1024;
 pub const MAX_UPLOADS_PER_FRAME: usize = 6;
 
-const CHECK_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>"#;
+/// Icons up to this size use the bold drawing, whose strokes stay visible when small.
+const BOLD_UP_TO: f32 = 16.0;
 
-const HEART_FILLED_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M2 9.5a5.5 5.5 0 0 1 9.591-3.676.56.56 0 0 0 .818 0A5.49 5.49 0 0 1 22 9.5c0 2.29-1.5 4-3 5.5l-5.492 5.313a2 2 0 0 1-3 .019L5 15c-1.5-1.5-3-3.2-3-5.5"/></svg>"#;
+macro_rules! embedded {
+    ($($path:literal),* $(,)?) => {
+        &[$(($path, include_bytes!(concat!("../../assets/", $path)) as &[u8])),*]
+    };
+}
 
-const BAR_CHART_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>"#;
+/// Every embedded drawing, sorted by path.
+const EMBEDDED: &[(&str, &[u8])] = embedded![
+    "brand/bohca-logo.svg",
+    "icons/arrow-down-bold.svg",
+    "icons/arrow-down.svg",
+    "icons/arrow-left-bold.svg",
+    "icons/arrow-left.svg",
+    "icons/arrow-right-bold.svg",
+    "icons/arrow-right.svg",
+    "icons/arrow-square-out-bold.svg",
+    "icons/arrow-square-out.svg",
+    "icons/arrow-up-bold.svg",
+    "icons/arrow-up.svg",
+    "icons/arrows-clockwise-bold.svg",
+    "icons/arrows-clockwise.svg",
+    "icons/bell-bold.svg",
+    "icons/bell.svg",
+    "icons/caret-down-bold.svg",
+    "icons/caret-down.svg",
+    "icons/caret-right-bold.svg",
+    "icons/caret-right.svg",
+    "icons/chart-bar-bold.svg",
+    "icons/chart-bar-fill.svg",
+    "icons/chart-bar.svg",
+    "icons/check-bold.svg",
+    "icons/check-circle-bold.svg",
+    "icons/check-circle.svg",
+    "icons/check.svg",
+    "icons/clock-bold.svg",
+    "icons/clock.svg",
+    "icons/cpu-bold.svg",
+    "icons/cpu.svg",
+    "icons/dots-three-bold.svg",
+    "icons/dots-three.svg",
+    "icons/download-simple-bold.svg",
+    "icons/download-simple.svg",
+    "icons/flag-checkered-bold.svg",
+    "icons/flag-checkered.svg",
+    "icons/floppy-disk-bold.svg",
+    "icons/floppy-disk.svg",
+    "icons/folder-bold.svg",
+    "icons/folder.svg",
+    "icons/game-controller-bold.svg",
+    "icons/game-controller-fill.svg",
+    "icons/game-controller.svg",
+    "icons/gear-six-bold.svg",
+    "icons/gear-six-fill.svg",
+    "icons/gear-six.svg",
+    "icons/heart-bold.svg",
+    "icons/heart-fill.svg",
+    "icons/heart.svg",
+    "icons/heartbeat-bold.svg",
+    "icons/heartbeat-fill.svg",
+    "icons/heartbeat.svg",
+    "icons/house-bold.svg",
+    "icons/house-fill.svg",
+    "icons/house.svg",
+    "icons/info-bold.svg",
+    "icons/info.svg",
+    "icons/list-bold.svg",
+    "icons/list.svg",
+    "icons/magnifying-glass-bold.svg",
+    "icons/magnifying-glass.svg",
+    "icons/pause-fill.svg",
+    "icons/pencil-simple-bold.svg",
+    "icons/pencil-simple.svg",
+    "icons/play-fill.svg",
+    "icons/plug-bold.svg",
+    "icons/plug-fill.svg",
+    "icons/plug.svg",
+    "icons/plus-bold.svg",
+    "icons/plus.svg",
+    "icons/sidebar-simple-bold.svg",
+    "icons/sidebar-simple.svg",
+    "icons/sliders-horizontal-bold.svg",
+    "icons/sliders-horizontal.svg",
+    "icons/squares-four-bold.svg",
+    "icons/squares-four.svg",
+    "icons/stack-bold.svg",
+    "icons/stack.svg",
+    "icons/star-bold.svg",
+    "icons/star-fill.svg",
+    "icons/star.svg",
+    "icons/window-close.svg",
+    "icons/window-maximize.svg",
+    "icons/window-minimize.svg",
+    "icons/window-restore.svg",
+    "icons/wrench-bold.svg",
+    "icons/wrench.svg",
+    "icons/x-bold.svg",
+    "icons/x.svg",
+    "providers/amazon.svg",
+    "providers/battlenet.svg",
+    "providers/ea.svg",
+    "providers/epic.svg",
+    "providers/gog.svg",
+    "providers/itch.svg",
+    "providers/rockstar.svg",
+    "providers/steam.svg",
+    "providers/steamgriddb.svg",
+    "providers/twitch.svg",
+    "providers/ubisoft.svg",
+    "providers/xbox.svg",
+];
 
-const GAMEPAD_OFF_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><line x1="6" x2="10" y1="12" y2="12"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="15" x2="15.01" y1="13" y2="13"/><line x1="18" x2="18.01" y1="11" y2="11"/><rect width="20" height="12" x="2" y="6" rx="2"/><line x1="3" x2="21" y1="20" y2="4"/></svg>"#;
-
-const HOME_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10.6 12 4l8 6.6V19a1.6 1.6 0 0 1-1.6 1.6H5.6A1.6 1.6 0 0 1 4 19z"/><path d="M9.5 20.6V14h5v6.6"/></svg>"#;
-
-const SORT_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7h14"/><path d="M8 12h8"/><path d="M10.5 17h3"/></svg>"#;
+/// Interface typeface, one file per weight.
+pub fn interface_fonts() -> Vec<Cow<'static, [u8]>> {
+    vec![
+        Cow::Borrowed(include_bytes!("../../assets/fonts/Geist-Regular.ttf").as_slice()),
+        Cow::Borrowed(include_bytes!("../../assets/fonts/Geist-Medium.ttf").as_slice()),
+        Cow::Borrowed(include_bytes!("../../assets/fonts/Geist-SemiBold.ttf").as_slice()),
+        Cow::Borrowed(include_bytes!("../../assets/fonts/Geist-Bold.ttf").as_slice()),
+    ]
+}
 
 pub struct BohcaAssets;
 
 impl AssetSource for BohcaAssets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
-        let bytes: Option<&'static [u8]> = match path {
-            "brand/bohca-logo.svg" => Some(include_bytes!("../../assets/brand/bohca-logo.svg")),
-
-            "icons/activity.svg" => Some(include_bytes!("../../assets/icons/activity.svg")),
-            "icons/arrow-down.svg" => Some(include_bytes!("../../assets/icons/arrow-down.svg")),
-            "icons/arrow-left.svg" => Some(include_bytes!("../../assets/icons/arrow-left.svg")),
-            "icons/arrow-right.svg" => Some(include_bytes!("../../assets/icons/arrow-right.svg")),
-            "icons/arrow-up.svg" => Some(include_bytes!("../../assets/icons/arrow-up.svg")),
-            "icons/bell.svg" => Some(include_bytes!("../../assets/icons/bell.svg")),
-            "icons/check.svg" => Some(CHECK_SVG),
-            "icons/chevron-down.svg" => Some(include_bytes!("../../assets/icons/chevron-down.svg")),
-            "icons/chevron-right.svg" => {
-                Some(include_bytes!("../../assets/icons/chevron-right.svg"))
-            }
-            "icons/circle-check.svg" => Some(include_bytes!("../../assets/icons/circle-check.svg")),
-            "icons/circle-question-mark.svg" => Some(include_bytes!(
-                "../../assets/icons/circle-question-mark.svg"
-            )),
-            "icons/clock.svg" => Some(include_bytes!("../../assets/icons/clock.svg")),
-            "icons/download.svg" => Some(include_bytes!("../../assets/icons/download.svg")),
-            "icons/ellipsis.svg" => Some(include_bytes!("../../assets/icons/ellipsis.svg")),
-            "icons/external-link.svg" => {
-                Some(include_bytes!("../../assets/icons/external-link.svg"))
-            }
-            "icons/grid-2x2.svg" => Some(include_bytes!("../../assets/icons/grid-2x2.svg")),
-            "icons/heart.svg" => Some(include_bytes!("../../assets/icons/heart.svg")),
-            "icons/heart-filled.svg" => Some(HEART_FILLED_SVG),
-            "icons/info.svg" => Some(include_bytes!("../../assets/icons/info.svg")),
-            "icons/layers.svg" => Some(include_bytes!("../../assets/icons/layers.svg")),
-            "icons/library.svg" => Some(include_bytes!("../../assets/icons/library.svg")),
-            "icons/list.svg" => Some(include_bytes!("../../assets/icons/list.svg")),
-            "icons/panel-left-close.svg" => {
-                Some(include_bytes!("../../assets/icons/panel-left-close.svg"))
-            }
-            "icons/panel-left-open.svg" => {
-                Some(include_bytes!("../../assets/icons/panel-left-open.svg"))
-            }
-            "icons/pause.svg" => Some(include_bytes!("../../assets/icons/pause.svg")),
-            "icons/pencil.svg" => Some(include_bytes!("../../assets/icons/pencil.svg")),
-            "icons/play.svg" => Some(include_bytes!("../../assets/icons/play.svg")),
-            "icons/plug.svg" => Some(include_bytes!("../../assets/icons/plug.svg")),
-            "icons/plus.svg" => Some(include_bytes!("../../assets/icons/plus.svg")),
-            "icons/refresh-cw.svg" => Some(include_bytes!("../../assets/icons/refresh-cw.svg")),
-            "icons/search.svg" => Some(include_bytes!("../../assets/icons/search.svg")),
-            "icons/settings.svg" => Some(include_bytes!("../../assets/icons/settings.svg")),
-            "icons/sliders-horizontal.svg" => {
-                Some(include_bytes!("../../assets/icons/sliders-horizontal.svg"))
-            }
-            "icons/window-close.svg" => Some(include_bytes!("../../assets/icons/window-close.svg")),
-            "icons/window-maximize.svg" => {
-                Some(include_bytes!("../../assets/icons/window-maximize.svg"))
-            }
-            "icons/window-minimize.svg" => {
-                Some(include_bytes!("../../assets/icons/window-minimize.svg"))
-            }
-            "icons/window-restore.svg" => {
-                Some(include_bytes!("../../assets/icons/window-restore.svg"))
-            }
-            "icons/wrench.svg" => Some(include_bytes!("../../assets/icons/wrench.svg")),
-            "icons/x.svg" => Some(include_bytes!("../../assets/icons/x.svg")),
-            "icons/bar-chart-3.svg" => Some(BAR_CHART_SVG),
-            "icons/gamepad-off.svg" => Some(GAMEPAD_OFF_SVG),
-            "icons/home.svg" => Some(HOME_SVG),
-            "icons/sort.svg" => Some(SORT_SVG),
-
-            "providers/steam.svg" => Some(include_bytes!("../../assets/providers/steam.svg")),
-            "providers/epic.svg" => Some(include_bytes!("../../assets/providers/epic.svg")),
-            "providers/gog.svg" => Some(include_bytes!("../../assets/providers/gog.svg")),
-            "providers/amazon.svg" => Some(include_bytes!("../../assets/providers/amazon.svg")),
-            "providers/xbox.svg" => Some(include_bytes!("../../assets/providers/xbox.svg")),
-            "providers/ubisoft.svg" => Some(include_bytes!("../../assets/providers/ubisoft.svg")),
-            "providers/battlenet.svg" => {
-                Some(include_bytes!("../../assets/providers/battlenet.svg"))
-            }
-            "providers/itch.svg" => Some(include_bytes!("../../assets/providers/itch.svg")),
-            "providers/ea.svg" => Some(include_bytes!("../../assets/providers/ea.svg")),
-            "providers/rockstar.svg" => Some(include_bytes!("../../assets/providers/rockstar.svg")),
-            "providers/steamgriddb.svg" => {
-                Some(include_bytes!("../../assets/providers/steamgriddb.svg"))
-            }
-            "providers/twitch.svg" => Some(include_bytes!("../../assets/providers/twitch.svg")),
-            _ => None,
-        };
-        Ok(bytes.map(Cow::Borrowed))
+        Ok(EMBEDDED
+            .binary_search_by_key(&path, |(name, _)| name)
+            .ok()
+            .map(|index| Cow::Borrowed(EMBEDDED[index].1)))
     }
 
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {
-        let entries: &[&str] = match path {
-            "brand" => &["brand/bohca-logo.svg"],
-            "icons" => &[
-                "icons/activity.svg",
-                "icons/arrow-down.svg",
-                "icons/arrow-left.svg",
-                "icons/arrow-right.svg",
-                "icons/arrow-up.svg",
-                "icons/bar-chart-3.svg",
-                "icons/bell.svg",
-                "icons/check.svg",
-                "icons/chevron-down.svg",
-                "icons/chevron-right.svg",
-                "icons/circle-check.svg",
-                "icons/circle-question-mark.svg",
-                "icons/clock.svg",
-                "icons/download.svg",
-                "icons/ellipsis.svg",
-                "icons/external-link.svg",
-                "icons/gamepad-off.svg",
-                "icons/grid-2x2.svg",
-                "icons/heart.svg",
-                "icons/heart-filled.svg",
-                "icons/home.svg",
-                "icons/info.svg",
-                "icons/layers.svg",
-                "icons/library.svg",
-                "icons/list.svg",
-                "icons/panel-left-close.svg",
-                "icons/panel-left-open.svg",
-                "icons/pause.svg",
-                "icons/pencil.svg",
-                "icons/play.svg",
-                "icons/plug.svg",
-                "icons/plus.svg",
-                "icons/refresh-cw.svg",
-                "icons/search.svg",
-                "icons/settings.svg",
-                "icons/sliders-horizontal.svg",
-                "icons/sort.svg",
-                "icons/window-close.svg",
-                "icons/window-maximize.svg",
-                "icons/window-minimize.svg",
-                "icons/window-restore.svg",
-                "icons/wrench.svg",
-                "icons/x.svg",
-            ],
-            "providers" => &[
-                "providers/amazon.svg",
-                "providers/battlenet.svg",
-                "providers/ea.svg",
-                "providers/epic.svg",
-                "providers/gog.svg",
-                "providers/itch.svg",
-                "providers/rockstar.svg",
-                "providers/steam.svg",
-                "providers/steamgriddb.svg",
-                "providers/twitch.svg",
-                "providers/ubisoft.svg",
-                "providers/xbox.svg",
-            ],
-            _ => &[],
-        };
-        Ok(entries.iter().map(|&s| SharedString::from(s)).collect())
+        Ok(EMBEDDED
+            .iter()
+            .filter(|(name, _)| {
+                name.strip_prefix(path)
+                    .is_some_and(|rest| rest.starts_with('/'))
+            })
+            .map(|(name, _)| SharedString::from(*name))
+            .collect())
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Icon {
-    Play,
-    Pause,
-    Heart,
-    HeartFilled,
-    Edit,
-    Back,
-    Forward,
-    ArrowUp,
-    ArrowDown,
-    Plus,
-    Close,
-    WindowMinimize,
-    WindowMaximize,
-    WindowRestore,
-    WindowClose,
-    Collapse,
-    Expand,
-    Search,
-    Filter,
-    Settings,
-    Library,
-    Collections,
-    External,
-    Check,
-    ChevronRight,
-    ChevronDown,
-    Refresh,
-    Download,
-    Installed,
-    Connections,
-    Health,
-    Grid,
-    List,
-    Clock,
-    Repair,
-    Bell,
-    Info,
-    Stats,
-    SlashedController,
-    Home,
-    Sort,
+/// Declares the icons with their regular and small-size drawings.
+macro_rules! icons {
+    ($($variant:ident => $regular:literal, $small:literal;)*) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        pub enum Icon { $($variant),* }
+
+        impl Icon {
+            #[cfg(test)]
+            const ALL: &[Self] = &[$(Self::$variant),*];
+
+            /// Drawing suited to the size it is shown at.
+            pub fn path(self, size: f32) -> &'static str {
+                let (regular, small) = match self {
+                    $(Self::$variant => (
+                        concat!("icons/", $regular, ".svg"),
+                        concat!("icons/", $small, ".svg"),
+                    )),*
+                };
+                if size <= BOLD_UP_TO { small } else { regular }
+            }
+        }
+    };
+}
+
+icons! {
+    Play => "play-fill", "play-fill";
+    Pause => "pause-fill", "pause-fill";
+    Heart => "heart", "heart-bold";
+    HeartFilled => "heart-fill", "heart-fill";
+    Edit => "pencil-simple", "pencil-simple-bold";
+    Back => "arrow-left", "arrow-left-bold";
+    Forward => "arrow-right", "arrow-right-bold";
+    ArrowUp => "arrow-up", "arrow-up-bold";
+    ArrowDown => "arrow-down", "arrow-down-bold";
+    Plus => "plus", "plus-bold";
+    Close => "x", "x-bold";
+    Collapse => "sidebar-simple", "sidebar-simple-bold";
+    Expand => "sidebar-simple", "sidebar-simple-bold";
+    Search => "magnifying-glass", "magnifying-glass-bold";
+    Filter => "sliders-horizontal", "sliders-horizontal-bold";
+    Settings => "gear-six", "gear-six-bold";
+    Library => "game-controller", "game-controller-bold";
+    Collections => "stack", "stack-bold";
+    External => "arrow-square-out", "arrow-square-out-bold";
+    Check => "check", "check-bold";
+    ChevronRight => "caret-right", "caret-right-bold";
+    ChevronDown => "caret-down", "caret-down-bold";
+    Refresh => "arrows-clockwise", "arrows-clockwise-bold";
+    Download => "download-simple", "download-simple-bold";
+    Installed => "check-circle", "check-circle-bold";
+    Connections => "plug", "plug-bold";
+    Health => "heartbeat", "heartbeat-bold";
+    Grid => "squares-four", "squares-four-bold";
+    List => "list", "list-bold";
+    Clock => "clock", "clock-bold";
+    Repair => "wrench", "wrench-bold";
+    Bell => "bell", "bell-bold";
+    Info => "info", "info-bold";
+    Stats => "chart-bar", "chart-bar-bold";
+    Home => "house", "house-bold";
+    Star => "star", "star-bold";
+    StarFilled => "star-fill", "star-fill";
+    Save => "floppy-disk", "floppy-disk-bold";
+    Folder => "folder", "folder-bold";
+    More => "dots-three", "dots-three-bold";
+    Goal => "flag-checkered", "flag-checkered-bold";
+    Requirements => "cpu", "cpu-bold";
+    WindowMinimize => "window-minimize", "window-minimize";
+    WindowMaximize => "window-maximize", "window-maximize";
+    WindowRestore => "window-restore", "window-restore";
+    WindowClose => "window-close", "window-close";
 }
 
 impl Icon {
-    pub fn path(self) -> &'static str {
+    /// Filled drawing for the page that is open.
+    pub fn solid_path(self) -> &'static str {
         match self {
-            Self::Play => "icons/play.svg",
-            Self::Pause => "icons/pause.svg",
-            Self::Heart => "icons/heart.svg",
-            Self::HeartFilled => "icons/heart-filled.svg",
-            Self::Edit => "icons/pencil.svg",
-            Self::Back => "icons/arrow-left.svg",
-            Self::Forward => "icons/arrow-right.svg",
-            Self::ArrowUp => "icons/arrow-up.svg",
-            Self::ArrowDown => "icons/arrow-down.svg",
-            Self::Plus => "icons/plus.svg",
-            Self::Close => "icons/x.svg",
-            Self::WindowMinimize => "icons/window-minimize.svg",
-            Self::WindowMaximize => "icons/window-maximize.svg",
-            Self::WindowRestore => "icons/window-restore.svg",
-            Self::WindowClose => "icons/window-close.svg",
-            Self::Collapse => "icons/panel-left-close.svg",
-            Self::Expand => "icons/panel-left-open.svg",
-            Self::Search => "icons/search.svg",
-            Self::Filter => "icons/sliders-horizontal.svg",
-            Self::Settings => "icons/settings.svg",
-            Self::Library => "icons/library.svg",
-            Self::Collections => "icons/layers.svg",
-            Self::External => "icons/external-link.svg",
-            Self::Check => "icons/check.svg",
-            Self::ChevronRight => "icons/chevron-right.svg",
-            Self::ChevronDown => "icons/chevron-down.svg",
-            Self::Refresh => "icons/refresh-cw.svg",
-            Self::Download => "icons/download.svg",
-            Self::Installed => "icons/circle-check.svg",
-            Self::Connections => "icons/plug.svg",
-            Self::Health => "icons/activity.svg",
-            Self::Grid => "icons/grid-2x2.svg",
-            Self::List => "icons/list.svg",
-            Self::Clock => "icons/clock.svg",
-            Self::Repair => "icons/wrench.svg",
-            Self::Bell => "icons/bell.svg",
-            Self::Info => "icons/info.svg",
-            Self::Stats => "icons/bar-chart-3.svg",
-            Self::SlashedController => "icons/gamepad-off.svg",
-            Self::Home => "icons/home.svg",
-            Self::Sort => "icons/sort.svg",
+            Self::Settings => "icons/gear-six-fill.svg",
+            Self::Library => "icons/game-controller-fill.svg",
+            Self::Connections => "icons/plug-fill.svg",
+            Self::Health => "icons/heartbeat-fill.svg",
+            Self::Stats => "icons/chart-bar-fill.svg",
+            Self::Home => "icons/house-fill.svg",
+            other => other.path(f32::MAX),
         }
     }
 }
@@ -329,6 +300,11 @@ impl ImageCache {
         } else {
             self.pending_gpu_drops.push(image);
         }
+    }
+
+    /// Frees an image that is no longer drawn, with the next frame.
+    pub fn retire(&mut self, image: Arc<RenderImage>) {
+        self.pending_gpu_drops.push(image);
     }
 
     pub fn flush_gpu_drops(&mut self, window: &mut Window) {
@@ -555,5 +531,23 @@ impl ImageCache {
                 self.drop_or_defer(entry.image, window.as_deref_mut());
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_icon_drawing_is_embedded() -> Result<()> {
+        assert!(EMBEDDED.is_sorted_by_key(|(name, _)| *name));
+        for icon in Icon::ALL {
+            for path in [icon.path(12.0), icon.path(24.0), icon.solid_path()] {
+                assert!(BohcaAssets.load(path)?.is_some(), "{path}");
+            }
+        }
+        assert_eq!(BohcaAssets.list("brand")?.len(), 1);
+        assert!(BohcaAssets.load("icons/missing.svg")?.is_none());
+        Ok(())
     }
 }

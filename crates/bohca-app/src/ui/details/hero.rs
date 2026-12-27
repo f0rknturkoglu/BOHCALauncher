@@ -1,22 +1,25 @@
 use super::{
-    DetailMediaItem, format_compact_count, install_supported, open_store_action, provenance,
+    DetailTab, format_compact_count, install_supported, open_store_action, page_card, provenance,
 };
 use crate::{
     ui::{
         BohcaApp,
         assets::Icon,
         cards::{format_playtime, title_tint},
-        components::{btn_hero, btn_on_art, display_text, icon_svg, provider_mark, tip},
+        components::{
+            btn_compact, btn_hero, btn_on_art, display_text, icon_svg, progress_bar, provider_mark,
+            tip,
+        },
         home::{STAGE_GAP_LIGHT, fit_box, stage_floor},
-        state::{format_relative_time, game_main_hltb_secs, game_playtime},
+        state::{format_relative_time, game_playtime},
         theme::{
-            GUTTER, RADIUS_CARD, RADIUS_PILL, SPACE_2, SPACE_3, SPACE_8, TEXT_BASE, TEXT_MD,
+            GUTTER, RADIUS_CARD, RADIUS_PILL, RADIUS_SM, SPACE_2, SPACE_3, SPACE_6, TEXT_BASE,
             TEXT_SM, ThemeTokens, rgb_u8, rgba_u8,
         },
     },
     worker::Command,
 };
-use bohca_core::{ArtworkKind, Game, Source};
+use bohca_core::{ArtworkKind, CompletionStyle, Game, LaunchAvailability, Source};
 use bohca_metadata::GameMediaBundle;
 use gpui::{
     AnyElement, Context, FontWeight, ObjectFit, SharedString, div, img, linear_color_stop,
@@ -24,7 +27,18 @@ use gpui::{
 };
 use std::collections::HashSet;
 
-fn metadata_or(game: &Game, key: &str, fallback: Option<String>) -> Option<String> {
+/// Space the floating title bar needs above the header content.
+const HEADER_TOP: f32 = 64.0;
+const NAV_HEIGHT: f32 = 34.0;
+const COVER_WIDTH: f32 = 142.0;
+
+/// Header height for a window; taller windows show a little more of the artwork.
+pub(super) fn header_height(viewport_h: f32) -> f32 {
+    let air = ((viewport_h - 820.0) * 0.22).clamp(0.0, 120.0);
+    HEADER_TOP + NAV_HEIGHT + 14.0 + air + COVER_WIDTH * 1.5 + 22.0
+}
+
+pub(super) fn metadata_or(game: &Game, key: &str, fallback: Option<String>) -> Option<String> {
     game.metadata
         .get(key)
         .filter(|v| !v.trim().is_empty())
@@ -38,13 +52,16 @@ impl BohcaApp {
         &self,
         id: &'static str,
         game: &Game,
+        height: f32,
         theme: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let height = px(height);
         let game_id = game.id.clone();
         if self.preferred_ready(game) {
             return btn_hero(id, theme, "Play", Some(Icon::Play))
-                .min_w(px(148.0))
+                .h(height)
+                .min_w(px(132.0))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.launch_game(&game_id);
                     cx.notify();
@@ -53,6 +70,7 @@ impl BohcaApp {
         }
         if game.installed() {
             return btn_hero(id, theme, "Repair launch", Some(Icon::Repair))
+                .h(height)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.select_game(game_id.clone());
                     this.open_edit_game(cx);
@@ -71,6 +89,7 @@ impl BohcaApp {
                 format!("Install on {}", source.name()),
                 Some(Icon::Download),
             )
+            .h(height)
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.send(Command::InstallGame {
                     source,
@@ -88,6 +107,7 @@ impl BohcaApp {
                 format!("Open {}", source.name()),
                 Some(Icon::External),
             )
+            .h(height)
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.send(Command::OpenStore(source));
                 cx.notify();
@@ -95,6 +115,7 @@ impl BohcaApp {
             .into_any_element();
         }
         btn_hero(id, theme, "Configure launch", Some(Icon::Edit))
+            .h(height)
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.select_game(game_id.clone());
                 this.open_edit_game(cx);
@@ -102,12 +123,12 @@ impl BohcaApp {
             .into_any_element()
     }
 
+    /// Compact artwork header: navigation, cover, title and the actions that matter.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn render_cinematic_hero(
+    pub(super) fn render_game_header(
         &mut self,
         game: &Game,
         media: Option<&GameMediaBundle>,
-        media_items: &[DetailMediaItem],
         theme: &ThemeTokens,
         left: f32,
         content_w: f32,
@@ -131,27 +152,39 @@ impl BohcaApp {
                     .as_deref()
                     .and_then(|u| self.remote_media_image("hero", u, 1280, 720))
             });
-        // Without a wide backdrop the cover becomes the visual anchor instead.
-        let cover = if backdrop.is_none() && content_w >= 620.0 {
-            self.detail_asset(game, ArtworkKind::Grid)
-        } else {
-            None
-        };
         let light = rgba_u8(255, 255, 255, 245);
-        let soft = rgba_u8(255, 255, 255, 190);
+        let soft = rgba_u8(255, 255, 255, 200);
 
+        let cover_w = if content_w >= 620.0 {
+            COVER_WIDTH
+        } else {
+            104.0
+        };
+        let cover_h = cover_w * 1.5;
+        let meta = self.card_meta.iter().find(|m| m.id == game.id).cloned();
+        let cover = meta.map(|meta| {
+            div()
+                .w(px(cover_w))
+                .h(px(cover_h))
+                .flex_shrink_0()
+                .rounded(RADIUS_CARD)
+                .shadow_xl()
+                .child(self.cover_art(&meta, cover_h, theme))
+        });
+
+        let title_w = (content_w - cover_w - 24.0).max(200.0);
         let title = match self.detail_asset(game, ArtworkKind::Logo) {
             Some(logo) => {
-                let (w, h) = fit_box(&logo, content_w.min(500.0), 160.0);
+                let (w, h) = fit_box(&logo, title_w.min(340.0), 96.0);
                 img(logo).w(px(w)).h(px(h)).into_any_element()
             }
             None => display_text(
-                if content_w < 720.0 { 38.0 } else { 54.0 },
+                if content_w < 720.0 { 28.0 } else { 38.0 },
                 light,
                 game.title.clone(),
             )
-            .max_w(px(820.0))
-            .line_clamp(3)
+            .max_w(px(title_w.min(820.0)))
+            .line_clamp(2)
             .into_any_element(),
         };
 
@@ -160,13 +193,6 @@ impl BohcaApp {
                 game,
                 "release_date",
                 media.and_then(|m| m.release_date.clone()),
-            ),
-            metadata_or(
-                game,
-                "developers",
-                media
-                    .filter(|m| !m.developers.is_empty())
-                    .map(|m| m.developers.join(", ")),
             ),
             metadata_or(
                 game,
@@ -179,28 +205,59 @@ impl BohcaApp {
         .into_iter()
         .flatten()
         .collect::<Vec<_>>()
-        .join("   ·   ");
+        .join("  ·  ");
+        let state = self.usability(game);
+        let installed = game.installed();
+        let ready = game.profiles.iter().any(|profile| {
+            self.data.launch_states.get(&profile.id) == Some(&LaunchAvailability::Ready)
+        });
 
         let identity = div()
             .flex()
             .flex_col()
+            .flex_1()
             .items_start()
             .min_w_0()
-            .gap(px(16.0))
+            .gap(px(14.0))
             .child(title)
-            .when(!facts.is_empty(), |d| {
-                d.child(
-                    div()
-                        .max_w_full()
-                        .truncate()
-                        .text_size(TEXT_MD)
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(soft)
-                        .child(facts),
-                )
-            })
-            .child(self.render_store_pills(game, theme, cx))
-            .child(self.render_hero_actions(game, media_items, theme, cx));
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .max_w_full()
+                    .gap(SPACE_3)
+                    .text_size(TEXT_BASE)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(soft)
+                    .when(!facts.is_empty(), |d| {
+                        d.child(div().min_w_0().truncate().child(facts))
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .flex_shrink_0()
+                            .items_center()
+                            .gap(px(6.0))
+                            .h(px(24.0))
+                            .px(px(10.0))
+                            .rounded(px(5.0))
+                            .bg(rgba_u8(8, 10, 14, 150))
+                            .border_1()
+                            .border_color(rgba_u8(255, 255, 255, 30))
+                            .text_size(TEXT_SM)
+                            .child(div().size(px(6.0)).rounded(RADIUS_PILL).bg(if ready {
+                                rgb_u8(74, 211, 125)
+                            } else if installed {
+                                rgb_u8(245, 184, 74)
+                            } else {
+                                rgba_u8(255, 255, 255, 130)
+                            }))
+                            .child(state),
+                    ),
+            )
+            .child(self.render_header_actions(game, theme, cx));
 
         let ink = theme.cinema_bg;
         let wash = if backdrop.is_some() {
@@ -231,13 +288,13 @@ impl BohcaApp {
             .child(div().absolute().inset_0().bg(linear_gradient(
                 90.0,
                 linear_color_stop(ink.opacity(0.86), 0.0),
-                linear_color_stop(ink.opacity(0.0), 0.75),
+                linear_color_stop(ink.opacity(0.10), 0.80),
             )))
-            .child(stage_floor(theme, height * 0.45))
+            .child(stage_floor(theme, height * 0.55))
             .child(
                 div()
                     .absolute()
-                    .top(px(66.0))
+                    .top(px(HEADER_TOP))
                     .left(px(left))
                     .right(px(GUTTER))
                     .child(nav),
@@ -247,50 +304,170 @@ impl BohcaApp {
                     .absolute()
                     .left(px(left))
                     .right(px(GUTTER))
-                    .bottom(px(30.0))
+                    .bottom(px(22.0))
                     .flex()
                     .flex_row()
                     .items_end()
-                    .gap(SPACE_8)
-                    .when_some(cover, |d, image| {
-                        d.child(
-                            img(image)
-                                .w(px(190.0))
-                                .h(px(285.0))
-                                .flex_shrink_0()
-                                .rounded(RADIUS_CARD)
-                                .object_fit(ObjectFit::Cover),
-                        )
-                    })
+                    .gap(SPACE_6)
+                    .children(cover)
                     .child(identity),
             )
     }
 
-    fn render_store_pills(
+    fn render_header_actions(
+        &self,
+        game: &Game,
+        theme: &ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let light = rgba_u8(255, 255, 255, 245);
+        let favorite = game.favorite;
+        let (fav_id, menu_id) = (game.id.clone(), game.id.clone());
+        let round = |id: &'static str, icon: Icon, tint: gpui::Hsla, label: &'static str| {
+            btn_on_art(id, "", icon, tint)
+                .h(px(40.0))
+                .w(px(40.0))
+                .tooltip(tip(label))
+        };
+        div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap(SPACE_2)
+            .child(self.primary_cta("hero-cta", game, 44.0, theme, cx))
+            .child(
+                round(
+                    "hero-fav",
+                    if favorite {
+                        Icon::HeartFilled
+                    } else {
+                        Icon::Heart
+                    },
+                    if favorite { theme.heart_pink } else { light },
+                    if favorite {
+                        "Remove favorite"
+                    } else {
+                        "Favorite"
+                    },
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.toggle_favorite(&fav_id, favorite);
+                    cx.notify();
+                })),
+            )
+            .child(
+                round(
+                    "hero-launch",
+                    Icon::Filter,
+                    light,
+                    "Install & launch options",
+                )
+                .on_click(
+                    cx.listener(|this, _, _, cx| this.show_detail_tab(DetailTab::Launch, cx)),
+                ),
+            )
+            .child(
+                round("hero-saves", Icon::Save, light, "Save backups").on_click(
+                    cx.listener(|this, _, _, cx| this.show_detail_tab(DetailTab::Saves, cx)),
+                ),
+            )
+            .child(
+                round("hero-edit", Icon::Edit, light, "Edit game")
+                    .on_click(cx.listener(|this, _, _, cx| this.open_edit_game(cx))),
+            )
+            .child(
+                round("hero-more", Icon::More, light, "More").on_click(cx.listener(
+                    move |this, event: &gpui::ClickEvent, _, cx| {
+                        this.context_menu = Some((menu_id.clone(), event.position()));
+                        cx.notify();
+                    },
+                )),
+            )
+    }
+
+    /// Five stars covering the 1-10 rating; each half star is its own click target.
+    pub(in crate::ui) fn render_rating_stars(
+        &self,
+        game: &Game,
+        size: f32,
+        outline: gpui::Hsla,
+        theme: &ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let current = game
+            .metadata
+            .get("user_rating")
+            .and_then(|v| v.parse::<u8>().ok())
+            .filter(|r| (1..=10).contains(r));
+        let mut row = div().flex().flex_row().items_center().gap(px(3.0));
+        for star in 0u8..5 {
+            let filled = star_fill(current.unwrap_or(0), star);
+            let mut cell = div()
+                .relative()
+                .size(px(size))
+                .flex_shrink_0()
+                .child(icon_svg(Icon::Star, size, outline));
+            if filled > 0.0 {
+                cell = cell.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .h_full()
+                        .w(px(size * filled))
+                        .overflow_hidden()
+                        .child(icon_svg(Icon::StarFilled, size, theme.accent)),
+                );
+            }
+            for half in 0u8..2 {
+                let score = star * 2 + half + 1;
+                let id = game.id.clone();
+                cell = cell.child(
+                    div()
+                        .id(("rate-half", usize::from(score)))
+                        .absolute()
+                        .top_0()
+                        .left(px(size * 0.5 * f32::from(half)))
+                        .w(px(size * 0.5))
+                        .h_full()
+                        .cursor_pointer()
+                        .tooltip(tip(if current == Some(score) {
+                            format!("{score}/10, click to clear")
+                        } else {
+                            format!("Rate {score}/10")
+                        }))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.send(Command::Rate {
+                                game: id.clone(),
+                                score: (current != Some(score)).then_some(score),
+                            });
+                            cx.notify();
+                        })),
+                );
+            }
+            row = row.child(cell);
+        }
+        row
+    }
+
+    /// One badge per store that holds a copy; opens where that information comes from.
+    pub(super) fn render_store_badges(
         &self,
         game: &Game,
         theme: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let mut seen = HashSet::new();
-        let sources: Vec<Source> = game
+        let sources: Vec<(Source, String)> = game
             .records
             .iter()
-            .map(|r| r.source)
-            .filter(|s| seen.insert(*s))
+            .filter(|r| seen.insert(r.source))
+            .map(|r| (r.source, r.id.clone()))
             .collect();
-        let mut row = div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .items_center()
-            .gap(SPACE_2);
-        for source in sources {
-            let record_id = game
-                .records
-                .iter()
-                .find(|r| r.source == source)
-                .map(|r| r.id.clone());
+        let labelled = sources.len() <= 2;
+        let mut row = div().flex().flex_row().items_center().gap(px(6.0));
+        for (source, record_id) in sources {
             row = row.child(
                 div()
                     .id(SharedString::from(format!("hero-store-{}", source.name())))
@@ -299,140 +476,122 @@ impl BohcaApp {
                     .items_center()
                     .gap(px(7.0))
                     .h(px(30.0))
-                    .px(px(12.0))
-                    .rounded(RADIUS_PILL)
-                    .bg(rgba_u8(255, 255, 255, 26))
+                    .px(px(if labelled { 12.0 } else { 9.0 }))
+                    .rounded(RADIUS_SM)
+                    .bg(rgba_u8(10, 12, 16, 150))
                     .text_size(TEXT_SM)
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgba_u8(255, 255, 255, 225))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgba_u8(255, 255, 255, 235))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(rgba_u8(10, 12, 16, 220)))
+                    .tooltip(tip(provenance(game, source)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.copy_info = Some(record_id.clone());
+                        cx.notify();
+                    }))
                     .child(provider_mark(source, 15.0, theme.cinema_muted))
-                    .child(provenance(game, source))
-                    .when_some(record_id, |d, id| {
-                        d.cursor_pointer()
-                            .hover(|s| s.bg(rgba_u8(255, 255, 255, 48)))
-                            .tooltip(tip("Where this information comes from"))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.copy_info = Some(id.clone());
-                                cx.notify();
-                            }))
-                    }),
+                    .when(labelled, |d| d.child(source.name())),
             );
         }
-        let usability = self.usability(game);
-        row.child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(6.0))
-                .pl(px(4.0))
-                .text_size(TEXT_BASE)
-                .text_color(rgba_u8(255, 255, 255, 190))
-                .when(usability == "Not installed", |d| {
-                    d.child(icon_svg(Icon::SlashedController, 14.0, theme.slash_red))
-                })
-                .child(usability),
-        )
+        row
     }
 
-    fn render_hero_actions(
-        &self,
-        game: &Game,
-        media_items: &[DetailMediaItem],
-        theme: &ThemeTokens,
-        cx: &mut Context<Self>,
-    ) -> gpui::Div {
-        let light = rgba_u8(255, 255, 255, 245);
-        let trailer = media_items
-            .iter()
-            .enumerate()
-            .find_map(|(index, item)| match item {
-                DetailMediaItem::Trailer(t) => Some((index, t.clone())),
-                DetailMediaItem::Screenshot { .. } => None,
-            });
-        let favorite = game.favorite;
-        let fav_id = game.id.clone();
-        let title = game.title.clone();
-        div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .items_center()
-            .gap(SPACE_3)
-            .pt(px(4.0))
-            .child(self.primary_cta("hero-cta", game, theme, cx))
-            .when_some(trailer, |d, (index, trailer)| {
-                d.child(
-                    btn_on_art("hero-watch-trailer", "Trailer", Icon::Play, light).on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            this.detail_media_index = index;
-                            if let Some(url) = trailer.video_url.as_deref() {
-                                this.start_inline_video(url, false);
-                            } else if trailer.youtube_id.is_some() {
-                                this.send(Command::OpenTrailer {
-                                    title: title.clone(),
-                                    video_url: None,
-                                    youtube_id: trailer.youtube_id.clone(),
-                                    poster_url: Some(trailer.thumbnail_url.clone()),
-                                });
-                            } else {
-                                cx.open_url(&trailer.web_url);
-                            }
-                            cx.notify();
-                        }),
-                    ),
-                )
-            })
-            .child(
-                btn_on_art(
-                    "hero-fav",
-                    "",
-                    if favorite {
-                        Icon::HeartFilled
-                    } else {
-                        Icon::Heart
-                    },
-                    if favorite { theme.heart_pink } else { light },
-                )
-                .tooltip(tip(if favorite {
-                    "Remove favorite"
-                } else {
-                    "Favorite"
-                }))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.toggle_favorite(&fav_id, favorite);
-                    cx.notify();
-                })),
-            )
-            .child(
-                btn_on_art("hero-edit", "", Icon::Edit, light)
-                    .tooltip(tip("Edit game"))
-                    .on_click(cx.listener(|this, _, _, cx| this.open_edit_game(cx))),
-            )
-    }
-
-    /// Headline numbers right under the hero. Unknown values are left out, never faked.
-    pub(super) fn render_fact_strip(
+    /// One slim row with the numbers people look for first.
+    pub(super) fn render_stat_strip(
         &self,
         game: &Game,
         media: Option<&GameMediaBundle>,
         theme: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
-        let mut facts: Vec<(&'static str, String)> = vec![(
-            "Played",
-            format_playtime(game_playtime(game) / 60).unwrap_or_else(|| "Not yet".into()),
-        )];
-        if let Some(ts) = game.last_played {
-            facts.push(("Last session", format_relative_time(ts)));
-        }
-        let story = game_main_hltb_secs(game);
-        if story > 0 {
-            facts.push(("Main story", format!("{:.0} h", story as f64 / 3600.0)));
-        }
-        if let Some(count) = media.and_then(|m| m.recommendations).filter(|&c| c > 0) {
-            facts.push(("Steam reviews", format_compact_count(count)));
-        }
+        let played = game_playtime(game);
+        let playtime = stat_cell(theme, Icon::Clock, "Playtime", None)
+            .child(stat_value(
+                theme,
+                format_playtime(played / 60).unwrap_or_else(|| {
+                    if game.last_played.is_some() {
+                        "No time recorded".into()
+                    } else {
+                        "Not played yet".into()
+                    }
+                }),
+                played > 0,
+            ))
+            .when_some(game.last_played, |d, ts| {
+                d.child(stat_note(
+                    theme,
+                    format!("Last played {}", format_relative_time(ts).to_lowercase()),
+                ))
+            });
+
+        let (match_id, match_title) = (game.id.clone(), game.title.clone());
+        let known: Vec<_> = CompletionStyle::ALL
+            .into_iter()
+            .filter_map(|style| {
+                game.completion_times
+                    .iter()
+                    .find(|t| t.style == style && t.seconds > 0)
+            })
+            .collect();
+        let target = known.first().map(|t| t.seconds);
+        let change = btn_compact(
+            "hltb-change",
+            theme,
+            if target.is_some() {
+                "Change"
+            } else {
+                "Find match"
+            },
+            None,
+            false,
+        )
+        .h(px(24.0))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.open_hltb_dialog(match_id.clone(), match_title.clone(), cx);
+        }));
+        let value = target.map(|seconds| {
+            let hours = seconds as f64 / 3600.0;
+            let played_hours = played as f64 / 3600.0;
+            match progress_percent(played, seconds) {
+                Some(percent) => format!("{played_hours:.0} h / {hours:.0} h · {percent}%"),
+                None if played > 0 => format!("{played_hours:.0} h / {hours:.0} h"),
+                None => format!("{hours:.0} h"),
+            }
+        });
+        let others = known
+            .iter()
+            .skip(1)
+            .map(|time| {
+                let label = match time.style {
+                    CompletionStyle::MainStory => "Story",
+                    CompletionStyle::MainExtra => "Extras",
+                    CompletionStyle::Completionist => "Full",
+                    CompletionStyle::AllStyles => "Average",
+                };
+                format!("{label} {:.0} h", time.hours())
+            })
+            .collect::<Vec<_>>()
+            .join(" · ");
+        let origin = known.first().map(|t| t.origin_label());
+        let hltb = stat_cell(
+            theme,
+            Icon::Goal,
+            "How long to beat",
+            Some(change.into_any_element()),
+        )
+        .child(
+            stat_value(
+                theme,
+                value.unwrap_or_else(|| "No times yet".into()),
+                target.is_some(),
+            )
+            .id("hltb-value")
+            .when_some(origin, |d, origin| d.tooltip(tip(origin.to_string()))),
+        )
+        .when_some(target.filter(|_| played > 0), |d, seconds| {
+            d.child(progress_bar(theme, played as f32 / seconds as f32, 4.0))
+        })
+        .when(!others.is_empty(), |d| d.child(stat_note(theme, others)));
 
         let score = media.and_then(|m| m.metacritic_score).or_else(|| {
             game.metadata
@@ -440,56 +599,148 @@ impl BohcaApp {
                 .and_then(|v| v.trim().parse::<u32>().ok())
                 .filter(|&n| n > 0 && n <= 100)
         });
-        let score_url = media.and_then(|m| m.metacritic_url.clone());
+        let reviews = media.and_then(|m| m.recommendations).filter(|&c| c > 0);
+        let critics = (score.is_some() || reviews.is_some()).then(|| {
+            let link = media.and_then(|m| m.metacritic_url.clone()).map(|url| {
+                btn_compact(
+                    "stat-metacritic",
+                    theme,
+                    "Metacritic",
+                    Some(Icon::External),
+                    false,
+                )
+                .h(px(24.0))
+                .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
+                .into_any_element()
+            });
+            stat_cell(theme, Icon::Star, "Critics", link)
+                .child(stat_value(
+                    theme,
+                    score.map_or_else(|| "No score".to_owned(), |s| format!("{s} / 100")),
+                    score.is_some(),
+                ))
+                .when_some(reviews, |d, count| {
+                    d.child(stat_note(
+                        theme,
+                        format!("{} Steam reviews", format_compact_count(count)),
+                    ))
+                })
+        });
 
-        let cell = |label: &'static str, value: AnyElement| {
+        let rating = stat_cell(theme, Icon::Heart, "Your rating", None).child(
             div()
                 .flex()
-                .flex_col()
-                .gap(px(4.0))
+                .items_center()
+                .h(px(24.0))
+                .child(self.render_rating_stars(game, 18.0, theme.text_muted, theme, cx)),
+        );
+
+        let line = || div().w(px(1.0)).flex_shrink_0().bg(theme.border_subtle);
+        page_card(theme)
+            .p(px(0.0))
+            .flex_row()
+            .w_full()
+            .child(playtime)
+            .child(line())
+            .child(hltb)
+            .when_some(critics, |d, critics| d.child(line()).child(critics))
+            .child(line())
+            .child(rating)
+    }
+}
+
+/// How much of one star a 0-10 score fills: nothing, half or all of it.
+fn star_fill(score: u8, star: u8) -> f32 {
+    f32::from(score.saturating_sub(star * 2).min(2)) / 2.0
+}
+
+/// Share of the main story, while playtime can still say something about it.
+fn progress_percent(played_seconds: i64, target_seconds: i64) -> Option<i64> {
+    (played_seconds > 0 && target_seconds > 0 && played_seconds <= target_seconds)
+        .then(|| played_seconds.saturating_mul(100) / target_seconds)
+}
+
+fn stat_cell(
+    theme: &ThemeTokens,
+    icon: Icon,
+    label: &'static str,
+    action: Option<AnyElement>,
+) -> gpui::Div {
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w_0()
+        .px(px(18.0))
+        .py(px(13.0))
+        .gap(px(5.0))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .h(px(24.0))
+                .gap(px(7.0))
+                .child(icon_svg(icon, 14.0, theme.accent_text))
                 .child(
                     div()
-                        .text_size(TEXT_BASE)
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(TEXT_SM)
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(theme.text_muted)
                         .child(label),
                 )
-                .child(value)
-        };
-        let mut strip = div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .items_start()
-            .gap_x(px(52.0))
-            .gap_y(px(18.0))
-            .w_full();
-        for (label, value) in facts {
-            strip = strip.child(cell(
-                label,
-                display_text(24.0, theme.text, value).into_any_element(),
-            ));
-        }
-        strip.when_some(score, |d, score| {
-            let tone = match score {
-                75.. => rgb_u8(34, 160, 84),
-                50..=74 => rgb_u8(201, 122, 16),
-                _ => rgb_u8(205, 48, 48),
-            };
-            let badge = div()
-                .id("fact-metacritic")
-                .px(px(9.0))
-                .rounded(px(8.0))
-                .bg(tone)
-                .child(display_text(20.0, rgb_u8(255, 255, 255), score.to_string()))
-                .when_some(score_url, |d, url| {
-                    d.cursor_pointer()
-                        .tooltip(tip("Open on Metacritic"))
-                        .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
-                });
-            d.child(cell(
-                "Metacritic",
-                div().flex().child(badge).into_any_element(),
-            ))
-        })
+                .children(action),
+        )
+}
+
+fn stat_value(theme: &ThemeTokens, text: String, known: bool) -> gpui::Div {
+    div()
+        .truncate()
+        .text_size(px(18.0))
+        .line_height(px(24.0))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(if known { theme.text } else { theme.text_muted })
+        .child(text)
+}
+
+fn stat_note(theme: &ThemeTokens, text: String) -> gpui::Div {
+    div()
+        .truncate()
+        .text_size(TEXT_SM)
+        .text_color(theme.text_muted)
+        .child(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stars_fill_in_half_steps() {
+        assert_eq!(
+            (0..5).map(|s| star_fill(7, s)).collect::<Vec<_>>(),
+            [1.0, 1.0, 1.0, 0.5, 0.0]
+        );
+        assert!((0..5).all(|s| star_fill(0, s) == 0.0));
+        assert!((0..5).all(|s| star_fill(10, s) == 1.0));
+    }
+
+    #[test]
+    fn completion_percentage_stops_at_the_end_of_the_story() {
+        assert_eq!(progress_percent(3_600, 0), None);
+        assert_eq!(progress_percent(0, 3_600), None);
+        assert_eq!(progress_percent(3_600, 14_400), Some(25));
+        assert_eq!(progress_percent(14_400, 14_400), Some(100));
+        assert_eq!(progress_percent(i64::MAX, 60), None);
+    }
+
+    #[test]
+    fn header_grows_with_the_window_but_stays_compact() {
+        assert_eq!(header_height(640.0), header_height(820.0));
+        assert!(header_height(1080.0) > header_height(820.0));
+        assert!(header_height(4000.0) < 480.0);
     }
 }

@@ -1,86 +1,65 @@
-use super::{DetailMediaItem, encode_query, format_duration};
+use super::{DetailMediaItem, encode_query, format_duration, page_card};
 use crate::{
     ui::{
         BohcaApp,
         assets::Icon,
-        components::{btn_compact, btn_icon, icon_svg, pill, section_title},
+        components::{btn_compact, btn_icon, icon_svg, tip},
         theme::{
-            RADIUS_MD, RADIUS_SM, SPACE_1, SPACE_2, SPACE_3, SPACE_4, TEXT_SM, TEXT_XS,
+            RADIUS_MD, RADIUS_SM, SPACE_1, SPACE_2, SPACE_3, TEXT_BASE, TEXT_SM, TEXT_XS,
             ThemeTokens, rgba_u8,
         },
     },
     worker::Command,
 };
 use bohca_core::{Game, TrailerAutoplayMode};
+use bohca_metadata::GameTrailer;
 use bohca_platform_windows::InlineVideoState;
 use gpui::{
     Context, FontWeight, ObjectFit, div, img, linear_color_stop, linear_gradient, prelude::*, px,
     relative,
 };
 
+const MEDIA_PADDING: f32 = 12.0;
+/// Card width from which trailers and screenshots move beside the player.
+const RAIL_MIN_WIDTH: f32 = 600.0;
+const RAIL_GAP: f32 = 14.0;
+const RAIL_HEADING: f32 = 18.0;
+const TRAILER_ROW: f32 = 48.0;
+const THUMB_GAP: f32 = 8.0;
+const FOOTER_HEIGHT: f32 = 32.0;
+
 impl BohcaApp {
-    #[allow(clippy::too_many_arguments)]
+    /// Large player or screenshot with a rail of everything else beside it.
     pub(super) fn render_media_showcase(
         &mut self,
         game: &Game,
         media_loading: bool,
         media_items: &[DetailMediaItem],
         theme: &ThemeTokens,
-        reading_w: f32,
-        narrow: bool,
+        width: f32,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let fallback_search = format!(
             "https://www.youtube.com/results?search_query={}",
             encode_query(&format!("{} official trailer", game.title))
         );
+        let youtube_search = btn_compact(
+            "details-yt-search",
+            theme,
+            "YouTube",
+            Some(Icon::External),
+            false,
+        )
+        .tooltip(tip("Search YouTube for a trailer"))
+        .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&fallback_search)));
 
-        // Dynamic 16:9 stage height eliminates vertical cropping on standard 16:9 store media.
-        let stage_inner_w = reading_w.max(280.0);
-        let stage_h = (stage_inner_w * 9.0 / 16.0).clamp(240.0, if narrow { 300.0 } else { 520.0 });
-        let trailer_count = media_items
-            .iter()
-            .filter(|i| matches!(i, DetailMediaItem::Trailer(_)))
-            .count();
-        let shot_count = media_items.len().saturating_sub(trailer_count);
-
-        let mut card = div().flex().flex_col().w_full().gap(SPACE_4).child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .flex_wrap()
-                .gap(SPACE_2)
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(SPACE_2)
-                        .child(section_title(theme, "Trailers and screenshots"))
-                        .when(trailer_count > 0 || shot_count > 0, |d| {
-                            d.child(pill(
-                                format!("{trailer_count} trailers · {shot_count} screenshots"),
-                                theme.text_muted,
-                                theme.extreme_bg,
-                            ))
-                        }),
-                )
-                .child(
-                    btn_compact(
-                        "details-yt-search",
-                        theme,
-                        "YouTube search",
-                        Some(Icon::External),
-                        false,
-                    )
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        let url = fallback_search.clone();
-                        cx.open_url(&url);
-                    })),
-                ),
-        );
+        let inner_w = (width - 2.0 * MEDIA_PADDING - 2.0).max(240.0);
+        let rail_w = (inner_w >= RAIL_MIN_WIDTH && media_items.len() > 1)
+            .then(|| (inner_w * 0.30).clamp(200.0, 320.0).floor());
+        let stage_w = inner_w - rail_w.map_or(0.0, |w| w + RAIL_GAP);
+        // 16:9 matches store media, so nothing is cropped or letterboxed.
+        let stage_h = (stage_w * 9.0 / 16.0).floor();
+        let mut card = page_card(theme).w_full().p(px(MEDIA_PADDING)).gap(SPACE_3);
 
         if media_items.is_empty() {
             let gid_art = game.id.clone();
@@ -95,12 +74,8 @@ impl BohcaApp {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(SPACE_2)
-                    .p(SPACE_3)
-                    .rounded(RADIUS_MD)
-                    .bg(theme.extreme_bg)
-                    .border_1()
-                    .border_color(theme.border_subtle)
+                    .gap(SPACE_3)
+                    .p(SPACE_2)
                     .child(
                         div()
                             .text_size(px(13.0))
@@ -109,21 +84,26 @@ impl BohcaApp {
                     )
                     .when(!self.settings.offline && !media_loading, |d| {
                         d.child(
-                            div().flex().flex_row().gap(SPACE_2).child(
-                                btn_compact(
-                                    "details-fetch-missing-art",
-                                    theme,
-                                    "Fetch metadata & artwork",
-                                    Some(Icon::Download),
-                                    false,
-                                )
-                                .on_click(cx.listener(
-                                    move |this, _, _, cx| {
-                                        this.fill_missing(vec![gid_art.clone()], true);
-                                        cx.notify();
-                                    },
-                                )),
-                            ),
+                            div()
+                                .flex()
+                                .flex_row()
+                                .gap(SPACE_2)
+                                .child(youtube_search)
+                                .child(
+                                    btn_compact(
+                                        "details-fetch-missing-art",
+                                        theme,
+                                        "Fetch metadata & artwork",
+                                        Some(Icon::Download),
+                                        false,
+                                    )
+                                    .on_click(cx.listener(
+                                        move |this, _, _, cx| {
+                                            this.fill_missing(vec![gid_art.clone()], true);
+                                            cx.notify();
+                                        },
+                                    )),
+                                ),
                         )
                     }),
             );
@@ -230,7 +210,12 @@ impl BohcaApp {
                     }))
                     .when_some(video_frame.or(stage_img), |d, render_img| {
                         // Contain prevents cropping on non-16:9 posters/trailers.
-                        d.child(img(render_img).size_full().object_fit(ObjectFit::Contain))
+                        d.child(
+                            img(render_img)
+                                .size_full()
+                                .rounded(RADIUS_MD)
+                                .object_fit(ObjectFit::Contain),
+                        )
                     })
                     .when(!is_playing, |d| {
                         d.child(div().absolute().inset_0().bg(linear_gradient(
@@ -295,7 +280,7 @@ impl BohcaApp {
                                         .items_center()
                                         .justify_center()
                                         .size(px(64.0))
-                                        .rounded(px(32.0))
+                                        .rounded(px(14.0))
                                         .bg(theme.accent)
                                         .shadow_xl()
                                         .hover(move |s| s.bg(hover_accent))
@@ -657,18 +642,24 @@ impl BohcaApp {
                     // Soft ambient fill behind non-16:9 images so there are no harsh black bars.
                     .when_some(ambient_backdrop, |d, bg_img| {
                         d.child(
-                            div()
-                                .absolute()
-                                .inset_0()
-                                .opacity(0.22)
-                                .child(img(bg_img).size_full().object_fit(ObjectFit::Cover)),
+                            div().absolute().inset_0().opacity(0.22).child(
+                                img(bg_img)
+                                    .size_full()
+                                    .rounded(RADIUS_MD)
+                                    .object_fit(ObjectFit::Cover),
+                            ),
                         )
                     })
                     .child(if let Some(render_img) = stage_img {
                         div()
                             .relative()
                             .size_full()
-                            .child(img(render_img).size_full().object_fit(ObjectFit::Contain))
+                            .child(
+                                img(render_img)
+                                    .size_full()
+                                    .rounded(RADIUS_MD)
+                                    .object_fit(ObjectFit::Contain),
+                            )
                             .into_any_element()
                     } else {
                         div()
@@ -705,55 +696,319 @@ impl BohcaApp {
             }
         };
 
-        // Single-row horizontally scrollable filmstrip with left/right quick step buttons.
-        let mut filmstrip_items = div().flex().flex_row().flex_shrink_0().gap(SPACE_2);
-        for (idx, item) in media_items.iter().enumerate() {
-            let selected = idx == active_idx;
-            let (thumb_url, is_trailer) = match item {
+        let title = match &media_items[active_idx] {
+            DetailMediaItem::Trailer(trailer) => trailer.name.clone(),
+            DetailMediaItem::Screenshot { ss_index, .. } => {
+                let shots = media_items
+                    .iter()
+                    .filter(|i| matches!(i, DetailMediaItem::Screenshot { .. }))
+                    .count();
+                format!("Screenshot {} of {shots}", ss_index + 1)
+            }
+        };
+        let step = |id: &'static str, icon: Icon, target: Option<usize>, cx: &mut Context<Self>| {
+            btn_icon(id, theme, icon, 28.0, false)
+                .when(target.is_none(), |b| b.opacity(0.35))
+                .when_some(target, |b, index| {
+                    b.on_click(cx.listener(move |this, _, _, cx| this.show_media(index, cx)))
+                })
+        };
+        let footer = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(SPACE_2)
+            .h(px(FOOTER_HEIGHT))
+            .child(step(
+                "media-prev-btn",
+                Icon::Back,
+                active_idx.checked_sub(1),
+                cx,
+            ))
+            .child(step(
+                "media-next-btn",
+                Icon::Forward,
+                (active_idx + 1 < media_items.len()).then_some(active_idx + 1),
+                cx,
+            ))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .px(SPACE_1)
+                    .text_size(TEXT_BASE)
+                    .text_color(theme.text_muted)
+                    .child(title),
+            )
+            .child(youtube_search);
+
+        let player = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .gap(SPACE_2)
+            .child(stage)
+            .child(footer);
+        if let Some(rail_w) = rail_w {
+            let height = stage_h + FOOTER_HEIGHT + 8.0;
+            let rail = self.render_media_rail(media_items, active_idx, theme, rail_w, height, cx);
+            card.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_start()
+                    .gap(px(RAIL_GAP))
+                    .child(player)
+                    .child(rail),
+            )
+        } else {
+            let strip = (media_items.len() > 1)
+                .then(|| self.render_filmstrip(media_items, active_idx, theme, cx));
+            card.child(player).children(strip)
+        }
+    }
+
+    fn show_media(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.detail_media_index != index {
+            self.stop_inline_video(None);
+        }
+        self.detail_media_index = index;
+        cx.notify();
+    }
+
+    /// Trailers as a list, screenshots as a grid sized to end level with the player.
+    fn render_media_rail(
+        &mut self,
+        media_items: &[DetailMediaItem],
+        active_idx: usize,
+        theme: &ThemeTokens,
+        width: f32,
+        height: f32,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let trailers: Vec<(usize, GameTrailer)> = media_items
+            .iter()
+            .enumerate()
+            .filter_map(|(index, item)| match item {
+                DetailMediaItem::Trailer(t) => Some((index, t.clone())),
+                DetailMediaItem::Screenshot { .. } => None,
+            })
+            .collect();
+        let shots: Vec<(usize, usize, String)> = media_items
+            .iter()
+            .enumerate()
+            .filter_map(|(index, item)| match item {
+                DetailMediaItem::Screenshot { ss_index, shot } => {
+                    Some((index, *ss_index, shot.thumbnail_url.clone()))
+                }
+                DetailMediaItem::Trailer(_) => None,
+            })
+            .collect();
+        let thumb_w = ((width - THUMB_GAP) / 2.0).floor();
+        let plan = rail_plan(trailers.len(), shots.len(), height, thumb_w * 9.0 / 16.0);
+        let heading = |label: &'static str| {
+            div()
+                .h(px(RAIL_HEADING))
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .text_size(TEXT_XS)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme.text_muted)
+                .child(label)
+        };
+        let border = |selected: bool| {
+            if selected {
+                theme.accent
+            } else {
+                theme.border_subtle
+            }
+        };
+
+        let mut rail = div()
+            .flex()
+            .flex_col()
+            .flex_shrink_0()
+            .w(px(width))
+            .gap(px(THUMB_GAP));
+        if !trailers.is_empty() {
+            // Keep the selected trailer visible when the list is longer than the rail.
+            let active = trailers
+                .iter()
+                .position(|(index, _)| *index == active_idx)
+                .unwrap_or(0);
+            let first = active.saturating_sub(plan.trailers.saturating_sub(1));
+            rail = rail.child(heading("TRAILERS").child(trailers.len().to_string()));
+            for (index, trailer) in trailers.iter().skip(first).take(plan.trailers) {
+                let (index, selected) = (*index, *index == active_idx);
+                let thumb = self.remote_media_image("thumb", &trailer.thumbnail_url, 320, 180);
+                let hover_bg = theme.glass_hover;
+                rail = rail.child(
+                    div()
+                        .id(("media-trailer", index))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(10.0))
+                        .h(px(TRAILER_ROW))
+                        .p(px(5.0))
+                        .rounded(RADIUS_SM)
+                        .border_1()
+                        .border_color(border(selected))
+                        .bg(theme.extreme_bg)
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover_bg))
+                        .on_click(cx.listener(move |this, _, _, cx| this.show_media(index, cx)))
+                        .child(
+                            div()
+                                .w(px(64.0))
+                                .h_full()
+                                .flex_shrink_0()
+                                .rounded(px(5.0))
+                                .bg(theme.cinema_bg)
+                                .when_some(thumb, |d, image| {
+                                    d.child(
+                                        img(image)
+                                            .size_full()
+                                            .rounded(px(5.0))
+                                            .object_fit(ObjectFit::Cover),
+                                    )
+                                }),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .line_clamp(2)
+                                .text_size(TEXT_SM)
+                                .line_height(px(16.0))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(theme.text)
+                                .child(trailer.name.clone()),
+                        ),
+                );
+            }
+        }
+
+        if plan.shots > 0 {
+            let total = shots.len();
+            let hidden = total - plan.shots;
+            let hover_fg = theme.text;
+            rail = rail.child(
+                heading("SCREENSHOTS").child(
+                    div()
+                        .id("media-all-shots")
+                        .cursor_pointer()
+                        .hover(move |s| s.text_color(hover_fg))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.stop_inline_video(None);
+                            this.detail_lightbox_index = Some(0);
+                            cx.notify();
+                        }))
+                        .child(format!("All {total}")),
+                ),
+            );
+            let mut grid = div().flex().flex_row().flex_wrap().gap(px(THUMB_GAP));
+            for (slot, (index, ss_index, url)) in shots.iter().take(plan.shots).enumerate() {
+                let (index, ss_index) = (*index, *ss_index);
+                // The last tile stands for everything that did not fit.
+                let more = (hidden > 0 && slot + 1 == plan.shots).then_some(hidden + 1);
+                let thumb = self.remote_media_image("thumb", url, 320, 180);
+                grid = grid.child(
+                    div()
+                        .id(("media-shot", index))
+                        .relative()
+                        .w(px(thumb_w))
+                        .h(px((thumb_w * 9.0 / 16.0).floor()))
+                        .rounded(RADIUS_SM)
+                        .overflow_hidden()
+                        .bg(theme.cinema_bg)
+                        .border_1()
+                        .border_color(border(index == active_idx && more.is_none()))
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if more.is_some() {
+                                this.stop_inline_video(None);
+                                this.detail_lightbox_index = Some(ss_index);
+                                cx.notify();
+                            } else {
+                                this.show_media(index, cx);
+                            }
+                        }))
+                        .when_some(thumb, |d, image| {
+                            d.child(
+                                img(image)
+                                    .size_full()
+                                    .rounded(RADIUS_SM)
+                                    .object_fit(ObjectFit::Cover),
+                            )
+                        })
+                        .when_some(more, |d, count| {
+                            d.child(
+                                div()
+                                    .absolute()
+                                    .inset_0()
+                                    .rounded(RADIUS_SM)
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .bg(rgba_u8(6, 8, 12, 175))
+                                    .text_size(TEXT_BASE)
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme.cinema_text)
+                                    .child(format!("+{count}")),
+                            )
+                        }),
+                );
+            }
+            rail = rail.child(grid);
+        }
+        rail
+    }
+
+    /// One scrollable row under the player, for pages too narrow for the rail.
+    fn render_filmstrip(
+        &mut self,
+        media_items: &[DetailMediaItem],
+        active_idx: usize,
+        theme: &ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let mut items = div().flex().flex_row().flex_shrink_0().gap(SPACE_2);
+        for (index, item) in media_items.iter().enumerate() {
+            let (url, is_trailer) = match item {
                 DetailMediaItem::Trailer(t) => (t.thumbnail_url.as_str(), true),
                 DetailMediaItem::Screenshot { shot, .. } => (shot.thumbnail_url.as_str(), false),
             };
-            let thumb_img = self.remote_media_image("thumb", thumb_url, 320, 180);
-
-            filmstrip_items = filmstrip_items.child(
+            let thumb = self.remote_media_image("thumb", url, 320, 180);
+            items = items.child(
                 div()
-                    .id(("media-thumb", idx))
+                    .id(("media-thumb", index))
                     .relative()
                     .flex_shrink_0()
-                    .w(px(136.0))
-                    .h(px(76.0))
+                    .w(px(120.0))
+                    .h(px(68.0))
                     .rounded(RADIUS_SM)
                     .overflow_hidden()
                     .bg(theme.cinema_bg)
-                    .border_2()
-                    .border_color(if selected {
+                    .border_1()
+                    .border_color(if index == active_idx {
                         theme.accent
                     } else {
                         theme.border_subtle
                     })
                     .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if this.detail_media_index != idx {
-                            this.stop_inline_video(None);
-                        }
-                        this.detail_media_index = idx;
-                        cx.notify();
-                    }))
-                    .child(if let Some(img_arc) = thumb_img {
-                        img(img_arc)
-                            .size_full()
-                            .object_fit(ObjectFit::Contain)
-                            .into_any_element()
-                    } else {
-                        div()
-                            .size_full()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_size(TEXT_XS)
-                            .text_color(theme.cinema_muted)
-                            .child(if is_trailer { "Trailer" } else { "Shot" })
-                            .into_any_element()
+                    .on_click(cx.listener(move |this, _, _, cx| this.show_media(index, cx)))
+                    .when_some(thumb, |d, image| {
+                        d.child(
+                            img(image)
+                                .size_full()
+                                .rounded(RADIUS_SM)
+                                .object_fit(ObjectFit::Cover),
+                        )
                     })
                     .when(is_trailer, |d| {
                         d.child(
@@ -763,83 +1018,81 @@ impl BohcaApp {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .bg(rgba_u8(0, 0, 0, 72))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .size(px(28.0))
-                                        .rounded(px(14.0))
-                                        .bg(rgba_u8(12, 16, 22, 215))
-                                        .border_1()
-                                        .border_color(rgba_u8(255, 255, 255, 96))
-                                        .child(icon_svg(Icon::Play, 12.0, theme.cinema_text)),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .absolute()
-                                .top(px(4.0))
-                                .left(px(4.0))
-                                .px(px(5.0))
-                                .py(px(1.0))
-                                .rounded(px(3.0))
-                                .bg(theme.accent)
-                                .text_size(px(9.5))
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(theme.accent_contrast)
-                                .child("TRAILER"),
+                                .bg(rgba_u8(0, 0, 0, 90))
+                                .child(icon_svg(Icon::Play, 18.0, theme.cinema_text)),
                         )
                     }),
             );
         }
-
-        let prev_media = active_idx.checked_sub(1);
-        let next_media = (active_idx + 1 < media_items.len()).then_some(active_idx + 1);
-        let filmstrip_row = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(SPACE_2)
+        div()
+            .id("media-filmstrip-scroll")
+            .track_scroll(&self.filmstrip_scroll_handle)
             .w_full()
-            .when(media_items.len() > 1, |d| {
-                d.child(
-                    btn_icon("media-prev-btn", theme, Icon::Back, 30.0, false)
-                        .when(prev_media.is_none(), |b| b.opacity(0.35))
-                        .when_some(prev_media, |b, i| {
-                            b.on_click(cx.listener(move |this, _, _, cx| {
-                                this.stop_inline_video(None);
-                                this.detail_media_index = i;
-                                cx.notify();
-                            }))
-                        }),
-                )
-            })
-            .child(
-                div()
-                    .id("media-filmstrip-scroll")
-                    .track_scroll(&self.filmstrip_scroll_handle)
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_x_scroll()
-                    .pb(px(4.0))
-                    .child(filmstrip_items),
-            )
-            .when(media_items.len() > 1, |d| {
-                d.child(
-                    btn_icon("media-next-btn", theme, Icon::Forward, 30.0, false)
-                        .when(next_media.is_none(), |b| b.opacity(0.35))
-                        .when_some(next_media, |b, i| {
-                            b.on_click(cx.listener(move |this, _, _, cx| {
-                                this.stop_inline_video(None);
-                                this.detail_media_index = i;
-                                cx.notify();
-                            }))
-                        }),
-                )
-            });
+            .overflow_x_scroll()
+            .child(items)
+    }
+}
 
-        card.child(stage).child(filmstrip_row)
+#[derive(Debug, PartialEq, Eq)]
+struct RailPlan {
+    trailers: usize,
+    shots: usize,
+}
+
+/// How many trailers and screenshot tiles fit into the rail beside the player.
+fn rail_plan(trailers: usize, shots: usize, height: f32, thumb_h: f32) -> RailPlan {
+    let row = |size: f32| size + THUMB_GAP;
+    let shown_trailers = if shots > 0 {
+        trailers.min(2)
+    } else {
+        let room = ((height - row(RAIL_HEADING)) / row(TRAILER_ROW)).floor();
+        trailers.min(room.max(1.0) as usize)
+    };
+    if shots == 0 {
+        return RailPlan {
+            trailers: shown_trailers,
+            shots: 0,
+        };
+    }
+    let mut used = row(RAIL_HEADING);
+    if shown_trailers > 0 {
+        used += row(RAIL_HEADING) + shown_trailers as f32 * row(TRAILER_ROW);
+    }
+    let rows = ((height - used + THUMB_GAP) / row(thumb_h))
+        .floor()
+        .max(1.0) as usize;
+    RailPlan {
+        trailers: shown_trailers,
+        shots: shots.min(rows * 2),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rail_fills_the_player_height_without_running_past_it() {
+        for height in [220.0_f32, 380.0, 520.0, 760.0] {
+            let plan = rail_plan(3, 40, height, 72.0);
+            let rows = plan.shots.div_ceil(2) as f32;
+            let used = 2.0 * (RAIL_HEADING + THUMB_GAP)
+                + plan.trailers as f32 * (TRAILER_ROW + THUMB_GAP)
+                + rows * (72.0 + THUMB_GAP)
+                - THUMB_GAP;
+            assert!(rows == 1.0 || used <= height, "{used} > {height}");
+        }
+    }
+
+    #[test]
+    fn rail_never_promises_more_than_exists() {
+        assert_eq!(
+            rail_plan(0, 3, 900.0, 72.0),
+            RailPlan {
+                trailers: 0,
+                shots: 3
+            }
+        );
+        assert_eq!(rail_plan(1, 0, 40.0, 72.0).trailers, 1);
     }
 }

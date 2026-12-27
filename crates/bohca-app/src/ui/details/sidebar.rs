@@ -1,657 +1,366 @@
-use super::{install_supported, open_store_action};
+//! Side column of the overview tab: how the game is installed, and what it is.
+
+use super::{DetailTab, hero::metadata_or, page_card};
 use crate::{
     ui::{
         BohcaApp,
         assets::Icon,
-        components::{
-            accordion_header, btn_compact, btn_danger, btn_icon, btn_standard, pill, provider_mark,
-            surface_card,
-        },
-        state::record_status,
-        theme::{RADIUS_MD, RADIUS_SM, SPACE_1, SPACE_2, SPACE_4, TEXT_LG, TEXT_SM, ThemeTokens},
+        components::{btn_compact, btn_icon, icon_svg, pill, section_title, tip},
+        state::Surface,
+        theme::{RADIUS_MD, SPACE_2, SPACE_3, TEXT_BASE, TEXT_SM, ThemeTokens},
     },
     worker::Command,
 };
-use bohca_core::{Game, LaunchAvailability};
+use bohca_core::{Game, LaunchTarget};
 use bohca_metadata::GameMediaBundle;
-use gpui::{Context, FontWeight, SharedString, div, prelude::*, px};
-use std::path::PathBuf;
+use gpui::{AnyElement, ClipboardItem, Context, FontWeight, SharedString, div, prelude::*, px};
+use std::path::{Path, PathBuf};
 
 impl BohcaApp {
-    pub(super) fn render_details_secondary(
+    pub(super) fn render_setup_card(
         &self,
         game: &Game,
-        media: Option<&GameMediaBundle>,
         theme: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
-        let mut col = div().flex().flex_col().w_full().gap(SPACE_4);
-
-        // 1. Compact Segmented Personal Rating Bar
-        let current_rating = game
-            .metadata
-            .get("user_rating")
-            .and_then(|v| v.parse::<u8>().ok());
-        let mut rating_bar = div()
-            .flex()
-            .flex_row()
-            .w_full()
-            .h(px(30.0))
-            .rounded(RADIUS_MD)
-            .overflow_hidden()
-            .bg(theme.extreme_bg)
-            .border_1()
-            .border_color(theme.border_subtle);
-        for score in 1u8..=10 {
-            let selected = current_rating == Some(score);
-            let filled = current_rating.is_some_and(|r| score <= r);
-            let gid = game.id.clone();
-            let hover_bg = theme.widget_hover_bg;
-            rating_bar = rating_bar.child(
-                div()
-                    .id(("rate-score", score as usize))
-                    .flex_1()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .h_full()
-                    .when(score > 1, |d| {
-                        d.border_l_1().border_color(theme.border_subtle)
-                    })
-                    .bg(if selected {
-                        theme.accent
-                    } else if filled {
-                        theme.selection_bg
-                    } else {
-                        gpui::hsla(0.0, 0.0, 0.0, 0.0)
-                    })
-                    .text_size(TEXT_SM)
-                    .font_weight(if selected {
-                        FontWeight::BOLD
-                    } else {
-                        FontWeight::MEDIUM
-                    })
-                    .text_color(if selected {
-                        theme.accent_contrast
-                    } else if filled {
-                        theme.accent_text
-                    } else {
-                        theme.text_muted
-                    })
-                    .cursor_pointer()
-                    .when(!selected, |d| d.hover(move |s| s.bg(hover_bg)))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.send(Command::Rate {
-                            game: gid.clone(),
-                            score: Some(score),
-                        });
-                        cx.notify();
-                    }))
-                    .child(score.to_string()),
-            );
-        }
-        let gid_clear_rate = game.id.clone();
-        let rating_card = surface_card(theme)
-            .gap(SPACE_2)
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(SPACE_2)
-                            .child(
-                                div()
-                                    .text_size(TEXT_LG)
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(theme.text)
-                                    .child("Personal rating"),
-                            )
-                            .when_some(current_rating, |d, r| {
-                                d.child(pill(
-                                    format!("{r}/10"),
-                                    theme.accent_text,
-                                    theme.selection_bg,
-                                ))
-                            }),
-                    )
-                    .when(current_rating.is_some(), |d| {
-                        d.child(
-                            btn_compact("rate-clear", theme, "Clear", None, false).on_click(
-                                cx.listener(move |this, _, _, cx| {
-                                    this.send(Command::Rate {
-                                        game: gid_clear_rate.clone(),
-                                        score: None,
-                                    });
-                                    cx.notify();
-                                }),
-                            ),
-                        )
-                    }),
-            )
-            .child(rating_bar);
-        col = col.child(rating_card);
-
-        // 2. Game Facts & Features Card (deduplicated from hero playtime summary)
-        let mut facts_card = surface_card(theme).gap(SPACE_2).child(
-            accordion_header(
-                "details-facts-acc",
-                theme,
-                "Game facts & features",
-                self.facts_accordion_open,
-            )
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.facts_accordion_open = !this.facts_accordion_open;
-                cx.notify();
-            })),
-        );
-        if self.facts_accordion_open {
-            let merged_facts: [(&str, &str, Option<String>); 6] = [
-                (
-                    "release_date",
-                    "Release date",
-                    media.and_then(|m| m.release_date.clone()),
-                ),
-                (
-                    "genres",
-                    "Genres",
-                    media
-                        .filter(|m| !m.genres.is_empty())
-                        .map(|m| m.genres.join(", ")),
-                ),
-                (
-                    "developers",
-                    "Developers",
-                    media
-                        .filter(|m| !m.developers.is_empty())
-                        .map(|m| m.developers.join(", ")),
-                ),
-                (
-                    "publishers",
-                    "Publishers",
-                    media
-                        .filter(|m| !m.publishers.is_empty())
-                        .map(|m| m.publishers.join(", ")),
-                ),
-                (
-                    "platforms",
-                    "Platforms",
-                    media
-                        .filter(|m| !m.platforms.is_empty())
-                        .map(|m| m.platforms.join(", ")),
-                ),
-                (
-                    "rating",
-                    "Critic score",
-                    media
-                        .and_then(|m| m.metacritic_score)
-                        .map(|s| format!("{s} / 100")),
-                ),
-            ];
-
-            for (key, label, fallback) in merged_facts {
-                let val_opt = game
-                    .metadata
-                    .get(key)
-                    .filter(|v| !v.trim().is_empty())
-                    .cloned()
-                    .or(fallback);
-                if let Some(val) = val_opt {
-                    let locked = game.metadata_locked.iter().any(|k| k == key);
-                    facts_card = facts_card.child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .justify_between()
-                            .gap(SPACE_2)
-                            .py(px(3.0))
-                            .child(
-                                div()
-                                    .text_size(px(12.5))
-                                    .text_color(theme.text_muted)
-                                    .flex_shrink_0()
-                                    .child(label),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_row()
-                                    .items_center()
-                                    .gap(SPACE_1)
-                                    .min_w_0()
-                                    .when(locked, |d| {
-                                        d.child(pill(
-                                            "Locked",
-                                            theme.accent_text,
-                                            theme.selection_bg,
-                                        ))
-                                    })
-                                    .child(
-                                        div().text_size(px(12.5)).text_color(theme.text).child(val),
-                                    ),
-                            ),
-                    );
-                }
-            }
-
-            if let Some(website) = media.and_then(|m| m.website.clone()) {
-                facts_card = facts_card.child(
-                    div().pt(SPACE_1).child(
-                        btn_compact(
-                            "details-official-site",
-                            theme,
-                            "Official website",
-                            Some(Icon::External),
-                            false,
-                        )
-                        .on_click(cx.listener(move |_, _, _, cx| {
-                            cx.open_url(&website);
-                        })),
-                    ),
-                );
-            }
-
-            if let Some(cats) = media.map(|m| &m.categories).filter(|c| !c.is_empty()) {
-                let mut chips = div().flex().flex_row().flex_wrap().gap(SPACE_1).pt(SPACE_1);
-                for cat in cats.iter().take(10) {
-                    chips = chips.child(pill(cat.clone(), theme.text_muted, theme.extreme_bg));
-                }
-                facts_card = facts_card.child(chips);
-            }
-        }
-        col = col.child(facts_card);
-
-        // 3. Store Copies Card
-        let mut copies_card = surface_card(theme).gap(SPACE_2).child(
+        let profile = self.preferred_profile(game);
+        let location = install_location(game);
+        let saves = self.save_snapshot_count(game);
+        let text = |value: String| {
             div()
-                .text_size(TEXT_LG)
-                .font_weight(FontWeight::SEMIBOLD)
+                .min_w_0()
+                .truncate()
                 .text_color(theme.text)
-                .child("Store copies"),
-        );
+                .child(value)
+                .into_any_element()
+        };
+
+        let mut stores: Vec<&str> = Vec::new();
         for record in &game.records {
-            let rec_id = record.id.clone();
-            let src = record.source;
-            let src_id = record.source_id.clone();
-            let can_install = !record.installed && install_supported(record);
-            let store_label = open_store_action(record);
-
-            copies_card = copies_card.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(SPACE_1)
-                    .p(SPACE_2)
-                    .rounded(RADIUS_MD)
-                    .bg(theme.extreme_bg)
-                    .border_1()
-                    .border_color(theme.border_subtle)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .justify_between()
-                            .gap(SPACE_2)
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_row()
-                                    .items_center()
-                                    .gap(SPACE_2)
-                                    .child(provider_mark(src, 20.0, theme.text_muted))
-                                    .child(
-                                        div()
-                                            .text_size(px(13.5))
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(theme.text)
-                                            .child(src.name()),
-                                    ),
-                            )
-                            .child(
-                                btn_icon(
-                                    SharedString::from(format!("copy-info-{rec_id}")),
-                                    theme,
-                                    Icon::Info,
-                                    26.0,
-                                    false,
-                                )
-                                .on_click(cx.listener(
-                                    move |this, _, _, cx| {
-                                        this.copy_info = Some(rec_id.clone());
-                                        cx.notify();
-                                    },
-                                )),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_size(TEXT_SM)
-                            .text_color(theme.text_muted)
-                            .child(record_status(record)),
-                    )
-                    .when(can_install || store_label.is_some(), |d| {
-                        d.child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .flex_wrap()
-                                .gap(SPACE_1)
-                                .when(can_install, |row| {
-                                    let sid = src_id.clone();
-                                    row.child(
-                                        btn_compact(
-                                            SharedString::from(format!(
-                                                "install-copy-{}",
-                                                record.id
-                                            )),
-                                            theme,
-                                            format!("Install on {}", src.name()),
-                                            Some(Icon::Download),
-                                            false,
-                                        )
-                                        .on_click(
-                                            cx.listener(move |this, _, _, cx| {
-                                                this.send(Command::InstallGame {
-                                                    source: src,
-                                                    source_id: sid.clone(),
-                                                });
-                                                cx.notify();
-                                            }),
-                                        ),
-                                    )
-                                })
-                                .when_some(store_label, |row, label| {
-                                    row.child(
-                                        btn_compact(
-                                            SharedString::from(format!("open-store-{}", record.id)),
-                                            theme,
-                                            label,
-                                            Some(Icon::External),
-                                            false,
-                                        )
-                                        .on_click(
-                                            cx.listener(move |this, _, _, cx| {
-                                                this.send(Command::OpenStore(src));
-                                                cx.notify();
-                                            }),
-                                        ),
-                                    )
-                                }),
-                        )
-                    }),
-            );
-        }
-        col = col.child(copies_card);
-
-        // 4. Launch Profiles Card
-        if !game.profiles.is_empty() {
-            let mut profiles_card = surface_card(theme).gap(SPACE_2).child(
-                div()
-                    .text_size(TEXT_LG)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme.text)
-                    .child("Launch profiles"),
-            );
-            for profile in &game.profiles {
-                let gid_pref = game.id.clone();
-                let pid_pref = profile.id.clone();
-                let gid_launch = game.id.clone();
-                let pid_launch = profile.id.clone();
-                let ready = self.can_launch(game, profile);
-                let state = self.data.launch_states.get(&profile.id).copied();
-
-                profiles_card = profiles_card.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(4.0))
-                        .p(SPACE_2)
-                        .rounded(RADIUS_MD)
-                        .bg(theme.extreme_bg)
-                        .border_1()
-                        .border_color(theme.border_subtle)
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .justify_between()
-                                .gap(SPACE_2)
-                                .child(
-                                    btn_compact(
-                                        SharedString::from(format!("prefer-prof-{}", profile.id)),
-                                        theme,
-                                        profile.label.clone(),
-                                        None,
-                                        profile.preferred,
-                                    )
-                                    .on_click(cx.listener(
-                                        move |this, _, _, cx| {
-                                            this.send(Command::Prefer {
-                                                game: gid_pref.clone(),
-                                                profile: pid_pref.clone(),
-                                            });
-                                            cx.notify();
-                                        },
-                                    )),
-                                )
-                                .when(ready, |d| {
-                                    d.child(
-                                        btn_icon(
-                                            SharedString::from(format!(
-                                                "launch-prof-{}",
-                                                profile.id
-                                            )),
-                                            theme,
-                                            Icon::Play,
-                                            28.0,
-                                            false,
-                                        )
-                                        .on_click(
-                                            cx.listener(move |this, _, _, cx| {
-                                                this.send(Command::Launch {
-                                                    game: gid_launch.clone(),
-                                                    profile: pid_launch.clone(),
-                                                });
-                                                cx.notify();
-                                            }),
-                                        ),
-                                    )
-                                }),
-                        )
-                        .when_some(state.filter(|s| *s != LaunchAvailability::Ready), |d, s| {
-                            d.child(
-                                div()
-                                    .text_size(px(11.5))
-                                    .text_color(theme.text_muted)
-                                    .child(s.label()),
-                            )
-                        }),
-                );
+            if !stores.contains(&record.source.name()) {
+                stores.push(record.source.name());
             }
-            col = col.child(profiles_card);
         }
 
-        // 5. Save Game Backups Card
-        let detected = self
-            .save_backups
-            .as_ref()
-            .filter(|(id, _, _)| id == &game.id)
-            .and_then(|(_, p, _)| p.clone());
-        let snapshots = self
-            .save_backups
-            .as_ref()
-            .filter(|(id, _, _)| id == &game.id)
-            .map(|(_, _, s)| s.clone())
-            .unwrap_or_default();
-
-        let gid_backup = game.id.clone();
-        let gtitle_backup = game.title.clone();
-        let mut backups_card = surface_card(theme)
-            .gap(SPACE_2)
-            .child(
-                div()
-                    .text_size(TEXT_LG)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme.text)
-                    .child("Save game backups"),
-            )
-            .child(
-                div()
-                    .text_size(px(12.5))
-                    .text_color(theme.text_muted)
-                    .child(match &detected {
-                        Some(path) => format!("Save directory: {}", path.display()),
-                        None => "Save directory: Auto-detecting in common locations…".into(),
-                    }),
-            )
+        page_card(theme)
+            .gap(px(4.0))
+            .child(section_title(theme, "Installation & setup").pb(px(6.0)))
+            .child(fact_row(theme, "Status", text(self.usability(game))))
+            .when_some(location, |d, path| {
+                let full = path.display().to_string();
+                let copied = full.clone();
+                d.child(fact_row(
+                    theme,
+                    "Location",
+                    div()
+                        .id("setup-location")
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(6.0))
+                        .min_w_0()
+                        .cursor_pointer()
+                        .tooltip(tip(format!("{full}, click to copy")))
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+                        }))
+                        .child(icon_svg(Icon::Folder, 13.0, theme.text_muted))
+                        .child(text(short_path(&path)))
+                        .into_any_element(),
+                ))
+            })
+            .child(fact_row(theme, "Library", text(stores.join(", "))))
+            .when_some(profile, |d, profile| {
+                d.child(fact_row(
+                    theme,
+                    "Launches with",
+                    text(profile.label.clone()),
+                ))
+            })
+            .when(saves > 0, |d| {
+                d.child(fact_row(
+                    theme,
+                    "Saves",
+                    text(format!(
+                        "{saves} {}",
+                        if saves == 1 { "backup" } else { "backups" }
+                    )),
+                ))
+            })
             .child(
                 div()
                     .flex()
                     .flex_row()
                     .flex_wrap()
                     .gap(SPACE_2)
-                    .child(
-                        btn_standard("save-backup-now", theme, "Create backup now", None, false)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                let raw = this
-                                    .custom_save_dir_input
-                                    .read(cx)
-                                    .text()
-                                    .trim()
-                                    .to_string();
-                                let source_dir = (!raw.is_empty()).then(|| PathBuf::from(raw));
-                                this.send(Command::CreateSaveBackup {
-                                    game: gid_backup.clone(),
-                                    title: gtitle_backup.clone(),
-                                    source_dir,
-                                });
-                                cx.notify();
-                            })),
-                    )
+                    .pt(px(10.0))
                     .child(
                         btn_compact(
-                            "save-custom-dir-toggle",
+                            "setup-options",
                             theme,
-                            if self.custom_save_dir_editing {
-                                "Hide custom folder"
-                            } else {
-                                "Custom folder…"
-                            },
-                            None,
-                            self.custom_save_dir_editing,
+                            "All options",
+                            Some(Icon::Filter),
+                            false,
                         )
                         .h(px(32.0))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.custom_save_dir_editing = !this.custom_save_dir_editing;
-                            cx.notify();
-                        })),
+                        .on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.show_detail_tab(DetailTab::Launch, cx)
+                            }),
+                        ),
+                    )
+                    .child(
+                        btn_compact("setup-saves", theme, "Saves", Some(Icon::Save), false)
+                            .h(px(32.0))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.show_detail_tab(DetailTab::Saves, cx);
+                            })),
                     ),
             )
-            .when(self.custom_save_dir_editing, |d| {
-                d.child(self.custom_save_dir_input.clone())
-            });
+    }
 
-        if snapshots.is_empty() {
-            backups_card = backups_card.child(
-                div()
-                    .text_size(px(12.5))
-                    .text_color(theme.text_muted)
-                    .child("No save backups yet for this game."),
-            );
-        } else {
-            backups_card = backups_card.child(
-                div()
-                    .text_size(px(12.5))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme.text)
-                    .child(format!("Saved snapshots ({})", snapshots.len())),
-            );
-            for (idx, snap) in snapshots.into_iter().enumerate() {
-                let gid_restore = game.id.clone();
-                let gid_delete = game.id.clone();
-                let snap_restore = snap.clone();
-                let snap_delete = snap.clone();
+    pub(super) fn render_facts_card(
+        &self,
+        game: &Game,
+        media: Option<&GameMediaBundle>,
+        theme: &ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let joined = |list: Option<&Vec<String>>| {
+            list.filter(|values| !values.is_empty())
+                .map(|values| values.join(", "))
+        };
+        let facts: [(&str, &str, Option<String>); 5] = [
+            (
+                "release_date",
+                "Released",
+                media.and_then(|m| m.release_date.clone()),
+            ),
+            (
+                "developers",
+                "Developer",
+                joined(media.map(|m| &m.developers)),
+            ),
+            (
+                "publishers",
+                "Publisher",
+                joined(media.map(|m| &m.publishers)),
+            ),
+            ("genres", "Genres", joined(media.map(|m| &m.genres))),
+            (
+                "platforms",
+                "Platforms",
+                joined(media.map(|m| &m.platforms)),
+            ),
+        ];
 
-                backups_card = backups_card.child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .flex_wrap()
-                        .gap(SPACE_2)
-                        .p(SPACE_2)
-                        .rounded(RADIUS_SM)
-                        .bg(theme.extreme_bg)
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .child(
-                                    div()
-                                        .text_size(px(12.5))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(theme.text)
-                                        .child(snap.id.clone()),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(11.5))
-                                        .text_color(theme.text_muted)
-                                        .child(format!(
-                                            "{} · {} files",
-                                            snap.formatted_size(),
-                                            snap.file_count
-                                        )),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .gap(SPACE_1)
-                                .child(
-                                    btn_compact(
-                                        ("snap-restore", idx),
-                                        theme,
-                                        "Restore",
-                                        None,
-                                        false,
-                                    )
-                                    .on_click(cx.listener(
-                                        move |this, _, _, cx| {
-                                            this.send(Command::RestoreSaveBackup {
-                                                game: gid_restore.clone(),
-                                                snapshot: snap_restore.clone(),
-                                            });
-                                            cx.notify();
-                                        },
-                                    )),
-                                )
-                                .child(
-                                    btn_danger(("snap-delete", idx), theme, "Delete")
-                                        .h(px(28.0))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.send(Command::DeleteSaveBackup {
-                                                game: gid_delete.clone(),
-                                                snapshot: snap_delete.clone(),
-                                            });
-                                            cx.notify();
-                                        })),
-                                ),
-                        ),
+        let mut card = page_card(theme).gap(px(4.0)).child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .pb(px(6.0))
+                .child(section_title(theme, "Details"))
+                .child(
+                    btn_icon("facts-edit", theme, Icon::Edit, 28.0, false)
+                        .tooltip(tip("Edit information"))
+                        .on_click(cx.listener(|this, _, _, cx| this.open_edit_game(cx))),
+                ),
+        );
+        let mut any = false;
+        for (key, label, fallback) in facts {
+            let Some(value) = metadata_or(game, key, fallback) else {
+                continue;
+            };
+            any = true;
+            let locked = game.metadata_locked.iter().any(|k| k == key);
+            let value: AnyElement = if key == "genres" {
+                chips(theme, value.split(','))
+            } else {
+                div().text_color(theme.text).child(value).into_any_element()
+            };
+            card = card.child(fact_row(
+                theme,
+                label,
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap(px(4.0))
+                    .child(value)
+                    .when(locked, |d| {
+                        d.child(pill("Edited by you", theme.accent_text, theme.selection_bg))
+                    })
+                    .into_any_element(),
+            ));
+        }
+        if let Some(features) = media.map(|m| &m.categories).filter(|c| !c.is_empty()) {
+            any = true;
+            card = card.child(fact_row(
+                theme,
+                "Features",
+                chips(theme, features.iter().take(8).map(String::as_str)),
+            ));
+        }
+        if !game.tags.is_empty() {
+            any = true;
+            let mut row = div().flex().flex_row().flex_wrap().gap(px(5.0));
+            for tag in &game.tags {
+                let target = tag.clone();
+                row = row.child(
+                    btn_compact(
+                        SharedString::from(format!("detail-tag-{tag}")),
+                        theme,
+                        tag.clone(),
+                        None,
+                        self.filters.tag == *tag,
+                    )
+                    .h(px(24.0))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.close_game_details(cx);
+                        this.filters.tag = target.clone();
+                        this.surface = Surface::Library;
+                        this.refilter();
+                        cx.notify();
+                    })),
                 );
             }
+            card = card.child(fact_row(theme, "Collections", row.into_any_element()));
         }
 
-        col.child(backups_card)
+        let info_id = game.id.clone();
+        card.when(!any, |d| {
+            d.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap(SPACE_3)
+                    .child(
+                        div()
+                            .text_size(TEXT_BASE)
+                            .text_color(theme.text_muted)
+                            .child("Nothing is known about this game yet."),
+                    )
+                    .when(!self.settings.offline, |d| {
+                        d.child(
+                            btn_compact(
+                                "facts-find",
+                                theme,
+                                "Find information",
+                                Some(Icon::Search),
+                                false,
+                            )
+                            .h(px(32.0))
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    this.send(Command::QueueMissing {
+                                        games: vec![info_id.clone()],
+                                        kinds: vec![],
+                                        information: true,
+                                        hltb: false,
+                                    });
+                                    cx.notify();
+                                },
+                            )),
+                        )
+                    }),
+            )
+        })
+        .when_some(media.and_then(|m| m.website.clone()), |d, website| {
+            d.child(
+                div().flex().pt(px(8.0)).child(
+                    btn_compact(
+                        "details-official-site",
+                        theme,
+                        "Official website",
+                        Some(Icon::External),
+                        false,
+                    )
+                    .h(px(32.0))
+                    .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&website))),
+                ),
+            )
+        })
+    }
+}
+
+fn fact_row(theme: &ThemeTokens, label: &'static str, value: AnyElement) -> gpui::Div {
+    div()
+        .flex()
+        .flex_row()
+        .items_start()
+        .gap(SPACE_3)
+        .py(px(7.0))
+        .text_size(TEXT_BASE)
+        .line_height(px(19.0))
+        .child(
+            div()
+                .w(px(92.0))
+                .flex_shrink_0()
+                .text_color(theme.text_muted)
+                .child(label),
+        )
+        .child(div().flex_1().min_w_0().child(value))
+}
+
+fn chips<'a>(theme: &ThemeTokens, values: impl Iterator<Item = &'a str>) -> AnyElement {
+    let mut row = div().flex().flex_row().flex_wrap().gap(px(5.0));
+    for value in values.map(str::trim).filter(|v| !v.is_empty()) {
+        row = row.child(
+            div()
+                .px(px(8.0))
+                .py(px(1.0))
+                .rounded(RADIUS_MD * 0.5)
+                .bg(theme.extreme_bg)
+                .border_1()
+                .border_color(theme.border_subtle)
+                .text_size(TEXT_SM)
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(theme.text)
+                .child(value.to_owned()),
+        );
+    }
+    row.into_any_element()
+}
+
+/// Folder of the installed copy, or of the executable a manual game starts.
+fn install_location(game: &Game) -> Option<PathBuf> {
+    game.records
+        .iter()
+        .filter(|r| r.installed)
+        .find_map(|r| r.installations.first().cloned())
+        .or_else(|| {
+            game.profiles.iter().find_map(|p| match &p.target {
+                LaunchTarget::Executable { path, .. } => path.parent().map(Path::to_path_buf),
+                _ => None,
+            })
+        })
+}
+
+/// Last two folders of a path, enough to recognise it in a narrow column.
+fn short_path(path: &Path) -> String {
+    let parts: Vec<_> = path
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    match parts.as_slice() {
+        [.., parent, name] if parts.len() > 3 => format!("…/{parent}/{name}"),
+        _ => path.display().to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_paths_keep_their_last_two_folders() {
+        assert_eq!(
+            short_path(Path::new("C:/Steam/steamapps/common/Portal 2")),
+            "…/common/Portal 2"
+        );
+        assert_eq!(short_path(Path::new("game")), "game");
     }
 }

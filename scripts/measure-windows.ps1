@@ -3,20 +3,21 @@
 param(
     [string]$Binary=(Join-Path $PSScriptRoot '..\target\release\bohca.exe'),
     [int[]]$Counts=@(0,100,2000,10000),
-    [ValidateSet('default','dx12','vulkan')][string]$Backend='default',
-    [ValidateSet('default','low','high')][string]$PowerPreference='default',
     [ValidateSet(60,120,144,240)][int]$Fps=120,
-    [ValidateSet(1,2,3)][int]$FrameLatency=2,
     [string]$FixtureRoot=(Join-Path $PSScriptRoot '..\target\bench-fixtures'),
     [ValidatePattern('^[A-Za-z0-9._-]*$')][string]$ReportName='',
-    [switch]$Scroll
+    [switch]$Scroll,
+    # Budgets: 0 leaves a value unchecked, anything above it fails the run.
+    [double]$MaxFirstFrameMs=0,
+    [double]$MaxWorkingSetMiB=0,
+    [double]$MaxP95FrameMs=0
 )
 $ErrorActionPreference='Stop'
 $repo=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $exe=[IO.Path]::GetFullPath($Binary)
 if(!(Test-Path -LiteralPath $exe)){throw 'Build the native release binary first'}
-$oldBackend=$env:WGPU_BACKEND;$oldLog=$env:RUST_LOG;$oldPower=$env:WGPU_POWER_PREF
-$results=@()
+$oldLog=$env:RUST_LOG
+$results=@();$failures=@()
 if(!('BohcaWindowMetrics' -as [type])){
     Add-Type @'
 using System;
@@ -50,15 +51,14 @@ public static class BohcaWindowMetrics {
 '@
 }
 try {
-    $env:WGPU_BACKEND=if($Backend -eq 'default'){$null}else{$Backend}
-    $env:WGPU_POWER_PREF=if($PowerPreference -eq 'default'){$null}else{$PowerPreference}
-    $env:RUST_LOG='bohca=info,egui_wgpu=debug,wgpu=warn'
+    $env:RUST_LOG='bohca=info'
     foreach($count in $Counts){
         $data=[IO.Path]::GetFullPath((Join-Path $FixtureRoot "$count"))
         if(!(Test-Path -LiteralPath (Join-Path $data 'library.sqlite3'))){throw 'Generate isolated benchmark fixtures with the database benchmark --export-dir target\bench-fixtures first'}
         $flag=if($Scroll){'--smoke-scroll'}else{'--smoke-ui'}
         $timer=[Diagnostics.Stopwatch]::StartNew()
-        $process=Start-Process -FilePath $exe -ArgumentList @($flag,'--fps',[string]$Fps,'--frame-latency',[string]$FrameLatency,'--data-dir',('"'+$data+'"')) -WindowStyle Hidden -PassThru
+        # GPUI draws nothing in a hidden window, so the window has to be on screen.
+        $process=Start-Process -FilePath $exe -ArgumentList @($flag,'--fps',[string]$Fps,'--data-dir',('"'+$data+'"')) -WindowStyle Normal -PassThru
         $createdUtc=$process.StartTime.ToUniversalTime()
         $ready=$null;$working=$null;$private=$null;$peak=0.;$width=$null;$height=$null;$displayHz=$null
         while(!$process.HasExited -and $timer.Elapsed.TotalSeconds -lt 20){
@@ -86,21 +86,21 @@ try {
             $_ -match '^(\d{4}-\d{2}-\d{2}T[0-9:.]+Z)' -and
             [DateTimeOffset]::Parse($Matches[1]).UtcDateTime -ge $createdUtc
         }
-        $first=$lines | Where-Object {$_ -match 'first native UI frame'} | Select-Object -Last 1
-        $complete=$lines | Where-Object {$_ -match 'UI smoke completed'} | Select-Object -Last 1
+        $read={param($line,$name) if($line -match "$name=([\d.]+)"){[double]$Matches[1]}else{$null}}
+        $first=$lines | Where-Object {$_ -match 'GPUI first frame'} | Select-Object -Last 1
+        $complete=$lines | Where-Object {$_ -match 'GPUI smoke run completed'} | Select-Object -Last 1
         if(!$first -or !$complete){throw 'Current process did not record first-frame and completed-smoke evidence'}
-        $firstMs=if($first -match 'elapsed_ms=(\d+)'){[int]$Matches[1]}else{$null}
-        $processFirstMs=if($first -match '^(\d{4}-\d{2}-\d{2}T[0-9:.]+Z)'){[math]::Round(([DateTimeOffset]::Parse($Matches[1]).UtcDateTime-$createdUtc).TotalMilliseconds,1)}else{$null}
-        $mean=if($complete -match 'mean_ui_ms=([\d.]+)'){[double]$Matches[1]}else{$null}
-        $p95=if($complete -match 'p95_ui_ms=([\d.]+)'){[double]$Matches[1]}else{$null}
-        $cadence=$lines | Where-Object {$_ -match 'Native UI frame-start cadence'} | Select-Object -Last 1
-        $observed=if($cadence -match 'observed_ui_fps=([\d.]+)'){[double]$Matches[1]}else{$null}
-        $intervalP95=if($cadence -match 'p95_interval_ms=([\d.]+)'){[double]$Matches[1]}else{$null}
-        $row=[pscustomobject]@{FrameLatency=$FrameLatency;DisplayHz=$displayHz;TargetFps=$Fps;ObservedUiFps=$observed;P95FrameStartIntervalMs=$intervalP95;Games=$count;Mode=if($Scroll){'scroll'}else{'idle'};Backend=$Backend;PowerPreference=$PowerPreference;Width=$width;Height=$height;WindowReadyMs=$ready;FirstUiFrameMs=$firstMs;WorkingSetMiB=$working;PrivateMiB=$private;PeakWorkingSetMiB=[math]::Round($peak,1);MeanCpuUiMs=$mean;P95CpuUiMs=$p95;Exit=$process.ExitCode}
-        $row | Add-Member -NotePropertyName ProcessToFirstUiFrameMs -NotePropertyValue $processFirstMs
+        $cadence=$lines | Where-Object {$_ -match 'GPUI scroll measurement'} | Select-Object -Last 1
+        if($Scroll -and $count -gt 0 -and (!$cadence -or (& $read $complete 'visible_cards_max') -lt 1)){throw 'The scroll run never showed covers, so it measured nothing'}
+        $row=[pscustomobject]@{Games=$count;Mode=if($Scroll){'scroll'}else{'idle'};TargetFps=$Fps;DisplayHz=$displayHz;Width=$width;Height=$height;WindowReadyMs=$ready;FirstFrameMs=(& $read $first 'elapsed_ms');WorkingSetMiB=$working;PrivateMiB=$private;PeakWorkingSetMiB=[math]::Round($peak,1);MeanFps=(& $read $cadence 'mean_fps');P95FrameMs=(& $read $cadence 'p95_frame_ms');WorstFrameMs=(& $read $cadence 'worst_frame_ms');VisibleCovers=(& $read $complete 'visible_cards_max');Exit=$process.ExitCode}
         $results+=$row;$row | ConvertTo-Json -Compress | Write-Host
+        foreach($check in @(@('FirstFrameMs',$MaxFirstFrameMs),@('PeakWorkingSetMiB',$MaxWorkingSetMiB),@('P95FrameMs',$MaxP95FrameMs))){
+            $name,$limit=$check
+            if($limit -gt 0 -and $row.$name -gt $limit){$failures+="$count games: $name $($row.$name) is above $limit"}
+        }
     }
-    $output=Join-Path $repo ("target\"+$(if($ReportName){$ReportName}else{"benchmark-$Backend-$PowerPreference-$(if($Scroll){'scroll'}else{'idle'})-$Fps-latency$FrameLatency"})+'.json')
+    $output=Join-Path $repo ("target\"+$(if($ReportName){$ReportName}else{"benchmark-$(if($Scroll){'scroll'}else{'idle'})-$Fps"})+'.json')
     $results | ConvertTo-Json | Set-Content -LiteralPath $output -Encoding utf8
-    Write-Host "Saved $output. CPU UI timings exclude GPU presentation; these are not FPS measurements."
-} finally {$env:WGPU_BACKEND=$oldBackend;$env:RUST_LOG=$oldLog;$env:WGPU_POWER_PREF=$oldPower}
+    Write-Host "Saved $output. Frame times are the gaps between UI frames, not GPU presentation."
+    if($failures){throw ($failures -join '; ')}
+} finally {$env:RUST_LOG=$oldLog}

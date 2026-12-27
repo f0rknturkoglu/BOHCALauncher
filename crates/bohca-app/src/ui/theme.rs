@@ -24,13 +24,15 @@ pub const SPACE_3: Pixels = px(12.0);
 pub const SPACE_4: Pixels = px(16.0);
 pub const SPACE_5: Pixels = px(20.0);
 pub const SPACE_6: Pixels = px(24.0);
-pub const SPACE_8: Pixels = px(32.0);
 
-pub const RADIUS_SM: Pixels = px(8.0);
-pub const RADIUS_MD: Pixels = px(12.0);
+pub const RADIUS_SM: Pixels = px(6.0);
+/// Buttons, tabs and the search box.
+pub const RADIUS_CONTROL: Pixels = px(8.0);
+pub const RADIUS_MD: Pixels = px(8.0);
+/// Only for dots, switches, counters and progress bars.
 pub const RADIUS_PILL: Pixels = px(999.0);
-pub const RADIUS_CARD: Pixels = px(14.0);
-pub const RADIUS_SURFACE: Pixels = px(20.0);
+pub const RADIUS_CARD: Pixels = px(8.0);
+pub const RADIUS_SURFACE: Pixels = px(12.0);
 
 pub const TEXT_XS: Pixels = px(11.0);
 pub const TEXT_SM: Pixels = px(12.0);
@@ -46,28 +48,26 @@ pub const RAIL_WIDTH_OPEN: f32 = 208.0;
 /// Horizontal gutter between the rail and page content.
 pub const GUTTER: f32 = 28.0;
 
-static DISPLAY_FAMILY: OnceLock<&'static str> = OnceLock::new();
-static TEXT_FAMILY: OnceLock<&'static str> = OnceLock::new();
+const SYSTEM_FAMILY: &str = "Segoe UI";
+static FAMILY: OnceLock<&'static str> = OnceLock::new();
 
-/// Windows 11 ships optically sized Segoe UI Variable faces; Windows 10 falls back.
-pub fn init_fonts(installed: &[String]) {
-    let pick = |name: &'static str| {
-        if installed.iter().any(|f| f == name) {
-            name
-        } else {
-            "Segoe UI"
+/// Registers the bundled typeface; Windows' own font stands in if that fails.
+pub fn init_fonts(cx: &gpui::App) {
+    FAMILY.get_or_init(|| {
+        let text = cx.text_system();
+        match text.add_fonts(super::assets::interface_fonts()) {
+            Ok(()) if text.all_font_names().iter().any(|name| name == "Geist") => "Geist",
+            Ok(()) => SYSTEM_FAMILY,
+            Err(error) => {
+                tracing::warn!(%error, "Bundled interface font could not be loaded");
+                SYSTEM_FAMILY
+            }
         }
-    };
-    let _ = DISPLAY_FAMILY.set(pick("Segoe UI Variable Display"));
-    let _ = TEXT_FAMILY.set(pick("Segoe UI Variable Text"));
+    });
 }
 
-pub fn display_family() -> &'static str {
-    DISPLAY_FAMILY.get().copied().unwrap_or("Segoe UI")
-}
-
-pub fn text_family() -> &'static str {
-    TEXT_FAMILY.get().copied().unwrap_or("Segoe UI")
+pub fn font_family() -> &'static str {
+    FAMILY.get().copied().unwrap_or(SYSTEM_FAMILY)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -110,7 +110,6 @@ pub struct ThemeTokens {
 
     // Semantic status colors
     pub installed_green: Hsla,
-    pub slash_red: Hsla,
     pub heart_pink: Hsla,
     pub status_active: Hsla,
     pub status_expired: Hsla,
@@ -216,7 +215,7 @@ fn resolve_accent_and_canvas(
     match palette {
         ThemePalette::Default => {
             if dark {
-                (GOLD_RGB, [11, 12, 16])
+                (GOLD_RGB, [9, 14, 24])
             } else {
                 ([146, 91, 14], [244, 245, 248])
             }
@@ -376,9 +375,9 @@ impl ThemeTokens {
             warning_bg,
         ) = if dark {
             (
-                rgba_u8(255, 255, 255, 13),
-                rgba_u8(255, 255, 255, 24),
-                rgba_u8(255, 255, 255, 42),
+                rgba_u8(178, 200, 240, 24),
+                rgba_u8(178, 200, 240, 38),
+                rgba_u8(178, 200, 240, 64),
                 rgb_u8(236, 240, 246),
                 rgb_u8(158, 168, 186),
                 rgba_u8(accent_rgb[0], accent_rgb[1], accent_rgb[2], 34),
@@ -456,7 +455,6 @@ impl ThemeTokens {
             text_muted,
             selection_bg,
             installed_green: rgb_u8(installed_rgb[0], installed_rgb[1], installed_rgb[2]),
-            slash_red: rgb_u8(226, 98, 92),
             heart_pink: rgb_u8(244, 114, 142),
             status_active: rgb_u8(installed_rgb[0], installed_rgb[1], installed_rgb[2]),
             status_expired: if dark {

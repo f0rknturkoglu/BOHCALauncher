@@ -80,13 +80,16 @@ impl BohcaApp {
             Surface::GameDetails => self.selected.as_ref(),
             _ => None,
         };
+        id.and_then(|id| self.data.games.iter().find(|g| &g.id == id))
+            .map_or(*base, |game| self.game_theme(game, base))
+    }
+
+    /// Theme tinted by one game's artwork, as strongly as the ambience setting allows.
+    pub(super) fn game_theme(&self, game: &Game, base: &ThemeTokens) -> ThemeTokens {
         let intensity = self.settings.game_ambience.intensity();
         if intensity <= 0.0 {
             return *base;
         }
-        let Some(game) = id.and_then(|id| self.data.games.iter().find(|g| &g.id == id)) else {
-            return *base;
-        };
         let oled = base.dark && self.settings.theme_palette == ThemePalette::OledBlack;
         self.resolve_game_ambience(game, self.game_media.get(&game.id))
             .map_or(*base, |c| {
@@ -323,7 +326,7 @@ impl BohcaApp {
             .items_center()
             .gap(SPACE_3)
             .pt(px(6.0))
-            .child(self.primary_cta("stage-cta", game, theme, cx))
+            .child(self.primary_cta("stage-cta", game, 50.0, theme, cx))
             .child(
                 btn_on_art("stage-details", "Details", Icon::Info, light).on_click(cx.listener(
                     move |this, _, _, cx| this.open_game_details(details_id.clone(), cx),
@@ -628,7 +631,7 @@ pub(super) fn stage_floor(theme: &ThemeTokens, height: f32) -> gpui::Div {
 }
 
 /// Opening of a description, cut between words.
-fn excerpt(text: &str, max_chars: usize) -> String {
+pub(super) fn excerpt(text: &str, max_chars: usize) -> String {
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if flat.chars().count() <= max_chars {
         return flat;
@@ -650,7 +653,7 @@ pub(super) fn top_scrim(theme: &ThemeTokens) -> gpui::Div {
         .h(px(92.0))
         .bg(linear_gradient(
             180.0,
-            linear_color_stop(theme.panel_fill.opacity(0.97), 0.45),
+            linear_color_stop(theme.panel_fill.opacity(0.97), 0.65),
             linear_color_stop(theme.panel_fill.opacity(0.0), 1.0),
         ))
 }

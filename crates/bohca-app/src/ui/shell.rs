@@ -9,8 +9,9 @@ use crate::{
         components::{btn_compact, btn_icon, icon_svg, spinner, surface_elevated, tip},
         state::Surface,
         theme::{
-            RADIUS_MD, RADIUS_PILL, RAIL_WIDTH, RAIL_WIDTH_OPEN, SPACE_2, SPACE_3, TEXT_BASE,
-            TEXT_MD, TEXT_SM, TITLEBAR_HEIGHT, ThemeTokens, display_family, rgb_u8,
+            RADIUS_CONTROL, RADIUS_MD, RADIUS_PILL, RADIUS_SM, RADIUS_SURFACE, RAIL_WIDTH,
+            RAIL_WIDTH_OPEN, SPACE_2, SPACE_3, TEXT_BASE, TEXT_MD, TEXT_SM, TEXT_XS,
+            TITLEBAR_HEIGHT, ThemeTokens, font_family, rgb_u8,
         },
     },
     worker::Command,
@@ -65,6 +66,7 @@ impl BohcaApp {
         };
         div()
             .id(("rail", target as usize))
+            .relative()
             .flex()
             .flex_row()
             .items_center()
@@ -83,12 +85,29 @@ impl BohcaApp {
             .map(|d| {
                 if selected {
                     d.bg(theme.selection_bg)
+                        .border_1()
+                        .border_color(theme.accent.opacity(0.38))
                 } else {
                     d.hover(move |s| s.bg(hover_bg))
                 }
             })
+            .when(selected && open, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .left(px(3.0))
+                        .w(px(3.0))
+                        .h(px(18.0))
+                        .rounded(px(2.0))
+                        .bg(theme.accent),
+                )
+            })
             .on_click(cx.listener(move |this, _, _, cx| this.go_to(target, cx)))
-            .child(icon_svg(Self::surface_icon(target), 20.0, fg))
+            .child(
+                icon_svg(Self::surface_icon(target), 21.0, fg).when(selected, |s| {
+                    s.path(Self::surface_icon(target).solid_path())
+                }),
+            )
             .when(open, |d| {
                 d.child(
                     div()
@@ -136,7 +155,7 @@ impl BohcaApp {
             .when(open, |d| {
                 d.child(
                     div()
-                        .font_family(display_family())
+                        .font_family(font_family())
                         .text_size(px(18.0))
                         .font_weight(FontWeight::BOLD)
                         .text_color(theme.text)
@@ -214,12 +233,18 @@ impl BohcaApp {
             .px(px(if open { 12.0 } else { 16.0 }))
             .pt(px(8.0))
             .pb(px(14.0))
-            .when(self.is_immersive(), |d| {
-                d.bg(linear_gradient(
-                    90.0,
-                    linear_color_stop(theme.panel_fill.opacity(0.82), 0.0),
-                    linear_color_stop(theme.panel_fill.opacity(0.0), 1.0),
-                ))
+            .map(|d| {
+                if self.is_immersive() {
+                    d.bg(linear_gradient(
+                        90.0,
+                        linear_color_stop(theme.panel_fill.opacity(0.82), 0.0),
+                        linear_color_stop(theme.panel_fill.opacity(0.0), 1.0),
+                    ))
+                } else {
+                    d.bg(theme.panel_fill.opacity(0.62))
+                        .border_r_1()
+                        .border_color(theme.border_subtle)
+                }
             })
             .child(brand)
             .child(nav)
@@ -257,7 +282,18 @@ impl BohcaApp {
             .pt(px(14.0))
             .border_t_1()
             .border_color(theme.border_subtle)
-            .when(!open, |d| d.items_center());
+            .when(!open, |d| d.items_center())
+            .when(open, |d| {
+                d.child(
+                    div()
+                        .px(px(12.0))
+                        .pb(px(4.0))
+                        .text_size(TEXT_XS)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.text_muted)
+                        .child("FAVORITES & RECENT"),
+                )
+            });
         for (slot, index) in order.into_iter().enumerate() {
             let Some(meta) = self.card_meta.get(index).cloned() else {
                 continue;
@@ -285,13 +321,13 @@ impl BohcaApp {
                     .child(match art {
                         Some(image) => img(image)
                             .size(px(36.0))
-                            .rounded(px(10.0))
+                            .rounded(RADIUS_SM)
                             .object_fit(ObjectFit::Cover)
                             .flex_shrink_0()
                             .into_any_element(),
                         None => div()
                             .size(px(36.0))
-                            .rounded(px(10.0))
+                            .rounded(RADIUS_SM)
                             .flex_shrink_0()
                             .flex()
                             .items_center()
@@ -342,7 +378,7 @@ impl BohcaApp {
             .h(px(38.0))
             .px(px(14.0))
             .gap(SPACE_2)
-            .rounded(RADIUS_PILL)
+            .rounded(RADIUS_CONTROL)
             .bg(if self.is_immersive() {
                 theme.panel_fill.opacity(0.62)
             } else {
@@ -352,6 +388,15 @@ impl BohcaApp {
             .border_color(theme.glass_border)
             .child(icon_svg(Icon::Search, 15.0, theme.text_muted))
             .child(div().flex_1().min_w_0().child(self.search_input.clone()))
+            .when(self.query.is_empty(), |d| {
+                d.child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(TEXT_XS)
+                        .text_color(theme.text_muted)
+                        .child("Ctrl K"),
+                )
+            })
             .when(!self.query.is_empty(), |d| {
                 d.child(
                     div()
@@ -360,7 +405,7 @@ impl BohcaApp {
                         .items_center()
                         .justify_center()
                         .size(px(22.0))
-                        .rounded(RADIUS_PILL)
+                        .rounded(RADIUS_SM)
                         .cursor_pointer()
                         .hover(move |s| s.bg(hover_clear))
                         .on_click(cx.listener(|this, _, window, cx| {
@@ -481,7 +526,7 @@ impl BohcaApp {
                             div()
                                 .px(px(12.0))
                                 .py(px(5.0))
-                                .rounded(RADIUS_PILL)
+                                .rounded(RADIUS_SM)
                                 .bg(theme.elevated_bg)
                                 .text_size(TEXT_SM)
                                 .font_weight(FontWeight::MEDIUM)
@@ -555,7 +600,7 @@ impl BohcaApp {
                         .h(px(44.0))
                         .pl(px(16.0))
                         .pr(px(8.0))
-                        .rounded(RADIUS_PILL)
+                        .rounded(RADIUS_SURFACE)
                         .bg(theme.elevated_bg)
                         .border_1()
                         .border_color(theme.border)

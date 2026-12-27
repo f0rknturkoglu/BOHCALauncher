@@ -6,10 +6,11 @@ use crate::{
         collections::COLLECTIONS_WIDTH,
         components::{
             accordion_header, btn_compact, btn_danger, btn_icon, btn_primary, btn_standard,
-            checkbox, icon_svg, page_header, provider_mark, segment, segmented, spinner,
-            surface_card, surface_elevated, tip,
+            checkbox, icon_svg, provider_mark, segment, segmented, spinner, surface_card,
+            surface_elevated, tip,
         },
         home::grid_metrics,
+        quick_view::{QUICK_VIEW_WIDTH, library_content_width, quick_view_fits},
         state::{CardDensity, InstallFilter, SortBy, Surface},
         theme::{
             GUTTER, RADIUS_MD, RADIUS_SM, SPACE_1, SPACE_2, SPACE_3, SPACE_4, TEXT_BASE, TEXT_LG,
@@ -20,13 +21,14 @@ use crate::{
 };
 use bohca_core::{ArtworkKind, Preset, Source};
 use gpui::{
-    AnyElement, Context, FontWeight, MouseButton, MouseDownEvent, ObjectFit, SharedString, Window,
-    deferred, div, img, prelude::*, px, uniform_list,
+    AnyElement, Context, FontWeight, MouseButton, MouseDownEvent, ObjectFit, ScrollStrategy,
+    SharedString, Window, deferred, div, img, prelude::*, px, uniform_list,
 };
 
 const GRID_GAP: f32 = 20.0;
-/// Below this width the collections panel is opened on demand instead of docked.
-const DOCKED_COLLECTIONS_MIN: f32 = 1120.0;
+const GRID_BLEED: f32 = 6.0;
+/// Shorter windows keep the space of the "Continue playing" row for covers.
+const RECENT_MIN_HEIGHT: f32 = 660.0;
 
 const SOURCE_ORDER: [Source; 11] = [
     Source::Steam,
@@ -79,50 +81,38 @@ impl BohcaApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let viewport_w: f32 = window.viewport_size().width.into();
-        let docked = viewport_w >= DOCKED_COLLECTIONS_MIN;
-        let show_collections = docked || self.collections_open;
+        let viewport = window.viewport_size();
+        let (viewport_w, viewport_h): (f32, f32) = (viewport.width.into(), viewport.height.into());
+        let show_collections = self.collections_open;
         let panel_w = if show_collections {
             COLLECTIONS_WIDTH
         } else {
             0.0
         };
         let left = if show_collections { 14.0 } else { GUTTER };
-        let avail = (viewport_w - self.rail_width() - panel_w - left - GUTTER).max(220.0);
-
-        let title: String = if self.filters.tag.is_empty() {
-            self.preset.label().into()
+        let full_w = library_content_width(viewport_w, self.rail_width(), panel_w);
+        self.quick_view_fits = quick_view_fits(full_w);
+        let quick_view = if self.quick_view_fits {
+            self.render_quick_view(theme, cx)
         } else {
-            self.filters.tag.clone()
+            None
         };
-        let hidden = self.hidden_duplicate_ids.len();
-        let mut subtitle = format!("{} games", self.filtered.len());
-        if hidden > 0 {
-            subtitle.push_str(&format!(", {hidden} duplicates hidden"));
-        }
-        if !self.query.is_empty() {
-            subtitle.push_str(&format!(" matching \u{201c}{}\u{201d}", self.query));
-        }
+        let avail = if quick_view.is_some() {
+            // The panel brings its own margin, so only half a gutter separates it.
+            full_w - QUICK_VIEW_WIDTH + GUTTER * 0.5
+        } else {
+            full_w
+        };
 
-        let header = page_header(theme, title, subtitle).child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(SPACE_2)
-                .child(
-                    btn_standard("lib-sync", theme, "Sync stores", Some(Icon::Refresh), false)
-                        .on_click(cx.listener(|this, _, _, cx| this.sync_all_stores(cx))),
-                )
-                .child(
-                    btn_standard("lib-add-game", theme, "Add game", Some(Icon::Plus), false)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.send(Command::PickExecutable(None));
-                            cx.notify();
-                        })),
-                ),
-        );
+        let browsing_all = self.preset == Preset::All
+            && self.filters.tag.is_empty()
+            && self.query.is_empty()
+            && !self.filters.is_active();
+        let recent = (browsing_all && !self.library_filter_open && viewport_h >= RECENT_MIN_HEIGHT)
+            .then(|| self.render_recent_row(theme, avail, cx))
+            .flatten();
 
+        let header = self.render_library_header(theme, cx);
         let content: AnyElement = if !self.loaded || self.data.games.is_empty() {
             centered(self.render_library_placeholder(theme, cx))
         } else if self.filtered.is_empty() {
@@ -132,7 +122,6 @@ impl BohcaApp {
         } else {
             self.render_list_rows(theme, cx).into_any_element()
         };
-        let toolbar = self.render_library_toolbar(theme, docked, cx);
         let filters = self
             .library_filter_open
             .then(|| self.render_filter_panel(theme, cx).into_any_element());
@@ -154,201 +143,199 @@ impl BohcaApp {
                     .h_full()
                     .pt(px(TITLEBAR_HEIGHT + 12.0))
                     .pl(px(left))
-                    .pr(px(GUTTER))
-                    .gap(px(18.0))
+                    .pr(px(if quick_view.is_some() {
+                        GUTTER * 0.5
+                    } else {
+                        GUTTER
+                    }))
+                    .gap(px(14.0))
+                    .children(recent)
                     .child(header)
-                    .child(toolbar)
                     .children(filters)
                     .child(content),
             )
+            .children(quick_view)
     }
 
-    fn render_library_toolbar(
-        &mut self,
-        theme: &ThemeTokens,
-        docked_collections: bool,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        // One-tap store switch for the stores that actually hold games.
-        let mut stores = segmented(theme).child(
-            segment(
-                "lib-store-all",
-                theme,
-                "All stores",
-                None,
-                self.filters.source.is_none(),
-            )
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.filters.source = None;
-                this.refilter();
-                cx.notify();
-            })),
-        );
-        let owned: Vec<Source> = self
-            .summary
-            .stats
-            .store_counts
-            .iter()
-            .filter(|(_, total, _)| *total > 0)
-            .map(|(source, _, _)| *source)
-            .take(6)
-            .collect();
-        for source in &owned {
-            let source = *source;
-            let selected = self.filters.source == Some(source);
-            stores = stores.child(
-                segment(("lib-store", source as usize), theme, "", None, selected)
-                    .tooltip(tip(source.name()))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.filters.source = (!selected).then_some(source);
-                        this.refilter();
-                        cx.notify();
-                    }))
-                    .child(provider_mark(source, 17.0, theme.text_muted)),
-            );
-        }
-
-        let mut density = segmented(theme);
-        for (option, letter) in [
-            (CardDensity::Compact, "S"),
-            (CardDensity::Standard, "M"),
-            (CardDensity::Large, "L"),
-        ] {
-            density = density.child(
-                segment(
-                    ("lib-density", option as usize),
-                    theme,
-                    letter,
-                    None,
-                    self.card_density == option,
-                )
-                .tooltip(tip(format!("{} covers", option.label())))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.card_density = option;
-                    cx.notify();
-                })),
-            );
-        }
-
-        let grid = self.settings.grid;
-        let view = segmented(theme)
-            .child(
-                segment("lib-view-grid", theme, "", Some(Icon::Grid), grid)
-                    .tooltip(tip("Covers"))
-                    .on_click(cx.listener(|this, _, _, cx| this.set_library_view(true, cx))),
-            )
-            .child(
-                segment("lib-view-list", theme, "", Some(Icon::List), !grid)
-                    .tooltip(tip("List"))
-                    .on_click(cx.listener(|this, _, _, cx| this.set_library_view(false, cx))),
-            );
-
+    /// Collections on the left, everything that changes the view on the right.
+    fn render_library_header(&self, theme: &ThemeTokens, cx: &mut Context<Self>) -> gpui::Div {
         let filtering = self.filters.is_active();
+        let narrowed = filtering || !self.query.is_empty();
+        let found = narrowed.then(|| {
+            let count = match self.filtered.len() {
+                1 => "1 game".to_owned(),
+                n => format!("{n} games"),
+            };
+            div()
+                .flex_shrink_0()
+                .text_size(TEXT_BASE)
+                .text_color(theme.text_muted)
+                .child(count)
+        });
         div()
             .flex()
             .flex_row()
-            .flex_wrap()
-            .flex_shrink_0()
             .items_center()
+            .flex_shrink_0()
             .gap(SPACE_2)
-            .when(!docked_collections, |d| {
+            .child(self.render_collection_tabs(theme, cx))
+            .children(found)
+            .when(filtering, |d| {
                 d.child(
-                    btn_standard(
-                        "lib-collections",
-                        theme,
-                        "Collections",
-                        Some(Icon::Collections),
-                        self.collections_open,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.collections_open = !this.collections_open;
-                        cx.notify();
-                    })),
+                    btn_icon("lib-reset", theme, Icon::Close, 36.0, false)
+                        .tooltip(tip("Clear filters"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.filters.reset();
+                            this.refilter();
+                            cx.notify();
+                        })),
                 )
             })
-            .when(owned.len() > 1, |d| d.child(stores))
             .child(
-                btn_standard(
+                btn_icon(
+                    "lib-collections",
+                    theme,
+                    Icon::Collections,
+                    36.0,
+                    self.collections_open,
+                )
+                .tooltip(tip("All collections"))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.collections_open = !this.collections_open;
+                    cx.notify();
+                })),
+            )
+            .child(
+                btn_icon(
                     "lib-filters",
                     theme,
-                    "Filters",
-                    Some(Icon::Filter),
+                    Icon::Filter,
+                    36.0,
                     self.library_filter_open || filtering,
                 )
+                .tooltip(tip("Filter by store, state, rating and tag"))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.library_filter_open = !this.library_filter_open;
                     cx.notify();
                 })),
             )
-            .when(filtering, |d| {
-                d.child(
-                    btn_standard("lib-reset", theme, "Reset", Some(Icon::Close), false).on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.filters.reset();
-                            this.refilter();
-                            cx.notify();
-                        }),
-                    ),
-                )
-            })
+            .child(self.render_view_menu(theme, cx))
             .child(
-                div()
-                    .ml_auto()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(SPACE_2)
-                    .child(self.render_sort_menu(theme, cx))
-                    .when(grid, |d| d.child(density))
-                    .child(view),
+                btn_icon("lib-sync", theme, Icon::Refresh, 36.0, false)
+                    .tooltip(tip("Sync stores"))
+                    .on_click(cx.listener(|this, _, _, cx| this.sync_all_stores(cx))),
+            )
+            .child(
+                btn_standard("lib-add-game", theme, "Add", Some(Icon::Plus), false)
+                    .tooltip(tip("Add a game yourself"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.send(Command::PickExecutable(None));
+                        cx.notify();
+                    })),
             )
     }
 
-    fn render_sort_menu(&self, theme: &ThemeTokens, cx: &mut Context<Self>) -> impl IntoElement {
+    /// Layout, cover size and order in one place.
+    fn render_view_menu(&self, theme: &ThemeTokens, cx: &mut Context<Self>) -> impl IntoElement {
         let hover_bg = theme.glass_hover;
+        let grid = self.settings.grid;
         let menu = self.sort_menu_open.then(|| {
+            let layout = segmented(theme)
+                .child(
+                    segment("lib-view-grid", theme, "Covers", Some(Icon::Grid), grid)
+                        .flex_1()
+                        .on_click(cx.listener(|this, _, _, cx| this.set_library_view(true, cx))),
+                )
+                .child(
+                    segment("lib-view-list", theme, "List", Some(Icon::List), !grid)
+                        .flex_1()
+                        .on_click(cx.listener(|this, _, _, cx| this.set_library_view(false, cx))),
+                );
+            let mut density = segmented(theme);
+            for option in [
+                CardDensity::Compact,
+                CardDensity::Standard,
+                CardDensity::Large,
+            ] {
+                density = density.child(
+                    segment(
+                        ("lib-density", option as usize),
+                        theme,
+                        option.label(),
+                        None,
+                        self.card_density == option,
+                    )
+                    .flex_1()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.card_density = option;
+                        cx.notify();
+                    })),
+                );
+            }
+            let row = |id: gpui::ElementId, label: &'static str, icon: Option<Icon>| {
+                div()
+                    .id(id)
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .h(px(34.0))
+                    .px(SPACE_3)
+                    .rounded(RADIUS_SM)
+                    .text_size(TEXT_BASE)
+                    .text_color(theme.text)
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover_bg))
+                    .child(label)
+                    .children(icon.map(|icon| icon_svg(icon, 14.0, theme.accent_text)))
+            };
             let mut list = surface_elevated(theme)
-                .id("sort-menu")
+                .id("view-menu")
                 .occlude()
                 .absolute()
                 .top(px(42.0))
                 .right_0()
-                .w(px(220.0))
-                .p(px(6.0))
+                .w(px(280.0))
+                .p(px(8.0))
                 .gap(px(2.0))
-                .rounded(px(16.0))
+                .rounded(px(10.0))
                 .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                     this.sort_menu_open = false;
                     cx.notify();
-                }));
-            for (index, option) in SortBy::ALL.into_iter().enumerate() {
-                let selected = self.sort_by == option;
-                list = list.child(
+                }))
+                .child(layout)
+                .when(grid, |d| d.child(density.mt(px(6.0))))
+                .child(
                     div()
-                        .id(("sort-option", index))
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .h(px(36.0))
                         .px(SPACE_3)
-                        .rounded(RADIUS_SM)
-                        .text_size(TEXT_BASE)
-                        .text_color(theme.text)
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(hover_bg))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.sort_by = option;
-                            this.sort_ascending =
-                                matches!(option, SortBy::Title | SortBy::ShortestHltb);
-                            this.sort_menu_open = false;
+                        .pt(px(10.0))
+                        .pb(px(4.0))
+                        .text_size(TEXT_XS)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.text_muted)
+                        .child("SORT BY"),
+                );
+            for (index, option) in SortBy::ALL.into_iter().enumerate() {
+                let direction = (self.sort_by == option).then_some(if self.sort_ascending {
+                    Icon::ArrowUp
+                } else {
+                    Icon::ArrowDown
+                });
+                // Choosing the current order again reverses it.
+                list = list.child(
+                    row(("sort-option", index).into(), option.label(), direction).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            if this.sort_by == option {
+                                this.sort_ascending = !this.sort_ascending;
+                            } else {
+                                this.sort_by = option;
+                                this.sort_ascending =
+                                    matches!(option, SortBy::Title | SortBy::ShortestHltb);
+                            }
                             this.refilter();
                             cx.notify();
-                        }))
-                        .child(option.label())
-                        .when(selected, |d| {
-                            d.child(icon_svg(Icon::Check, 14.0, theme.accent_text))
                         }),
+                    ),
                 );
             }
             deferred(list).with_priority(1)
@@ -356,39 +343,17 @@ impl BohcaApp {
 
         div()
             .relative()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(SPACE_1)
+            .flex_shrink_0()
             .child(
                 btn_standard(
-                    "lib-sort",
+                    "lib-view",
                     theme,
-                    self.sort_by.label(),
-                    Some(Icon::Sort),
-                    false,
+                    "View",
+                    Some(if grid { Icon::Grid } else { Icon::List }),
+                    self.sort_menu_open,
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.sort_menu_open = !this.sort_menu_open;
-                    cx.notify();
-                })),
-            )
-            .child(
-                btn_icon(
-                    "lib-sort-dir",
-                    theme,
-                    if self.sort_ascending {
-                        Icon::ArrowUp
-                    } else {
-                        Icon::ArrowDown
-                    },
-                    36.0,
-                    false,
-                )
-                .tooltip(tip("Reverse order"))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.sort_ascending = !this.sort_ascending;
-                    this.refilter();
                     cx.notify();
                 })),
             )
@@ -902,10 +867,26 @@ impl BohcaApp {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let (cols, card_w) = grid_metrics(avail, self.card_density.card_width(), GRID_GAP);
-        self.last_grid_cols = cols;
         let row_count = self.filtered.len().div_ceil(cols);
+        if self.library_grid_cols != 0 && self.library_grid_cols != cols {
+            // Opening the side panel reflows the covers: keep the reader's place.
+            let open = self.quick_view.as_deref().and_then(|id| {
+                self.filtered
+                    .iter()
+                    .position(|&i| self.card_meta.get(i).is_some_and(|m| m.id == id))
+            });
+            let (row, strategy) = match open {
+                Some(position) => (position / cols, ScrollStrategy::Center),
+                None => (
+                    self.last_scroll_row * self.library_grid_cols / cols,
+                    ScrollStrategy::Top,
+                ),
+            };
+            self.library_grid_scroll.scroll_to_item(row, strategy);
+        }
+        self.library_grid_cols = cols;
+        self.last_grid_cols = cols;
         let row_h = (card_w * 1.5).round() + COVER_CAPTION_HEIGHT + GRID_GAP;
-        self.perf.visible_cards_max = self.perf.visible_cards_max.max(cols * 3);
 
         let tokens = *theme;
         let source = self.filters.source;
@@ -914,6 +895,7 @@ impl BohcaApp {
             row_count,
             cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
                 this.prefetch_covers(&range, cols, row_count);
+                this.perf.visible_cards_max = this.perf.visible_cards_max.max(range.len() * cols);
                 let mut rows = Vec::with_capacity(range.len());
                 for row in range {
                     let mut line = div()
@@ -921,8 +903,9 @@ impl BohcaApp {
                         .flex_row()
                         .w_full()
                         .h(px(row_h))
-                        // Room for the hover glow, which would otherwise clip on the first row.
+                        // Room for the ring and glow, which the list would otherwise clip.
                         .pt(px(4.0))
+                        .pl(px(GRID_BLEED))
                         .gap(px(GRID_GAP));
                     for position in row * cols..((row + 1) * cols).min(this.filtered.len()) {
                         let Some(&game) = this.filtered.get(position) else {
@@ -946,7 +929,8 @@ impl BohcaApp {
         .track_scroll(&self.library_grid_scroll)
         .flex_1()
         .min_h_0()
-        .w_full()
+        .w(px(avail + 2.0 * GRID_BLEED))
+        .mx(px(-GRID_BLEED))
     }
 
     /// Two rows ahead of the scroll direction and one behind.
@@ -1010,7 +994,11 @@ impl BohcaApp {
                 .get_or_request(meta.thumbnail.as_deref(), &self.worker.thumbnails, 0);
         let installed = meta.installed_for(self.filters.source);
         let launchable = installed && meta.launchable;
-        let selected = self.tag_selection_mode && self.tag_selection.contains(&meta.id);
+        let selected = if self.tag_selection_mode {
+            self.tag_selection.contains(&meta.id)
+        } else {
+            self.quick_view.as_deref() == Some(meta.id.as_str())
+        };
         let favorite = meta.favorite;
         let hover_bg = theme.glass;
         let (click_id, menu_id, play_id, fav_id) = (
@@ -1052,14 +1040,14 @@ impl BohcaApp {
                     Some(image) => img(image)
                         .w(px(40.0))
                         .h(px(56.0))
-                        .rounded(px(7.0))
+                        .rounded(px(5.0))
                         .object_fit(ObjectFit::Cover)
                         .flex_shrink_0()
                         .into_any_element(),
                     None => div()
                         .w(px(40.0))
                         .h(px(56.0))
-                        .rounded(px(7.0))
+                        .rounded(px(5.0))
                         .flex_shrink_0()
                         .flex()
                         .items_center()
@@ -1217,14 +1205,12 @@ impl BohcaApp {
                         .p(px(6.0))
                         .gap(px(2.0))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .child(
-                            item("ctx-open", "Open details", Icon::Info).on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    this.context_menu = None;
-                                    this.open_game_details(gid_open.clone(), cx);
-                                },
-                            )),
-                        )
+                        .child(item("ctx-open", "Open game page", Icon::Info).on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                this.context_menu = None;
+                                this.open_game_details(gid_open.clone(), cx);
+                            }),
+                        ))
                         .when(can_launch, |d| {
                             d.child(
                                 item("ctx-launch", "Launch preferred copy", Icon::Play).on_click(

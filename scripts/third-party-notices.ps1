@@ -12,10 +12,9 @@ foreach($notice in 'README.md','LICENSE-PlayniteExtensions.md'){
     if(!(Test-Path -LiteralPath $noticePath)){throw "Required bundled-asset notice missing: $notice"}
     [void]$text.AppendLine([IO.File]::ReadAllText($noticePath))
 }
-$iconAssets=Join-Path $PSScriptRoot '..\crates\bohca-app\assets\icons'
-foreach($notice in 'README.md','LICENSE-Lucide.txt'){
-    $noticePath=Join-Path $iconAssets $notice
-    if(!(Test-Path -LiteralPath $noticePath)){throw "Required icon notice missing: $notice"}
+foreach($notice in 'icons\README.md','icons\LICENSE-Phosphor.txt','fonts\README.md','fonts\OFL.txt'){
+    $noticePath=Join-Path $PSScriptRoot "..\crates\bohca-app\assets\$notice"
+    if(!(Test-Path -LiteralPath $noticePath)){throw "Required bundled-asset notice missing: $notice"}
     [void]$text.AppendLine([IO.File]::ReadAllText($noticePath))
 }
 foreach($package in $metadata.packages | Where-Object source | Sort-Object name,version){

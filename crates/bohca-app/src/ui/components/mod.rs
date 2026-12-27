@@ -3,8 +3,8 @@ pub mod text_input;
 use crate::ui::{
     assets::{Icon, provider_logo_path},
     theme::{
-        RADIUS_MD, RADIUS_PILL, RADIUS_SM, RADIUS_SURFACE, SPACE_2, SPACE_3, SPACE_4, SPACE_5,
-        TEXT_BASE, TEXT_LG, TEXT_MD, TEXT_SM, ThemeTokens, display_family, rgba_u8,
+        RADIUS_CONTROL, RADIUS_MD, RADIUS_PILL, RADIUS_SM, RADIUS_SURFACE, SPACE_2, SPACE_3,
+        SPACE_4, SPACE_5, TEXT_BASE, TEXT_LG, TEXT_MD, TEXT_SM, ThemeTokens, font_family, rgba_u8,
     },
 };
 use bohca_core::Source;
@@ -17,7 +17,7 @@ use std::time::Duration;
 
 pub fn icon_svg(icon: Icon, size_px: f32, color: Hsla) -> Svg {
     svg()
-        .path(icon.path())
+        .path(icon.path(size_px))
         .size(px(size_px))
         .text_color(color)
         .flex_shrink_0()
@@ -51,7 +51,7 @@ pub fn provider_mark(source: Source, size_px: f32, fallback_color: Hsla) -> AnyE
 /// Large display text used by page titles and the cinematic stage.
 pub fn display_text(size: f32, color: Hsla, text: impl Into<SharedString>) -> Div {
     div()
-        .font_family(display_family())
+        .font_family(font_family())
         .text_size(px(size))
         .line_height(px((size * 1.12).round()))
         .font_weight(FontWeight::BOLD)
@@ -95,7 +95,7 @@ pub fn page_header(
 
 pub fn section_title(theme: &ThemeTokens, title: impl Into<SharedString>) -> Div {
     div()
-        .font_family(display_family())
+        .font_family(font_family())
         .text_size(px(19.0))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme.text)
@@ -109,7 +109,7 @@ pub fn pill(label: impl Into<SharedString>, fg: Hsla, bg: Hsla) -> Div {
         .flex_shrink_0()
         .px(px(10.0))
         .py(px(3.0))
-        .rounded(RADIUS_PILL)
+        .rounded(RADIUS_SM)
         .bg(bg)
         .text_size(TEXT_SM)
         .font_weight(FontWeight::MEDIUM)
@@ -171,7 +171,7 @@ fn button_base(id: impl Into<ElementId>, height: f32, pad: f32) -> Stateful<Div>
         .flex_shrink_0()
         .h(px(height))
         .px(px(pad))
-        .rounded(RADIUS_PILL)
+        .rounded(RADIUS_CONTROL)
         .whitespace_nowrap()
         .cursor_pointer()
 }
@@ -325,7 +325,7 @@ pub fn btn_icon(
         .justify_center()
         .flex_shrink_0()
         .size(px(size_px))
-        .rounded(RADIUS_PILL)
+        .rounded(RADIUS_CONTROL)
         .bg(if selected {
             theme.selection_bg
         } else {
@@ -357,7 +357,7 @@ pub fn btn_on_art(
         .h(px(50.0))
         .when(icon_only, |d| d.w(px(50.0)))
         .when(!icon_only, |d| d.px(px(22.0)))
-        .rounded(RADIUS_PILL)
+        .rounded(RADIUS_CONTROL)
         .bg(rgba_u8(255, 255, 255, 34))
         .text_size(px(15.0))
         .font_weight(FontWeight::MEDIUM)
@@ -379,7 +379,7 @@ pub fn segmented(theme: &ThemeTokens) -> Div {
         .h(px(36.0))
         .p(px(3.0))
         .gap(px(2.0))
-        .rounded(RADIUS_PILL)
+        .rounded(RADIUS_CONTROL)
         .bg(theme.glass)
 }
 
@@ -407,7 +407,7 @@ pub fn segment(
         .h_full()
         .min_w(px(34.0))
         .px(px(10.0))
-        .rounded(RADIUS_PILL)
+        .rounded(RADIUS_SM)
         .whitespace_nowrap()
         .text_size(TEXT_SM)
         .font_weight(FontWeight::MEDIUM)

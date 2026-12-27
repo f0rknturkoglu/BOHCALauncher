@@ -75,9 +75,14 @@ not mean that the omitted product was uninstalled or no longer owned.
   yourself. Installed status is separate from ownership.
 - Games are stored immediately. Close/reopen BOHCA to use them offline.
 
-Search titles/tags with Ctrl+F. Switch Grid/List, select library presets, toggle
-favorites, and save current queries/presets as named views in Settings. Select a
-card for details; double-click to launch its preferred profile. Multiple copies
+Search titles/tags with Ctrl+F or Ctrl+K. **View** switches between covers and a list and
+sets the cover size and the order; choose the current order again to reverse it. Select
+library presets, toggle
+favorites, and save current queries/presets as named views in Settings. Click a
+game to show it in a side panel, and choose **Open game page** there for the rest.
+When the window is too narrow for the panel, a click opens the game page. Clicking
+the shown game twice launches its preferred profile. The stack icon beside the tabs
+opens the collections panel. Multiple copies
 have separate source badges and launch targets. Context menus offer common actions.
 
 ## Synchronization and identity review
@@ -113,15 +118,20 @@ shell is used for ordinary EXE launching.
 
 ## The game page
 
-Selecting a game opens the redesigned native game page: hero and cover artwork
-(with a typographic fallback when images are missing), the title, source badges,
-an accurate state line, a favourite control and a Play button. Uninstalled games
-never show a fake Play button — they offer an honest **Open store** action
-instead. Below the hero are an overview table, completion estimates, the
-description, per-store-copy ownership and installation status (with provenance),
-launch profiles, metadata/artwork controls, and personal tags, title/description
-overrides, hide and merge/split. The page performs no blocking work on the render
-thread and keeps your search context and scroll position.
+The header shows the artwork, cover, title, an accurate state line and the actions:
+Play, favourite, launch options, saves and edit, with everything else behind the
+three-dot menu. The row below shows playtime, completion estimates, critics when known,
+and your rating: click the stars to rate a game and the same star again to clear it.
+Uninstalled games never show a fake Play button; they offer to install or open the
+store instead. The tabs below are:
+
+- **Overview:** trailers and screenshots, the description, installation details and facts.
+- **Install & launch:** each store copy with its status, and the launch profiles.
+- **Saves:** backups of the save folder.
+- **Requirements:** shown when the store publishes them.
+
+The page performs no blocking work on the render thread and keeps your search context
+and scroll position.
 
 Ownership is shown honestly: installed, verified ownership, historical ownership,
 cached Amazon observation and Game Pass subscription access are labelled
@@ -156,10 +166,21 @@ Split separates one source copy. Similar names are never merged automatically.
 Hide from library keeps installation files and history; restore hidden games in
 Settings. This reversible operation does not uninstall anything.
 
-BOHCA records duration only for the directly launched PID. Store URIs and
-packaged-app activation have unknown playtime. A bootstrap launcher that exits
-early cannot establish the full lifetime of its child game. Interrupted sessions
-are not counted as application downtime or added to imported store playtime.
+Playtime runs while any program from the game's folder is open, so a starter that
+closes after opening the real game does not end the session. The session closes 20
+seconds after the last one exits, and those seconds, like time the PC sleeps, are not
+counted. If the game does not appear within three minutes, BOHCA says so and adds
+nothing. BOHCA's own count is kept apart from the playtime stores report.
+
+Games started from a store, a shortcut or another launcher are counted too, as long as
+BOHCA is open or in the tray. They are noticed within about ten seconds, and anything
+shorter than 30 seconds is ignored as an updater or settings tool. Turn this off with
+**Settings → General → Count playtime of games started outside BOHCA**. Nothing about
+running programs leaves the PC, and other programs are not recorded.
+
+Not counted: copies whose folder BOHCA does not know, a session that is still open when
+BOHCA itself closes, and, when started outside BOHCA, games that share one folder, such
+as Half-Life and Counter-Strike, because the folder does not tell which one runs.
 
 ## Automatic metadata and manual corrections
 
@@ -317,7 +338,7 @@ BOHCA opens on Home: one game on stage, shelves for what you can continue or sta
 and the whole library below. The rail on the left switches pages and can expand to
 show labels. In the library, the collections panel keeps advanced collections under
 More.
-Use the library filter bar for service, installation, tags, favorites and personal
+Use the filter button above the covers for service, installation, tags, favorites and personal
 score. Tags → Select games enables cover/list checkboxes. Apply targets only
 explicitly selected visible games; changing filters drops hidden selections.
 Single-game tags remain in Edit game. Renaming/removing library tags is a separate,

@@ -10,7 +10,7 @@ use crate::{
         sources::key_id,
         state::{SETUP_STEPS, Surface},
         theme::{
-            GUTTER, RADIUS_MD, RADIUS_PILL, RADIUS_SM, SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_6,
+            GUTTER, RADIUS_MD, RADIUS_SM, SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_6,
             TITLEBAR_HEIGHT, ThemeTokens,
         },
     },
@@ -112,7 +112,7 @@ impl BohcaApp {
                 .gap(px(11.0))
                 .h(px(38.0))
                 .px(SPACE_3)
-                .rounded(px(10.0))
+                .rounded(RADIUS_MD)
                 .cursor_pointer()
                 .text_size(px(13.0))
                 .font_weight(if active {
@@ -241,7 +241,7 @@ impl BohcaApp {
                         div()
                             .px(px(10.0))
                             .py(px(3.0))
-                            .rounded(RADIUS_PILL)
+                            .rounded(RADIUS_SM)
                             .bg(theme.selection_bg)
                             .text_size(px(11.0))
                             .font_weight(FontWeight::BOLD)
@@ -1174,6 +1174,19 @@ impl BohcaApp {
             )
             .on_click(cx.listener(|this, _, _, cx| {
                 this.settings.sync_on_start = !this.settings.sync_on_start;
+                this.send(Command::Settings(this.settings.clone()));
+                cx.notify();
+            })),
+        )
+        .child(
+            checkbox(
+                "set-track-outside",
+                theme,
+                "Count playtime of games started outside BOHCA",
+                self.settings.track_outside_games,
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.settings.track_outside_games = !this.settings.track_outside_games;
                 this.send(Command::Settings(this.settings.clone()));
                 cx.notify();
             })),

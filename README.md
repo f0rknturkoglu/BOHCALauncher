@@ -88,9 +88,9 @@ disk does not establish account ownership.
 | Battle.net | Local product database/uninstall records with installation evidence | Uninstalled account inventory not implemented | Battle.net protocol or EXE |
 | itch.io | Read-only butler database and validated Windows EXE manifests | Personal API key or configured OAuth Client ID with PKCE | Verified EXE |
 
-Store clients, DRM and license checks still apply. BOHCA tracks the directly
-launched process when possible; store-protocol launches have unknown session
-duration. Imported Steam playtime is shown separately from BOHCA-tracked time.
+Store clients, DRM and license checks still apply. BOHCA counts playtime
+while a program from the game's folder runs, wherever the game was started, as long as
+BOHCA is open or in the tray and knows that folder. Imported Steam playtime is shown separately from BOHCA-tracked time.
 
 ## Epic and GOG connections
 

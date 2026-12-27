@@ -83,13 +83,14 @@ These are operation timings, not UI-frame work; SQLite runs on the worker.
 ```powershell
 cargo build --release --locked -p bohca-app
 cargo run --release --locked -p bohca-database --example benchmark -- --export-dir target\bench-fixtures
-.\scripts\measure-windows.ps1 -Counts 0 -Backend default
-.\scripts\measure-windows.ps1 -Scroll -Backend default
+.\scripts\measure-windows.ps1 -Counts 0
+.\scripts\measure-windows.ps1 -Scroll -MaxP95FrameMs 25
 ```
 
 Raw native samples/logs remain under `target/benchmark-*.json` and fixture log
 directories. Database observations can be captured from the example's JSONL
-stdout. The scripts restore WGPU_BACKEND/WGPU_POWER_PREF/RUST_LOG afterward.
+stdout. The script restores RUST_LOG afterward. `-MaxFirstFrameMs`,
+`-MaxWorkingSetMiB` and `-MaxP95FrameMs` make a run fail when it exceeds them.
 
 Required before v1: cold/warm artwork libraries at every size; thumbnail cache
 miss/hit and eviction; active/restarted/cancelled provider jobs; actual frame

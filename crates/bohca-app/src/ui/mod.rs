@@ -1,5 +1,6 @@
 pub mod ambience;
 pub mod assets;
+mod backdrop;
 mod cards;
 mod collections;
 pub mod components;
@@ -9,6 +10,7 @@ mod home;
 mod library;
 mod modals;
 mod notifications;
+mod quick_view;
 mod settings;
 mod shell;
 mod sources;
@@ -26,11 +28,11 @@ use crate::{
         home::HomeLayout,
         state::{
             ArtworkModalState, CardDensity, CardMeta, CompletionEditState, FilterCriteria,
-            HltbDialog, HomeFeed, LibraryFilters, LibrarySummary, ManualForm, MatchesModalState,
-            MetadataEditorState, PerfStats, SortBy, Surface, build_card_meta,
+            FrameCadence, HltbDialog, HomeFeed, LibraryFilters, LibrarySummary, ManualForm,
+            MatchesModalState, MetadataEditorState, PerfStats, SortBy, Surface, build_card_meta,
             compute_filtered_indices,
         },
-        theme::{TITLEBAR_HEIGHT, ThemeTokens, init_fonts, text_family},
+        theme::{TITLEBAR_HEIGHT, ThemeTokens, font_family, init_fonts},
     },
     worker::{Command, Event, LibraryData, Worker},
 };
@@ -78,12 +80,17 @@ pub fn bind_keys(cx: &mut App) {
     text_input::bind_keys(cx);
     cx.bind_keys([
         KeyBinding::new("ctrl-f", FocusSearch, None),
+        KeyBinding::new("ctrl-k", FocusSearch, None),
         KeyBinding::new("escape", DismissOverlay, None),
         KeyBinding::new("left", PrevMedia, Some("BohcaApp")),
         KeyBinding::new("right", NextMedia, Some("BohcaApp")),
         KeyBinding::new("space", ToggleMediaPlay, Some("BohcaApp")),
     ]);
 }
+
+const SCROLL_MEASUREMENT: Duration = Duration::from_secs(6);
+/// Pixels per second; fast enough that new covers keep entering the window.
+const SCROLL_SPEED: f32 = 2_400.0;
 
 pub struct AppLaunchConfig {
     pub worker: Worker,
@@ -163,7 +170,12 @@ pub struct BohcaApp {
     details_scroll_handle: ScrollHandle,
     filmstrip_scroll_handle: ScrollHandle,
     details_desc_expanded: bool,
-    facts_accordion_open: bool,
+    detail_tab: details::DetailTab,
+    /// Game shown in the library side panel.
+    quick_view: Option<String>,
+    /// Whether the current window has room for that panel; otherwise a click opens the page.
+    quick_view_fits: bool,
+    library_grid_cols: usize,
     custom_save_dir_editing: bool,
     custom_save_dir_input: Entity<TextInput>,
     game_media: HashMap<String, GameMediaBundle>,
@@ -262,6 +274,7 @@ pub struct BohcaApp {
     // Platform & visual caches
     system_theme: SystemThemeInfo,
     images: ImageCache,
+    backdrop: Option<backdrop::Backdrop>,
     tray: TrayIcon,
     minimize_to_tray: bool,
     window_minimized: Arc<AtomicBool>,
@@ -311,7 +324,7 @@ impl BohcaApp {
             &system_theme,
         );
         cx.set_global(initial_theme);
-        init_fonts(&cx.text_system().all_font_names());
+        init_fonts(cx);
 
         let weak_self = cx.entity().downgrade();
         let search_input = cx.new(move |cx| {
@@ -462,29 +475,48 @@ impl BohcaApp {
                         cx.background_executor().timer(Duration::from_secs(1)).await;
                     }
                 } else if smoke.scroll {
+                    // Artwork requests made while the window opens are not part of scrolling.
                     cx.background_executor()
-                        .timer(Duration::from_millis(1200))
+                        .timer(Duration::from_millis(1500))
                         .await;
-                    for step in 0..80usize {
-                        let ok = this
+                    let _ = this.update(cx, |app, cx| app.begin_scroll_measurement(cx));
+                    cx.background_executor()
+                        .timer(Duration::from_millis(500))
+                        .await;
+                    let started = Instant::now();
+                    let _ = this.update(cx, |app, _| app.perf.frames = Some(Vec::new()));
+                    while started.elapsed() < SCROLL_MEASUREMENT {
+                        let distance = started.elapsed().as_secs_f32() * SCROLL_SPEED;
+                        if this
                             .update(cx, |app, cx| {
-                                let cols = app.last_grid_cols.max(1);
-                                let total_rows = app.filtered.len().div_ceil(cols);
-                                if total_rows > 1 {
-                                    let row = (step * 2) % total_rows;
-                                    app.library_grid_scroll
-                                        .scroll_to_item(row, ScrollStrategy::Top);
-                                    cx.notify();
-                                }
+                                let list = app.library_grid_scroll.0.borrow().base_handle.clone();
+                                let end: f32 = list.max_offset().y.into();
+                                list.set_offset(gpui::point(
+                                    px(0.0),
+                                    px(-ping_pong(distance, end.abs())),
+                                ));
+                                cx.notify();
                             })
-                            .is_ok();
-                        if !ok {
+                            .is_err()
+                        {
                             break;
                         }
                         cx.background_executor()
-                            .timer(Duration::from_millis(50))
+                            .timer(Duration::from_millis(4))
                             .await;
                     }
+                    let _ = this.update(cx, |app, _| {
+                        let frames = app.perf.frames.take().unwrap_or_default();
+                        if let Some(cadence) = FrameCadence::measure(&frames) {
+                            tracing::info!(
+                                frames = cadence.frames,
+                                mean_fps = cadence.mean_fps,
+                                p95_frame_ms = cadence.p95_ms,
+                                worst_frame_ms = cadence.worst_ms,
+                                "GPUI scroll measurement"
+                            );
+                        }
+                    });
                 } else {
                     cx.background_executor()
                         .timer(Duration::from_secs(smoke.seconds))
@@ -608,7 +640,10 @@ impl BohcaApp {
             details_scroll_handle: ScrollHandle::new(),
             filmstrip_scroll_handle: ScrollHandle::new(),
             details_desc_expanded: false,
-            facts_accordion_open: true,
+            detail_tab: details::DetailTab::default(),
+            quick_view: None,
+            quick_view_fits: false,
+            library_grid_cols: 0,
             custom_save_dir_editing: false,
             custom_save_dir_input,
             game_media: HashMap::new(),
@@ -695,6 +730,7 @@ impl BohcaApp {
             error: None,
             system_theme,
             images: ImageCache::default(),
+            backdrop: None,
             tray: TrayIcon::new(),
             minimize_to_tray: true,
             window_minimized,
@@ -716,6 +752,19 @@ impl BohcaApp {
     }
 
     pub fn send(&mut self, command: Command) {
+        // Test windows run on copies of real libraries; they must not start real games.
+        if self.smoke.enabled
+            && matches!(
+                command,
+                Command::Launch { .. }
+                    | Command::InstallGame { .. }
+                    | Command::OpenStore(_)
+                    | Command::OpenDesktopLibrary
+            )
+        {
+            self.status = "Test window: nothing was started.".into();
+            return;
+        }
         if self.worker.sender.try_send(command).is_err() {
             self.error = Some("Background worker queue is busy; try again shortly.".into());
         }
@@ -987,6 +1036,7 @@ impl BohcaApp {
         self.stop_inline_video(None);
         self.select_game(id);
         if self.selected.is_some() {
+            self.detail_tab = details::DetailTab::default();
             self.detail_media_index = 0;
             self.detail_lightbox_index = None;
             self.details_desc_expanded = false;
@@ -1448,6 +1498,8 @@ impl BohcaApp {
             cx.notify();
         } else if self.surface == Surface::GameDetails && !self.has_open_modal() {
             self.close_game_details(cx);
+        } else if self.surface == Surface::Library && self.quick_view.is_some() {
+            self.close_quick_view(cx);
         }
     }
 
@@ -1578,6 +1630,14 @@ impl BohcaApp {
         self.go_to(order[(index + step) % order.len()], cx);
     }
 
+    /// Shows the whole library as covers, whatever view the test library was saved in.
+    fn begin_scroll_measurement(&mut self, cx: &mut Context<Self>) {
+        self.quick_view = None;
+        self.collections_open = false;
+        self.settings.grid = true;
+        self.open_preset(bohca_core::Preset::All, cx);
+    }
+
     fn run_smoke_review_phase(&mut self, step: u64, cx: &mut Context<Self>) {
         self.identity_open = false;
         self.selected = None;
@@ -1648,8 +1708,31 @@ impl Focusable for BohcaApp {
     }
 }
 
+/// Position that travels down and back up between 0 and `end`.
+fn ping_pong(distance: f32, end: f32) -> f32 {
+    if end <= 0.0 {
+        return 0.0;
+    }
+    let along = distance % (2.0 * end);
+    if along > end {
+        2.0 * end - along
+    } else {
+        along
+    }
+}
+
 impl Render for BohcaApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.perf.first_frame_logged {
+            self.perf.first_frame_logged = true;
+            tracing::info!(
+                elapsed_ms = self.started.elapsed().as_millis() as u64,
+                "GPUI first frame"
+            );
+        }
+        if let Some(frames) = &mut self.perf.frames {
+            frames.push(Instant::now());
+        }
         self.window_minimized.store(false, Ordering::Relaxed);
         let appearance = window.appearance();
         if appearance != self.last_appearance {
@@ -1672,6 +1755,10 @@ impl Render for BohcaApp {
 
         // Rail and title bar follow the artwork's mood on immersive pages.
         let shell_theme = self.ambient_theme(&theme);
+        // The game page places its own backdrop below the header artwork.
+        let backdrop_el = (self.surface == Surface::Library)
+            .then(|| self.render_backdrop(&theme))
+            .flatten();
         let main_el = match self.surface {
             Surface::Home => self.render_home(&shell_theme, window, cx),
             Surface::Library => self.render_library(&theme, window, cx).into_any_element(),
@@ -1797,9 +1884,10 @@ impl Render for BohcaApp {
                 }),
             )
             .size_full()
-            .font_family(text_family())
+            .font_family(font_family())
             .bg(shell_theme.panel_fill)
             .text_color(theme.text)
+            .children(backdrop_el)
             .child(div().absolute().inset_0().child(main_el))
             .children(frame)
             .child(rail_el)

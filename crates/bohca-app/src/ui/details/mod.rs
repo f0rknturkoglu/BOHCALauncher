@@ -2,31 +2,30 @@ mod hero;
 mod media;
 mod modals;
 mod sidebar;
+mod tabs;
+
+pub(super) use tabs::DetailTab;
 
 use crate::{
     ui::{
         BohcaApp,
         ambience::AmbientColors,
         assets::Icon,
-        components::{
-            btn_compact, btn_icon, btn_primary, btn_standard, display_text, icon_svg, progress_bar,
-            section_title, surface_card,
-        },
+        components::{btn_icon, btn_primary, btn_standard, icon_svg, surface_card},
         home::top_scrim,
         state::Surface,
         theme::{
-            GUTTER, RADIUS_PILL, SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_8, TEXT_BASE, TEXT_SM,
-            TEXT_XS, ThemeTokens, rgba_u8,
+            GUTTER, RADIUS_CARD, RADIUS_CONTROL, RADIUS_SURFACE, SPACE_2, SPACE_3, TEXT_BASE,
+            TEXT_SM, ThemeTokens, rgba_u8,
         },
     },
     worker::Command,
 };
-use bohca_core::{
-    ArtworkKind, CatalogRecord, CompletionStyle, Game, LaunchAvailability, LaunchProfile, Source,
-};
+use bohca_core::{ArtworkKind, CatalogRecord, Game, LaunchAvailability, LaunchProfile, Source};
 use bohca_metadata::{GameMediaBundle, GameScreenshot, GameTrailer};
 use gpui::{
-    Context, FontWeight, ObjectFit, RenderImage, SharedString, Window, div, img, prelude::*, px,
+    Context, FontWeight, ObjectFit, RenderImage, Window, div, img, linear_color_stop,
+    linear_gradient, prelude::*, px,
 };
 use std::{path::PathBuf, sync::Arc};
 
@@ -41,6 +40,18 @@ pub(super) enum DetailMediaItem {
 
 /// Width of the game list docked beside the page in list mode.
 const DOCKED_LIST_WIDTH: f32 = 272.0;
+/// Content width from which setup and details sit beside the media.
+const SIDE_COLUMN_MIN: f32 = 900.0;
+const COLUMN_GAP: f32 = 18.0;
+
+/// Bordered panel every section of the page sits on.
+pub(super) fn page_card(theme: &ThemeTokens) -> gpui::Div {
+    surface_card(theme)
+        .bg(theme.faint_bg.opacity(if theme.dark { 0.58 } else { 0.84 }))
+        .rounded(RADIUS_CARD)
+        .border_1()
+        .border_color(theme.border_subtle)
+}
 
 pub(super) fn fnv1a_64(text: &str) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325_u64;
@@ -347,20 +358,19 @@ impl BohcaApp {
             self.rail_width() + GUTTER
         };
         let content_w = (page_w - left - GUTTER).max(320.0);
-        let narrow = content_w < 820.0;
-        let two_column = content_w >= 860.0;
-        let reading_w = if two_column {
-            (content_w - 40.0) * 0.64
+        let two_column = content_w >= SIDE_COLUMN_MIN;
+        let side_w = (content_w * 0.29).clamp(300.0, 380.0).floor();
+        let main_w = if two_column {
+            content_w - side_w - COLUMN_GAP
         } else {
             content_w
         };
-        let hero_h = (viewport_h * 0.62).clamp(430.0, 640.0);
+        let hero_h = hero::header_height(viewport_h);
 
-        let nav = self.render_details_nav(pos, previous, next, cx);
-        let hero = self.render_cinematic_hero(
+        let nav = self.render_details_nav(&game, pos, previous, next, theme, content_w, cx);
+        let hero = self.render_game_header(
             &game,
             media.as_ref(),
-            &media_items,
             theme,
             left,
             content_w,
@@ -368,36 +378,68 @@ impl BohcaApp {
             nav,
             cx,
         );
-        let facts = self.render_fact_strip(&game, media.as_ref(), theme, cx);
-        let reading = self.render_details_reading(
-            &game,
-            media.as_ref(),
-            media_loading,
-            &media_items,
-            theme,
-            reading_w,
-            narrow,
-            cx,
-        );
-        let secondary = self.render_details_secondary(&game, media.as_ref(), theme, cx);
-
-        let body = if two_column {
-            div()
-                .flex()
-                .flex_row()
-                .items_start()
-                .w_full()
-                .gap(px(40.0))
-                .child(div().w(px(reading_w)).flex_shrink_0().child(reading))
-                .child(div().flex_1().min_w_0().child(secondary))
+        // Requirements arrive with store data, so another game may not have that tab.
+        let tab = if self.detail_tab == DetailTab::Requirements
+            && !tabs::has_requirements(media.as_ref())
+        {
+            DetailTab::Overview
         } else {
-            div()
-                .flex()
-                .flex_col()
-                .w_full()
-                .gap(SPACE_8)
-                .child(reading)
-                .child(secondary)
+            self.detail_tab
+        };
+        let stats = self.render_stat_strip(&game, media.as_ref(), theme, cx);
+        let backdrop = self.render_backdrop(theme);
+        let tab_bar = self.render_detail_tabs(&game, media.as_ref(), tab, theme, cx);
+        let column = || div().flex().flex_col().gap(px(COLUMN_GAP));
+        let body = match tab {
+            DetailTab::Overview => {
+                let main = column()
+                    .child(self.render_media_showcase(
+                        &game,
+                        media_loading,
+                        &media_items,
+                        theme,
+                        main_w,
+                        cx,
+                    ))
+                    .child(self.render_about_card(&game, media.as_ref(), theme, cx));
+                let side = column()
+                    .child(self.render_setup_card(&game, theme, cx))
+                    .child(self.render_facts_card(&game, media.as_ref(), theme, cx));
+                if two_column {
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_start()
+                        .gap(px(COLUMN_GAP))
+                        .child(main.w(px(main_w)).flex_shrink_0())
+                        .child(side.w(px(side_w)).flex_shrink_0())
+                } else {
+                    column().child(main).child(side)
+                }
+            }
+            DetailTab::Requirements => match media.as_ref() {
+                Some(bundle) => {
+                    div().child(self.render_requirements_card(bundle, theme, content_w < 820.0))
+                }
+                None => div(),
+            },
+            DetailTab::Launch => {
+                let copies = self.render_copies_card(&game, theme, cx);
+                let profiles = (!game.profiles.is_empty())
+                    .then(|| self.render_profiles_card(&game, theme, cx));
+                if content_w >= 760.0 {
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_start()
+                        .gap(px(COLUMN_GAP))
+                        .child(copies.flex_1().min_w_0())
+                        .children(profiles.map(|p| p.flex_1().min_w_0()))
+                } else {
+                    column().child(copies).children(profiles)
+                }
+            }
+            DetailTab::Saves => div().child(self.render_saves_card(&game, theme, cx)),
         };
 
         let scroll_y: f32 = self.details_scroll_handle.offset().y.into();
@@ -420,15 +462,25 @@ impl BohcaApp {
                     .child(
                         div().flex().flex_col().w_full().child(hero).child(
                             div()
+                                .relative()
                                 .flex()
                                 .flex_col()
                                 .w_full()
-                                .gap(px(36.0))
+                                .gap(px(COLUMN_GAP))
                                 .pl(px(left))
                                 .pr(px(GUTTER))
-                                .pt(px(6.0))
-                                .pb(px(64.0))
-                                .child(facts)
+                                .pb(px(56.0))
+                                .children(backdrop)
+                                // The header ends in the plain canvas colour.
+                                .child(div().absolute().top_0().left_0().right_0().h(px(220.0)).bg(
+                                    linear_gradient(
+                                        180.0,
+                                        linear_color_stop(theme.panel_fill, 0.0),
+                                        linear_color_stop(theme.panel_fill.opacity(0.0), 1.0),
+                                    ),
+                                ))
+                                .child(stats)
+                                .child(tab_bar)
                                 .child(body),
                         ),
                     ),
@@ -450,11 +502,15 @@ impl BohcaApp {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn render_details_nav(
         &self,
+        game: &Game,
         position: Option<usize>,
         previous: Option<String>,
         next: Option<String>,
+        theme: &ThemeTokens,
+        content_w: f32,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let light = rgba_u8(255, 255, 255, 240);
@@ -468,7 +524,7 @@ impl BohcaApp {
                 .gap(px(6.0))
                 .h(px(34.0))
                 .min_w(px(34.0))
-                .rounded(RADIUS_PILL)
+                .rounded(RADIUS_CONTROL)
                 .bg(rgba_u8(10, 12, 16, 120))
                 .text_size(TEXT_BASE)
                 .font_weight(FontWeight::MEDIUM)
@@ -511,10 +567,11 @@ impl BohcaApp {
                     .flex_row()
                     .items_center()
                     .gap(SPACE_2)
-                    .when_some(position, |d, index| {
+                    .child(self.render_store_badges(game, theme, cx))
+                    .when_some(position.filter(|_| content_w >= 820.0), |d, index| {
                         d.child(
                             div()
-                                .pr(SPACE_2)
+                                .px(SPACE_2)
                                 .text_size(TEXT_SM)
                                 .text_color(rgba_u8(255, 255, 255, 180))
                                 .child(format!("{} of {}", index + 1, self.filtered.len())),
@@ -551,7 +608,7 @@ impl BohcaApp {
             .flex_row()
             .items_center()
             .gap(SPACE_3)
-            .rounded(RADIUS_PILL)
+            .rounded(RADIUS_SURFACE)
             .bg(theme.elevated_bg)
             .border_1()
             .border_color(theme.border)
@@ -565,7 +622,7 @@ impl BohcaApp {
                     img(image)
                         .w(px(28.0))
                         .h(px(40.0))
-                        .rounded(px(6.0))
+                        .rounded(px(4.0))
                         .object_fit(ObjectFit::Cover)
                         .flex_shrink_0(),
                 )
@@ -599,365 +656,6 @@ impl BohcaApp {
                     ),
                 )
             })
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn render_details_reading(
-        &mut self,
-        game: &Game,
-        media: Option<&GameMediaBundle>,
-        media_loading: bool,
-        media_items: &[DetailMediaItem],
-        theme: &ThemeTokens,
-        reading_w: f32,
-        narrow: bool,
-        cx: &mut Context<Self>,
-    ) -> gpui::Div {
-        let mut col = div().flex().flex_col().w_full().gap(SPACE_8);
-
-        // 1. Trailers & Screenshots Showcase
-        col = col.child(self.render_media_showcase(
-            game,
-            media_loading,
-            media_items,
-            theme,
-            reading_w,
-            narrow,
-            cx,
-        ));
-
-        // 2. About this game Card (collapsible for long storefront descriptions)
-        let gid_info = game.id.clone();
-        let short_desc = media.and_then(|m| m.short_description.as_ref());
-        let mut desc_card = div()
-            .flex()
-            .flex_col()
-            .gap(SPACE_4)
-            .child(section_title(theme, "About this game"));
-        if let Some(lead) = short_desc
-            && lead.trim() != game.description.trim()
-        {
-            desc_card = desc_card.child(
-                div()
-                    .text_size(px(17.0))
-                    .line_height(px(27.0))
-                    .text_color(theme.text)
-                    .child(lead.clone()),
-            );
-        }
-        if game.description.trim().is_empty() {
-            if short_desc.is_none() {
-                desc_card = desc_card
-                    .child(
-                        div()
-                            .text_size(px(14.0))
-                            .text_color(theme.text_muted)
-                            .child("A description will appear when metadata is available."),
-                    )
-                    .child(
-                        div().flex().child(
-                            btn_standard(
-                                "details-find-info",
-                                theme,
-                                "Find game information",
-                                Some(Icon::Search),
-                                false,
-                            )
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    if !this.settings.offline {
-                                        this.send(Command::QueueMissing {
-                                            games: vec![gid_info.clone()],
-                                            kinds: vec![],
-                                            information: true,
-                                            hltb: false,
-                                        });
-                                    }
-                                    cx.notify();
-                                },
-                            )),
-                        ),
-                    );
-            }
-        } else {
-            const COLLAPSE_CHARS: usize = 680;
-            let total_chars = game.description.chars().count();
-            let can_collapse = total_chars > COLLAPSE_CHARS;
-            let body_text = if can_collapse && !self.details_desc_expanded {
-                let mut truncated: String = game.description.chars().take(COLLAPSE_CHARS).collect();
-                if let Some(last_space) = truncated.rfind(' ') {
-                    truncated.truncate(last_space);
-                }
-                truncated.push('…');
-                truncated
-            } else {
-                game.description.clone()
-            };
-            desc_card = desc_card.child(
-                div()
-                    .text_size(px(15.0))
-                    .line_height(px(25.0))
-                    .text_color(theme.text_muted)
-                    .child(body_text),
-            );
-            if can_collapse {
-                let expanded = self.details_desc_expanded;
-                desc_card = desc_card.child(
-                    div().flex().child(
-                        btn_compact(
-                            "details-desc-toggle",
-                            theme,
-                            if expanded {
-                                "Show less"
-                            } else {
-                                "Show full description"
-                            },
-                            Some(if expanded {
-                                Icon::ArrowUp
-                            } else {
-                                Icon::ArrowDown
-                            }),
-                            false,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.details_desc_expanded = !this.details_desc_expanded;
-                            cx.notify();
-                        })),
-                    ),
-                );
-            }
-        }
-
-        if !game.tags.is_empty() {
-            let mut tags_wrap = div().flex().flex_row().flex_wrap().gap(SPACE_2).pt(SPACE_1);
-            for tag in &game.tags {
-                let tag_clone = tag.clone();
-                tags_wrap = tags_wrap.child(
-                    btn_compact(
-                        SharedString::from(format!("detail-tag-{tag}")),
-                        theme,
-                        tag.clone(),
-                        None,
-                        self.filters.tag == *tag,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.filters.tag = tag_clone.clone();
-                        this.surface = Surface::Library;
-                        this.refilter();
-                        cx.notify();
-                    })),
-                );
-            }
-            desc_card = desc_card.child(tags_wrap);
-        }
-        col = col.child(desc_card);
-
-        // 3. HowLongToBeat Card with subtle progress bar vs user's playtime
-        let total_seconds = game.observed_seconds.max(
-            game.records
-                .iter()
-                .filter_map(|r| r.imported_playtime_seconds)
-                .sum(),
-        );
-        let played_hours = total_seconds as f64 / 3600.0;
-
-        let mut hltb_grid = div().flex().flex_row().flex_wrap().gap(SPACE_4);
-        for style in CompletionStyle::ALL {
-            let entry = game.completion_times.iter().find(|t| t.style == style);
-            let value_text = entry
-                .map(|t| format!("{:.1} h", t.hours()))
-                .unwrap_or_else(|| "—".into());
-            let origin_text = entry
-                .map(|t| t.origin_label().to_string())
-                .unwrap_or_else(|| "Not fetched".into());
-            let progress_opt = entry
-                .filter(|t| t.hours() > 0.0 && played_hours > 0.0)
-                .map(|t| {
-                    let ratio = (played_hours / t.hours()).clamp(0.0, 1.0) as f32;
-                    let pct = ((played_hours / t.hours()) * 100.0).round() as u32;
-                    let label = if played_hours >= t.hours() {
-                        format!("{}% · past avg", pct.min(999))
-                    } else {
-                        format!(
-                            "{}% · {:.1} h left",
-                            pct,
-                            (t.hours() - played_hours).max(0.0)
-                        )
-                    };
-                    (ratio, label)
-                });
-
-            hltb_grid = hltb_grid.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w(px(125.0))
-                    .gap(px(5.0))
-                    .child(
-                        div()
-                            .text_size(TEXT_BASE)
-                            .text_color(theme.text_muted)
-                            .child(style.label()),
-                    )
-                    .child(display_text(
-                        26.0,
-                        if entry.is_some() {
-                            theme.text
-                        } else {
-                            theme.text_muted
-                        },
-                        value_text,
-                    ))
-                    .when_some(progress_opt, |d, (ratio, label)| {
-                        d.child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(3.0))
-                                .pt(px(2.0))
-                                .child(progress_bar(theme, ratio, 5.0))
-                                .child(
-                                    div()
-                                        .text_size(TEXT_XS)
-                                        .text_color(theme.accent_text)
-                                        .child(label),
-                                ),
-                        )
-                    })
-                    .child(
-                        div()
-                            .text_size(px(11.0))
-                            .text_color(theme.text_muted)
-                            .child(origin_text),
-                    ),
-            );
-        }
-
-        let gid_hltb_check = game.id.clone();
-        let gid_hltb_search = game.id.clone();
-        let gtitle_hltb = game.title.clone();
-        let hltb_card = surface_card(theme)
-            .gap(SPACE_3)
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .flex_wrap()
-                    .gap(SPACE_2)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .child(section_title(theme, "How long to beat"))
-                            .child(
-                                div()
-                                    .text_size(TEXT_SM)
-                                    .text_color(theme.text_muted)
-                                    .child("Community averages next to your own playtime"),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .gap(SPACE_2)
-                            .child(
-                                btn_compact("hltb-check", theme, "Check now", None, false)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        if !this.settings.offline {
-                                            this.send(Command::QueueMissing {
-                                                games: vec![gid_hltb_check.clone()],
-                                                kinds: vec![],
-                                                information: false,
-                                                hltb: true,
-                                            });
-                                        }
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                btn_compact("hltb-change", theme, "Change match", None, false)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.open_hltb_dialog(
-                                            gid_hltb_search.clone(),
-                                            gtitle_hltb.clone(),
-                                            cx,
-                                        );
-                                    })),
-                            ),
-                    ),
-            )
-            .child(hltb_grid);
-        col = col.child(hltb_card);
-
-        // 4. PC System Requirements (when provided by store data)
-        if let Some(bundle) = media
-            && (bundle.pc_min_requirements.is_some() || bundle.pc_rec_requirements.is_some())
-        {
-            let mut req_row = div()
-                .flex()
-                .when(narrow, |d| d.flex_col())
-                .when(!narrow, |d| d.flex_row())
-                .gap(SPACE_3)
-                .w_full();
-            if let Some(min_req) = &bundle.pc_min_requirements {
-                req_row = req_row.child(
-                    div()
-                        .flex_1()
-                        .flex()
-                        .flex_col()
-                        .gap(SPACE_1)
-                        .child(
-                            div()
-                                .text_size(TEXT_SM)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.text)
-                                .child("Minimum"),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(12.5))
-                                .line_height(px(18.0))
-                                .text_color(theme.text_muted)
-                                .child(min_req.clone()),
-                        ),
-                );
-            }
-            if let Some(rec_req) = &bundle.pc_rec_requirements {
-                req_row = req_row.child(
-                    div()
-                        .flex_1()
-                        .flex()
-                        .flex_col()
-                        .gap(SPACE_1)
-                        .child(
-                            div()
-                                .text_size(TEXT_SM)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.accent_text)
-                                .child("Recommended"),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(12.5))
-                                .line_height(px(18.0))
-                                .text_color(theme.text_muted)
-                                .child(rec_req.clone()),
-                        ),
-                );
-            }
-            col = col.child(
-                surface_card(theme)
-                    .gap(SPACE_3)
-                    .child(section_title(theme, "System requirements"))
-                    .child(req_row),
-            );
-        }
-
-        col
     }
 }
 

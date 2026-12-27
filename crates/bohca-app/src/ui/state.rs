@@ -202,6 +202,7 @@ pub struct CardMeta {
     pub favorite: bool,
     pub launchable: bool,
     pub playtime_minutes: i64,
+    pub last_played: Option<i64>,
     pub thumbnail: Option<PathBuf>,
     pub icon: Option<PathBuf>,
     pub hero: Option<PathBuf>,
@@ -393,7 +394,7 @@ impl LibrarySummary {
             if installed {
                 stats.installed_games += 1;
                 preset_counts[preset_slot(Preset::Installed)] += 1;
-                if g.observed_seconds == 0 && g.last_played.is_none() {
+                if Preset::ReadyToPlay.accepts(g) {
                     preset_counts[preset_slot(Preset::ReadyToPlay)] += 1;
                 }
             } else {
@@ -405,7 +406,7 @@ impl LibrarySummary {
             if g.last_played.is_some() {
                 preset_counts[preset_slot(Preset::Recent)] += 1;
             }
-            if g.observed_seconds == 0 {
+            if Preset::Unplayed.accepts(g) {
                 preset_counts[preset_slot(Preset::Unplayed)] += 1;
             }
             if candidate_games.contains(&g.id) {
@@ -477,12 +478,8 @@ impl LibrarySummary {
                 *tag_counts.entry(tag.clone()).or_insert(0) += 1;
             }
 
-            let imported: i64 = g
-                .records
-                .iter()
-                .filter_map(|r| r.imported_playtime_seconds)
-                .sum();
-            stats.total_playtime_secs += imported + g.observed_seconds;
+            // The store and BOHCA often counted the same hours, so they are never added up.
+            stats.total_playtime_secs += game_playtime(g);
 
             let mut seen_sources = Vec::new();
             for rec in &g.records {
@@ -570,9 +567,17 @@ pub fn format_relative_time(ts: i64) -> String {
     } else if diff < 3600 {
         format!("{} min ago", diff / 60)
     } else if diff < 86400 {
-        format!("{}h ago", diff / 3600)
+        match diff / 3600 {
+            1 => "1 hour ago".into(),
+            hours => format!("{hours} hours ago"),
+        }
     } else {
-        format!("{}d ago", diff / 86400)
+        match diff / 86400 {
+            1 => "Yesterday".into(),
+            days @ 2..60 => format!("{days} days ago"),
+            days @ 60..730 => format!("{} months ago", days / 30),
+            days => format!("{} years ago", days / 365),
+        }
     }
 }
 
@@ -663,6 +668,7 @@ pub fn build_card_meta(data: &LibraryData) -> Vec<CardMeta> {
                     g.launchable(p)
                         && data.launch_states.get(&p.id) == Some(&LaunchAvailability::Ready)
                 }),
+            last_played: g.last_played,
             playtime_minutes: {
                 let imported = g
                     .records
@@ -849,6 +855,40 @@ pub struct PerfStats {
     pub decode_ms_max: f64,
     pub wait_ms_total: f64,
     pub wait_ms_max: f64,
+    pub first_frame_logged: bool,
+    /// Frame starts collected while a scroll measurement runs.
+    pub frames: Option<Vec<std::time::Instant>>,
+}
+
+/// How evenly frames followed each other during a scroll measurement.
+#[derive(Debug, PartialEq)]
+pub struct FrameCadence {
+    pub frames: usize,
+    pub mean_fps: f64,
+    pub p95_ms: f64,
+    pub worst_ms: f64,
+}
+
+impl FrameCadence {
+    pub fn measure(frames: &[std::time::Instant]) -> Option<Self> {
+        let mut intervals: Vec<f64> = frames
+            .windows(2)
+            .map(|pair| pair[1].duration_since(pair[0]).as_secs_f64() * 1000.0)
+            .collect();
+        let total: f64 = intervals.iter().sum();
+        if total <= 0.0 {
+            return None;
+        }
+        intervals.sort_by(f64::total_cmp);
+        let round = |value: f64| (value * 10.0).round() / 10.0;
+        let count = intervals.len();
+        Some(Self {
+            frames: count,
+            mean_fps: round(count as f64 * 1000.0 / total),
+            p95_ms: round(intervals[(count * 95).div_ceil(100) - 1]),
+            worst_ms: round(intervals[count - 1]),
+        })
+    }
 }
 
 #[cfg(test)]
@@ -916,6 +956,52 @@ mod tests {
             accounts: vec![],
             counts: HashMap::new(),
         }
+    }
+
+    #[test]
+    fn tab_counts_match_the_games_behind_them() {
+        let unplayed = sample_game("1", "Zelda", Source::Steam, true, false, None);
+        let mut store_played = sample_game("2", "Apex", Source::Steam, true, false, None);
+        for record in &mut store_played.records {
+            record.imported_playtime_seconds = Some(7_200);
+        }
+        let launched = sample_game("3", "Balatro", Source::Gog, true, false, Some(500));
+        let data = sample_library(vec![unplayed, store_played, launched]);
+        let summary = LibrarySummary::compute(&data, &HashSet::new(), &HashMap::new());
+        for preset in [Preset::Unplayed, Preset::ReadyToPlay, Preset::Recent] {
+            let listed = data.games.iter().filter(|g| preset.accepts(g)).count();
+            assert_eq!(summary.preset_count(preset), listed, "{}", preset.label());
+        }
+        assert_eq!(summary.preset_count(Preset::Unplayed), 1);
+    }
+
+    #[test]
+    fn hours_counted_by_a_store_and_by_bohca_are_not_added_up() {
+        let mut game = sample_game("1", "Portal", Source::Steam, true, false, None);
+        game.observed_seconds = 3_600;
+        game.records[0].imported_playtime_seconds = Some(7_200);
+        let data = sample_library(vec![game]);
+        let summary = LibrarySummary::compute(&data, &HashSet::new(), &HashMap::new());
+        assert_eq!(summary.stats.total_playtime_secs, 7_200);
+    }
+
+    #[test]
+    fn frame_cadence_reports_the_slow_frames() {
+        let start = std::time::Instant::now();
+        let at = |ms: u64| start + std::time::Duration::from_millis(ms);
+        // 99 intervals of 10 ms and a last one of 60 ms.
+        let mut frames: Vec<_> = (0..100).map(|i| at(i * 10)).collect();
+        frames.push(at(990 + 60));
+        assert_eq!(
+            FrameCadence::measure(&frames),
+            Some(FrameCadence {
+                frames: 100,
+                mean_fps: 95.2,
+                p95_ms: 10.0,
+                worst_ms: 60.0,
+            })
+        );
+        assert!(FrameCadence::measure(&frames[..1]).is_none());
     }
 
     #[test]

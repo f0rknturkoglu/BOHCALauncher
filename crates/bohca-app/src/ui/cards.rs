@@ -4,10 +4,10 @@ use crate::ui::{
     BohcaApp,
     assets::Icon,
     components::{icon_svg, provider_mark},
-    state::CardMeta,
+    state::{CardMeta, Surface, format_relative_time},
     theme::{
-        RADIUS_CARD, RADIUS_PILL, SPACE_2, SPACE_3, TEXT_BASE, TEXT_LG, TEXT_SM, ThemeTokens,
-        display_family, rgb_u8, rgba_u8,
+        RADIUS_CARD, RADIUS_CONTROL, RADIUS_SM, SPACE_2, SPACE_3, TEXT_BASE, TEXT_LG, TEXT_SM,
+        ThemeTokens, font_family, rgb_u8, rgba_u8,
     },
 };
 use bohca_core::Source;
@@ -63,7 +63,12 @@ impl BohcaApp {
     }
 
     /// Cover art, falling back to cropped hero art and finally to a typographic cover.
-    fn cover_art(&mut self, meta: &CardMeta, height: f32, theme: &ThemeTokens) -> AnyElement {
+    pub(super) fn cover_art(
+        &mut self,
+        meta: &CardMeta,
+        height: f32,
+        theme: &ThemeTokens,
+    ) -> AnyElement {
         if let Some(cover) =
             self.images
                 .get_or_request(meta.thumbnail.as_deref(), &self.worker.thumbnails, 0)
@@ -134,7 +139,7 @@ impl BohcaApp {
                             div()
                                 .w_full()
                                 .text_center()
-                                .font_family(display_family())
+                                .font_family(font_family())
                                 .text_size(TEXT_LG)
                                 .line_height(px(21.0))
                                 .font_weight(FontWeight::BOLD)
@@ -152,6 +157,16 @@ impl BohcaApp {
         if self.tag_selection_mode {
             if !self.tag_selection.remove(id) {
                 self.tag_selection.insert(id.to_owned());
+            }
+        } else if self.surface == Surface::Library && self.quick_view_fits {
+            // The first click of a pair can reflow the grid and put another card under the
+            // pointer, so only a card whose panel is already open launches.
+            let open = self.quick_view.as_deref() == Some(id);
+            if clicks >= 2 && open {
+                self.launch_game(id);
+            } else if clicks < 2 && !open {
+                self.images.drop_prefix("detail-media-", None);
+                self.quick_view = Some(id.to_owned());
             }
         } else if clicks >= 2 {
             self.launch_game(id);
@@ -181,12 +196,16 @@ impl BohcaApp {
         let launchable = installed && meta.launchable;
         let selecting = self.tag_selection_mode;
         let selected = selecting && self.tag_selection.contains(&meta.id);
-        let ring = gamepad_focused || selected;
+        let shown = group == "library-card"
+            && self.quick_view_fits
+            && self.quick_view.as_deref() == Some(meta.id.as_str());
+        let ring = gamepad_focused || selected || shown;
         let glow = self.card_glow(&meta, theme);
         let art = self.cover_art(&meta, height, theme);
         let hover_group: SharedString = format!("{group}-{position}").into();
         let favorite = meta.favorite;
-        let (click_id, menu_id, fav_id, play_id) = (
+        let (click_id, menu_id, fav_id, play_id, more_id) = (
+            meta.id.clone(),
             meta.id.clone(),
             meta.id.clone(),
             meta.id.clone(),
@@ -248,6 +267,32 @@ impl BohcaApp {
                     .opacity(0.0)
                     .group_hover(hover_group.clone(), |s| s.opacity(1.0)),
             )
+            .when_some(
+                // The hover actions take the same place.
+                format_playtime(meta.playtime_minutes).filter(|_| !shown),
+                |d, played| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .right(px(8.0))
+                            .bottom(px(8.0))
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(5.0))
+                            .h(px(24.0))
+                            .px(px(8.0))
+                            .rounded(RADIUS_SM)
+                            .bg(rgba_u8(8, 10, 14, 205))
+                            .text_size(TEXT_SM)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgba_u8(255, 255, 255, 240))
+                            .group_hover(hover_group.clone(), |s| s.opacity(0.0))
+                            .child(icon_svg(Icon::Clock, 12.0, rgba_u8(255, 255, 255, 210)))
+                            .child(played),
+                    )
+                },
+            )
             .when(!selecting, |d| {
                 d.child(
                     div()
@@ -259,7 +304,7 @@ impl BohcaApp {
                         .items_center()
                         .justify_center()
                         .size(px(32.0))
-                        .rounded(RADIUS_PILL)
+                        .rounded(RADIUS_CONTROL)
                         .bg(rgba_u8(8, 10, 14, 150))
                         .opacity(if favorite { 1.0 } else { 0.0 })
                         .group_hover(hover_group.clone(), |s| s.opacity(1.0))
@@ -285,29 +330,68 @@ impl BohcaApp {
                         )),
                 )
             })
-            .when(launchable && !selecting, |d| {
+            .when(!selecting, |d| {
                 d.child(
                     div()
-                        .id((SharedString::from(format!("{group}-play")), position))
                         .absolute()
-                        .bottom(px(10.0))
+                        .left(px(10.0))
                         .right(px(10.0))
+                        .bottom(px(10.0))
                         .flex()
+                        .flex_row()
                         .items_center()
-                        .justify_center()
-                        .size(px(42.0))
-                        .rounded(RADIUS_PILL)
-                        .bg(theme.accent)
-                        .opacity(0.0)
+                        .justify_end()
+                        .gap(px(6.0))
+                        .opacity(if shown { 1.0 } else { 0.0 })
                         .group_hover(hover_group.clone(), |s| s.opacity(1.0))
-                        .hover(move |s| s.bg(accent_hover))
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.launch_game(&play_id);
-                            cx.notify();
-                        }))
-                        .child(icon_svg(Icon::Play, 17.0, theme.accent_contrast)),
+                        .when(launchable, |d| {
+                            d.child(
+                                div()
+                                    .id((SharedString::from(format!("{group}-play")), position))
+                                    .flex()
+                                    .flex_1()
+                                    .items_center()
+                                    .justify_center()
+                                    .gap(px(6.0))
+                                    .h(px(36.0))
+                                    .rounded(RADIUS_CONTROL)
+                                    .bg(theme.accent)
+                                    .text_size(TEXT_BASE)
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme.accent_contrast)
+                                    .hover(move |s| s.bg(accent_hover))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.launch_game(&play_id);
+                                        cx.notify();
+                                    }))
+                                    .child(icon_svg(Icon::Play, 13.0, theme.accent_contrast))
+                                    .child("Play"),
+                            )
+                        })
+                        .child(
+                            div()
+                                .id((SharedString::from(format!("{group}-more")), position))
+                                .flex()
+                                .flex_shrink_0()
+                                .items_center()
+                                .justify_center()
+                                .size(px(36.0))
+                                .rounded(RADIUS_CONTROL)
+                                .bg(rgba_u8(8, 10, 14, 175))
+                                .hover(|s| s.bg(rgba_u8(8, 10, 14, 235)))
+                                .cursor_pointer()
+                                .on_click(cx.listener(
+                                    move |this, event: &gpui::ClickEvent, _, cx| {
+                                        cx.stop_propagation();
+                                        this.context_menu =
+                                            Some((more_id.clone(), event.position()));
+                                        cx.notify();
+                                    },
+                                ))
+                                .child(icon_svg(Icon::More, 16.0, rgba_u8(255, 255, 255, 235))),
+                        ),
                 )
             })
             .when(selecting, |d| {
@@ -317,7 +401,7 @@ impl BohcaApp {
                         .top(px(10.0))
                         .left(px(10.0))
                         .size(px(24.0))
-                        .rounded(RADIUS_PILL)
+                        .rounded(RADIUS_SM)
                         .flex()
                         .items_center()
                         .justify_center()
@@ -356,10 +440,9 @@ impl BohcaApp {
                     .flex()
                     .flex_row()
                     .items_center()
-                    .justify_between()
                     .gap(SPACE_2)
                     .child(stores)
-                    .when_some(format_playtime(meta.playtime_minutes), |d, played| {
+                    .when_some(meta.last_played.map(format_relative_time), |d, played| {
                         d.child(
                             div()
                                 .flex_shrink_0()
@@ -537,7 +620,7 @@ impl BohcaApp {
                                     .justify_center()
                                     .flex_shrink_0()
                                     .size(px(40.0))
-                                    .rounded(RADIUS_PILL)
+                                    .rounded(RADIUS_CONTROL)
                                     .bg(theme.accent)
                                     .opacity(0.0)
                                     .group_hover(hover_group, |s| s.opacity(1.0))
