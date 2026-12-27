@@ -12,16 +12,18 @@ pub mod activity;
 pub mod autostart;
 pub mod game_watcher;
 pub mod gamepad;
+pub mod launch_screen;
 pub mod process_monitor;
 pub mod save_backup;
 pub mod save_places;
 pub mod single_instance;
 pub mod tray;
 
-pub use activity::awake_ms;
+pub use activity::{awake_ms, return_unused_memory};
 pub use autostart::{set_start_with_windows, starts_with_windows};
 pub use game_watcher::GameWatcher;
 pub use gamepad::{GamepadAction, GamepadNavigator, GamepadState, NavDirection, poll_controller};
+pub use launch_screen::{LaunchScreen, wake_graphics};
 pub use process_monitor::{PlayProgress, observe_game, place_of_executable, runs_since};
 pub use save_backup::{
     SaveSnapshot, create_backup, delete_backup, format_size, list_backups, restore_backup,

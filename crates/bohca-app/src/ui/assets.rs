@@ -13,7 +13,7 @@ use std::{
 };
 
 pub const MAX_GRID_TEXTURES: usize = 192;
-pub const MAX_TEXTURE_BYTES: usize = 96 * 1024 * 1024;
+pub const MAX_TEXTURE_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_DETAIL_MEDIA_TEXTURES: usize = 32;
 pub const MAX_DETAIL_MEDIA_BYTES: usize = 48 * 1024 * 1024;
 pub const MAX_UPLOADS_PER_FRAME: usize = 6;

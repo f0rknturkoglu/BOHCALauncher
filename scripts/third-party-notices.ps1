@@ -17,8 +17,9 @@ foreach($notice in 'icons\README.md','icons\LICENSE-Phosphor.txt','fonts\README.
     if(!(Test-Path -LiteralPath $noticePath)){throw "Required bundled-asset notice missing: $notice"}
     [void]$text.AppendLine([IO.File]::ReadAllText($noticePath))
 }
-foreach($package in $metadata.packages | Where-Object source | Sort-Object name,version){
-    [void]$text.AppendLine("`n========================================`n$($package.name) $($package.version)`nLicense: $($package.license)`nSource: $($package.repository)")
+# Changed copies of GPUI crates in vendor\ are third-party too, but have no registry source.
+foreach($package in $metadata.packages | Where-Object {$_.source -or $_.manifest_path -match '[\\/]vendor[\\/]'} | Sort-Object name,version){
+    [void]$text.AppendLine("`n========================================`n$($package.name) $($package.version)`nLicense: $($package.license)`nSource: $($package.repository)$(if(!$package.source){' (changed by BOHCA, see vendor/README.md in its source)'})")
     $directory=Split-Path $package.manifest_path -Parent
     $licenses=Get-ChildItem -LiteralPath $directory -Recurse -File | Where-Object {
         $_.Extension -notin @('.ttf','.otf','.woff','.woff2','.png','.jpg','.rs') -and

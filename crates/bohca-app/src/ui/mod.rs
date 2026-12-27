@@ -47,8 +47,8 @@ use bohca_core::{
 };
 use bohca_metadata::{GameMediaBundle, cache::CacheReport};
 use bohca_platform_windows::{
-    DataPaths, GamepadAction, GamepadNavigator, PackagedApp, StorageContext, SystemThemeInfo,
-    TrayEvent, TrayIcon, query_system_theme,
+    DataPaths, GamepadAction, GamepadNavigator, LaunchScreen, PackagedApp, StorageContext,
+    SystemThemeInfo, TrayEvent, TrayIcon, query_system_theme,
 };
 use gpui::{
     App, Context, Entity, FocusHandle, Focusable, KeyBinding, ListAlignment, ListState,
@@ -102,6 +102,7 @@ pub struct AppLaunchConfig {
     pub launch_started: Instant,
     pub fps_override: Option<FrameRate>,
     pub start_in_tray: bool,
+    pub launch_screen: Option<LaunchScreen>,
 }
 
 pub struct BohcaApp {
@@ -285,8 +286,12 @@ pub struct BohcaApp {
     tray: Option<TrayIcon>,
     tray_rx: mpsc::Receiver<TrayEvent>,
     tray_explained: bool,
+    /// Covers the start until the first frame is on screen.
+    launch_screen: Option<LaunchScreen>,
     /// The window is hidden, so nothing is drawn and events must be handled elsewhere.
     in_tray: bool,
+    /// Windows was asked to hide the window and has not done it yet.
+    hiding: bool,
     native_window: isize,
     starts_with_windows: bool,
     /// Controllers are only read while BOHCA is in front, never while a game is.
@@ -327,6 +332,7 @@ impl BohcaApp {
             launch_started,
             fps_override,
             start_in_tray,
+            launch_screen,
         } = config;
 
         let initial_appearance = window.appearance();
@@ -586,10 +592,10 @@ impl BohcaApp {
         };
 
         let weak_close = cx.entity().downgrade();
-        window.on_window_should_close(cx, move |window, cx| {
+        window.on_window_should_close(cx, move |_, cx| {
             weak_close
                 .update(cx, |app, _| {
-                    let hidden = app.settings.close_to_tray && app.hide_to_tray(window);
+                    let hidden = app.settings.close_to_tray && app.hide_to_tray();
                     if !hidden {
                         app.tray = None;
                     }
@@ -764,7 +770,9 @@ impl BohcaApp {
             tray,
             tray_rx,
             tray_explained: false,
+            launch_screen,
             in_tray: start_in_tray,
+            hiding: false,
             native_window,
             starts_with_windows: false,
             window_minimized,
@@ -782,6 +790,7 @@ impl BohcaApp {
             _smoke_task: smoke_task,
         };
         app.drain_worker_events(Some(window), cx);
+        crate::startup_step(launch_started, "interface built");
         app
     }
 
@@ -789,7 +798,7 @@ impl BohcaApp {
     fn wake(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         while let Ok(event) = self.tray_rx.try_recv() {
             match event {
-                TrayEvent::Open => self.leave_tray(window),
+                TrayEvent::Open => self.leave_tray(window, cx),
                 TrayEvent::Quit => {
                     self.tray = None;
                     cx.quit();
@@ -804,7 +813,7 @@ impl BohcaApp {
     }
 
     /// Returns false when there is no icon to come back with.
-    fn hide_to_tray(&mut self, window: &mut Window) -> bool {
+    fn hide_to_tray(&mut self) -> bool {
         let Some(tray) = self.tray.as_ref().filter(|tray| tray.is_shown()) else {
             return false;
         };
@@ -817,13 +826,15 @@ impl BohcaApp {
         }
         self.in_tray = true;
         self.window_minimized.store(true, Ordering::Relaxed);
-        self.images.drop_all(Some(window));
         bohca_platform_windows::hide_window(self.native_window);
+        self.hiding = true;
         true
     }
 
-    fn leave_tray(&mut self, window: &Window) {
+    fn leave_tray(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.in_tray = false;
+        self.hiding = false;
+        cx.notify();
         bohca_platform_windows::show_window(self.native_window);
         window.activate_window();
     }
@@ -1347,6 +1358,9 @@ impl BohcaApp {
                         }
                     }
                     let initial = !self.loaded;
+                    if !self.loaded {
+                        crate::startup_step(self.started, "library received");
+                    }
                     self.loaded = true;
                     self.refresh_summary();
                     self.refilter();
@@ -1834,12 +1848,22 @@ impl Render for BohcaApp {
                 elapsed_ms = self.started.elapsed().as_millis() as u64,
                 "GPUI first frame"
             );
+            if let Some(screen) = self.launch_screen.take() {
+                window.on_next_frame(move |_, _| drop(screen));
+            }
         }
         if let Some(frames) = &mut self.perf.frames {
             frames.push(Instant::now());
         }
         // A second start of BOHCA shows the window without asking this one.
-        if self.in_tray && bohca_platform_windows::window_is_visible(self.native_window) {
+        let hidden = self.in_tray && !bohca_platform_windows::window_is_visible(self.native_window);
+        if hidden {
+            self.hiding = false;
+            self.images.drop_all(Some(window));
+            if let Some(backdrop) = self.backdrop.take() {
+                self.images.retire(backdrop.image);
+            }
+        } else if !self.hiding {
             self.in_tray = false;
         }
         let in_front = window.is_window_active() && !self.in_tray;
@@ -1850,6 +1874,13 @@ impl Render for BohcaApp {
             self.refresh_theme(appearance, cx);
         }
         self.images.flush_gpu_drops(window);
+        let root = div().id("bohca-root").size_full();
+        if hidden {
+            // GPUI draws a few frames once the window is hidden. Without artwork in them,
+            // the graphics card gives that memory back.
+            bohca_platform_windows::return_unused_memory();
+            return root;
+        }
         self.images.begin_frame(&self.worker.thumbnails);
         self.poll_gamepad(in_front, cx);
         self.drain_worker_events(Some(window), cx);
@@ -1963,9 +1994,7 @@ impl Render for BohcaApp {
             .render_screenshot_lightbox(&theme, window, cx)
             .map(IntoElement::into_any_element);
 
-        div()
-            .id("bohca-root")
-            .relative()
+        root.relative()
             .key_context("BohcaApp")
             .track_focus(&self.focus_handle(cx))
             .on_action(cx.listener(Self::on_focus_search))
@@ -1993,7 +2022,6 @@ impl Render for BohcaApp {
                     }
                 }),
             )
-            .size_full()
             .font_family(font_family())
             .bg(shell_theme.panel_fill)
             .text_color(theme.text)

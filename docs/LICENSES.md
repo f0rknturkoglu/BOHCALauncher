@@ -32,6 +32,12 @@ official sites. Their source URLs are listed in the provider asset README; they
 are not relicensed under the PlayniteExtensions MIT notice. Packaging includes
 this separate provenance in its bundled asset notices.
 
+## Changed GPUI crates
+
+`vendor/` holds two GPUI 0.3.0 crates by Zed Industries, Inc. with small changes, under
+their Apache-2.0 licence, whose text is kept in each folder. `vendor/README.md` names the
+changes, and changed places carry a `BOHCA:` comment. `third-party-notices.ps1` includes both.
+
 ## 0.6.2 interface icons and design references
 
 Interface icons are unchanged Phosphor Icons SVGs (MIT), and the interface font is

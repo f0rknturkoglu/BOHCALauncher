@@ -85,7 +85,7 @@ listed for completeness and are not targets.
 
 ### Where BOHCA is behind
 
-1. **Nobody can install it.** There is no public release, installer, updater or CI.
+1. **Nobody can install it.** There is no public release, installer or updater.
    All nine launchers above have a download.
 2. **Playtime is incomplete.** Games are followed wherever they were started and across
    a BOHCA restart (steps 1.1 to 1.4), but this is not confirmed with real store games yet.
@@ -100,6 +100,8 @@ BOHCA was measured on 2026-12-27 with a release build on Windows 11, an Intel
 i7-7700HQ, 32 GB RAM and a 2017 laptop GPU (GTX 1050 Ti / HD 630), on isolated library
 copies in offline mode. Memory is the Windows working set.
 
+Before step 1.9:
+
 | BOHCA 0.6.3 | Result | Runs |
 | --- | ---: | ---: |
 | Executable | 27.8 MiB | — |
@@ -108,6 +110,27 @@ copies in offline mode. Memory is the Windows working set.
 | Memory after scrolling about 150 of 1,000 covers in the grid | 239 MiB peak, 231 MiB after 12 s | 1 |
 | Memory after scrolling about 80 of 1,000 games in the list | 163 MiB, not released after 12 s | 1 |
 | Idle CPU, share of one core | about 1–3 % | 8 s samples |
+
+After step 1.9, same PC, 1,000 games, on 2026-12-28:
+
+| | Before | After | Runs after |
+| --- | ---: | ---: | ---: |
+| Idle CPU, share of one core, from processor cycles | 1.35 % | 0.05–0.07 % | 7 of 8 |
+| First BOHCA window on screen | 1.1–1.4 s | about 0.3 s | 5 |
+| Library on screen | 1.1–1.4 s | 1.0–1.1 s | 5 |
+| Memory peak while scrolling the cover grid | 242–253 MiB | 178–196 MiB | 5 |
+| Memory in the tray after browsing | not measured | 91–93 MiB | 2 |
+
+- One idle run of eight showed 0.37 %. It did not come back in ten more runs, and its
+  cause is not known.
+- **Why the library still takes a second:** this laptop has two graphics cards, and Windows
+  wakes the sleeping one before any program can draw, even with the other card or in
+  software. That alone took about 0.9 s of the 1.0 s. With the card already partly awake the
+  library was there after 0.56 s (1 run). BOHCA now starts the wake-up first thing, and shows
+  a launch screen if the start takes longer than 120 ms.
+- Scrolling was not slowed down: old and new builds alternated at 68 frames per second while
+  other programs used the graphics card. The 120 frames per second below were measured with
+  the PC to itself and have not been repeated.
 
 What rivals publish about themselves:
 
@@ -121,13 +144,13 @@ These are **not** a ranking: hardware, operating system, memory metric and libra
 differ. Reading them carefully:
 
 - BOHCA is small on disk and light before browsing.
-- **Idle CPU is a clear gap.** The two GPUI rivals report 0.1 % or less.
+- Idle CPU is now level with the two GPUI rivals, which report 0.1 % or less.
 - **Opening is probably slower** than Heronite's, though its hardware is not stated.
-- Memory grows while browsing and is kept afterwards.
+- Memory grows while browsing, within a fixed limit, and is given back in the tray.
 - Scrolling is smooth. With the measurement repaired (step 1.8), 1,000 covers scrolled
   at 120 frames per second on a 120 Hz display: 95 % of frames came within 9.3 ms and
-  the slowest took 11 ms (2 runs, offline copy). Memory peaked at 248 MiB, above the
-  200 MiB budget of step 1.9.
+  the slowest took 11 ms (2 runs, offline copy). Memory peaked at 248 MiB
+  before step 1.9.
 
 ## Phases
 
@@ -146,9 +169,9 @@ Fix what would lose a new user's trust on day one, then let them have the app.
 | 1.4 | ✅ Separate idle time; survive a restart | M | A session is saved every ten seconds and continues after a restart if the same game still runs. Ten minutes without input are noted as idle and stay part of the playtime. Schema 10 |
 | 1.5 | ✅ Start with Windows, to the tray | S | Off by default. The tray icon never appeared before; it now opens BOHCA and offers to quit |
 | 1.6 | ✅ Find saves reliably | M | Uses the Ludusavi Manifest (about 13,000 games with saves on Windows), matched by Steam or GOG id, then by title. The list is downloaded, never bundled, because PCGamingWiki content is licensed for non-commercial use. Restoring first keeps a copy of the current saves. Saves in the Windows registry are reported but not backed up |
-| 1.7 | ◐ Continuous checks on GitHub | S | Format, clippy and tests on every push, in `.github/workflows/checks.yml`. Written; the first run on GitHub is still to be confirmed |
+| 1.7 | ✅ Continuous checks on GitHub | S | Format, clippy and tests on every push, in `.github/workflows/checks.yml`. The first run passed |
 | 1.8 | ✅ Repair performance measurement | S | `--smoke-scroll` opens the cover grid and logs frame times; `measure-windows.ps1` refuses a run that showed no covers and fails when a given budget is exceeded |
-| 1.9 | Meet the performance budget | M | On the PC above: idle CPU at most 0.1 % of a core, window within 500 ms, at most 200 MiB while browsing 1,000 games, artwork memory released in the tray. Stricter than the 250 MiB accepted in 0.6.2 |
+| 1.9 | ✅ Meet the performance budget | M | On the PC above: idle CPU at most 0.1 % of a core, window within 500 ms, at most 200 MiB while browsing 1,000 games, artwork memory released in the tray. What appears within 500 ms is a small launch screen; the library itself takes 1.0 to 1.1 s there, see "Performance". Needs two changed GPUI crates in `vendor/` |
 | 1.10 | Per-user installer, portable ZIP, checksums | M | No administrator rights |
 | 1.11 | Signed update check | M | Off-switch included; sends no library data |
 

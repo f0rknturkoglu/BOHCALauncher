@@ -23,7 +23,7 @@ const BLUR_PASSES: usize = 3;
 pub(super) struct Backdrop {
     source: PathBuf,
     dark: bool,
-    image: Arc<RenderImage>,
+    pub(super) image: Arc<RenderImage>,
 }
 
 impl BohcaApp {

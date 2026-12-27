@@ -10,13 +10,16 @@ param(
     # Budgets: 0 leaves a value unchecked, anything above it fails the run.
     [double]$MaxFirstFrameMs=0,
     [double]$MaxWorkingSetMiB=0,
-    [double]$MaxP95FrameMs=0
+    [double]$MaxP95FrameMs=0,
+    # Share of one core between seconds 6 and 12 of a run without scrolling.
+    [double]$MaxIdleCpuPercent=0
 )
 $ErrorActionPreference='Stop'
 $repo=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $exe=[IO.Path]::GetFullPath($Binary)
 if(!(Test-Path -LiteralPath $exe)){throw 'Build the native release binary first'}
 $oldLog=$env:RUST_LOG
+$cyclesPerSecond=1e6*(Get-ItemPropertyValue -LiteralPath 'HKLM:\HARDWARE\DESCRIPTION\System\CentralProcessor\0' -Name '~MHz')
 $results=@();$failures=@()
 if(!('BohcaWindowMetrics' -as [type])){
     Add-Type @'
@@ -47,6 +50,12 @@ public static class BohcaWindowMetrics {
         var mode=new DisplayMode{Size=(ushort)Marshal.SizeOf<DisplayMode>()};
         return EnumDisplaySettings(info.Device,-1,ref mode)?mode.Frequency:0;
     }
+    // CPU time is counted in steps of 15.6 ms, too coarse for an idle program. Cycles are exact.
+    [DllImport("kernel32.dll")] static extern bool QueryProcessCycleTime(IntPtr process, out ulong cycles);
+    public static double Cycles(IntPtr process) {
+        ulong cycles;
+        return QueryProcessCycleTime(process,out cycles)?cycles:0;
+    }
 }
 '@
 }
@@ -55,12 +64,12 @@ try {
     foreach($count in $Counts){
         $data=[IO.Path]::GetFullPath((Join-Path $FixtureRoot "$count"))
         if(!(Test-Path -LiteralPath (Join-Path $data 'library.sqlite3'))){throw 'Generate isolated benchmark fixtures with the database benchmark --export-dir target\bench-fixtures first'}
-        $flag=if($Scroll){'--smoke-scroll'}else{'--smoke-ui'}
+        $flags=@(if($Scroll){'--smoke-scroll'}else{'--smoke-seconds','13'})
         $timer=[Diagnostics.Stopwatch]::StartNew()
         # GPUI draws nothing in a hidden window, so the window has to be on screen.
-        $process=Start-Process -FilePath $exe -ArgumentList @($flag,'--fps',[string]$Fps,'--data-dir',('"'+$data+'"')) -WindowStyle Normal -PassThru
+        $process=Start-Process -FilePath $exe -ArgumentList ($flags+@('--fps',[string]$Fps,'--data-dir',('"'+$data+'"'))) -WindowStyle Normal -PassThru
         $createdUtc=$process.StartTime.ToUniversalTime()
-        $ready=$null;$working=$null;$private=$null;$peak=0.;$width=$null;$height=$null;$displayHz=$null
+        $ready=$null;$working=$null;$private=$null;$peak=0.;$width=$null;$height=$null;$displayHz=$null;$idleFrom=$null;$idleCpu=$null
         while(!$process.HasExited -and $timer.Elapsed.TotalSeconds -lt 20){
             $sample=Get-Process -Id $process.Id -ErrorAction SilentlyContinue
             if($sample){
@@ -72,6 +81,9 @@ try {
                 }
                 # Sample a steady window; never use the closing/resized HWND's lower memory.
                 if($timer.Elapsed.TotalSeconds -ge 4 -and $timer.Elapsed.TotalSeconds -lt 6){$working=[math]::Round($sample.WorkingSet64/1MB,1);$private=[math]::Round($sample.PrivateMemorySize64/1MB,1)}
+                $seconds=$timer.Elapsed.TotalSeconds
+                if(!$Scroll -and $null -eq $idleFrom -and $seconds -ge 6){$idleFrom=@($seconds,[BohcaWindowMetrics]::Cycles($process.Handle))}
+                if($idleFrom -and $null -eq $idleCpu -and $seconds -ge 12){$idleCpu=[math]::Round(100*([BohcaWindowMetrics]::Cycles($process.Handle)-$idleFrom[1])/(($seconds-$idleFrom[0])*$cyclesPerSecond),3)}
                 $peak=[math]::Max($peak,$sample.WorkingSet64/1MB)
             }
             Start-Sleep -Milliseconds 100
@@ -92,9 +104,9 @@ try {
         if(!$first -or !$complete){throw 'Current process did not record first-frame and completed-smoke evidence'}
         $cadence=$lines | Where-Object {$_ -match 'GPUI scroll measurement'} | Select-Object -Last 1
         if($Scroll -and $count -gt 0 -and (!$cadence -or (& $read $complete 'visible_cards_max') -lt 1)){throw 'The scroll run never showed covers, so it measured nothing'}
-        $row=[pscustomobject]@{Games=$count;Mode=if($Scroll){'scroll'}else{'idle'};TargetFps=$Fps;DisplayHz=$displayHz;Width=$width;Height=$height;WindowReadyMs=$ready;FirstFrameMs=(& $read $first 'elapsed_ms');WorkingSetMiB=$working;PrivateMiB=$private;PeakWorkingSetMiB=[math]::Round($peak,1);MeanFps=(& $read $cadence 'mean_fps');P95FrameMs=(& $read $cadence 'p95_frame_ms');WorstFrameMs=(& $read $cadence 'worst_frame_ms');VisibleCovers=(& $read $complete 'visible_cards_max');Exit=$process.ExitCode}
+        $row=[pscustomobject]@{Games=$count;Mode=if($Scroll){'scroll'}else{'idle'};TargetFps=$Fps;DisplayHz=$displayHz;Width=$width;Height=$height;WindowReadyMs=$ready;FirstFrameMs=(& $read $first 'elapsed_ms');WorkingSetMiB=$working;PrivateMiB=$private;PeakWorkingSetMiB=[math]::Round($peak,1);IdleCpuPercent=$idleCpu;MeanFps=(& $read $cadence 'mean_fps');P95FrameMs=(& $read $cadence 'p95_frame_ms');WorstFrameMs=(& $read $cadence 'worst_frame_ms');VisibleCovers=(& $read $complete 'visible_cards_max');Exit=$process.ExitCode}
         $results+=$row;$row | ConvertTo-Json -Compress | Write-Host
-        foreach($check in @(@('FirstFrameMs',$MaxFirstFrameMs),@('PeakWorkingSetMiB',$MaxWorkingSetMiB),@('P95FrameMs',$MaxP95FrameMs))){
+        foreach($check in @(@('FirstFrameMs',$MaxFirstFrameMs),@('PeakWorkingSetMiB',$MaxWorkingSetMiB),@('P95FrameMs',$MaxP95FrameMs),@('IdleCpuPercent',$MaxIdleCpuPercent))){
             $name,$limit=$check
             if($limit -gt 0 -and $row.$name -gt $limit){$failures+="$count games: $name $($row.$name) is above $limit"}
         }

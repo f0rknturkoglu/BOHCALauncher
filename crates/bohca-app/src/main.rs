@@ -5,7 +5,7 @@ mod worker;
 use anyhow::{Context, Result};
 use bohca_platform_windows::DataPaths;
 use gpui::{AppContext, Bounds, TaskExt, TitlebarOptions, WindowBounds, WindowOptions, px, size};
-use std::{path::PathBuf, sync::Arc};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 use tokio::sync::Notify;
 use tracing_subscriber::EnvFilter;
 
@@ -14,6 +14,15 @@ fn main() {
         eprintln!("BOHCA could not start: {error:#}");
         std::process::exit(1);
     }
+}
+
+/// Logs how far the start has come. Read with `RUST_LOG=bohca=debug`.
+fn startup_step(started: std::time::Instant, step: &str) {
+    tracing::debug!(
+        elapsed_ms = started.elapsed().as_millis() as u64,
+        step,
+        "Startup"
+    );
 }
 
 fn start() -> Result<()> {
@@ -161,12 +170,19 @@ fn start() -> Result<()> {
         None
     };
 
+    bohca_platform_windows::wake_graphics();
+    // Most starts are quicker than this and never show it.
+    let launch_screen = (!start_in_tray)
+        .then(|| bohca_platform_windows::LaunchScreen::show_after(Duration::from_millis(120)));
+
     let wakeup = Arc::new(Notify::new());
     let wakeup_cb = {
         let notify = wakeup.clone();
         Arc::new(move || notify.notify_one())
     };
+    startup_step(launch_started, "ready to start the worker");
     let worker = worker::Worker::start(paths.clone(), wakeup_cb)?;
+    startup_step(launch_started, "worker started");
     let smoke_options = ui::SmokeOptions {
         enabled: smoke,
         scroll: smoke_scroll,
@@ -177,6 +193,7 @@ fn start() -> Result<()> {
     gpui_platform::application()
         .with_assets(ui::BohcaAssets)
         .run(move |cx: &mut gpui::App| {
+            startup_step(launch_started, "GPUI ready");
             ui::bind_keys(cx);
             cx.on_window_closed(|cx, _window_id| {
                 if cx.windows().is_empty() {
@@ -201,6 +218,7 @@ fn start() -> Result<()> {
             };
 
             cx.open_window(options, move |window, cx| {
+                startup_step(launch_started, "window created");
                 cx.new(move |cx| {
                     ui::BohcaApp::new(
                         ui::AppLaunchConfig {
@@ -211,6 +229,7 @@ fn start() -> Result<()> {
                             launch_started,
                             fps_override,
                             start_in_tray,
+                            launch_screen,
                         },
                         window,
                         cx,

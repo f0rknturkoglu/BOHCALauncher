@@ -61,6 +61,20 @@ fn since_last_input() -> Duration {
     Duration::from_millis(u64::from(now.wrapping_sub(info.dwTime)))
 }
 
+/// Hands freed memory back to Windows, which otherwise keeps it for this program's next use.
+pub fn return_unused_memory() {
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::Memory::{GetProcessHeap, HEAP_FLAGS, HeapCompact};
+        // SAFETY: the process heap always exists, and compacting moves nothing that is in use.
+        unsafe {
+            if let Ok(heap) = GetProcessHeap() {
+                HeapCompact(heap, HEAP_FLAGS(0));
+            }
+        }
+    }
+}
+
 /// Milliseconds this PC has been running since it started, without the time it slept.
 #[cfg(windows)]
 pub fn awake_ms() -> Option<i64> {

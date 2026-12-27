@@ -171,3 +171,22 @@ Codex içindeki terminalde uygulamanın kendi sürümleri öne geçebilir.
 
 Kurulum için bekleyen manuel işlem yoktur. Ajan sağlayıcı oturum açma adımları
 kullanıcıya aittir; [ajan kılavuzuna](AGENT-HARNESS.md) bakın.
+
+## Değiştirilmiş GPUI kopyaları
+
+`vendor/`, GPUI 0.3.0'ın iki Windows paketinin küçük değişiklikler içeren kopyalarını tutar.
+Nedenleri ve GPUI güncellenirken yapılacaklar `vendor/README.md` dosyasındadır. Çalışma alanına
+dahil değildir; çizim beklemesinin testi ayrıca çalıştırılır:
+
+```powershell
+cargo test --locked -p gpui_platform_windows --lib -- frames_stop
+```
+
+Başarım bütçeleri, bilgisayar başka iş yapmıyorken ve `target\bench-fixtures` hazırken
+denetlenir. Bu örnek kitaplıklarda kapak yoktur. Bellek bütçesi için `-FixtureRoot` ile,
+kapakları olan bir kitaplığın kopyasını içeren klasör verilir:
+
+```powershell
+.\scripts\measure-windows.ps1 -Counts 2000 -MaxIdleCpuPercent 0.1
+.\scripts\measure-windows.ps1 -Counts 1000 -FixtureRoot <klasör> -Scroll -MaxWorkingSetMiB 200
+```
