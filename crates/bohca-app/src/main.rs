@@ -1,10 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-mod frame_pacing;
 mod ui;
 mod worker;
+
 use anyhow::{Context, Result};
 use bohca_platform_windows::DataPaths;
-use std::path::PathBuf;
+use gpui::{AppContext, Bounds, TaskExt, TitlebarOptions, WindowBounds, WindowOptions, px, size};
+use std::{path::PathBuf, sync::Arc};
+use tokio::sync::Notify;
 use tracing_subscriber::EnvFilter;
 
 fn main() {
@@ -13,6 +15,7 @@ fn main() {
         std::process::exit(1);
     }
 }
+
 fn start() -> Result<()> {
     let launch_started = std::time::Instant::now();
     let mut data_dir = None;
@@ -22,8 +25,9 @@ fn start() -> Result<()> {
     let mut diagnose = false;
     let mut scan_local = false;
     let mut fps_override = None;
-    let mut frame_latency = None;
-    let mut present_mode = None;
+    let mut _frame_latency = None;
+    let mut _present_mode = None;
+
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -56,12 +60,12 @@ fn start() -> Result<()> {
                     .parse()
                     .context("Invalid frame latency")?;
                 anyhow::ensure!((1..=3).contains(&value), "Frame latency must be 1–3");
-                frame_latency = Some(value);
+                _frame_latency = Some(value);
             }
             "--present-mode" => {
-                present_mode = Some(match args.next().as_deref() {
-                    Some("vsync") => eframe::wgpu::PresentMode::AutoVsync,
-                    Some("immediate") => eframe::wgpu::PresentMode::AutoNoVsync,
+                _present_mode = Some(match args.next().as_deref() {
+                    Some("vsync") => "vsync",
+                    Some("immediate") => "immediate",
                     _ => anyhow::bail!("--present-mode needs vsync or immediate"),
                 });
             }
@@ -74,6 +78,7 @@ fn start() -> Result<()> {
             _ => anyhow::bail!("Unknown argument: {arg}"),
         }
     }
+
     let paths = DataPaths::resolve(data_dir)?;
     paths.create()?;
     let log = tracing_appender::rolling::daily(&paths.logs, "bohca.log");
@@ -86,7 +91,8 @@ fn start() -> Result<()> {
         .with_ansi(false)
         .with_writer(writer)
         .init();
-    tracing::info!(version = env!("CARGO_PKG_VERSION"), "BOHCA starting");
+    tracing::info!(version = env!("CARGO_PKG_VERSION"), "BOHCA starting (GPUI)");
+
     if diagnose || scan_local {
         let mut db = bohca_database::Database::open(&paths.database)?;
         if scan_local {
@@ -124,6 +130,7 @@ fn start() -> Result<()> {
         );
         return Ok(());
     }
+
     let _instance_guard = if !smoke && !diagnose && !scan_local {
         match bohca_platform_windows::acquire_single_instance(
             "Local\\BOHCALauncher_SingleInstance_Mutex",
@@ -138,67 +145,64 @@ fn start() -> Result<()> {
     } else {
         None
     };
-    let mut options = eframe::NativeOptions {
-        renderer: eframe::Renderer::Wgpu,
-        multisampling: 4,
-        viewport: eframe::egui::ViewportBuilder::default()
-            .with_inner_size([1280., 820.])
-            .with_min_inner_size([880., 600.])
-            .with_app_id("org.bohca.launcher"),
-        ..Default::default()
+
+    let wakeup = Arc::new(Notify::new());
+    let wakeup_cb = {
+        let notify = wakeup.clone();
+        Arc::new(move || notify.notify_one())
     };
-    #[cfg(windows)]
-    {
-        // Use the same project ICO as the executable and all sign-in HWNDs.
-        let icon = image::load_from_memory(include_bytes!(concat!(env!("OUT_DIR"), "/bohca.ico")))
-            .context("Decode BOHCA window icon")?
-            .to_rgba8();
-        options.viewport = options.viewport.with_icon(eframe::egui::IconData {
-            width: icon.width(),
-            height: icon.height(),
-            rgba: icon.into_raw(),
+    let worker = worker::Worker::start(paths.clone(), wakeup_cb)?;
+    let smoke_options = ui::SmokeOptions {
+        enabled: smoke,
+        scroll: smoke_scroll,
+        review: smoke_review,
+    };
+
+    gpui_platform::application()
+        .with_assets(ui::BohcaAssets)
+        .run(move |cx: &mut gpui::App| {
+            ui::bind_keys(cx);
+            cx.on_window_closed(|cx, _window_id| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
+            })
+            .detach();
+
+            let bounds = Bounds::centered(None, size(px(1280.0), px(820.0)), cx);
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                titlebar: Some(TitlebarOptions {
+                    title: Some("BOHCA Launcher".into()),
+                    appears_transparent: true,
+                    ..Default::default()
+                }),
+                focus: true,
+                show: true,
+                app_id: Some("org.bohca.launcher".into()),
+                window_min_size: Some(size(px(880.0), px(600.0))),
+                ..Default::default()
+            };
+
+            cx.open_window(options, move |window, cx| {
+                cx.new(move |cx| {
+                    ui::BohcaApp::new(
+                        ui::AppLaunchConfig {
+                            worker,
+                            wakeup,
+                            paths,
+                            smoke: smoke_options,
+                            launch_started,
+                            fps_override,
+                        },
+                        window,
+                        cx,
+                    )
+                })
+            })
+            .detach_and_log_err(cx);
+            cx.activate(true);
         });
-    }
-    if let Some(latency) = frame_latency {
-        options.wgpu_options.surface.desired_maximum_frame_latency = Some(latency);
-    }
-    if let Some(mode) = present_mode {
-        options.wgpu_options.surface.present_mode = mode;
-    }
-    if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut options.wgpu_options.wgpu_setup {
-        // Windows measurements favor DX12; retain wgpu's explicit environment override.
-        setup.instance_descriptor.backends =
-            eframe::wgpu::Backends::from_env().unwrap_or(eframe::wgpu::Backends::DX12);
-        // This renders the launcher, not the launched games. On hybrid laptops,
-        // preferring the discrete GPU can stall Present across adapters (30 FPS
-        // on the measured GTX 1050 Ti / HD 630 system). Prefer the integrated
-        // adapter for the UI; retain wgpu's explicit diagnostic/user override.
-        setup.power_preference = eframe::wgpu::PowerPreference::from_env()
-            .unwrap_or(eframe::wgpu::PowerPreference::LowPower);
-        let descriptor = setup.device_descriptor.clone();
-        setup.device_descriptor = std::sync::Arc::new(move |adapter| {
-            let mut d = descriptor(adapter);
-            d.memory_hints = eframe::wgpu::MemoryHints::MemoryUsage;
-            d
-        });
-    }
-    eframe::run_native(
-        "BOHCA Launcher",
-        options,
-        Box::new(move |cc| {
-            Ok(Box::new(ui::App::new(
-                cc,
-                paths,
-                ui::SmokeOptions {
-                    enabled: smoke,
-                    scroll: smoke_scroll,
-                    review: smoke_review,
-                },
-                launch_started,
-                fps_override,
-            )?))
-        }),
-    )
-    .map_err(|error| anyhow::anyhow!("Native window/renderer initialization failed: {error}"))?;
+
     Ok(())
 }

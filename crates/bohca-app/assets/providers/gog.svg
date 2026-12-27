@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="gog-bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#9333EA"/>
+      <stop offset="100%" stop-color="#5B21B6"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="56" height="56" rx="14" fill="url(#gog-bg)" stroke="#C084FC" stroke-opacity="0.45" stroke-width="1.5"/>
+  <!-- Clean geometric stylized G-O-G vector glyph -->
+  <rect x="12" y="18" width="11" height="11" rx="2.5" stroke="#FFFFFF" stroke-width="3.2"/>
+  <path d="M23 29V33.5C23 35.4 21.4 37 19.5 37H14" stroke="#FFFFFF" stroke-width="3.2" stroke-linecap="round"/>
+  <rect x="27" y="18" width="10" height="11" rx="3" stroke="#FFFFFF" stroke-width="3.2"/>
+  <rect x="41" y="18" width="11" height="11" rx="2.5" stroke="#FFFFFF" stroke-width="3.2"/>
+  <path d="M52 29V33.5C52 35.4 50.4 37 48.5 37H43" stroke="#FFFFFF" stroke-width="3.2" stroke-linecap="round"/>
+  <!-- Subtle underline accent bar -->
+  <rect x="16" y="43.5" width="32" height="3.5" rx="1.75" fill="#E9D5FF"/>
+</svg>

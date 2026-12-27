@@ -4,7 +4,6 @@ use bohca_core::*;
 use bohca_database::{Database, health};
 use bohca_metadata::{ProviderMatch, Providers};
 use bohca_platform_windows::{self as platform, DataPaths, PackagedApp};
-use eframe::egui;
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
@@ -25,6 +24,7 @@ mod connection_health;
 mod smart_metadata;
 
 pub struct LibraryData {
+    #[allow(dead_code)]
     pub metadata_missing: HashMap<String, Vec<ArtworkKind>>,
     pub games: Vec<Game>,
     pub launch_states: HashMap<String, LaunchAvailability>,
@@ -80,12 +80,16 @@ pub enum Event {
     PlaynitePreview(bohca_core::playnite::PlaynitePreview),
     Thumbnail {
         path: PathBuf,
-        result: Result<(usize, usize, Vec<u8>), String>,
+        result: Result<DecodedImage, String>,
     },
     SaveBackups {
         game: String,
         detected_path: Option<PathBuf>,
         backups: Vec<bohca_platform_windows::SaveSnapshot>,
+    },
+    GameMedia {
+        game: String,
+        media: Result<bohca_metadata::GameMediaBundle, String>,
     },
 }
 pub enum Command {
@@ -168,6 +172,7 @@ pub enum Command {
     ResumeJobs(Option<String>),
     CancelGame(String),
     CleanCache,
+    #[allow(dead_code)]
     Batch {
         games: Vec<String>,
         provider: String,
@@ -177,6 +182,24 @@ pub enum Command {
     Preview {
         key: PathBuf,
         url: String,
+    },
+    PreviewSized {
+        key: PathBuf,
+        url: String,
+        max_w: u32,
+        max_h: u32,
+    },
+    LoadGameMedia {
+        game: String,
+        steam_app_id: Option<String>,
+        title: String,
+        trailer_url: Option<String>,
+    },
+    OpenTrailer {
+        title: String,
+        video_url: Option<String>,
+        youtube_id: Option<String>,
+        poster_url: Option<String>,
     },
     Hide(String),
     RestoreHidden,
@@ -295,11 +318,44 @@ pub struct ThumbnailRequest {
     pub requested_at: Instant,
 }
 
+pub type Wakeup = Arc<dyn Fn() + Send + Sync>;
+
+pub struct DecodedImage {
+    pub width: u32,
+    pub height: u32,
+    pub bgra: Vec<u8>,
+    pub ambient: Option<crate::ui::ambience::AmbientColors>,
+}
+
+pub fn decode_with_ambient(
+    width: usize,
+    height: usize,
+    rgba: Vec<u8>,
+    is_logo: bool,
+) -> DecodedImage {
+    let bgra = rgba_to_bgra(rgba);
+    let ambient =
+        crate::ui::ambience::extract_ambient_colors(width as u32, height as u32, &bgra, is_logo);
+    DecodedImage {
+        width: width as u32,
+        height: height as u32,
+        bgra,
+        ambient,
+    }
+}
+
+pub fn rgba_to_bgra(mut rgba: Vec<u8>) -> Vec<u8> {
+    for px in rgba.as_chunks_mut::<4>().0 {
+        px.swap(0, 2);
+    }
+    rgba
+}
+
 pub struct ThumbnailEvent {
     pub path: PathBuf,
     pub decode_ms: f64,
     pub wait_ms: f64,
-    pub result: Result<egui::ColorImage, String>,
+    pub result: Result<DecodedImage, String>,
 }
 
 struct ThumbnailQueueState {
@@ -448,7 +504,7 @@ pub struct Worker {
     shutdown: Arc<AtomicBool>,
 }
 impl Worker {
-    pub fn start(paths: DataPaths, ctx: egui::Context) -> Result<Self> {
+    pub fn start(paths: DataPaths, ctx: Wakeup) -> Result<Self> {
         let (sender, commands) = async_mpsc::channel(64);
         let (events_tx, events) = mpsc::sync_channel(64);
         let (thumb_tx, thumbnail_events) = mpsc::sync_channel(128);
@@ -463,11 +519,25 @@ impl Worker {
                     while let Some(req) = queue.pop_next() {
                         let decode_start = Instant::now();
                         let result = if req.path.extension().is_some_and(|e| e == "original") {
-                            bohca_metadata::decode_detail_artwork(&req.path)
+                            bohca_metadata::decode_detail_bounded(&req.path)
+                        } else if req
+                            .path
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .is_some_and(|n| n.contains("-icon-"))
+                        {
+                            bohca_metadata::decode_thumbnail_bounded(&req.path, 64, 64)
                         } else {
-                            bohca_metadata::decode_thumbnail(&req.path)
+                            bohca_metadata::decode_thumbnail_bounded(&req.path, 260, 390)
                         }
-                        .map(|(w, h, rgba)| egui::ColorImage::from_rgba_unmultiplied([w, h], &rgba))
+                        .map(|(w, h, rgba)| {
+                            let is_logo = req
+                                .path
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                .is_some_and(|n| n.contains("-logo-"));
+                            decode_with_ambient(w, h, rgba, is_logo)
+                        })
                         .map_err(|e| format!("{e:#}"));
                         let decode_ms = decode_start.elapsed().as_secs_f64() * 1000.0;
                         let wait_ms = req.requested_at.elapsed().as_secs_f64() * 1000.0;
@@ -484,7 +554,7 @@ impl Worker {
                             queue.finish(&path);
                             break;
                         }
-                        repaint.request_repaint();
+                        repaint();
                     }
                 });
         }
@@ -534,14 +604,14 @@ impl Drop for Worker {
         self.thumbnails.shutdown();
     }
 }
-fn emit(events: &SyncSender<Event>, ctx: &egui::Context, event: Event) {
+fn emit(events: &SyncSender<Event>, ctx: &Wakeup, event: Event) {
     let _ = events.send(event);
-    ctx.request_repaint();
+    ctx();
 }
 fn refresh(
     db: &Database,
     events: &SyncSender<Event>,
-    ctx: &egui::Context,
+    ctx: &Wakeup,
     cached_identity: &mut Option<bohca_core::identity::CandidateReport>,
 ) -> Result<()> {
     let games = db.library()?;
@@ -670,7 +740,7 @@ fn refresh(
     );
     Ok(())
 }
-fn credentials(events: &SyncSender<Event>, ctx: &egui::Context) {
+fn credentials(events: &SyncSender<Event>, ctx: &Wakeup) {
     emit(
         events,
         ctx,
@@ -778,6 +848,10 @@ enum Task {
         path: PathBuf,
         result: Result<(usize, usize, Vec<u8>)>,
     },
+    GameMedia {
+        game: String,
+        result: Result<bohca_metadata::GameMediaBundle>,
+    },
     Cache(Result<bohca_metadata::cache::CacheReport>),
     UploadArtwork {
         game: String,
@@ -797,7 +871,7 @@ async fn run(
     paths: DataPaths,
     mut commands: async_mpsc::Receiver<Command>,
     events: SyncSender<Event>,
-    ctx: egui::Context,
+    ctx: Wakeup,
     shutdown: Arc<AtomicBool>,
 ) -> Result<()> {
     paths.create()?;
@@ -829,6 +903,7 @@ async fn run(
     let mut last_cache = Instant::now();
     let mut last_access_refresh = Instant::now();
     let mut cached_identity: Option<bohca_core::identity::CandidateReport> = None;
+    let mut media_cache: HashMap<String, bohca_metadata::GameMediaBundle> = HashMap::new();
     let network = Arc::new(Semaphore::new(6));
     emit(&events, &ctx, Event::Settings(settings.clone()));
     credentials(&events, &ctx);
@@ -866,7 +941,7 @@ async fn run(
                     command=commands.recv()=>{
                         let Some(command)=command else {break};
                         let result=(||->Result<bool>{
-                            if settings.offline && matches!(&command, Command::QueueMissing{..} | Command::SearchHltb{..} | Command::AutoMetadata | Command::ConnectAccount{..} | Command::SteamOwned | Command::Search{..} | Command::ApproveMatch{..} | Command::Preview{..}) { anyhow::bail!("Offline mode: disable it in Settings to contact providers"); }
+                            if settings.offline && matches!(&command, Command::QueueMissing{..} | Command::SearchHltb{..} | Command::AutoMetadata | Command::ConnectAccount{..} | Command::SteamOwned | Command::Search{..} | Command::ApproveMatch{..} | Command::Preview{..} | Command::OpenTrailer{..}) { anyhow::bail!("Offline mode: disable it in Settings to contact providers"); }
                             match command {
                                 Command::CheckConnections(only)=>{
                                     connection_health::start((&paths,&settings),&db,&mut tasks,&mut scans,(&providers,&events,&ctx),&mut health_pending,connection_health::Request::Manual(only.as_deref()))?;
@@ -905,7 +980,7 @@ async fn run(
                                     emit(&events,&ctx,Event::AccountProgress(AccountProgress{source,state:if interactive{AccountState::Connecting}else{AccountState::Refreshing},message:"Opening requested account connection; saved library remains available".into()}));
                                     emit(&events,&ctx,Event::AccountActivity{source,busy:true});
                                     let tx=events.clone();let repaint=ctx.clone();
-                                    let progress:bohca_connectors::accounts::Progress=Arc::new(move|p|{let _=tx.try_send(Event::AccountProgress(p));repaint.request_repaint();});
+                                    let progress:bohca_connectors::accounts::Progress=Arc::new(move|p|{let _=tx.try_send(Event::AccountProgress(p));repaint();});
                                     if source==Source::Itch {
                                         let client_id=settings.itch_client_id.trim().to_string();
                                         let events_cred=events.clone();
@@ -974,6 +1049,31 @@ async fn run(
                                 Command::SyncFields{run,after}=>{emit(&events,&ctx,Event::SyncFields{run,after,fields:db.sync_fields(run,after)?});return Ok(false);},
                                 Command::IdentityDecision{left,right,decision}=>db.decide_identity(&left,&right,decision.as_deref())?,
                                 Command::Preview{key,url}=>{let client=providers.clone();let permit=network.clone();tasks.spawn(async move{let _permit=permit.acquire_owned().await;Task::Thumbnail{path:key,result:client.preview(&url).await}});return Ok(false);},
+                                Command::PreviewSized{key,url,max_w,max_h}=>{
+                                    if settings.offline {
+                                        emit(&events,&ctx,Event::Thumbnail{path:key,result:Err("Offline mode".into())});
+                                        return Ok(false);
+                                    }
+                                    let client=providers.clone();
+                                    let permit=network.clone();
+                                    tasks.spawn(async move{let _permit=permit.acquire_owned().await;Task::Thumbnail{path:key,result:client.preview_bounded(&url,max_w,max_h).await}});
+                                    return Ok(false);
+                                },
+                                Command::LoadGameMedia{game,steam_app_id,title,trailer_url}=>{
+                                    if let Some(bundle)=media_cache.get(&game).cloned(){
+                                        emit(&events,&ctx,Event::GameMedia{game,media:Ok(bundle)});
+                                        return Ok(false);
+                                    }
+                                    if settings.offline {
+                                        emit(&events,&ctx,Event::GameMedia{game,media:Err("Offline mode".into())});
+                                        return Ok(false);
+                                    }
+                                    let client=providers.clone();
+                                    let permit=network.clone();
+                                    tasks.spawn(async move{let _permit=permit.acquire_owned().await;Task::GameMedia{game,result:client.fetch_game_media(steam_app_id.as_deref(),&title,trailer_url.as_deref()).await}});
+                                    return Ok(false);
+                                },
+                                Command::OpenTrailer{title,video_url,youtube_id,poster_url}=>{platform::open_trailer_player(paths.root.join("media_webview"),title,video_url,youtube_id,poster_url)?;return Ok(false);},
                                 Command::Hide(game)=>db.hide_game(&game)?,
                                 Command::RestoreHidden=>db.restore_hidden_games()?,
                                 Command::OpenDesktopLibrary=>{platform::open_desktop_library()?;return Ok(false);},
@@ -1389,7 +1489,8 @@ async fn run(
                                 }
                             },
                             Task::Session{session,result}=>{match result{Ok(seconds)=>db.end_session(&session,Some(seconds))?,Err(e)=>{db.end_session(&session,None)?;return Err(e);}}},
-                            Task::Thumbnail{path,result}=>{emit(&events,&ctx,Event::Thumbnail{path,result:result.map_err(|e|format!("{e:#}"))});return Ok(false);},
+                            Task::Thumbnail{path,result}=>{emit(&events,&ctx,Event::Thumbnail{path,result:result.map(|(w,h,rgba)|decode_with_ambient(w,h,rgba,false)).map_err(|e|format!("{e:#}"))});return Ok(false);},
+                            Task::GameMedia{game,result}=>{if let Ok(bundle)=&result{media_cache.insert(game.clone(),bundle.clone());}emit(&events,&ctx,Event::GameMedia{game,media:result.map_err(|e|format!("{e:#}"))});return Ok(false);},
                             Task::File{action,path}=>{cached_identity = None; if let Some(path)=path {if matches!(action,FileAction::Import|FileAction::Restore){metadata_plan=None;emit(&events,&ctx,Event::MetadataActivity(false));ensure!(!cache_running,"Wait for cache maintenance before importing or restoring");}match action{FileAction::Export=>db.export_json(&path)?,FileAction::Import=>{db.import_json(&path)?;},FileAction::Backup=>db.backup(&path)?,FileAction::Restore=>{ensure!(jobs.is_empty()&&scans.is_empty(),"Cancel active operations before restoring");let recovery=paths.backups.join(format!("before-restore-{}-{}.sqlite3",now(),Uuid::new_v4()));db.restore(&path,&recovery)?;settings=db.settings()?;emit(&events,&ctx,Event::Settings(settings.clone()));}}emit(&events,&ctx,Event::Notice(format!("Completed: {}",path.display())));}},
                         }Ok(true)})();
                         match result {Ok(true)=>{if let Err(e)=refresh(&db,&events,&ctx,&mut cached_identity){emit(&events,&ctx,Event::Error(format!("{e:#}")));}},Ok(false)=>{},Err(e)=>emit(&events,&ctx,Event::Error(format!("{e:#}")))}
@@ -1511,7 +1612,7 @@ fn disconnect_account(
     scans: &mut HashMap<Source, Arc<AtomicBool>>,
     tasks: &mut JoinSet<Task>,
     events: &SyncSender<Event>,
-    ctx: &egui::Context,
+    ctx: &Wakeup,
 ) -> Result<()> {
     if matches!(
         source,
@@ -1735,7 +1836,7 @@ mod tests {
             db.apply_snapshot(last, &snapshot)?;
         }
         drop(db);
-        let worker = Worker::start(paths.clone(), egui::Context::default())?;
+        let worker = Worker::start(paths.clone(), Arc::new(|| {}))?;
         let library = library_state_until(&worker, |d| d.identity.candidates.len() == 1)?;
         let c = library.identity.candidates[0].clone();
         worker.sender.blocking_send(Command::SyncFields {
@@ -1808,7 +1909,7 @@ mod tests {
         let game = db.add_manual("Offline fixture", LaunchTarget::Steam { app_id: 620 })?;
         db.enqueue(&game, "igdb")?;
         drop(db);
-        let worker = Worker::start(paths.clone(), egui::Context::default())?;
+        let worker = Worker::start(paths.clone(), Arc::new(|| {}))?;
         let state = library_state_until(&worker, |d| d.games.len() == 1)?;
         assert_eq!(state.jobs[0].state, "pending");
         worker.sender.blocking_send(Command::Search {
@@ -1930,7 +2031,7 @@ mod tests {
         )?;
         db.enqueue(&game.id, "igdb")?;
         drop(db);
-        let worker = Worker::start(paths.clone(), egui::Context::default())?;
+        let worker = Worker::start(paths.clone(), Arc::new(|| {}))?;
         library_until(&worker, |d| d.jobs.len() == 5)?;
         worker.sender.blocking_send(Command::PauseJobs(false))?;
         let checkpoint = library_state_until(&worker, |d| {
@@ -1948,7 +2049,7 @@ mod tests {
         let db = wait_closed(&paths.database)?;
         assert!(db.settings()?.jobs_paused);
         drop(db);
-        let worker = Worker::start(paths.clone(), egui::Context::default())?;
+        let worker = Worker::start(paths.clone(), Arc::new(|| {}))?;
         library_until(&worker, |d| d.jobs.len() == 5)?;
         worker.sender.blocking_send(Command::PauseJobs(false))?;
         let final_state = library_state_until(&worker, |d| {
@@ -1982,7 +2083,7 @@ mod tests {
             ..Default::default()
         })?;
         drop(db);
-        let worker = Worker::start(paths.clone(), egui::Context::default())?;
+        let worker = Worker::start(paths.clone(), Arc::new(|| {}))?;
         library_until(&worker, |data| data.games.is_empty())?;
         worker.sender.blocking_send(Command::Cancel)?;
         library_until(&worker, |data| data.games.is_empty())?;
@@ -2027,7 +2128,7 @@ mod tests {
         db.apply_snapshot(run, &snapshot)?;
         let ids: Vec<_> = db.library()?.into_iter().map(|g| g.id).collect();
         drop(db);
-        let worker = Worker::start(paths.clone(), egui::Context::default())?;
+        let worker = Worker::start(paths.clone(), Arc::new(|| {}))?;
         library_until(&worker, |data| data.games.len() == 20)?;
         worker.sender.blocking_send(Command::Batch {
             games: ids.clone(),

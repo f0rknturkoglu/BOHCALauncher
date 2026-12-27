@@ -1,14 +1,18 @@
 //! Native Windows system tray integration and notifications.
 #[cfg(windows)]
-use windows::Win32::{
-    Foundation::HWND,
-    UI::{
-        Shell::{
-            NIF_ICON, NIF_INFO, NIF_TIP, NIIF_INFO, NIM_ADD, NIM_DELETE, NIM_MODIFY,
-            NOTIFYICONDATAW, Shell_NotifyIconW,
+use windows::{
+    Win32::{
+        Foundation::{HINSTANCE, HWND},
+        System::LibraryLoader::GetModuleHandleW,
+        UI::{
+            Shell::{
+                NIF_ICON, NIF_INFO, NIF_TIP, NIIF_INFO, NIM_ADD, NIM_DELETE, NIM_MODIFY,
+                NOTIFYICONDATAW, Shell_NotifyIconW,
+            },
+            WindowsAndMessaging::{IDI_APPLICATION, LoadIconW},
         },
-        WindowsAndMessaging::{IDI_APPLICATION, LoadIconW},
     },
+    core::PCWSTR,
 };
 
 pub struct TrayIcon {
@@ -37,7 +41,16 @@ impl TrayIcon {
             };
 
             unsafe {
-                if let Ok(icon) = LoadIconW(None, IDI_APPLICATION) {
+                let embedded = GetModuleHandleW(None).ok().and_then(|module| {
+                    LoadIconW(
+                        Some(HINSTANCE(module.0)),
+                        PCWSTR(std::ptr::without_provenance(1)),
+                    )
+                    .ok()
+                });
+                if let Some(icon) = embedded {
+                    nid.hIcon = icon;
+                } else if let Ok(icon) = LoadIconW(None, IDI_APPLICATION) {
                     nid.hIcon = icon;
                 }
             }

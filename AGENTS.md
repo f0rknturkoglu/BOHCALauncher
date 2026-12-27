@@ -1,7 +1,7 @@
 # BOHCA Launcher
 
 - Use Rust 2024 and the pinned stable Rust release on `x86_64-pc-windows-msvc`.
-- Build a native desktop application with egui / eframe / wgpu. No Electron,
+- Build a native desktop application with GPUI 0.3.0 (native GPU rendering). No Electron,
   Tauri, React, browser frontend, or JavaScript application runtime. Node and
   Bun are agent-harness tools only, never application/build dependencies.
 - Prefer safe Rust and well-maintained dependencies. Do not add unnecessary

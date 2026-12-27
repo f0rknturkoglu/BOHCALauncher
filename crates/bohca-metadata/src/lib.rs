@@ -19,6 +19,42 @@ pub struct ProviderMatch {
     pub id: u64,
     pub title: String,
 }
+
+#[derive(Clone, Debug, Default)]
+pub struct GameTrailer {
+    pub name: String,
+    pub thumbnail_url: String,
+    pub video_url: Option<String>,
+    pub web_url: String,
+    pub youtube_id: Option<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct GameScreenshot {
+    pub thumbnail_url: String,
+    pub full_url: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct GameMediaBundle {
+    pub short_description: Option<String>,
+    pub metacritic_score: Option<u32>,
+    pub metacritic_url: Option<String>,
+    pub recommendations: Option<u64>,
+    pub categories: Vec<String>,
+    pub platforms: Vec<String>,
+    pub release_date: Option<String>,
+    pub developers: Vec<String>,
+    pub publishers: Vec<String>,
+    pub genres: Vec<String>,
+    pub pc_min_requirements: Option<String>,
+    pub pc_rec_requirements: Option<String>,
+    pub website: Option<String>,
+    pub steam_app_id: Option<u32>,
+    pub header_image: Option<String>,
+    pub trailers: Vec<GameTrailer>,
+    pub screenshots: Vec<GameScreenshot>,
+}
 #[derive(Debug)]
 pub struct AuthorizationError;
 impl std::fmt::Display for AuthorizationError {
@@ -304,15 +340,26 @@ impl Providers {
         })
     }
     pub async fn preview(&self, url: &str) -> Result<(usize, usize, Vec<u8>)> {
+        self.preview_bounded(url, 320, 480).await
+    }
+
+    pub async fn preview_bounded(
+        &self,
+        url: &str,
+        max_w: u32,
+        max_h: u32,
+    ) -> Result<(usize, usize, Vec<u8>)> {
         let url = asset_url(url)?;
         let bytes = self
             .receive_bytes(
                 self.client.get(url).send().await.map_err(safe_http)?,
-                4 * 1024 * 1024,
+                6 * 1024 * 1024,
             )
             .await?;
+        let cap_w = max_w.clamp(32, 1920);
+        let cap_h = max_h.clamp(32, 1920);
         tokio::task::spawn_blocking(move || {
-            let image = decode(&bytes)?.thumbnail(320, 480).to_rgba8();
+            let image = decode(&bytes)?.thumbnail(cap_w, cap_h).to_rgba8();
             Ok((
                 image.width() as usize,
                 image.height() as usize,
@@ -416,17 +463,38 @@ pub fn asset_url(input: &str) -> Result<Url> {
                 "cdn2.steamgriddb.com"
                     | "cdn.steamgriddb.com"
                     | "shared.fastly.steamstatic.com"
+                    | "shared.akamai.steamstatic.com"
+                    | "cdn.akamai.steamstatic.com"
+                    | "cdn.cloudflare.steamstatic.com"
+                    | "store.akamai.steamstatic.com"
+                    | "video.akamai.steamstatic.com"
+                    | "video.fastly.steamstatic.com"
                     | "images.igdb.com"
                     | "images-1.gog-statics.com"
                     | "images-2.gog-statics.com"
                     | "images-3.gog-statics.com"
                     | "images-4.gog-statics.com"
+                    | "i.ytimg.com"
             )
         ),
         "Artwork host is not an approved artwork CDN"
     );
     Ok(url)
 }
+fn decode_capped(bytes: &[u8], max_w: u32, max_h: u32) -> Result<(usize, usize, Vec<u8>)> {
+    let decoded = decode(bytes)?;
+    let rgba = if decoded.width() <= max_w && decoded.height() <= max_h {
+        decoded.into_rgba8()
+    } else {
+        decoded.thumbnail(max_w, max_h).into_rgba8()
+    };
+    Ok((
+        rgba.width() as usize,
+        rgba.height() as usize,
+        rgba.into_raw(),
+    ))
+}
+
 pub fn decode_thumbnail(path: &Path) -> Result<(usize, usize, Vec<u8>)> {
     if !path.exists() {
         repair_thumbnail(path)?;
@@ -452,6 +520,28 @@ pub fn decode_thumbnail(path: &Path) -> Result<(usize, usize, Vec<u8>)> {
         image.into_raw(),
     ))
 }
+
+/// Strictly bounded thumbnail decoder for GPU-efficient grid/icon rendering.
+pub fn decode_thumbnail_bounded(
+    path: &Path,
+    max_w: u32,
+    max_h: u32,
+) -> Result<(usize, usize, Vec<u8>)> {
+    if !path.exists() {
+        repair_thumbnail(path)?;
+    }
+    let mut bytes = Vec::with_capacity(128 * 1024);
+    std::fs::File::open(path)
+        .context("Read cached thumbnail")?
+        .take(4 * 1024 * 1024 + 1)
+        .read_to_end(&mut bytes)?;
+    ensure!(
+        bytes.len() <= 4 * 1024 * 1024,
+        "Thumbnail exceeds disk limit"
+    );
+    decode_capped(&bytes, max_w, max_h)
+}
+
 /// Selected-game detail derivative, decoded on the existing bounded artwork workers.
 /// The original is read once per cache miss; grid thumbnail behavior is unchanged.
 pub fn decode_detail_artwork(path: &Path) -> Result<(usize, usize, Vec<u8>)> {
@@ -474,17 +564,33 @@ pub fn decode_detail_artwork(path: &Path) -> Result<(usize, usize, Vec<u8>)> {
     } else {
         (720, 1080)
     };
-    let decoded = decode(&bytes)?;
-    let rgba = if decoded.width() <= w && decoded.height() <= h {
-        decoded.into_rgba8()
+    decode_capped(&bytes, w, h)
+}
+
+/// Display-matched detail artwork decoder with reduced GPU VRAM / RAM footprint.
+pub fn decode_detail_bounded(path: &Path) -> Result<(usize, usize, Vec<u8>)> {
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?
+        .take(20 * 1024 * 1024 + 1)
+        .read_to_end(&mut bytes)?;
+    ensure!(
+        bytes.len() <= 20 * 1024 * 1024,
+        "Artwork exceeds disk limit"
+    );
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default();
+    let (w, h) = if name.contains("-hero-") {
+        (1280, 720)
+    } else if name.contains("-logo-") {
+        (680, 160)
+    } else if name.contains("-icon-") {
+        (64, 64)
     } else {
-        decoded.thumbnail(w, h).into_rgba8()
+        (440, 660)
     };
-    Ok((
-        rgba.width() as usize,
-        rgba.height() as usize,
-        rgba.into_raw(),
-    ))
+    decode_capped(&bytes, w, h)
 }
 // Repair only BOHCA's paired local cache files; never fetch a missing thumbnail.
 pub fn repair_thumbnail(path: &Path) -> Result<()> {
@@ -701,6 +807,21 @@ mod tests {
         );
         assert_eq!(std::fs::read_dir(temp.path())?.count(), count);
         assert!(decode(b"not an image").is_err());
+
+        // Bounded decoders never bypass downscaling on medium/hero artwork.
+        let mut wide = Cursor::new(vec![]);
+        image::DynamicImage::new_rgba8(960, 480).write_to(&mut wide, image::ImageFormat::Png)?;
+        let wide_thumb = temp.path().join("wide-hero-thumb.png");
+        std::fs::write(&wide_thumb, wide.get_ref())?;
+        let (bw, bh, _) = decode_thumbnail_bounded(&wide_thumb, 260, 390)?;
+        assert!(bw <= 260 && bh <= 390);
+        let hero_orig = temp.path().join("game-hero-abc.original");
+        let mut hero_bytes = Cursor::new(vec![]);
+        image::DynamicImage::new_rgba8(1920, 1080)
+            .write_to(&mut hero_bytes, image::ImageFormat::Png)?;
+        std::fs::write(&hero_orig, hero_bytes.get_ref())?;
+        let (hw, hh, _) = decode_detail_bounded(&hero_orig)?;
+        assert_eq!((hw, hh), (1280, 720));
         Ok(())
     }
     #[tokio::test]

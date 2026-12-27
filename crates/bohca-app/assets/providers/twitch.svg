@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="twitch-bg" x1="8" y1="4" x2="56" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#A855F7"/>
+      <stop offset="100%" stop-color="#6D28D9"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="56" height="56" rx="14" fill="url(#twitch-bg)" stroke="#D8B4FE" stroke-opacity="0.45" stroke-width="1.5"/>
+  <!-- Crisp Glitch chat bubble -->
+  <path d="M19 14L15 20V43H24V50L31 43H37L49 31V14H19ZM44 29L38 35H29L24 40V35H19.5V19H44V29Z" fill="#FFFFFF"/>
+  <rect x="37" y="23" width="3.5" height="9" rx="1" fill="#FFFFFF"/>
+  <rect x="29" y="23" width="3.5" height="9" rx="1" fill="#FFFFFF"/>
+</svg>

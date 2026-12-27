@@ -1,0 +1,893 @@
+use crate::worker::LibraryData;
+use bohca_core::{
+    ArtworkCandidate, ArtworkKind, CatalogRecord, CompletionStyle, ConnectionHealth,
+    ConnectionStatus, Game, LaunchAvailability, Preset, Source,
+};
+use bohca_metadata::{ProviderMatch, hltb::HltbMatch};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    path::PathBuf,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Surface {
+    #[default]
+    Library,
+    GameDetails,
+    Sources,
+    Health,
+    Stats,
+    Settings,
+}
+
+impl Surface {
+    pub fn nav_items() -> &'static [(Surface, &'static str)] {
+        &[
+            (Surface::Library, "Library"),
+            (Surface::Stats, "Library stats"),
+            (Surface::Sources, "Connections"),
+            (Surface::Health, "Library health"),
+            (Surface::Settings, "Settings"),
+        ]
+    }
+}
+
+pub const SETUP_STEPS: [&str; 11] = [
+    "Welcome",
+    "Steam",
+    "Epic Games",
+    "GOG",
+    "Xbox & Game Pass",
+    "Amazon Games",
+    "Cover artwork",
+    "Game information",
+    "Steam inventory",
+    "Discover games",
+    "Finish",
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum InstallFilter {
+    #[default]
+    Any,
+    Installed,
+    NotInstalled,
+}
+
+impl InstallFilter {
+    pub fn as_u8(self) -> u8 {
+        match self {
+            Self::Any => 0,
+            Self::Installed => 1,
+            Self::NotInstalled => 2,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Any => "Any installation",
+            Self::Installed => "Installed",
+            Self::NotInstalled => "Not installed",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LibraryFilters {
+    pub source: Option<Source>,
+    pub installed: InstallFilter,
+    pub tag: String,
+    pub favorite: bool,
+    pub minimum_rating: u8,
+}
+
+impl LibraryFilters {
+    pub fn is_active(&self) -> bool {
+        self.source.is_some()
+            || self.installed != InstallFilter::Any
+            || !self.tag.is_empty()
+            || self.favorite
+            || self.minimum_rating > 0
+    }
+
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    pub fn accepts(&self, game: &Game) -> bool {
+        source_install_matches(game, self.source, self.installed)
+            && (self.tag.is_empty() || game.tags.contains(&self.tag))
+            && (!self.favorite || game.favorite)
+            && (self.minimum_rating == 0
+                || game
+                    .metadata
+                    .get("user_rating")
+                    .and_then(|v| v.parse::<u8>().ok())
+                    .is_some_and(|v| v >= self.minimum_rating))
+    }
+}
+
+pub fn source_install_matches(
+    game: &Game,
+    source: Option<Source>,
+    installed: InstallFilter,
+) -> bool {
+    if let Some(source) = source {
+        if !game.records.iter().any(|r| r.source == source) {
+            return false;
+        }
+        let any_installed = game
+            .records
+            .iter()
+            .any(|r| r.source == source && r.installed);
+        match installed {
+            InstallFilter::Any => true,
+            InstallFilter::Installed => any_installed,
+            InstallFilter::NotInstalled => !any_installed,
+        }
+    } else {
+        match installed {
+            InstallFilter::Any => true,
+            InstallFilter::Installed => game.installed(),
+            InstallFilter::NotInstalled => !game.installed(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum SortBy {
+    #[default]
+    Title,
+    RecentlyPlayed,
+    MostPlayed,
+    HighestRated,
+    ShortestHltb,
+}
+
+impl SortBy {
+    pub const ALL: [Self; 5] = [
+        Self::Title,
+        Self::RecentlyPlayed,
+        Self::MostPlayed,
+        Self::HighestRated,
+        Self::ShortestHltb,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Title => "A–Z Title",
+            Self::RecentlyPlayed => "Recent",
+            Self::MostPlayed => "Most played",
+            Self::HighestRated => "Top rated",
+            Self::ShortestHltb => "Shortest HLTB",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum CardDensity {
+    Compact,
+    #[default]
+    Standard,
+    Large,
+}
+
+impl CardDensity {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Compact => "S",
+            Self::Standard => "M",
+            Self::Large => "L",
+        }
+    }
+
+    pub fn card_width(self) -> f32 {
+        match self {
+            Self::Compact => 166.0,
+            Self::Standard => 204.0,
+            Self::Large => 248.0,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct CardMeta {
+    pub id: String,
+    pub title: String,
+    pub initials: String,
+    pub source_marks: Vec<(Source, String)>,
+    pub installed: bool,
+    pub installed_sources: Vec<Source>,
+    pub favorite: bool,
+    pub launchable: bool,
+    pub playtime_minutes: i64,
+    pub thumbnail: Option<PathBuf>,
+    pub icon: Option<PathBuf>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct StatsSnapshot {
+    pub total_games: usize,
+    pub installed_games: usize,
+    pub total_playtime_secs: i64,
+    pub backlog_main_secs: i64,
+    pub backlog_extra_secs: i64,
+    pub backlog_comp_secs: i64,
+    pub games_with_hltb: usize,
+    pub quick_bites: usize,
+    pub short_games: usize,
+    pub medium_games: usize,
+    pub long_games: usize,
+    pub epic_games: usize,
+    pub grids: usize,
+    pub heroes: usize,
+    pub logos: usize,
+    pub descriptions: usize,
+    pub store_counts: Vec<(Source, usize, usize)>,
+}
+
+const fn preset_slot(p: Preset) -> usize {
+    match p {
+        Preset::All => 0,
+        Preset::Installed => 1,
+        Preset::NotInstalled => 2,
+        Preset::Unplayed => 3,
+        Preset::Recent => 4,
+        Preset::Favorites => 5,
+        Preset::Duplicates => 6,
+        Preset::MissingArtwork => 7,
+        Preset::SteamOwned => 8,
+        Preset::EpicOwned => 9,
+        Preset::GogOwned => 10,
+        Preset::AmazonOwned => 11,
+        Preset::XboxOwned => 12,
+        Preset::UbisoftLibrary => 13,
+        Preset::BattleNetLibrary => 14,
+        Preset::ItchOwned => 15,
+        Preset::EaLibrary => 16,
+        Preset::RockstarLibrary => 17,
+        Preset::AmazonCached => 18,
+        Preset::OwnedUninstalled => 19,
+        Preset::Subscription => 20,
+        Preset::DuplicateCandidates => 21,
+        Preset::ReadyToPlay => 22,
+        Preset::QuickBites => 23,
+        Preset::EpicJourneys => 24,
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct LibrarySummary {
+    pub installed_count: usize,
+    pub active_jobs: usize,
+    pub failed_jobs: usize,
+    pub source_busy: bool,
+    pub connection_alerts: usize,
+    pub preset_counts: [usize; 25],
+    pub tag_counts: HashMap<String, usize>,
+    pub stats: StatsSnapshot,
+}
+
+impl LibrarySummary {
+    pub fn compute(
+        data: &LibraryData,
+        candidate_games: &HashSet<String>,
+        connection_health: &HashMap<String, ConnectionHealth>,
+    ) -> Self {
+        let mut preset_counts = [0usize; 25];
+        let mut tag_counts: HashMap<String, usize> = HashMap::new();
+        let mut store_map: BTreeMap<Source, (usize, usize)> = BTreeMap::new();
+
+        let mut stats = StatsSnapshot {
+            total_games: data.games.len(),
+            ..Default::default()
+        };
+
+        for g in &data.games {
+            let installed = g.installed();
+            if installed {
+                stats.installed_games += 1;
+                preset_counts[preset_slot(Preset::Installed)] += 1;
+                if g.observed_seconds == 0 && g.last_played.is_none() {
+                    preset_counts[preset_slot(Preset::ReadyToPlay)] += 1;
+                }
+            } else {
+                preset_counts[preset_slot(Preset::NotInstalled)] += 1;
+            }
+            if g.favorite {
+                preset_counts[preset_slot(Preset::Favorites)] += 1;
+            }
+            if g.last_played.is_some() {
+                preset_counts[preset_slot(Preset::Recent)] += 1;
+            }
+            if g.observed_seconds == 0 {
+                preset_counts[preset_slot(Preset::Unplayed)] += 1;
+            }
+            if candidate_games.contains(&g.id) {
+                preset_counts[preset_slot(Preset::DuplicateCandidates)] += 1;
+            }
+
+            let mut is_quick = false;
+            let mut is_epic = false;
+            let mut has_hltb = false;
+            for ct in &g.completion_times {
+                has_hltb = true;
+                match ct.style {
+                    CompletionStyle::MainStory => {
+                        stats.backlog_main_secs += ct.seconds;
+                        if ct.seconds > 0 && ct.seconds <= 5 * 3600 {
+                            is_quick = true;
+                        }
+                        if ct.seconds >= 30 * 3600 {
+                            is_epic = true;
+                        }
+                        let h = ct.seconds / 3600;
+                        if h < 5 {
+                            stats.quick_bites += 1;
+                        } else if h < 15 {
+                            stats.short_games += 1;
+                        } else if h < 40 {
+                            stats.medium_games += 1;
+                        } else if h < 100 {
+                            stats.long_games += 1;
+                        } else {
+                            stats.epic_games += 1;
+                        }
+                    }
+                    CompletionStyle::MainExtra => stats.backlog_extra_secs += ct.seconds,
+                    CompletionStyle::Completionist => stats.backlog_comp_secs += ct.seconds,
+                    CompletionStyle::AllStyles => {}
+                }
+            }
+            if is_quick {
+                preset_counts[preset_slot(Preset::QuickBites)] += 1;
+            }
+            if is_epic {
+                preset_counts[preset_slot(Preset::EpicJourneys)] += 1;
+            }
+            if has_hltb {
+                stats.games_with_hltb += 1;
+            }
+
+            for preset in Preset::ALL {
+                if !matches!(
+                    preset,
+                    Preset::All
+                        | Preset::Installed
+                        | Preset::Favorites
+                        | Preset::Recent
+                        | Preset::Unplayed
+                        | Preset::NotInstalled
+                        | Preset::ReadyToPlay
+                        | Preset::QuickBites
+                        | Preset::EpicJourneys
+                        | Preset::DuplicateCandidates
+                ) && preset.accepts(g)
+                {
+                    preset_counts[preset_slot(preset)] += 1;
+                }
+            }
+
+            for tag in &g.tags {
+                *tag_counts.entry(tag.clone()).or_insert(0) += 1;
+            }
+
+            let imported: i64 = g
+                .records
+                .iter()
+                .filter_map(|r| r.imported_playtime_seconds)
+                .sum();
+            stats.total_playtime_secs += imported + g.observed_seconds;
+
+            let mut seen_sources = Vec::new();
+            for rec in &g.records {
+                if !seen_sources.contains(&rec.source) {
+                    seen_sources.push(rec.source);
+                    let e = store_map.entry(rec.source).or_insert((0, 0));
+                    e.0 += 1;
+                    if rec.installed {
+                        e.1 += 1;
+                    }
+                }
+            }
+
+            if g.assets.iter().any(|a| a.kind == ArtworkKind::Grid) {
+                stats.grids += 1;
+            }
+            if g.assets.iter().any(|a| a.kind == ArtworkKind::Hero) {
+                stats.heroes += 1;
+            }
+            if g.assets.iter().any(|a| a.kind == ArtworkKind::Logo) {
+                stats.logos += 1;
+            }
+            if !g.description.trim().is_empty() {
+                stats.descriptions += 1;
+            }
+        }
+        preset_counts[preset_slot(Preset::All)] = data.games.len();
+
+        stats.store_counts = store_map
+            .into_iter()
+            .map(|(src, (total, inst))| (src, total, inst))
+            .collect();
+
+        let active_jobs = data
+            .jobs
+            .iter()
+            .filter(|j| matches!(j.state.as_str(), "pending" | "running"))
+            .count();
+        let failed_jobs = data.jobs.iter().filter(|j| j.state == "failed").count();
+        let source_busy = data.sources.iter().any(|s| s.state == "running");
+        let connection_alerts = connection_health
+            .values()
+            .filter(|h| {
+                matches!(
+                    h.status,
+                    ConnectionStatus::NeedsLogin | ConnectionStatus::Unavailable
+                )
+            })
+            .count();
+
+        Self {
+            installed_count: stats.installed_games,
+            active_jobs,
+            failed_jobs,
+            source_busy,
+            connection_alerts,
+            preset_counts,
+            tag_counts,
+            stats,
+        }
+    }
+
+    pub fn preset_count(&self, preset: Preset) -> usize {
+        self.preset_counts[preset_slot(preset)]
+    }
+
+    pub fn tag_count(&self, tag: &str) -> usize {
+        self.tag_counts.get(tag).copied().unwrap_or(0)
+    }
+}
+
+impl CardMeta {
+    pub fn installed_for(&self, source: Option<Source>) -> bool {
+        source.map_or(self.installed, |s| self.installed_sources.contains(&s))
+    }
+}
+
+pub fn format_relative_time(ts: i64) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::SystemTime::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64;
+    let diff = (now - ts).max(0);
+    if diff < 60 {
+        "Just now".into()
+    } else if diff < 3600 {
+        format!("{} min ago", diff / 60)
+    } else if diff < 86400 {
+        format!("{}h ago", diff / 3600)
+    } else {
+        format!("{}d ago", diff / 86400)
+    }
+}
+
+pub fn record_status(record: &CatalogRecord) -> String {
+    let mut parts = Vec::new();
+    if record.installed {
+        parts.push("Installed locally".to_owned());
+    }
+    if record.active_owned {
+        if record.source == Source::Amazon {
+            parts.push("Owned — live Amazon entitlement".to_owned());
+        } else if record.source == Source::Itch {
+            match record.identities.get("itch_claim_type").map(String::as_str) {
+                Some("purchase") => parts.push("Purchased on itch.io".to_owned()),
+                Some("claimed_or_bundle" | "claimed") => {
+                    parts.push("Claimed / bundle / gift access".to_owned())
+                }
+                _ => parts.push("Owned, acquisition type unknown".to_owned()),
+            }
+        } else {
+            parts.push("Owned — verified observation".to_owned());
+        }
+    } else if record.owned {
+        if record.source == Source::Itch {
+            parts.push("Historical observation".to_owned());
+        } else {
+            parts.push("Ownership observed historically".to_owned());
+        }
+    }
+    if record.source == Source::Amazon && record.observations.iter().any(|o| o.origin == "cached") {
+        parts.push("Cached historical observation (may be stale)".to_owned());
+    }
+    if record.subscription {
+        parts.push("Game Pass access (subscription, not ownership)".to_owned());
+    }
+    if parts.is_empty() {
+        parts.push("Observed in library".to_owned());
+    }
+    parts.join(" · ")
+}
+
+pub fn build_card_meta(data: &LibraryData) -> Vec<CardMeta> {
+    data.games
+        .iter()
+        .map(|g| CardMeta {
+            id: g.id.clone(),
+            title: g.title.clone(),
+            initials: g
+                .title
+                .split_whitespace()
+                .take(2)
+                .filter_map(|w| w.chars().next())
+                .collect(),
+            source_marks: {
+                let mut seen = HashSet::new();
+                g.records
+                    .iter()
+                    .filter(|r| seen.insert(r.source))
+                    .map(|r| {
+                        (
+                            r.source,
+                            format!("{} · {}", r.source.name(), record_status(r)),
+                        )
+                    })
+                    .collect()
+            },
+            installed: g.installed(),
+            installed_sources: g
+                .records
+                .iter()
+                .filter(|r| r.installed)
+                .map(|r| r.source)
+                .collect(),
+            favorite: g.favorite,
+            launchable: g
+                .profiles
+                .iter()
+                .find(|p| p.preferred)
+                .or_else(|| g.profiles.first())
+                .is_some_and(|p| {
+                    g.launchable(p)
+                        && data.launch_states.get(&p.id) == Some(&LaunchAvailability::Ready)
+                }),
+            playtime_minutes: {
+                let imported = g
+                    .records
+                    .iter()
+                    .filter_map(|r| r.imported_playtime_seconds)
+                    .max()
+                    .unwrap_or(0);
+                g.observed_seconds.max(imported) / 60
+            },
+            thumbnail: g.thumbnail.clone(),
+            icon: g
+                .assets
+                .iter()
+                .find(|a| a.kind == ArtworkKind::Icon)
+                .map(|a| a.thumbnail.clone())
+                .or_else(|| g.thumbnail.clone()),
+        })
+        .collect()
+}
+
+pub struct FilterResult {
+    pub indices: Vec<usize>,
+    pub hidden_duplicate_ids: HashSet<String>,
+}
+
+pub struct FilterCriteria<'a> {
+    pub search_text: &'a [String],
+    pub candidate_games: &'a HashSet<String>,
+    pub query: &'a str,
+    pub preset: Preset,
+    pub filters: &'a LibraryFilters,
+    pub sort_by: SortBy,
+    pub sort_ascending: bool,
+    pub hide_lower_priority_duplicates: bool,
+}
+
+fn game_playtime(game: &Game) -> i64 {
+    let imported = game
+        .records
+        .iter()
+        .filter_map(|r| r.imported_playtime_seconds)
+        .max()
+        .unwrap_or(0);
+    game.observed_seconds.max(imported)
+}
+
+fn game_rating(game: &Game) -> u8 {
+    game.metadata
+        .get("user_rating")
+        .and_then(|v| v.parse::<u8>().ok())
+        .unwrap_or(0)
+}
+
+fn game_main_hltb_secs(game: &Game) -> i64 {
+    game.completion_times
+        .iter()
+        .find(|t| t.style == CompletionStyle::MainStory && t.seconds > 0)
+        .map_or(i64::MAX, |t| t.seconds)
+}
+
+pub fn compute_filtered_indices(data: &LibraryData, criteria: &FilterCriteria<'_>) -> FilterResult {
+    let query_lower = criteria.query.to_lowercase();
+    let mut indices: Vec<usize> = data
+        .games
+        .iter()
+        .enumerate()
+        .filter(|(i, g)| {
+            criteria.preset.accepts(g)
+                && criteria.filters.accepts(g)
+                && (criteria.preset != Preset::DuplicateCandidates
+                    || criteria.candidate_games.contains(&g.id))
+                && (query_lower.is_empty()
+                    || criteria
+                        .search_text
+                        .get(*i)
+                        .is_some_and(|text| text.contains(&query_lower)))
+        })
+        .map(|(i, _)| i)
+        .collect();
+
+    let effective_sort = if criteria.preset == Preset::Recent && criteria.sort_by == SortBy::Title {
+        SortBy::RecentlyPlayed
+    } else {
+        criteria.sort_by
+    };
+
+    indices.sort_by(|&a, &b| {
+        let ga = &data.games[a];
+        let gb = &data.games[b];
+        let ord = match effective_sort {
+            SortBy::Title => ga.sort_title.cmp(&gb.sort_title),
+            SortBy::RecentlyPlayed => gb.last_played.cmp(&ga.last_played),
+            SortBy::MostPlayed => game_playtime(gb).cmp(&game_playtime(ga)),
+            SortBy::HighestRated => game_rating(gb).cmp(&game_rating(ga)),
+            SortBy::ShortestHltb => game_main_hltb_secs(ga).cmp(&game_main_hltb_secs(gb)),
+        };
+        let ordered = if criteria.sort_ascending != (effective_sort == SortBy::Title) {
+            ord.reverse()
+        } else {
+            ord
+        };
+        ordered.then_with(|| ga.sort_title.cmp(&gb.sort_title))
+    });
+
+    let mut hidden_duplicate_ids = HashSet::new();
+    if criteria.hide_lower_priority_duplicates && criteria.preset != Preset::DuplicateCandidates {
+        hidden_duplicate_ids = bohca_core::display::hidden_lower_priority_duplicates(
+            indices.iter().map(|&i| &data.games[i]),
+        );
+        for candidate in data
+            .identity
+            .candidates
+            .iter()
+            .filter(|c| c.decision.as_deref() == Some("rejected"))
+        {
+            hidden_duplicate_ids.remove(&candidate.left.game_id);
+            hidden_duplicate_ids.remove(&candidate.right.game_id);
+        }
+        indices.retain(|&i| !hidden_duplicate_ids.contains(&data.games[i].id));
+    }
+
+    FilterResult {
+        indices,
+        hidden_duplicate_ids,
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct ManualForm {
+    pub editing: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct HltbDialog {
+    pub game: String,
+    pub query: String,
+    pub matches: Vec<HltbMatch>,
+    pub error: Option<String>,
+    pub loading: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct MetadataEditorState {
+    pub game_id: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct CompletionEditState {
+    pub game_id: String,
+    pub style: CompletionStyle,
+}
+
+#[derive(Clone, Debug)]
+pub struct MatchesModalState {
+    pub game_id: String,
+    pub provider: String,
+    pub kind: ArtworkKind,
+    pub matches: Vec<ProviderMatch>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ArtworkModalState {
+    pub game_id: String,
+    pub kind: ArtworkKind,
+    pub choices: Vec<ArtworkCandidate>,
+}
+
+#[derive(Clone, Copy, Default, Debug)]
+pub struct SmokeOptions {
+    pub enabled: bool,
+    pub scroll: bool,
+    pub review: bool,
+}
+
+#[derive(Default, Debug)]
+pub struct PerfStats {
+    pub visible_cards_max: usize,
+    pub decode_count: u64,
+    pub decode_ms_total: f64,
+    pub decode_ms_max: f64,
+    pub wait_ms_total: f64,
+    pub wait_ms_max: f64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bohca_core::identity::CandidateReport;
+    use std::collections::{BTreeMap, HashMap};
+
+    fn sample_game(
+        id: &str,
+        title: &str,
+        source: Source,
+        installed: bool,
+        favorite: bool,
+        last_played: Option<i64>,
+    ) -> Game {
+        Game {
+            id: id.into(),
+            title: title.into(),
+            sort_title: title.to_lowercase(),
+            description: String::new(),
+            favorite,
+            last_played,
+            observed_seconds: 0,
+            title_locked: false,
+            tags: if favorite { vec!["RPG".into()] } else { vec![] },
+            records: vec![CatalogRecord {
+                id: format!("cat-{id}"),
+                source,
+                source_id: id.into(),
+                title: title.into(),
+                installed,
+                owned: true,
+                active_owned: true,
+                subscription: false,
+                imported_playtime_seconds: None,
+                identities: BTreeMap::new(),
+                observations: vec![],
+                installations: if installed {
+                    vec![PathBuf::from("C:\\Games\\Test")]
+                } else {
+                    vec![]
+                },
+            }],
+            profiles: vec![],
+            assets: vec![],
+            thumbnail: None,
+            artwork: None,
+            metadata: BTreeMap::new(),
+            metadata_locked: vec![],
+            completion_times: vec![],
+        }
+    }
+
+    fn sample_library(games: Vec<Game>) -> LibraryData {
+        LibraryData {
+            metadata_missing: HashMap::new(),
+            games,
+            launch_states: HashMap::new(),
+            sources: vec![],
+            findings: vec![],
+            jobs: vec![],
+            history: vec![],
+            identity: CandidateReport::default(),
+            accounts: vec![],
+            counts: HashMap::new(),
+        }
+    }
+
+    #[test]
+    fn filtering_and_sorting_work_consistently() {
+        let g1 = sample_game("1", "Zelda", Source::Steam, true, true, Some(200));
+        let g2 = sample_game("2", "Apex", Source::Epic, false, false, Some(500));
+        let g3 = sample_game("3", "Balatro", Source::Gog, true, false, None);
+        let data = sample_library(vec![g1, g2, g3]);
+        let search: Vec<String> = data.games.iter().map(Game::search_text).collect();
+        let candidates = HashSet::new();
+        let summary = LibrarySummary::compute(&data, &candidates, &HashMap::new());
+
+        let alpha = compute_filtered_indices(
+            &data,
+            &FilterCriteria {
+                search_text: &search,
+                candidate_games: &candidates,
+                query: "",
+                preset: Preset::All,
+                filters: &LibraryFilters::default(),
+                sort_by: SortBy::Title,
+                sort_ascending: true,
+                hide_lower_priority_duplicates: false,
+            },
+        );
+        assert_eq!(alpha.indices, vec![1, 2, 0]);
+
+        let recent = compute_filtered_indices(
+            &data,
+            &FilterCriteria {
+                search_text: &search,
+                candidate_games: &candidates,
+                query: "",
+                preset: Preset::All,
+                filters: &LibraryFilters::default(),
+                sort_by: SortBy::RecentlyPlayed,
+                sort_ascending: false,
+                hide_lower_priority_duplicates: false,
+            },
+        );
+        assert_eq!(recent.indices, vec![1, 0, 2]);
+
+        let tag_filtered = compute_filtered_indices(
+            &data,
+            &FilterCriteria {
+                search_text: &search,
+                candidate_games: &candidates,
+                query: "",
+                preset: Preset::All,
+                filters: &LibraryFilters {
+                    tag: "RPG".into(),
+                    ..Default::default()
+                },
+                sort_by: SortBy::Title,
+                sort_ascending: true,
+                hide_lower_priority_duplicates: false,
+            },
+        );
+        assert_eq!(tag_filtered.indices, vec![0]);
+
+        assert_eq!(summary.preset_count(Preset::Installed), 2);
+        assert_eq!(summary.preset_count(Preset::Favorites), 1);
+        assert_eq!(summary.tag_count("RPG"), 1);
+    }
+
+    #[test]
+    fn duplicate_hiding_respects_source_priority() {
+        let steam = sample_game("steam-1", "Hades", Source::Steam, true, false, None);
+        let epic = sample_game("epic-1", "Hades", Source::Epic, false, false, None);
+        let data = sample_library(vec![epic, steam]);
+        let search: Vec<String> = data.games.iter().map(Game::search_text).collect();
+        let candidates = HashSet::new();
+
+        let res = compute_filtered_indices(
+            &data,
+            &FilterCriteria {
+                search_text: &search,
+                candidate_games: &candidates,
+                query: "",
+                preset: Preset::All,
+                filters: &LibraryFilters::default(),
+                sort_by: SortBy::Title,
+                sort_ascending: true,
+                hide_lower_priority_duplicates: true,
+            },
+        );
+        assert_eq!(res.indices, vec![1]);
+        assert!(res.hidden_duplicate_ids.contains("epic-1"));
+    }
+}

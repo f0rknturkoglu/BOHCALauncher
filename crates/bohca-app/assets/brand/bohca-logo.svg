@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="bohca-bg" x1="8" y1="4" x2="56" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#222B3C"/>
+      <stop offset="55%" stop-color="#141923"/>
+      <stop offset="100%" stop-color="#0B0E14"/>
+    </linearGradient>
+    <linearGradient id="bohca-top" x1="16" y1="12" x2="48" y2="30" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFE494"/>
+      <stop offset="100%" stop-color="#E5A62E"/>
+    </linearGradient>
+    <linearGradient id="bohca-left" x1="14" y1="22" x2="32" y2="52" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F2B844"/>
+      <stop offset="100%" stop-color="#B97612"/>
+    </linearGradient>
+    <linearGradient id="bohca-right" x1="50" y1="22" x2="32" y2="52" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#DA9621"/>
+      <stop offset="100%" stop-color="#8C5509"/>
+    </linearGradient>
+    <linearGradient id="bohca-core" x1="32" y1="24" x2="32" y2="38" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFF7D6"/>
+      <stop offset="100%" stop-color="#F7C95C"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#bohca-bg)"/>
+  <rect x="2.75" y="2.75" width="58.5" height="58.5" rx="14.25" stroke="#44526B" stroke-opacity="0.55" stroke-width="1.5"/>
+  <!-- Outer golden folded prism faces -->
+  <path d="M32 12L49 21.8V42.2L32 52L15 42.2V21.8L32 12Z" fill="url(#bohca-top)"/>
+  <path d="M15 21.8L32 31.4V52L15 42.2V21.8Z" fill="url(#bohca-left)"/>
+  <path d="M49 21.8L32 31.4V52L49 42.2V21.8Z" fill="url(#bohca-right)"/>
+  <!-- Crisp obsidian knot ribbons folding toward center -->
+  <path d="M23.5 16.9L40.5 26.6V31.4L32 36.2L23.5 31.4V16.9Z" fill="#121721" fill-opacity="0.28"/>
+  <path d="M32 12L35.2 13.85L24.2 33.4L21 31.55L32 12Z" fill="#0F141D" fill-opacity="0.45"/>
+  <path d="M32 12L28.8 13.85L39.8 33.4L43 31.55L32 12Z" fill="#0F141D" fill-opacity="0.32"/>
+  <rect x="30.6" y="31.2" width="2.8" height="20.8" fill="#0E131C" fill-opacity="0.45"/>
+  <!-- Luminous central Bohca seal diamond -->
+  <path d="M32 23.8L39.2 31L32 38.2L24.8 31L32 23.8Z" fill="url(#bohca-core)" stroke="#141923" stroke-width="1.6" stroke-linejoin="round"/>
+  <path d="M32 27.6L35.4 31L32 34.4L28.6 31L32 27.6Z" fill="#D48B17"/>
+</svg>

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="epic-bg" x1="14" y1="6" x2="50" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2D333E"/>
+      <stop offset="100%" stop-color="#161A21"/>
+    </linearGradient>
+  </defs>
+  <path d="M12 10C12 7.2 14.2 5 17 5H47C49.8 5 52 7.2 52 10V41.5C52 43.8 50.7 45.9 48.6 46.9L33.8 57.6C32.7 58.4 31.3 58.4 30.2 57.6L15.4 46.9C13.3 45.9 12 43.8 12 41.5V10Z" fill="url(#epic-bg)" stroke="#556177" stroke-width="1.8"/>
+  <!-- Bold geometric shield emblem -->
+  <path d="M21 15H43V20.5H27V24.5H39.5V29.8H27V34H43V39.5H21V15Z" fill="#F8FAFC"/>
+  <path d="M23.5 44.5H40.5L32 51.2L23.5 44.5Z" fill="#94A3B8"/>
+</svg>

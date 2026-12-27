@@ -37,14 +37,33 @@ pub mod gog_browser;
 #[cfg(windows)]
 pub mod gog_navigation;
 #[cfg(windows)]
+#[cfg(windows)]
 mod gog_webview;
+#[cfg(windows)]
+pub mod inline_video;
+#[cfg(windows)]
+mod media_player;
 #[cfg(windows)]
 pub mod native_auth;
 #[cfg(windows)]
 pub use entitlement_data::unprotect_amazon_entitlement;
+#[cfg(windows)]
+pub use inline_video::{InlineVideoPlayer, InlineVideoSnapshot, InlineVideoState, VideoFrame};
+#[cfg(windows)]
+pub use media_player::open_trailer_player;
 #[cfg(not(windows))]
 pub fn unprotect_amazon_entitlement(_: &[u8]) -> Result<Vec<u8>> {
     anyhow::bail!("Amazon cached entitlement observations require the current Windows user")
+}
+#[cfg(not(windows))]
+pub fn open_trailer_player(
+    _: PathBuf,
+    _: String,
+    _: Option<String>,
+    _: Option<String>,
+    _: Option<String>,
+) -> Result<()> {
+    anyhow::bail!("In-app trailer player is supported on Windows")
 }
 
 #[derive(Clone, Debug)]

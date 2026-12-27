@@ -1,0 +1,1843 @@
+pub mod ambience;
+pub mod assets;
+pub mod components;
+mod details;
+mod health;
+mod library;
+mod modals;
+mod notifications;
+mod settings;
+mod sidebar;
+mod sources;
+pub mod state;
+mod stats;
+mod status_bar;
+pub mod theme;
+
+pub use assets::BohcaAssets;
+pub use state::SmokeOptions;
+
+use crate::{
+    ui::{
+        assets::{Icon, ImageCache, MAX_UPLOADS_PER_FRAME},
+        components::{
+            icon_svg,
+            text_input::{self, TextInput},
+        },
+        state::{
+            ArtworkModalState, CardDensity, CardMeta, CompletionEditState, FilterCriteria,
+            HltbDialog, LibraryFilters, LibrarySummary, ManualForm, MatchesModalState,
+            MetadataEditorState, PerfStats, SortBy, Surface, build_card_meta,
+            compute_filtered_indices,
+        },
+        theme::{SPACE_2, SPACE_3, TEXT_SM, TITLEBAR_HEIGHT, ThemeTokens, rgb_u8},
+    },
+    worker::{Command, Event, LibraryData, Worker},
+};
+use bohca_core::{
+    AccountProgress, ArtworkKind, ConnectionHealth, FrameRate, Preset, Settings, Source,
+    SyncFieldChange, ThemeMode, ThemePalette,
+    identity::CandidateReport,
+    playnite::{PlayniteImportOptions, PlaynitePreview},
+};
+use bohca_metadata::{GameMediaBundle, cache::CacheReport};
+use bohca_platform_windows::{
+    DataPaths, GamepadAction, GamepadNavigator, PackagedApp, SaveSnapshot, StorageContext,
+    SystemThemeInfo, TrayIcon, query_system_theme,
+};
+use gpui::{
+    App, Context, Entity, FocusHandle, Focusable, FontWeight, KeyBinding, MouseButton,
+    MouseDownEvent, MouseMoveEvent, NavigationDirection, ObjectFit, Pixels, Point, Render,
+    ScrollHandle, ScrollStrategy, SharedString, Task, UniformListScrollHandle, Window,
+    WindowAppearance, WindowControlArea, actions, div, img, prelude::*, px,
+};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    time::{Duration, Instant},
+};
+use tokio::sync::Notify;
+
+actions!(
+    bohca_app,
+    [FocusSearch, DismissOverlay, PrevMedia, NextMedia, ToggleMediaPlay]
+);
+
+pub fn bind_keys(cx: &mut App) {
+    text_input::bind_keys(cx);
+    cx.bind_keys([
+        KeyBinding::new("ctrl-f", FocusSearch, None),
+        KeyBinding::new("escape", DismissOverlay, None),
+        KeyBinding::new("left", PrevMedia, Some("BohcaApp")),
+        KeyBinding::new("right", NextMedia, Some("BohcaApp")),
+        KeyBinding::new("space", ToggleMediaPlay, Some("BohcaApp")),
+    ]);
+}
+
+pub struct AppLaunchConfig {
+    pub worker: Worker,
+    pub wakeup: Arc<Notify>,
+    pub paths: DataPaths,
+    pub smoke: SmokeOptions,
+    pub launch_started: Instant,
+    pub fps_override: Option<FrameRate>,
+}
+
+pub struct BohcaApp {
+    focus_handle: FocusHandle,
+    worker: Worker,
+    paths: DataPaths,
+    storage_context: Option<StorageContext>,
+    data: LibraryData,
+    settings: Settings,
+    loaded: bool,
+    surface: Surface,
+    settings_section: usize,
+    metadata_busy: bool,
+
+    // Library filtering & view state
+    query: String,
+    search_input: Entity<TextInput>,
+    filters: LibraryFilters,
+    preset: Preset,
+    sort_by: SortBy,
+    sort_ascending: bool,
+    card_density: CardDensity,
+    filtered: Vec<usize>,
+    search_text: Vec<String>,
+    card_meta: Vec<CardMeta>,
+    summary: LibrarySummary,
+    hidden_duplicate_ids: HashSet<String>,
+    candidate_games: HashSet<String>,
+    known_tags: Vec<String>,
+    missing_artwork_count: usize,
+    need_information_count: usize,
+    selected: Option<String>,
+    settings_initialized: bool,
+
+    // Sidebar & Grid virtual scroll / tagging state
+    library_grid_scroll: UniformListScrollHandle,
+    sidebar_games_scroll: UniformListScrollHandle,
+    last_scroll_row: usize,
+    scroll_direction_down: bool,
+    last_grid_cols: usize,
+    show_new_collection: bool,
+    new_collection_input: Entity<TextInput>,
+    more_collections_open: bool,
+    saved_views_open: bool,
+    sidebar_filter_open: bool,
+    library_filter_open: bool,
+    tags_accordion_open: bool,
+    tag_rename_open: bool,
+    tag_selection_mode: bool,
+    tag_selection: HashSet<String>,
+    bulk_tag_input: Entity<TextInput>,
+    tag_old: String,
+    tag_new_input: Entity<TextInput>,
+    tag_confirm: bool,
+    context_menu: Option<(String, Point<Pixels>)>,
+
+    // Details view local UI state
+    details_scroll_handle: ScrollHandle,
+    filmstrip_scroll_handle: ScrollHandle,
+    details_desc_expanded: bool,
+    facts_accordion_open: bool,
+    custom_save_dir_editing: bool,
+    custom_save_dir_input: Entity<TextInput>,
+    game_media: HashMap<String, GameMediaBundle>,
+    game_media_loading: HashSet<String>,
+    detail_media_index: usize,
+    detail_lightbox_index: Option<usize>,
+
+    // Inline native trailer playback state (Media Foundation)
+    wakeup: Arc<Notify>,
+    inline_video: Option<bohca_platform_windows::InlineVideoPlayer>,
+    inline_video_frame: Option<Arc<gpui::RenderImage>>,
+    inline_video_frame_seq: u64,
+    inline_video_url: Option<String>,
+    inline_video_muted: bool,
+    inline_video_hovered: bool,
+
+    // Phase 4 secondary surface state (Sources, Health, Settings, Setup, Jobs)
+    sources_conn_open: bool,
+    sync_history_open: bool,
+    source_import_open: bool,
+    health_storage_open: bool,
+    health_conn_open: bool,
+    finding_categories_open: HashSet<String>,
+    identity_open: bool,
+    identity_rejected: bool,
+    identity_selected: Option<(String, String)>,
+    identity_confirm: bool,
+    identity_keep_left: bool,
+    removal_confirm: Option<Source>,
+    restore_confirm: bool,
+    setup_itch_open: bool,
+    secret_slot: String,
+    secret_value_input: Entity<TextInput>,
+    steam_id_input: Entity<TextInput>,
+    steam_roots_input: Entity<TextInput>,
+    itch_client_id_input: Entity<TextInput>,
+    store_market_input: Entity<TextInput>,
+    filter_name_input: Entity<TextInput>,
+    account_label_input: Entity<TextInput>,
+    job_filter: String,
+    job_query: String,
+    job_query_input: Entity<TextInput>,
+
+    // Connections, credentials, accounts
+    connection_health: HashMap<String, ConnectionHealth>,
+    credentials: HashMap<String, bool>,
+    account_labels: HashMap<Source, String>,
+    account_progress: HashMap<Source, AccountProgress>,
+    account_busy: HashSet<Source>,
+    cache_report: Option<CacheReport>,
+
+    // Modals & secondary dialog states
+    notifications_open: bool,
+    notifications_conn_open: bool,
+    details_edit_open: bool,
+    edit_tab: usize,
+    asset_kind: ArtworkKind,
+    edit_merge_query: String,
+    edit_merge_query_input: Entity<TextInput>,
+    merge_target: String,
+    merge_confirm: bool,
+    edit_title_input: Entity<TextInput>,
+    edit_tags_input: Entity<TextInput>,
+    edit_description_input: Entity<TextInput>,
+    copy_info: Option<String>,
+    source_details: Option<Source>,
+    job_details: Option<i64>,
+    manual: Option<ManualForm>,
+    manual_title_input: Entity<TextInput>,
+    manual_path_input: Entity<TextInput>,
+    manual_workdir_input: Entity<TextInput>,
+    manual_args_input: Entity<TextInput>,
+    hltb_dialog: Option<HltbDialog>,
+    hltb_query_input: Entity<TextInput>,
+    matches: Option<MatchesModalState>,
+    artwork: Option<ArtworkModalState>,
+    packages: Option<Vec<PackagedApp>>,
+    package_query: String,
+    package_query_input: Entity<TextInput>,
+    playnite_preview: Option<PlaynitePreview>,
+    playnite_open: bool,
+    playnite_options: PlayniteImportOptions,
+    metadata_editor: Option<MetadataEditorState>,
+    metadata_field_inputs: Vec<(String, Entity<TextInput>)>,
+    completion_edit: Option<CompletionEditState>,
+    completion_hours_input: Entity<TextInput>,
+    save_backups: Option<(String, Option<PathBuf>, Vec<SaveSnapshot>)>,
+    history_run: Option<i64>,
+    history_after: i64,
+    history_fields: Vec<(i64, SyncFieldChange)>,
+
+    // Status & error
+    status: String,
+    error: Option<String>,
+
+    // Platform & visual caches
+    system_theme: SystemThemeInfo,
+    images: ImageCache,
+    tray: TrayIcon,
+    minimize_to_tray: bool,
+    window_minimized: Arc<AtomicBool>,
+    gamepad_rx: mpsc::Receiver<GamepadAction>,
+    gamepad_stop: Arc<AtomicBool>,
+    gamepad_active: bool,
+    gamepad_focus_index: Option<usize>,
+    last_pointer_pos: Option<Point<Pixels>>,
+
+    // Smoke & diagnostics
+    smoke: SmokeOptions,
+    started: Instant,
+    fps_override: Option<FrameRate>,
+    perf: PerfStats,
+    last_appearance: WindowAppearance,
+
+    _wakeup_task: Task<()>,
+    _smoke_task: Option<Task<()>>,
+}
+
+impl Drop for BohcaApp {
+    fn drop(&mut self) {
+        self.gamepad_stop.store(true, Ordering::Relaxed);
+        if let Some(player) = self.inline_video.take() {
+            player.stop();
+        }
+    }
+}
+
+impl BohcaApp {
+    pub fn new(config: AppLaunchConfig, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let AppLaunchConfig {
+            worker,
+            wakeup,
+            paths,
+            smoke,
+            launch_started,
+            fps_override,
+        } = config;
+
+        let initial_appearance = window.appearance();
+        let system_theme = query_system_theme();
+        let initial_theme = ThemeTokens::resolve_with_system(
+            ThemeMode::default(),
+            ThemePalette::default(),
+            initial_appearance,
+            &system_theme,
+        );
+        cx.set_global(initial_theme);
+
+        let weak_self = cx.entity().downgrade();
+        let search_input = cx.new(move |cx| {
+            let weak = weak_self.clone();
+            TextInput::new(cx, "Search games or tags… (Ctrl+F)")
+                .borderless(true)
+                .on_change(move |text, _, cx| {
+                    let next = text.to_owned();
+                    let _ = weak.update(cx, |app, cx| {
+                        if app.query != next {
+                            app.query = next;
+                            app.refilter();
+                            cx.notify();
+                        }
+                    });
+                })
+        });
+
+        let weak_coll = cx.entity().downgrade();
+        let new_collection_input = cx.new(move |cx| {
+            let weak = weak_coll.clone();
+            TextInput::new(cx, "Collection name…").on_submit(move |_, window, cx| {
+                let _ = weak.update(cx, |app, cx| {
+                    app.commit_new_collection(window, cx);
+                });
+            })
+        });
+
+        let bulk_tag_input = cx.new(|cx| TextInput::new(cx, "Tag name…"));
+        let tag_new_input = cx.new(|cx| TextInput::new(cx, "New tag name…"));
+        let custom_save_dir_input =
+            cx.new(|cx| TextInput::new(cx, "Absolute path to save folder…"));
+
+        let secret_value_input =
+            cx.new(|cx| TextInput::new(cx, "Paste API key or token…").masked(true));
+        let steam_id_input = cx.new(|cx| TextInput::new(cx, "Your 17-digit SteamID64"));
+        let steam_roots_input = cx.new(|cx| {
+            TextInput::new(cx, "Additional Steam library folders (one per line)").multiline(true, 3)
+        });
+        let itch_client_id_input =
+            cx.new(|cx| TextInput::new(cx, "Optional itch.io OAuth Client ID"));
+        let store_market_input = cx.new(|cx| TextInput::new(cx, "US"));
+        let filter_name_input = cx.new(|cx| TextInput::new(cx, "Name this view…"));
+        let account_label_input = cx.new(|cx| TextInput::new(cx, "Account label (1–64 chars)"));
+        let weak_job_q = cx.entity().downgrade();
+        let job_query_input = cx.new(move |cx| {
+            let weak = weak_job_q.clone();
+            TextInput::new(cx, "Search game, provider or error…").on_change(move |text, _, cx| {
+                let next = text.to_owned();
+                let _ = weak.update(cx, |app, cx| {
+                    if app.job_query != next {
+                        app.job_query = next;
+                        cx.notify();
+                    }
+                });
+            })
+        });
+
+        let weak_merge_q = cx.entity().downgrade();
+        let edit_merge_query_input = cx.new(move |cx| {
+            let weak = weak_merge_q.clone();
+            TextInput::new(cx, "Filter games to merge…").on_change(move |text, _, cx| {
+                let next = text.to_owned();
+                let _ = weak.update(cx, |app, cx| {
+                    if app.edit_merge_query != next {
+                        app.edit_merge_query = next;
+                        cx.notify();
+                    }
+                });
+            })
+        });
+        let edit_title_input = cx.new(|cx| TextInput::new(cx, "Game title"));
+        let edit_tags_input = cx.new(|cx| TextInput::new(cx, "Tags (comma separated)"));
+        let edit_description_input =
+            cx.new(|cx| TextInput::new(cx, "Game description").multiline(true, 4));
+        let manual_title_input = cx.new(|cx| TextInput::new(cx, "Game title"));
+        let manual_path_input = cx.new(|cx| TextInput::new(cx, "Executable path"));
+        let manual_workdir_input = cx.new(|cx| TextInput::new(cx, "Working directory (optional)"));
+        let manual_args_input =
+            cx.new(|cx| TextInput::new(cx, "One argument per line").multiline(true, 3));
+        let hltb_query_input = cx.new(|cx| TextInput::new(cx, "Search HowLongToBeat title…"));
+        let completion_hours_input = cx.new(|cx| TextInput::new(cx, "e.g. 12.5"));
+        let weak_pkg_q = cx.entity().downgrade();
+        let package_query_input = cx.new(move |cx| {
+            let weak = weak_pkg_q.clone();
+            TextInput::new(cx, "Filter Windows apps…").on_change(move |text, _, cx| {
+                let next = text.to_owned();
+                let _ = weak.update(cx, |app, cx| {
+                    if app.package_query != next {
+                        app.package_query = next;
+                        cx.notify();
+                    }
+                });
+            })
+        });
+
+        let wakeup_listener = wakeup.clone();
+        let wakeup_task = cx.spawn(async move |this, cx| {
+            loop {
+                wakeup_listener.notified().await;
+                let alive = this.update(cx, |_app, cx| cx.notify()).is_ok();
+                if !alive {
+                    break;
+                }
+            }
+        });
+
+        let window_minimized = Arc::new(AtomicBool::new(false));
+        let gamepad_stop = Arc::new(AtomicBool::new(false));
+        let (gamepad_tx, gamepad_rx) = mpsc::channel();
+        {
+            let minimized_flag = window_minimized.clone();
+            let stop_flag = gamepad_stop.clone();
+            let wakeup_gp = wakeup.clone();
+            let _ = std::thread::Builder::new()
+                .name("bohca-gamepad".into())
+                .spawn(move || {
+                    let mut nav = GamepadNavigator::new();
+                    while !stop_flag.load(Ordering::Relaxed) {
+                        if minimized_flag.load(Ordering::Relaxed) {
+                            std::thread::sleep(Duration::from_millis(1000));
+                            continue;
+                        }
+                        if let Some(action) = nav.update() {
+                            if gamepad_tx.send(action).is_err() {
+                                break;
+                            }
+                            wakeup_gp.notify_one();
+                        }
+                        let sleep_ms = if nav.last_state().connected { 32 } else { 1000 };
+                        std::thread::sleep(Duration::from_millis(sleep_ms));
+                    }
+                });
+        }
+
+        let smoke_task = if smoke.enabled || smoke.scroll || smoke.review {
+            Some(cx.spawn(async move |this, cx| {
+                if smoke.review {
+                    for phase in 0u64..=8 {
+                        let _ = this.update(cx, |app, cx| {
+                            if app.loaded {
+                                app.run_smoke_review_phase(phase, cx);
+                            }
+                        });
+                        cx.background_executor().timer(Duration::from_secs(1)).await;
+                    }
+                } else if smoke.scroll {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(1200))
+                        .await;
+                    for step in 0..80usize {
+                        let ok = this
+                            .update(cx, |app, cx| {
+                                let cols = app.last_grid_cols.max(1);
+                                let total_rows = app.filtered.len().div_ceil(cols);
+                                if total_rows > 1 {
+                                    let row = (step * 2) % total_rows;
+                                    app.library_grid_scroll
+                                        .scroll_to_item(row, ScrollStrategy::Top);
+                                    cx.notify();
+                                }
+                            })
+                            .is_ok();
+                        if !ok {
+                            break;
+                        }
+                        cx.background_executor()
+                            .timer(Duration::from_millis(50))
+                            .await;
+                    }
+                } else {
+                    cx.background_executor().timer(Duration::from_secs(5)).await;
+                }
+                let _ = this.update(cx, |app, cx| {
+                    tracing::info!(
+                        elapsed_ms = app.started.elapsed().as_millis() as u64,
+                        games = app.data.games.len(),
+                        fps_override = ?app.fps_override,
+                        thumbnail_queue = ?app.worker.thumbnails.counts(),
+                        visible_cards_max = app.perf.visible_cards_max,
+                        decode_count = app.perf.decode_count,
+                        decode_ms_max = app.perf.decode_ms_max,
+                        cache_hits = app.images.hits,
+                        cache_misses = app.images.misses,
+                        cache_uploads = app.images.uploads,
+                        cache_evictions = app.images.evictions,
+                        "GPUI smoke run completed; exiting cleanly"
+                    );
+                    cx.quit();
+                });
+            }))
+        } else {
+            None
+        };
+
+        let weak_close = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |window, cx| {
+            let minimize = weak_close
+                .update(cx, |app, _cx| {
+                    if !app.smoke.enabled && app.minimize_to_tray {
+                        app.window_minimized.store(true, Ordering::Relaxed);
+                        app.images.drop_all(Some(window));
+                        app.tray.show_notification(
+                            "BOHCA Launcher",
+                            "BOHCA is running in the background. Restore from the taskbar or tray.",
+                        );
+                        true
+                    } else {
+                        false
+                    }
+                })
+                .unwrap_or(false);
+            if minimize {
+                window.minimize_window();
+                false
+            } else {
+                true
+            }
+        });
+
+        let mut app = Self {
+            focus_handle: cx.focus_handle(),
+            worker,
+            paths,
+            storage_context: None,
+            data: LibraryData {
+                metadata_missing: HashMap::new(),
+                games: Vec::new(),
+                launch_states: HashMap::new(),
+                sources: Vec::new(),
+                findings: Vec::new(),
+                jobs: Vec::new(),
+                history: Vec::new(),
+                identity: CandidateReport::default(),
+                accounts: Vec::new(),
+                counts: HashMap::new(),
+            },
+            settings: Settings::default(),
+            loaded: false,
+            surface: Surface::Library,
+            settings_section: 0,
+            metadata_busy: false,
+            query: String::new(),
+            search_input,
+            filters: LibraryFilters::default(),
+            preset: Preset::All,
+            sort_by: SortBy::default(),
+            sort_ascending: true,
+            card_density: CardDensity::default(),
+            filtered: Vec::new(),
+            search_text: Vec::new(),
+            card_meta: Vec::new(),
+            summary: LibrarySummary::default(),
+            hidden_duplicate_ids: HashSet::new(),
+            candidate_games: HashSet::new(),
+            known_tags: Vec::new(),
+            missing_artwork_count: 0,
+            need_information_count: 0,
+            selected: None,
+            settings_initialized: false,
+            library_grid_scroll: UniformListScrollHandle::new(),
+            sidebar_games_scroll: UniformListScrollHandle::new(),
+            last_scroll_row: 0,
+            scroll_direction_down: true,
+            last_grid_cols: 4,
+            show_new_collection: false,
+            new_collection_input,
+            more_collections_open: false,
+            saved_views_open: false,
+            sidebar_filter_open: false,
+            library_filter_open: false,
+            tags_accordion_open: false,
+            tag_rename_open: false,
+            tag_selection_mode: false,
+            tag_selection: HashSet::new(),
+            bulk_tag_input,
+            tag_old: String::new(),
+            tag_new_input,
+            tag_confirm: false,
+            context_menu: None,
+            details_scroll_handle: ScrollHandle::new(),
+            filmstrip_scroll_handle: ScrollHandle::new(),
+            details_desc_expanded: false,
+            facts_accordion_open: true,
+            custom_save_dir_editing: false,
+            custom_save_dir_input,
+            game_media: HashMap::new(),
+            game_media_loading: HashSet::new(),
+            detail_media_index: 0,
+            detail_lightbox_index: None,
+            wakeup,
+            inline_video: None,
+            inline_video_frame: None,
+            inline_video_frame_seq: 0,
+            inline_video_url: None,
+            inline_video_muted: true,
+            inline_video_hovered: false,
+            sources_conn_open: true,
+            sync_history_open: false,
+            source_import_open: false,
+            health_storage_open: false,
+            health_conn_open: true,
+            finding_categories_open: HashSet::new(),
+            identity_open: false,
+            identity_rejected: false,
+            identity_selected: None,
+            identity_confirm: false,
+            identity_keep_left: true,
+            removal_confirm: None,
+            restore_confirm: false,
+            setup_itch_open: false,
+            secret_slot: "steamgriddb".into(),
+            secret_value_input,
+            steam_id_input,
+            steam_roots_input,
+            itch_client_id_input,
+            store_market_input,
+            filter_name_input,
+            account_label_input,
+            job_filter: "all".into(),
+            job_query: String::new(),
+            job_query_input,
+            connection_health: HashMap::new(),
+            credentials: HashMap::new(),
+            account_labels: HashMap::new(),
+            account_progress: HashMap::new(),
+            account_busy: HashSet::new(),
+            cache_report: None,
+            notifications_open: false,
+            notifications_conn_open: true,
+            details_edit_open: false,
+            edit_tab: 0,
+            asset_kind: ArtworkKind::Grid,
+            edit_merge_query: String::new(),
+            edit_merge_query_input,
+            merge_target: String::new(),
+            merge_confirm: false,
+            edit_title_input,
+            edit_tags_input,
+            edit_description_input,
+            copy_info: None,
+            source_details: None,
+            job_details: None,
+            manual: None,
+            manual_title_input,
+            manual_path_input,
+            manual_workdir_input,
+            manual_args_input,
+            hltb_dialog: None,
+            hltb_query_input,
+            matches: None,
+            artwork: None,
+            packages: None,
+            package_query: String::new(),
+            package_query_input,
+            playnite_preview: None,
+            playnite_open: false,
+            playnite_options: PlayniteImportOptions::default(),
+            metadata_editor: None,
+            metadata_field_inputs: Vec::new(),
+            completion_edit: None,
+            completion_hours_input,
+            save_backups: None,
+            history_run: None,
+            history_after: 0,
+            history_fields: Vec::new(),
+            status: "Opening local library…".into(),
+            error: None,
+            system_theme,
+            images: ImageCache::default(),
+            tray: TrayIcon::new(),
+            minimize_to_tray: true,
+            window_minimized,
+            gamepad_rx,
+            gamepad_stop,
+            gamepad_active: false,
+            gamepad_focus_index: None,
+            last_pointer_pos: None,
+            smoke,
+            started: launch_started,
+            fps_override,
+            perf: PerfStats::default(),
+            last_appearance: initial_appearance,
+            _wakeup_task: wakeup_task,
+            _smoke_task: smoke_task,
+        };
+        app.drain_worker_events(Some(window), cx);
+        app
+    }
+
+    pub fn send(&mut self, command: Command) {
+        if self.worker.sender.try_send(command).is_err() {
+            self.error = Some("Background worker queue is busy; try again shortly.".into());
+        }
+    }
+
+    pub(super) fn refresh_summary(&mut self) {
+        self.summary =
+            LibrarySummary::compute(&self.data, &self.candidate_games, &self.connection_health);
+    }
+
+    fn refresh_theme(&mut self, appearance: WindowAppearance, cx: &mut Context<Self>) {
+        self.system_theme = query_system_theme();
+        let tokens = ThemeTokens::resolve_with_system(
+            self.settings.theme_mode,
+            self.settings.theme_palette,
+            appearance,
+            &self.system_theme,
+        );
+        cx.set_global(tokens);
+    }
+
+    fn refilter(&mut self) {
+        let result = compute_filtered_indices(
+            &self.data,
+            &FilterCriteria {
+                search_text: &self.search_text,
+                candidate_games: &self.candidate_games,
+                query: &self.query,
+                preset: self.preset,
+                filters: &self.filters,
+                sort_by: self.sort_by,
+                sort_ascending: self.sort_ascending,
+                hide_lower_priority_duplicates: self.settings.hide_lower_priority_duplicates,
+            },
+        );
+        self.filtered = result.indices;
+        self.hidden_duplicate_ids = result.hidden_duplicate_ids;
+        let visible: HashSet<&str> = self
+            .filtered
+            .iter()
+            .filter_map(|&i| self.data.games.get(i).map(|g| g.id.as_str()))
+            .collect();
+        self.tag_selection
+            .retain(|id| visible.contains(id.as_str()));
+    }
+
+    pub(super) fn select_game(&mut self, id: String) {
+        if let Some(game) = self.data.games.iter().find(|g| g.id == id) {
+            self.selected = Some(id.clone());
+            self.images.drop_originals_except(Some(&id), None);
+            self.send(Command::LoadSaveBackups {
+                game: id,
+                title: game.title.clone(),
+            });
+        }
+    }
+
+    pub(super) fn open_edit_game(&mut self, cx: &mut Context<Self>) {
+        if let Some(id) = self.selected.clone()
+            && let Some(game) = self.data.games.iter().find(|g| g.id == id).cloned()
+        {
+            let title = game.title;
+            let desc = game.description;
+            let tags = game.tags.join(", ");
+            self.edit_title_input
+                .update(cx, |i, cx| i.set_text(title, cx));
+            self.edit_description_input
+                .update(cx, |i, cx| i.set_text(desc, cx));
+            self.edit_tags_input
+                .update(cx, |i, cx| i.set_text(tags, cx));
+            self.edit_merge_query.clear();
+            self.edit_merge_query_input
+                .update(cx, |i, cx| i.set_text(String::new(), cx));
+            self.edit_tab = 0;
+            self.merge_target.clear();
+            self.merge_confirm = false;
+            self.details_edit_open = true;
+            cx.notify();
+        }
+    }
+
+    pub(super) fn open_hltb_dialog(
+        &mut self,
+        game_id: String,
+        title: String,
+        cx: &mut Context<Self>,
+    ) {
+        let q = title.clone();
+        self.hltb_query_input.update(cx, |i, cx| i.set_text(q, cx));
+        self.hltb_dialog = Some(HltbDialog {
+            game: game_id.clone(),
+            query: title.clone(),
+            matches: Vec::new(),
+            error: None,
+            loading: true,
+        });
+        self.send(Command::SearchHltb {
+            game: game_id,
+            title,
+        });
+        cx.notify();
+    }
+
+    pub(super) fn open_metadata_editor(&mut self, game: &bohca_core::Game, cx: &mut Context<Self>) {
+        let mut inputs = Vec::new();
+        for key in bohca_core::METADATA_FIELDS {
+            if key == "user_rating" {
+                continue;
+            }
+            let val = game.metadata.get(key).cloned().unwrap_or_default();
+            let input = cx.new(|cx| TextInput::new(cx, key).with_text(val));
+            inputs.push((key.to_owned(), input));
+        }
+        self.metadata_field_inputs = inputs;
+        self.metadata_editor = Some(MetadataEditorState {
+            game_id: game.id.clone(),
+        });
+        cx.notify();
+    }
+
+    pub(super) fn open_completion_edit(
+        &mut self,
+        game_id: String,
+        style: bohca_core::CompletionStyle,
+        cx: &mut Context<Self>,
+    ) {
+        self.completion_hours_input
+            .update(cx, |i, cx| i.set_text(String::new(), cx));
+        self.completion_edit = Some(CompletionEditState { game_id, style });
+        cx.notify();
+    }
+
+    pub(super) fn request_game_media(&mut self, game: &bohca_core::Game) {
+        if self.settings.offline
+            || self.game_media.contains_key(&game.id)
+            || self.game_media_loading.contains(&game.id)
+        {
+            return;
+        }
+        let steam_app_id = game
+            .records
+            .iter()
+            .find(|r| r.source == Source::Steam)
+            .and_then(|r| {
+                r.source_id
+                    .parse::<u32>()
+                    .ok()
+                    .map(|id| id.to_string())
+                    .or_else(|| {
+                        r.identities
+                            .get("steam_appid")
+                            .or_else(|| r.identities.get("app_id"))
+                            .cloned()
+                    })
+            });
+        let trailer_url = game.metadata.get("trailer_url").cloned();
+        self.game_media_loading.insert(game.id.clone());
+        self.send(Command::LoadGameMedia {
+            game: game.id.clone(),
+            steam_app_id,
+            title: game.title.clone(),
+            trailer_url,
+        });
+    }
+
+    pub(super) fn start_inline_video(&mut self, url: &str, muted: bool) {
+        if self.settings.offline {
+            return;
+        }
+        if self.inline_video_url.as_deref() == Some(url)
+            && let Some(player) = self.inline_video.as_ref()
+            && player.snapshot().state != bohca_platform_windows::InlineVideoState::Error
+        {
+            player.set_muted(muted);
+            self.inline_video_muted = muted;
+            player.play();
+            return;
+        }
+        self.stop_inline_video(None);
+        let notify = self.wakeup.clone();
+        let wakeup_fn: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+            notify.notify_one();
+        });
+        match bohca_platform_windows::InlineVideoPlayer::start(url.to_owned(), muted, wakeup_fn) {
+            Ok(player) => {
+                self.inline_video_url = Some(url.to_owned());
+                self.inline_video_muted = muted;
+                self.inline_video_frame_seq = 0;
+                self.inline_video = Some(player);
+            }
+            Err(err) => {
+                self.error = Some(format!("Inline trailer playback unavailable: {err:#}"));
+            }
+        }
+    }
+
+    pub(super) fn poll_inline_video(&mut self, window: Option<&mut Window>) {
+        let Some(frame) = self.inline_video.as_ref().and_then(|p| p.take_frame()) else {
+            return;
+        };
+        if frame.seq == self.inline_video_frame_seq {
+            return;
+        }
+        if let Some(buffer) = image::RgbaImage::from_raw(frame.width, frame.height, frame.bgra) {
+            let next_img = Arc::new(gpui::RenderImage::new(smallvec::SmallVec::from_buf([
+                image::Frame::new(buffer),
+            ])));
+            if let Some(prev) = self.inline_video_frame.replace(next_img)
+                && let Some(win) = window
+            {
+                let _ = win.drop_image(prev);
+            }
+            self.inline_video_frame_seq = frame.seq;
+        }
+    }
+
+    pub(super) fn stop_inline_video(&mut self, window: Option<&mut Window>) {
+        if let Some(player) = self.inline_video.take() {
+            player.stop();
+        }
+        self.inline_video_url = None;
+        self.inline_video_frame_seq = 0;
+        if let Some(prev) = self.inline_video_frame.take()
+            && let Some(win) = window
+        {
+            let _ = win.drop_image(prev);
+        }
+    }
+
+    pub(super) fn open_game_details(&mut self, id: String, cx: &mut Context<Self>) {
+        self.stop_inline_video(None);
+        self.select_game(id);
+        if self.selected.is_some() {
+            self.detail_media_index = 0;
+            self.detail_lightbox_index = None;
+            self.details_desc_expanded = false;
+            self.details_scroll_handle
+                .set_offset(gpui::point(px(0.0), px(0.0)));
+            self.filmstrip_scroll_handle
+                .set_offset(gpui::point(px(0.0), px(0.0)));
+            self.images.drop_prefix("detail-media-", None);
+            if let Some(selected_id) = &self.selected
+                && let Some(game) = self
+                    .data
+                    .games
+                    .iter()
+                    .find(|g| &g.id == selected_id)
+                    .cloned()
+            {
+                self.request_game_media(&game);
+            }
+            self.surface = Surface::GameDetails;
+            cx.notify();
+        }
+    }
+
+    pub(super) fn close_game_details(&mut self, cx: &mut Context<Self>) {
+        self.stop_inline_video(None);
+        self.detail_lightbox_index = None;
+        self.details_desc_expanded = false;
+        self.images.drop_prefix("detail-media-", None);
+        self.images.drop_originals_except(None, None);
+        self.surface = Surface::Library;
+        cx.notify();
+    }
+
+    pub(super) fn launch_game(&mut self, game_id: &str) {
+        let Some(game) = self.data.games.iter().find(|g| g.id == game_id) else {
+            return;
+        };
+        if let Some(profile) = self.preferred_profile(game)
+            && self.can_launch(game, profile)
+        {
+            let profile_id = profile.id.clone();
+            self.send(Command::Launch {
+                game: game_id.to_string(),
+                profile: profile_id,
+            });
+        }
+    }
+
+    pub(super) fn fill_missing(&mut self, games: Vec<String>, hltb: bool) {
+        if games.is_empty() || self.settings.offline {
+            return;
+        }
+        self.send(Command::QueueMissing {
+            games,
+            kinds: ArtworkKind::ALL.to_vec(),
+            information: true,
+            hltb,
+        });
+    }
+
+    pub(super) fn advance_setup(&mut self, step: usize) {
+        self.settings.setup_step = step.min(state::SETUP_STEPS.len().saturating_sub(1));
+        self.send(Command::Settings(self.settings.clone()));
+    }
+
+    pub(super) fn select_sync(&mut self, run: i64) {
+        self.history_run = Some(run);
+        self.history_after = 0;
+        self.history_fields.clear();
+        self.send(Command::SyncFields { run, after: 0 });
+    }
+
+    fn has_open_modal(&self) -> bool {
+        self.context_menu.is_some()
+            || self.detail_lightbox_index.is_some()
+            || self.copy_info.is_some()
+            || self.hltb_dialog.is_some()
+            || self.notifications_open
+            || self.details_edit_open
+            || self.metadata_editor.is_some()
+            || self.completion_edit.is_some()
+            || self.manual.is_some()
+            || self.matches.is_some()
+            || self.artwork.is_some()
+            || self.packages.is_some()
+            || self.playnite_open
+            || self.source_details.is_some()
+            || self.job_details.is_some()
+    }
+
+    fn drain_worker_events(&mut self, mut window: Option<&mut Window>, cx: &mut Context<Self>) {
+        let mut uploaded = 0usize;
+        while uploaded < MAX_UPLOADS_PER_FRAME {
+            let Ok(thumb) = self.worker.thumbnail_events.try_recv() else {
+                break;
+            };
+            self.worker.thumbnails.finish(&thumb.path);
+            self.perf.decode_count += 1;
+            self.perf.decode_ms_total += thumb.decode_ms;
+            if thumb.decode_ms > self.perf.decode_ms_max {
+                self.perf.decode_ms_max = thumb.decode_ms;
+            }
+            self.perf.wait_ms_total += thumb.wait_ms;
+            if thumb.wait_ms > self.perf.wait_ms_max {
+                self.perf.wait_ms_max = thumb.wait_ms;
+            }
+            match thumb.result {
+                Ok(decoded) => {
+                    self.images
+                        .insert_decoded(thumb.path, decoded, window.as_deref_mut());
+                    uploaded += 1;
+                }
+                Err(_) => self.images.mark_failed(thumb.path),
+            }
+        }
+        if uploaded >= MAX_UPLOADS_PER_FRAME
+            && let Some(win) = window.as_deref()
+        {
+            win.request_animation_frame();
+        }
+        self.images.evict_if_needed(window.as_deref_mut());
+
+        for _ in 0..64 {
+            let Ok(event) = self.worker.events.try_recv() else {
+                break;
+            };
+            match event {
+                Event::ConnectionHealth(health) => {
+                    self.connection_health.insert(health.id.clone(), health);
+                    self.refresh_summary();
+                }
+                Event::Hltb {
+                    game,
+                    matches,
+                    error,
+                } => {
+                    if let Some(dialog) = self.hltb_dialog.as_mut().filter(|d| d.game == game) {
+                        dialog.matches = matches;
+                        dialog.error = error;
+                        dialog.loading = false;
+                    }
+                }
+                Event::Storage(storage) => self.storage_context = Some(storage),
+                Event::MetadataActivity(busy) => self.metadata_busy = busy,
+                Event::AccountProgress(progress) => {
+                    self.status = progress.message.clone();
+                    self.account_progress.insert(progress.source, progress);
+                }
+                Event::AccountActivity { source, busy } => {
+                    if busy {
+                        self.account_busy.insert(source);
+                    } else {
+                        self.account_busy.remove(&source);
+                    }
+                }
+                Event::SyncFields { run, after, fields } => {
+                    if self.history_run == Some(run) && self.history_after == after {
+                        self.history_fields = fields;
+                    }
+                }
+                Event::Library(data) => {
+                    self.candidate_games = data
+                        .identity
+                        .candidates
+                        .iter()
+                        .filter(|c| c.decision.as_deref() != Some("rejected"))
+                        .flat_map(|c| [c.left.game_id.clone(), c.right.game_id.clone()])
+                        .collect();
+                    for account in &data.accounts {
+                        self.account_labels
+                            .entry(account.source)
+                            .or_insert_with(|| account.label.clone());
+                    }
+                    self.known_tags = data
+                        .games
+                        .iter()
+                        .flat_map(|g| g.tags.iter().cloned())
+                        .collect();
+                    self.known_tags.sort();
+                    self.known_tags.dedup();
+                    self.search_text = data
+                        .games
+                        .iter()
+                        .map(bohca_core::Game::search_text)
+                        .collect();
+                    self.card_meta = build_card_meta(&data);
+                    self.missing_artwork_count =
+                        data.games.iter().filter(|g| g.thumbnail.is_none()).count();
+                    self.need_information_count =
+                        data.games.iter().filter(|g| g.needs_information()).count();
+                    self.images.clear_failed();
+                    self.data = data;
+                    if self
+                        .selected
+                        .as_ref()
+                        .is_some_and(|id| !self.data.games.iter().any(|g| &g.id == id))
+                    {
+                        self.selected = None;
+                        if self.surface == Surface::GameDetails {
+                            self.surface = Surface::Library;
+                        }
+                    }
+                    let initial = !self.loaded;
+                    self.loaded = true;
+                    self.refresh_summary();
+                    self.refilter();
+                    if initial {
+                        tracing::info!(
+                            games = self.data.games.len(),
+                            hidden_duplicate_entries = self.hidden_duplicate_ids.len(),
+                            "GPUI library presentation loaded"
+                        );
+                    }
+                    if self.status.starts_with("Opening") {
+                        self.status = "Library ready · offline first".into();
+                    }
+                }
+                Event::Settings(settings) => {
+                    let steam_roots = settings
+                        .steam_roots
+                        .iter()
+                        .map(|p| p.display().to_string())
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    let steam_id = settings.steam_id.clone();
+                    let itch_id = settings.itch_client_id.clone();
+                    let market = settings.store_market.clone();
+                    self.steam_id_input
+                        .update(cx, |i, cx| i.set_text(steam_id, cx));
+                    self.steam_roots_input
+                        .update(cx, |i, cx| i.set_text(steam_roots, cx));
+                    self.itch_client_id_input
+                        .update(cx, |i, cx| i.set_text(itch_id, cx));
+                    self.store_market_input
+                        .update(cx, |i, cx| i.set_text(market, cx));
+                    if !self.settings_initialized {
+                        self.settings_initialized = true;
+                        self.settings_section = if settings.setup_complete { 0 } else { 5 };
+                    }
+                    self.settings = settings;
+                    self.refresh_theme(self.last_appearance, cx);
+                }
+                Event::Credentials(values) => self.credentials = values.into_iter().collect(),
+                Event::Cache(report) => self.cache_report = Some(report),
+                Event::Error(error) => {
+                    tracing::warn!(message = %error, "operation failed");
+                    self.error = Some(error);
+                }
+                Event::Notice(message) => self.status = message,
+                Event::Executable { editing, path } => {
+                    let title = path
+                        .file_stem()
+                        .map(|s| s.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    let working_dir = path
+                        .parent()
+                        .map(|p| p.display().to_string())
+                        .unwrap_or_default();
+                    let path_str = path.display().to_string();
+                    self.manual_title_input
+                        .update(cx, |i, cx| i.set_text(title, cx));
+                    self.manual_path_input
+                        .update(cx, |i, cx| i.set_text(path_str, cx));
+                    self.manual_workdir_input
+                        .update(cx, |i, cx| i.set_text(working_dir, cx));
+                    self.manual_args_input
+                        .update(cx, |i, cx| i.set_text(String::new(), cx));
+                    self.manual = Some(ManualForm { editing });
+                }
+                Event::Matches {
+                    game,
+                    provider,
+                    kind,
+                    matches,
+                } => {
+                    self.matches = Some(MatchesModalState {
+                        game_id: game,
+                        provider,
+                        kind,
+                        matches,
+                    });
+                }
+                Event::Artwork {
+                    game,
+                    kind,
+                    choices,
+                } => {
+                    self.artwork = Some(ArtworkModalState {
+                        game_id: game,
+                        kind,
+                        choices,
+                    });
+                }
+                Event::Packages(apps) => {
+                    self.package_query.clear();
+                    self.package_query_input
+                        .update(cx, |i, cx| i.set_text(String::new(), cx));
+                    self.packages = Some(apps);
+                }
+                Event::PlaynitePreview(preview) => {
+                    self.playnite_preview = Some(preview);
+                    self.playnite_open = true;
+                }
+                Event::SaveBackups {
+                    game,
+                    detected_path,
+                    backups,
+                } => {
+                    self.save_backups = Some((game, detected_path, backups));
+                }
+                Event::Thumbnail { path, result } => {
+                    self.images.pending.remove(&path);
+                    match result {
+                        Ok(decoded) => {
+                            self.images
+                                .insert_decoded(path, decoded, window.as_deref_mut());
+                        }
+                        Err(_) => self.images.mark_failed(path),
+                    }
+                }
+                Event::GameMedia { game, media } => {
+                    self.game_media_loading.remove(&game);
+                    if let Ok(bundle) = media {
+                        self.game_media.insert(game, bundle);
+                    }
+                }
+            }
+        }
+    }
+
+    fn on_focus_search(&mut self, _: &FocusSearch, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.surface, Surface::Library | Surface::GameDetails) {
+            let handle = self.search_input.focus_handle(cx);
+            window.focus(&handle, cx);
+        }
+    }
+
+    fn on_prev_media(&mut self, _: &PrevMedia, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.surface != Surface::GameDetails {
+            return;
+        }
+        if let Some(idx) = self.detail_lightbox_index {
+            if idx > 0 {
+                self.detail_lightbox_index = Some(idx - 1);
+                cx.notify();
+            }
+        } else if !self.has_open_modal() && self.detail_media_index > 0 {
+            self.stop_inline_video(None);
+            self.detail_media_index -= 1;
+            cx.notify();
+        }
+    }
+
+    fn on_next_media(&mut self, _: &NextMedia, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.surface != Surface::GameDetails {
+            return;
+        }
+        let Some(game_id) = self.selected.as_ref() else {
+            return;
+        };
+        let Some(media) = self.game_media.get(game_id) else {
+            return;
+        };
+        if let Some(idx) = self.detail_lightbox_index {
+            if idx + 1 < media.screenshots.len() {
+                self.detail_lightbox_index = Some(idx + 1);
+                cx.notify();
+            }
+        } else if !self.has_open_modal() {
+            let total = media.trailers.len() + media.screenshots.len();
+            if self.detail_media_index + 1 < total {
+                self.stop_inline_video(None);
+                self.detail_media_index += 1;
+                cx.notify();
+            }
+        }
+    }
+
+    fn on_toggle_media_play(
+        &mut self,
+        _: &ToggleMediaPlay,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.surface == Surface::GameDetails
+            && !self.has_open_modal()
+            && let Some(player) = self.inline_video.as_ref()
+        {
+            player.toggle_pause();
+            cx.notify();
+        }
+    }
+
+    fn on_dismiss_overlay(
+        &mut self,
+        _: &DismissOverlay,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.context_menu.is_some() {
+            self.context_menu = None;
+            cx.notify();
+        } else if self.detail_lightbox_index.is_some() {
+            self.detail_lightbox_index = None;
+            cx.notify();
+        } else if self.job_details.is_some() {
+            self.job_details = None;
+            cx.notify();
+        } else if self.completion_edit.is_some() {
+            self.completion_edit = None;
+            cx.notify();
+        } else if self.metadata_editor.is_some() {
+            self.metadata_editor = None;
+            cx.notify();
+        } else if self.hltb_dialog.is_some() {
+            self.hltb_dialog = None;
+            cx.notify();
+        } else if self.artwork.is_some() {
+            self.artwork = None;
+            self.images.drop_prefix("sgdb-preview-", None);
+            cx.notify();
+        } else if self.matches.is_some() {
+            self.matches = None;
+            cx.notify();
+        } else if self.manual.is_some() {
+            self.manual = None;
+            cx.notify();
+        } else if self.packages.is_some() {
+            self.packages = None;
+            cx.notify();
+        } else if self.playnite_open {
+            self.playnite_open = false;
+            self.playnite_preview = None;
+            cx.notify();
+        } else if self.source_details.is_some() {
+            self.source_details = None;
+            cx.notify();
+        } else if self.copy_info.is_some() {
+            self.copy_info = None;
+            cx.notify();
+        } else if self.details_edit_open {
+            self.details_edit_open = false;
+            cx.notify();
+        } else if self.notifications_open {
+            self.notifications_open = false;
+            cx.notify();
+        } else if self.surface == Surface::GameDetails && !self.has_open_modal() {
+            self.close_game_details(cx);
+        }
+    }
+
+    fn poll_gamepad(&mut self, cx: &mut Context<Self>) {
+        while let Ok(action) = self.gamepad_rx.try_recv() {
+            self.gamepad_active = true;
+            self.handle_gamepad_action(action, cx);
+        }
+    }
+
+    fn handle_gamepad_action(
+        &mut self,
+        action: bohca_platform_windows::GamepadAction,
+        cx: &mut Context<Self>,
+    ) {
+        use bohca_platform_windows::{GamepadAction, NavDirection};
+        match action {
+            GamepadAction::PrevTab => {
+                self.surface = match self.surface {
+                    Surface::Library => Surface::Settings,
+                    Surface::Stats => Surface::Library,
+                    Surface::Sources => Surface::Stats,
+                    Surface::Health => Surface::Sources,
+                    Surface::Settings => Surface::Health,
+                    Surface::GameDetails => Surface::Library,
+                };
+            }
+            GamepadAction::NextTab => {
+                self.surface = match self.surface {
+                    Surface::Library => Surface::Stats,
+                    Surface::Stats => Surface::Sources,
+                    Surface::Sources => Surface::Health,
+                    Surface::Health => Surface::Settings,
+                    Surface::Settings => Surface::Library,
+                    Surface::GameDetails => Surface::Library,
+                };
+            }
+            GamepadAction::Back => {
+                if self.has_open_modal() {
+                    self.context_menu = None;
+                    self.detail_lightbox_index = None;
+                    self.job_details = None;
+                    self.completion_edit = None;
+                    self.metadata_editor = None;
+                    self.hltb_dialog = None;
+                    self.artwork = None;
+                    self.matches = None;
+                    self.manual = None;
+                    self.packages = None;
+                    self.playnite_open = false;
+                    self.source_details = None;
+                    self.copy_info = None;
+                    self.details_edit_open = false;
+                    self.notifications_open = false;
+                } else if self.surface == Surface::GameDetails {
+                    self.close_game_details(cx);
+                } else if !self.query.is_empty() {
+                    self.query.clear();
+                    self.search_input
+                        .update(cx, |i, cx| i.set_text(String::new(), cx));
+                    self.refilter();
+                } else if !self.filters.tag.is_empty() {
+                    self.filters.tag.clear();
+                    self.refilter();
+                }
+            }
+            GamepadAction::Search => {
+                self.surface = Surface::Library;
+            }
+            GamepadAction::ToggleFav => {
+                if let Some(pos) = self.gamepad_focus_index
+                    && let Some(&game_idx) = self.filtered.get(pos)
+                    && let Some(meta) = self.card_meta.get(game_idx)
+                {
+                    let id = meta.id.clone();
+                    let fav = meta.favorite;
+                    self.toggle_favorite(&id, fav);
+                }
+            }
+            GamepadAction::Select => {
+                if self.surface == Surface::GameDetails
+                    && let Some(selected_id) = self.selected.clone()
+                {
+                    self.launch_game(&selected_id);
+                } else if self.surface == Surface::Library
+                    && let Some(pos) = self.gamepad_focus_index
+                    && let Some(&game_idx) = self.filtered.get(pos)
+                    && let Some(meta) = self.card_meta.get(game_idx)
+                {
+                    let id = meta.id.clone();
+                    self.open_game_details(id, cx);
+                }
+            }
+            GamepadAction::Navigate(dir) => {
+                if self.surface == Surface::Library && !self.filtered.is_empty() {
+                    let cols = self.last_grid_cols.max(1);
+                    let mut pos = self.gamepad_focus_index.unwrap_or(0);
+                    match dir {
+                        NavDirection::Left => {
+                            pos = pos.saturating_sub(1);
+                        }
+                        NavDirection::Right => {
+                            pos = (pos + 1).min(self.filtered.len().saturating_sub(1));
+                        }
+                        NavDirection::Up => {
+                            pos = pos.saturating_sub(cols);
+                        }
+                        NavDirection::Down => {
+                            pos = (pos + cols).min(self.filtered.len().saturating_sub(1));
+                        }
+                    }
+                    self.gamepad_focus_index = Some(pos);
+                    let row = pos / cols;
+                    self.library_grid_scroll
+                        .scroll_to_item(row, ScrollStrategy::Center);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn run_smoke_review_phase(&mut self, step: u64, cx: &mut Context<Self>) {
+        self.identity_open = false;
+        self.selected = None;
+        self.query.clear();
+        self.search_input
+            .update(cx, |i, cx| i.set_text(String::new(), cx));
+        match step {
+            0 | 1 => {
+                self.surface = Surface::Library;
+                self.settings.grid = true;
+            }
+            2 => {
+                self.surface = Surface::Library;
+                self.settings.grid = false;
+            }
+            3 => {
+                self.surface = Surface::Library;
+                self.settings.grid = true;
+                if let Some(game) = self.data.games.first() {
+                    self.query = game.title.chars().take(5).collect();
+                }
+            }
+            4 => self.surface = Surface::Stats,
+            5 => self.surface = Surface::Sources,
+            6 => {
+                self.surface = Surface::Health;
+                self.identity_open = true;
+            }
+            7 => self.surface = Surface::Settings,
+            _ => {
+                self.surface = Surface::Library;
+                if let Some(id) = self.data.games.first().map(|g| g.id.clone()) {
+                    self.open_game_details(id, cx);
+                }
+            }
+        }
+        self.refilter();
+        tracing::info!(
+            phase = step,
+            surface = ?self.surface,
+            games = self.data.games.len(),
+            filtered = self.filtered.len(),
+            offline = self.settings.offline,
+            "GPUI smoke review phase"
+        );
+        cx.notify();
+    }
+
+    pub(super) fn surface_icon(surface: Surface) -> Icon {
+        match surface {
+            Surface::Library | Surface::GameDetails => Icon::Library,
+            Surface::Stats => Icon::Stats,
+            Surface::Sources => Icon::Connections,
+            Surface::Health => Icon::Health,
+            Surface::Settings => Icon::Settings,
+        }
+    }
+
+    fn surface_label(surface: Surface) -> &'static str {
+        match surface {
+            Surface::Library => "Library",
+            Surface::GameDetails => "Game Details",
+            Surface::Stats => "Library Stats",
+            Surface::Sources => "Connections",
+            Surface::Health => "Library Health",
+            Surface::Settings => "Settings",
+        }
+    }
+
+    fn render_titlebar(
+        &self,
+        theme: &ThemeTokens,
+        window: &Window,
+        _cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let is_maximized = window.is_maximized();
+        let hover_ctrl = theme.widget_hover_bg;
+        let active_ctrl = theme.widget_active_bg;
+        let close_hover = rgb_u8(196, 43, 28);
+        let close_active = rgb_u8(168, 34, 21);
+        let hover_fg = theme.text;
+        let white = rgb_u8(255, 255, 255);
+
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .flex_shrink_0()
+            .w_full()
+            .h(px(TITLEBAR_HEIGHT))
+            .bg(theme.sidebar_bg)
+            .border_b_1()
+            .border_color(theme.border_subtle)
+            .child(
+                div()
+                    .id("titlebar-drag")
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(SPACE_2)
+                    .flex_1()
+                    .h_full()
+                    .pl(SPACE_3)
+                    .window_control_area(WindowControlArea::Drag)
+                    .child(
+                        img(SharedString::from("brand/bohca-logo.svg"))
+                            .size(px(20.0))
+                            .object_fit(ObjectFit::Contain),
+                    )
+                    .child(
+                        div()
+                            .text_size(TEXT_SM)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.text)
+                            .child("BOHCA"),
+                    )
+                    .child(
+                        div()
+                            .text_size(TEXT_SM)
+                            .text_color(theme.text_muted)
+                            .child(format!("· {}", Self::surface_label(self.surface))),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .h_full()
+                    .flex_shrink_0()
+                    .child(
+                        div()
+                            .id("win-min")
+                            .group("win-min")
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .w(px(46.0))
+                            .h_full()
+                            .cursor_pointer()
+                            .window_control_area(WindowControlArea::Min)
+                            .hover(move |s| s.bg(hover_ctrl))
+                            .active(move |s| s.bg(active_ctrl))
+                            .child(
+                                icon_svg(Icon::WindowMinimize, 12.0, theme.text_muted)
+                                    .group_hover("win-min", move |s| s.text_color(hover_fg)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("win-max")
+                            .group("win-max")
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .w(px(46.0))
+                            .h_full()
+                            .cursor_pointer()
+                            .window_control_area(WindowControlArea::Max)
+                            .hover(move |s| s.bg(hover_ctrl))
+                            .active(move |s| s.bg(active_ctrl))
+                            .child(
+                                icon_svg(
+                                    if is_maximized {
+                                        Icon::WindowRestore
+                                    } else {
+                                        Icon::WindowMaximize
+                                    },
+                                    12.0,
+                                    theme.text_muted,
+                                )
+                                .group_hover("win-max", move |s| s.text_color(hover_fg)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("win-close")
+                            .group("win-close")
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .w(px(46.0))
+                            .h_full()
+                            .cursor_pointer()
+                            .window_control_area(WindowControlArea::Close)
+                            .hover(move |s| s.bg(close_hover))
+                            .active(move |s| s.bg(close_active))
+                            .child(
+                                icon_svg(Icon::WindowClose, 12.0, theme.text_muted)
+                                    .group_hover("win-close", move |s| s.text_color(white)),
+                            ),
+                    ),
+            )
+    }
+}
+
+impl Focusable for BohcaApp {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl Render for BohcaApp {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.window_minimized.store(false, Ordering::Relaxed);
+        let appearance = window.appearance();
+        if appearance != self.last_appearance {
+            self.last_appearance = appearance;
+            self.refresh_theme(appearance, cx);
+        }
+        self.images.flush_gpu_drops(window);
+        self.images.begin_frame(&self.worker.thumbnails);
+        self.poll_gamepad(cx);
+        self.drain_worker_events(Some(window), cx);
+
+        let theme = cx.try_global::<ThemeTokens>().copied().unwrap_or_else(|| {
+            ThemeTokens::resolve_with_system(
+                self.settings.theme_mode,
+                self.settings.theme_palette,
+                appearance,
+                &self.system_theme,
+            )
+        });
+
+        let titlebar_el = self.render_titlebar(&theme, window, cx).into_any_element();
+        let sidebar_el = self.render_sidebar(&theme, cx).into_any_element();
+        let main_el = match self.surface {
+            Surface::Library => self.render_library(&theme, window, cx).into_any_element(),
+            Surface::GameDetails => self.render_details(&theme, window, cx).into_any_element(),
+            Surface::Stats => self.render_stats(&theme, window, cx).into_any_element(),
+            Surface::Sources => self.render_sources(&theme, window, cx).into_any_element(),
+            Surface::Health => self.render_health(&theme, cx).into_any_element(),
+            Surface::Settings => self.render_settings(&theme, window, cx).into_any_element(),
+        };
+        if self.surface != Surface::GameDetails && self.inline_video.is_some() {
+            self.stop_inline_video(Some(window));
+        }
+        let status_el = self.render_status_bar(&theme, cx).into_any_element();
+        let error_toast_el = self
+            .render_error_toast(&theme, cx)
+            .map(IntoElement::into_any_element);
+        let notifications_el = self
+            .render_notifications_popover(&theme, cx)
+            .map(IntoElement::into_any_element);
+        let edit_game_el = self
+            .render_edit_game_modal(&theme, cx)
+            .map(IntoElement::into_any_element);
+        let context_menu_el = self
+            .render_context_menu(&theme, window, cx)
+            .map(IntoElement::into_any_element);
+        let copy_info_el = self
+            .render_copy_info_modal(&theme, cx)
+            .map(IntoElement::into_any_element);
+        let source_details_el = self
+            .render_source_details_modal(&theme, cx)
+            .map(IntoElement::into_any_element);
+        let job_details_el = self
+            .render_job_details_modal(&theme, cx)
+            .map(IntoElement::into_any_element);
+        let hltb_el = self
+            .render_hltb_modal(&theme, cx)
+            .map(IntoElement::into_any_element);
+        let completion_edit_el = self
+            .render_completion_edit_modal(&theme, cx)
+            .map(IntoElement::into_any_element);
+        let metadata_editor_el = self
+            .render_metadata_editor_modal(&theme, cx)
+            .map(IntoElement::into_any_element);
+        let manual_el = self
+            .render_manual_modal(&theme, cx)
+            .map(IntoElement::into_any_element);
+        let matches_el = self
+            .render_matches_modal(&theme, cx)
+            .map(IntoElement::into_any_element);
+        let artwork_el = self
+            .render_artwork_modal(&theme, cx)
+            .map(IntoElement::into_any_element);
+        let packages_el = self
+            .render_packages_modal(&theme, cx)
+            .map(IntoElement::into_any_element);
+        let playnite_el = self
+            .render_playnite_modal(&theme, cx)
+            .map(IntoElement::into_any_element);
+        let lightbox_el = self
+            .render_screenshot_lightbox(&theme, window, cx)
+            .map(IntoElement::into_any_element);
+
+        div()
+            .id("bohca-root")
+            .relative()
+            .key_context("BohcaApp")
+            .track_focus(&self.focus_handle(cx))
+            .on_action(cx.listener(Self::on_focus_search))
+            .on_action(cx.listener(Self::on_dismiss_overlay))
+            .on_action(cx.listener(Self::on_prev_media))
+            .on_action(cx.listener(Self::on_next_media))
+            .on_action(cx.listener(Self::on_toggle_media_play))
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                let moved = this.last_pointer_pos.is_some_and(|prev| {
+                    let dx: f32 = (event.position.x - prev.x).into();
+                    let dy: f32 = (event.position.y - prev.y).into();
+                    dx * dx + dy * dy > 4.0
+                });
+                this.last_pointer_pos = Some(event.position);
+                if moved && this.gamepad_active {
+                    this.gamepad_active = false;
+                    cx.notify();
+                }
+            }))
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Back),
+                cx.listener(|this, _event: &MouseDownEvent, _window, cx| {
+                    if this.surface == Surface::GameDetails && !this.has_open_modal() {
+                        this.close_game_details(cx);
+                    }
+                }),
+            )
+            .flex()
+            .flex_col()
+            .size_full()
+            .font_family("Segoe UI")
+            .bg(theme.panel_fill)
+            .text_color(theme.text)
+            .child(titlebar_el)
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(sidebar_el)
+                    .child(main_el),
+            )
+            .child(status_el)
+            .children(error_toast_el)
+            .children(notifications_el)
+            .children(edit_game_el)
+            .children(copy_info_el)
+            .children(source_details_el)
+            .children(job_details_el)
+            .children(hltb_el)
+            .children(completion_edit_el)
+            .children(metadata_editor_el)
+            .children(manual_el)
+            .children(matches_el)
+            .children(artwork_el)
+            .children(packages_el)
+            .children(playnite_el)
+            .children(lightbox_el)
+            .children(context_menu_el)
+    }
+}

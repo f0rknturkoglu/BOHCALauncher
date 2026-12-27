@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="ea-bg" x1="10" y1="6" x2="54" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F43F5E"/>
+      <stop offset="100%" stop-color="#BE123C"/>
+    </linearGradient>
+  </defs>
+  <circle cx="32" cy="32" r="28" fill="url(#ea-bg)" stroke="#FDA4AF" stroke-opacity="0.4" stroke-width="1.5"/>
+  <!-- Slanted geometric EA monogram -->
+  <path d="M17.5 22.5H33L31.4 27H22.2L20.8 30.2H29.6L28 34.4H19.4L18 37.8H28L26.4 42.2H11.5L17.5 22.5Z" fill="#FFFFFF"/>
+  <path d="M36 42.2H30.2L40.5 22.5H46.8L51 42.2H45.4L44.6 38.2H37.8L36 42.2ZM39.8 33.8H43.9L42.8 27.6L39.8 33.8Z" fill="#FFFFFF"/>
+</svg>

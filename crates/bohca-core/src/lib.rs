@@ -976,6 +976,49 @@ impl ThemePalette {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum GameAmbienceMode {
+    Off,
+    #[default]
+    Subtle,
+    Vibrant,
+}
+impl GameAmbienceMode {
+    pub const ALL: [Self; 3] = [Self::Off, Self::Subtle, Self::Vibrant];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::Subtle => "Subtle",
+            Self::Vibrant => "Vibrant",
+        }
+    }
+    pub fn intensity(self) -> f32 {
+        match self {
+            Self::Off => 0.0,
+            Self::Subtle => 0.55,
+            Self::Vibrant => 1.0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum TrailerAutoplayMode {
+    #[default]
+    Off,
+    Hover,
+    MutedAutoplay,
+}
+impl TrailerAutoplayMode {
+    pub const ALL: [Self; 3] = [Self::Off, Self::Hover, Self::MutedAutoplay];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::Hover => "On hover",
+            Self::MutedAutoplay => "Muted autoplay",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -986,6 +1029,8 @@ pub struct Settings {
     pub dark_mode: bool,
     pub theme_mode: ThemeMode,
     pub theme_palette: ThemePalette,
+    pub game_ambience: GameAmbienceMode,
+    pub trailer_autoplay: TrailerAutoplayMode,
     pub grid: bool,
     pub steam_roots: Vec<PathBuf>,
     pub sync_on_start: bool,
@@ -1011,6 +1056,8 @@ impl Default for Settings {
             dark_mode: true,
             theme_mode: ThemeMode::Dark,
             theme_palette: ThemePalette::Default,
+            game_ambience: GameAmbienceMode::default(),
+            trailer_autoplay: TrailerAutoplayMode::default(),
             grid: true,
             steam_roots: vec![],
             sync_on_start: false,

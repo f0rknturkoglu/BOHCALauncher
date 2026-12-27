@@ -162,6 +162,12 @@ impl WebView {
         }
         Ok(())
     }
+    pub fn navigate_to_string(&self, html: &str) -> Result<()> {
+        unsafe {
+            self.0.NavigateToString(&HSTRING::from(html))?;
+        }
+        Ok(())
+    }
     pub fn source(&self) -> String {
         text(|p| unsafe { self.0.Source(p) })
     }

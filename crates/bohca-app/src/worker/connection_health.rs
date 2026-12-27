@@ -155,7 +155,7 @@ pub(super) fn start(
     db: &Database,
     tasks: &mut JoinSet<Task>,
     scans: &mut HashMap<Source, Arc<AtomicBool>>,
-    resources: (&Providers, &SyncSender<Event>, &egui::Context),
+    resources: (&Providers, &SyncSender<Event>, &super::Wakeup),
     state: &mut State,
     request: Request<'_>,
 ) -> Result<()> {

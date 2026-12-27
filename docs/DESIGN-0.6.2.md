@@ -44,3 +44,12 @@ Visual user acceptance, including the requested viewport/DPI matrix, remains
 pending. No screenshot suite, embedded player or new account connector is introduced.
 The later user-authorized native HLTB website adapter, metadata fallbacks and
 connection checks are documented in METADATA-AND-CONNECTION-HEALTH.md.
+
+> **Update (GPUI 0.3.0 migration):** The UI layer has migrated from `egui 0.37`
+> to `gpui 0.3.0`. Per-game page ambience extraction (`ui/ambience.rs` +
+> `ThemeTokens::with_game_ambience`), `ObjectFit::Contain` uncropped media
+> gallery with dynamic 16:9 stage and horizontal filmstrip, responsive 1080p
+> lightbox with arrow-key navigation, sticky mini action bar, HLTB progress
+> indicators, collapsible long descriptions, separated detail-media cache
+> budget, and inline native Media Foundation trailer playback (`inline_video.rs`)
+> have been added on top of the modularized `ui/details/` directory.
