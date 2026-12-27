@@ -217,6 +217,9 @@ cargo deny check licenses sources
 cargo audit
 ```
 
+GitHub runs the format, clippy and test checks on every push
+([workflow](.github/workflows/checks.yml)).
+
 The optional live metadata-worker test is ignored by default and requires your
 own provider credentials. See the [0.6.3 release notes](docs/RELEASE-0.6.3.md)
 for validation and acceptance limits. If nextest is unavailable, use

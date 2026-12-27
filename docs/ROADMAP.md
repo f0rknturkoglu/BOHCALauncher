@@ -146,7 +146,7 @@ Fix what would lose a new user's trust on day one, then let them have the app.
 | 1.4 | ✅ Separate idle time; survive a restart | M | A session is saved every ten seconds and continues after a restart if the same game still runs. Ten minutes without input are noted as idle and stay part of the playtime. Schema 10 |
 | 1.5 | ✅ Start with Windows, to the tray | S | Off by default. The tray icon never appeared before; it now opens BOHCA and offers to quit |
 | 1.6 | ✅ Find saves reliably | M | Uses the Ludusavi Manifest (about 13,000 games with saves on Windows), matched by Steam or GOG id, then by title. The list is downloaded, never bundled, because PCGamingWiki content is licensed for non-commercial use. Restoring first keeps a copy of the current saves. Saves in the Windows registry are reported but not backed up |
-| 1.7 | Continuous checks on GitHub | S | Format, clippy and tests on every push; the repository has no workflows |
+| 1.7 | ◐ Continuous checks on GitHub | S | Format, clippy and tests on every push, in `.github/workflows/checks.yml`. Written; the first run on GitHub is still to be confirmed |
 | 1.8 | ✅ Repair performance measurement | S | `--smoke-scroll` opens the cover grid and logs frame times; `measure-windows.ps1` refuses a run that showed no covers and fails when a given budget is exceeded |
 | 1.9 | Meet the performance budget | M | On the PC above: idle CPU at most 0.1 % of a core, window within 500 ms, at most 200 MiB while browsing 1,000 games, artwork memory released in the tray. Stricter than the 250 MiB accepted in 0.6.2 |
 | 1.10 | Per-user installer, portable ZIP, checksums | M | No administrator rights |

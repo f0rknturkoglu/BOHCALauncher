@@ -140,6 +140,11 @@ Uygulama küçük çekirdek crate'ler ve ince executable kullanır. Uzun dizin
 zincirleri yerine kısa yerel checkout
 yolları kullanın. Antivirüs istisnası veya özel linker ayarı gerekmedi.
 
+GitHub her push'ta biçim, clippy ve test kontrollerini ayrı işler olarak çalıştırır
+(`.github/workflows/checks.yml`). Derleyici sürümü `rust-toolchain.toml` dosyasından
+gelir. Eylemler commit kimliğiyle sabittir; güncellerken kimliği ve yanındaki sürüm
+notunu birlikte değiştirin.
+
 ## Kabul ve tekrar kontrol
 
 ```powershell
