@@ -4,10 +4,14 @@ use crate::{
         assets::Icon,
         components::{
             accordion_header, btn_compact, btn_danger, btn_icon, btn_primary, btn_standard,
-            checkbox, modal_backdrop, pill, provider_mark, surface_card, surface_elevated,
+            checkbox, modal_backdrop, page_header, pill, provider_mark, surface_card,
+            surface_elevated,
         },
         state::{Surface, format_relative_time},
-        theme::{RADIUS_MD, RADIUS_SM, SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_5, ThemeTokens},
+        theme::{
+            GUTTER, RADIUS_MD, RADIUS_SM, SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_6,
+            TITLEBAR_HEIGHT, ThemeTokens,
+        },
     },
     worker::Command,
 };
@@ -611,51 +615,31 @@ impl BohcaApp {
             .flex_1()
             .min_w_0()
             .h_full()
-            .p(SPACE_5)
-            .gap(SPACE_3)
+            .pt(px(TITLEBAR_HEIGHT + 12.0))
+            .px(px(GUTTER))
+            .gap(SPACE_6)
             .overflow_hidden()
             .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .flex_wrap()
-                    .gap(SPACE_3)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.0))
-                            .child(
-                                div()
-                                    .text_size(px(22.0))
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(theme.text)
-                                    .child("Connections & Store Accounts"),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(13.0))
-                                    .text_color(theme.text_muted)
-                                    .child("Manage your game storefront accounts, library synchronizations, and local discovery."),
-                            ),
+                page_header(
+                    theme,
+                    "Connections",
+                    "Sign in to your stores and choose what BOHCA keeps in sync.",
+                )
+                .child(
+                    btn_standard(
+                        "sources-check-all",
+                        theme,
+                        "Check all connections",
+                        Some(Icon::Refresh),
+                        false,
                     )
-                    .child(
-                        btn_standard(
-                            "sources-check-all",
-                            theme,
-                            "Check all connections",
-                            Some(Icon::Refresh),
-                            false,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            if !this.settings.offline {
-                                this.send(Command::CheckConnections(None));
-                            }
-                            cx.notify();
-                        })),
-                    ),
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if !this.settings.offline {
+                            this.send(Command::CheckConnections(None));
+                        }
+                        cx.notify();
+                    })),
+                ),
             );
 
         let mut inner = div()

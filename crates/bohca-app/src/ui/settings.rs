@@ -4,13 +4,14 @@ use crate::{
         assets::Icon,
         components::{
             accordion_header, btn_compact, btn_danger, btn_primary, btn_primary_md, btn_standard,
-            checkbox, icon_svg, pill, progress_bar, provider_mark, section_group, surface_card,
+            checkbox, icon_svg, page_header, pill, progress_bar, provider_mark, section_group,
+            surface_card,
         },
         sources::key_id,
         state::{SETUP_STEPS, Surface},
         theme::{
-            RADIUS_MD, RADIUS_PILL, RADIUS_SM, SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_5,
-            ThemeTokens,
+            GUTTER, RADIUS_MD, RADIUS_PILL, RADIUS_SM, SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_6,
+            TITLEBAR_HEIGHT, ThemeTokens,
         },
     },
     worker::Command,
@@ -92,37 +93,26 @@ impl BohcaApp {
         let mut nav_rail = div()
             .flex()
             .flex_col()
-            .w(px(196.0))
+            .w(px(220.0))
             .flex_shrink_0()
             .h_full()
-            .bg(theme.sidebar_bg)
-            .border_r_1()
-            .border_color(theme.border_subtle)
-            .p(SPACE_3)
-            .gap(SPACE_1)
-            .child(
-                div()
-                    .px(SPACE_2)
-                    .pb(SPACE_2)
-                    .text_size(px(11.0))
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(theme.text_muted)
-                    .child("SETTINGS"),
-            );
+            .pt(px(TITLEBAR_HEIGHT + 14.0))
+            .pl(px(8.0))
+            .pr(px(10.0))
+            .gap(px(2.0));
 
         for (idx, &(label, icon)) in SETTINGS_TABS.iter().enumerate() {
             let active = self.settings_section == idx;
-            let hover_bg = theme.widget_hover_weak_bg;
+            let hover_bg = theme.glass;
             let mut item = div()
                 .id(("settings-tab", idx))
-                .relative()
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap(SPACE_2)
-                .h(px(34.0))
+                .gap(px(11.0))
+                .h(px(38.0))
                 .px(SPACE_3)
-                .rounded(RADIUS_MD)
+                .rounded(px(10.0))
                 .cursor_pointer()
                 .text_size(px(13.0))
                 .font_weight(if active {
@@ -131,15 +121,7 @@ impl BohcaApp {
                     FontWeight::MEDIUM
                 });
             if active {
-                item = item.bg(theme.selection_bg).text_color(theme.text).child(
-                    div()
-                        .absolute()
-                        .left(px(3.0))
-                        .w(px(3.0))
-                        .h(px(16.0))
-                        .rounded(px(2.0))
-                        .bg(theme.accent),
-                );
+                item = item.bg(theme.selection_bg).text_color(theme.text);
             } else {
                 item = item
                     .text_color(theme.text_muted)
@@ -167,33 +149,7 @@ impl BohcaApp {
             .get(self.settings_section)
             .map_or("General", |&(label, _)| label);
 
-        let header = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_between()
-            .flex_wrap()
-            .gap(SPACE_3)
-            .child(
-                div()
-                    .text_size(px(20.0))
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(theme.text)
-                    .child(section_title),
-            )
-            .child(
-                btn_standard(
-                    "settings-back-lib",
-                    theme,
-                    "Library",
-                    Some(Icon::Back),
-                    false,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.surface = Surface::Library;
-                    cx.notify();
-                })),
-            );
+        let header = page_header(theme, section_title, "");
 
         let content = match self.settings_section {
             1 => self.render_settings_accounts(theme, cx).into_any_element(),
@@ -219,8 +175,10 @@ impl BohcaApp {
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .p(SPACE_5)
-                    .gap(SPACE_4)
+                    .pt(px(TITLEBAR_HEIGHT + 12.0))
+                    .pl(px(14.0))
+                    .pr(px(GUTTER))
+                    .gap(SPACE_6)
                     .overflow_hidden()
                     .child(header)
                     .child(
@@ -2087,7 +2045,7 @@ impl BohcaApp {
             .flex()
             .flex_col()
             .gap(SPACE_1)
-            .max_h(px(if compact { 200.0 } else { 420.0 }))
+            .max_h(px(if compact { 460.0 } else { 520.0 }))
             .overflow_y_scroll();
 
         for job in filtered_jobs {
@@ -2126,29 +2084,28 @@ impl BohcaApp {
                             .gap(SPACE_2)
                             .child(
                                 div()
+                                    .id(("job-game", job_id as usize))
                                     .flex()
-                                    .flex_row()
-                                    .items_center()
-                                    .gap(SPACE_2)
-                                    .min_w_0()
+                                    .flex_col()
                                     .flex_1()
+                                    .min_w_0()
+                                    .gap(px(2.0))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.notifications_open = false;
+                                        this.open_game_details(gid.clone(), cx);
+                                    }))
                                     .child(
-                                        btn_compact(
-                                            ("job-game", job_id as usize),
-                                            theme,
-                                            title,
-                                            None,
-                                            false,
-                                        )
-                                        .on_click(
-                                            cx.listener(move |this, _, _, cx| {
-                                                this.notifications_open = false;
-                                                this.open_game_details(gid.clone(), cx);
-                                            }),
-                                        ),
+                                        div()
+                                            .truncate()
+                                            .text_size(px(13.0))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(theme.text)
+                                            .child(title),
                                     )
                                     .child(
                                         div()
+                                            .truncate()
                                             .text_size(px(12.0))
                                             .text_color(theme.text_muted)
                                             .child(format!(
@@ -2163,6 +2120,7 @@ impl BohcaApp {
                                 div()
                                     .flex()
                                     .flex_row()
+                                    .flex_shrink_0()
                                     .gap(SPACE_1)
                                     .child(
                                         btn_compact(

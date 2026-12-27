@@ -3,10 +3,14 @@ use crate::{
         BohcaApp,
         assets::Icon,
         components::{
-            accordion_header, btn_compact, btn_primary, btn_standard, checkbox, pill, surface_card,
+            accordion_header, btn_compact, btn_primary, btn_standard, checkbox, page_header, pill,
+            surface_card,
         },
         state::Surface,
-        theme::{RADIUS_MD, RADIUS_SM, SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_5, ThemeTokens},
+        theme::{
+            GUTTER, RADIUS_MD, RADIUS_SM, SPACE_1, SPACE_2, SPACE_3, SPACE_4, TITLEBAR_HEIGHT,
+            ThemeTokens,
+        },
     },
     worker::Command,
 };
@@ -112,77 +116,61 @@ impl BohcaApp {
         theme: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let header = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_between()
-            .flex_wrap()
-            .gap(SPACE_3)
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.0))
-                    .child(
-                        div()
-                            .text_size(px(22.0))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(theme.text)
-                            .child("Library Health & Diagnostics"),
+        let header = page_header(
+            theme,
+            "Health",
+            "Missing information, broken launch targets and possible duplicates.",
+        )
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .gap(SPACE_2)
+                .child(
+                    btn_standard(
+                        "health-recheck",
+                        theme,
+                        "Recheck",
+                        Some(Icon::Refresh),
+                        false,
                     )
-                    .child(
-                        div()
-                            .text_size(px(13.0))
-                            .text_color(theme.text_muted)
-                            .child("Automated health checks, metadata gap detection, and cross-store duplicate reviews."),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .gap(SPACE_2)
-                    .child(
-                        btn_standard("health-recheck", theme, "Recheck", Some(Icon::Refresh), false)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.images.clear_failed();
-                                this.send(Command::Reload);
-                                if !this.settings.offline {
-                                    this.send(Command::CheckConnections(None));
-                                }
-                                cx.notify();
-                            })),
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.images.clear_failed();
+                        this.send(Command::Reload);
+                        if !this.settings.offline {
+                            this.send(Command::CheckConnections(None));
+                        }
+                        cx.notify();
+                    })),
+                )
+                .child(
+                    btn_primary(
+                        "health-fill-missing",
+                        theme,
+                        "Fill in what's missing",
+                        Some(Icon::Download),
                     )
-                    .child(
-                        btn_primary(
-                            "health-fill-missing",
-                            theme,
-                            "Fill missing metadata",
-                            Some(Icon::Download),
-                        )
-                        .h(px(33.0))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            let ids = this.data.games.iter().map(|g| g.id.clone()).collect();
-                            this.fill_missing(ids, true);
-                            cx.notify();
-                        })),
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let ids = this.data.games.iter().map(|g| g.id.clone()).collect();
+                        this.fill_missing(ids, true);
+                        cx.notify();
+                    })),
+                )
+                .child(
+                    btn_standard(
+                        "health-retry-failed",
+                        theme,
+                        "Retry failed downloads",
+                        None,
+                        false,
                     )
-                    .child(
-                        btn_standard(
-                            "health-retry-failed",
-                            theme,
-                            "Retry failed downloads",
-                            None,
-                            false,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.send(Command::RetryFailed);
-                            cx.notify();
-                        })),
-                    ),
-            );
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.send(Command::RetryFailed);
+                        cx.notify();
+                    })),
+                ),
+        );
 
         let mut inner = div()
             .flex()
@@ -283,10 +271,13 @@ impl BohcaApp {
                 let open = self.finding_categories_open.contains(&category);
                 let title = format!(
                     "{} · {}",
-                    if category == "artwork" {
-                        "Missing artwork"
-                    } else {
-                        category.as_str()
+                    match category.as_str() {
+                        "artwork" => "Missing artwork",
+                        "metadata" => "Missing information",
+                        "source" => "Store connections",
+                        "launch" | "launch_path" => "Broken launch targets",
+                        "identity" => "Possible duplicates",
+                        other => other,
                     },
                     indices.len()
                 );
@@ -506,8 +497,9 @@ impl BohcaApp {
             .flex_1()
             .min_w_0()
             .h_full()
-            .p(SPACE_5)
-            .gap(SPACE_3)
+            .pt(px(TITLEBAR_HEIGHT + 12.0))
+            .px(px(GUTTER))
+            .gap(px(24.0))
             .overflow_hidden()
             .child(header)
             .child(scroll)

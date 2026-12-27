@@ -12,6 +12,7 @@ use std::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Surface {
     #[default]
+    Home,
     Library,
     GameDetails,
     Sources,
@@ -23,11 +24,11 @@ pub enum Surface {
 impl Surface {
     pub fn nav_items() -> &'static [(Surface, &'static str)] {
         &[
+            (Surface::Home, "Home"),
             (Surface::Library, "Library"),
-            (Surface::Stats, "Library stats"),
+            (Surface::Stats, "Stats"),
             (Surface::Sources, "Connections"),
-            (Surface::Health, "Library health"),
-            (Surface::Settings, "Settings"),
+            (Surface::Health, "Health"),
         ]
     }
 }
@@ -155,11 +156,11 @@ impl SortBy {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Title => "A–Z Title",
-            Self::RecentlyPlayed => "Recent",
+            Self::Title => "Title",
+            Self::RecentlyPlayed => "Last played",
             Self::MostPlayed => "Most played",
             Self::HighestRated => "Top rated",
-            Self::ShortestHltb => "Shortest HLTB",
+            Self::ShortestHltb => "Shortest first",
         }
     }
 }
@@ -183,9 +184,9 @@ impl CardDensity {
 
     pub fn card_width(self) -> f32 {
         match self {
-            Self::Compact => 166.0,
-            Self::Standard => 204.0,
-            Self::Large => 248.0,
+            Self::Compact => 140.0,
+            Self::Standard => 176.0,
+            Self::Large => 224.0,
         }
     }
 }
@@ -203,6 +204,111 @@ pub struct CardMeta {
     pub playtime_minutes: i64,
     pub thumbnail: Option<PathBuf>,
     pub icon: Option<PathBuf>,
+    pub hero: Option<PathBuf>,
+    pub logo: Option<PathBuf>,
+}
+
+/// One horizontal row of games on the home stage.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Shelf {
+    pub title: &'static str,
+    /// Collection opened by the shelf heading.
+    pub preset: Preset,
+    /// Landscape cards for the leading shelf, portrait covers for the rest.
+    pub wide: bool,
+    pub games: Vec<usize>,
+}
+
+/// Everything the home surface shows, precomputed once per library refresh.
+#[derive(Clone, Debug, Default)]
+pub struct HomeFeed {
+    pub spotlight: Option<String>,
+    pub shelves: Vec<Shelf>,
+    pub all: Vec<usize>,
+}
+
+impl HomeFeed {
+    /// Below this size every shelf would only repeat the full grid underneath it.
+    const SMALL_LIBRARY: usize = 12;
+    const SHELF_LIMIT: usize = 24;
+
+    pub fn compute(data: &LibraryData, all: Vec<usize>) -> Self {
+        let pick = |keep: &dyn Fn(&Game) -> bool| -> Vec<usize> {
+            all.iter()
+                .copied()
+                .filter(|&i| data.games.get(i).is_some_and(keep))
+                .collect()
+        };
+
+        let mut played = pick(&|g| g.last_played.is_some() || game_playtime(g) > 0);
+        played.sort_by_key(|&i| {
+            let g = &data.games[i];
+            std::cmp::Reverse((g.last_played.unwrap_or(0), game_playtime(g)))
+        });
+
+        let mut shelves: Vec<Shelf> = [
+            ("Continue playing", Preset::Recent, played),
+            (
+                "Ready to play",
+                Preset::ReadyToPlay,
+                pick(&|g| Preset::ReadyToPlay.accepts(g)),
+            ),
+            ("Favorites", Preset::Favorites, pick(&|g| g.favorite)),
+            (
+                "Done in an evening",
+                Preset::QuickBites,
+                pick(&|g| Preset::QuickBites.accepts(g)),
+            ),
+            (
+                "Long journeys",
+                Preset::EpicJourneys,
+                pick(&|g| Preset::EpicJourneys.accepts(g)),
+            ),
+        ]
+        .into_iter()
+        .filter(|(_, _, games)| !games.is_empty())
+        .map(|(title, preset, mut games)| {
+            games.truncate(Self::SHELF_LIMIT);
+            Shelf {
+                title,
+                preset,
+                wide: false,
+                games,
+            }
+        })
+        .collect();
+        if all.len() <= Self::SMALL_LIBRARY {
+            shelves.truncate(1);
+        }
+        if let Some(first) = shelves.first_mut() {
+            first.wide = true;
+        }
+
+        let has = |i: usize, kind: ArtworkKind| {
+            data.games
+                .get(i)
+                .is_some_and(|g| g.assets.iter().any(|a| a.kind == kind))
+        };
+        let candidates = || {
+            shelves
+                .iter()
+                .flat_map(|s| s.games.iter())
+                .chain(all.iter())
+                .copied()
+        };
+        let spotlight = candidates()
+            .find(|&i| has(i, ArtworkKind::Hero) && has(i, ArtworkKind::Grid))
+            .or_else(|| candidates().find(|&i| has(i, ArtworkKind::Hero)))
+            .or_else(|| candidates().next())
+            .and_then(|i| data.games.get(i))
+            .map(|g| g.id.clone());
+
+        Self {
+            spotlight,
+            shelves,
+            all,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -258,7 +364,6 @@ const fn preset_slot(p: Preset) -> usize {
 
 #[derive(Clone, Debug, Default)]
 pub struct LibrarySummary {
-    pub installed_count: usize,
     pub active_jobs: usize,
     pub failed_jobs: usize,
     pub source_busy: bool,
@@ -429,7 +534,6 @@ impl LibrarySummary {
             .count();
 
         Self {
-            installed_count: stats.installed_games,
             active_jobs,
             failed_jobs,
             source_busy,
@@ -510,6 +614,13 @@ pub fn record_status(record: &CatalogRecord) -> String {
     parts.join(" · ")
 }
 
+fn asset_thumbnail(game: &Game, kind: ArtworkKind) -> Option<PathBuf> {
+    game.assets
+        .iter()
+        .find(|a| a.kind == kind)
+        .map(|a| a.thumbnail.clone())
+}
+
 pub fn build_card_meta(data: &LibraryData) -> Vec<CardMeta> {
     data.games
         .iter()
@@ -568,6 +679,8 @@ pub fn build_card_meta(data: &LibraryData) -> Vec<CardMeta> {
                 .find(|a| a.kind == ArtworkKind::Icon)
                 .map(|a| a.thumbnail.clone())
                 .or_else(|| g.thumbnail.clone()),
+            hero: asset_thumbnail(g, ArtworkKind::Hero),
+            logo: asset_thumbnail(g, ArtworkKind::Logo),
         })
         .collect()
 }
@@ -588,7 +701,7 @@ pub struct FilterCriteria<'a> {
     pub hide_lower_priority_duplicates: bool,
 }
 
-fn game_playtime(game: &Game) -> i64 {
+pub fn game_playtime(game: &Game) -> i64 {
     let imported = game
         .records
         .iter()
@@ -605,7 +718,7 @@ fn game_rating(game: &Game) -> u8 {
         .unwrap_or(0)
 }
 
-fn game_main_hltb_secs(game: &Game) -> i64 {
+pub fn game_main_hltb_secs(game: &Game) -> i64 {
     game.completion_times
         .iter()
         .find(|t| t.style == CompletionStyle::MainStory && t.seconds > 0)
@@ -724,6 +837,8 @@ pub struct SmokeOptions {
     pub enabled: bool,
     pub scroll: bool,
     pub review: bool,
+    /// How long an idle smoke window stays open.
+    pub seconds: u64,
 }
 
 #[derive(Default, Debug)]
@@ -864,6 +979,34 @@ mod tests {
         assert_eq!(summary.preset_count(Preset::Installed), 2);
         assert_eq!(summary.preset_count(Preset::Favorites), 1);
         assert_eq!(summary.tag_count("RPG"), 1);
+    }
+
+    #[test]
+    fn home_feed_leads_with_recent_games_and_collapses_for_small_libraries() {
+        let old = sample_game("old", "Old", Source::Steam, true, true, Some(100));
+        let new = sample_game("new", "New", Source::Steam, true, false, Some(900));
+        let fresh = sample_game("fresh", "Fresh", Source::Gog, true, true, None);
+        let small = sample_library(vec![old.clone(), new.clone(), fresh.clone()]);
+        let feed = HomeFeed::compute(&small, vec![0, 1, 2]);
+        assert_eq!(feed.shelves.len(), 1);
+        assert_eq!(feed.shelves[0].games, vec![1, 0]);
+        assert!(feed.shelves[0].wide);
+        assert_eq!(feed.spotlight.as_deref(), Some("new"));
+
+        let mut games = vec![old, new, fresh];
+        for i in 0..20 {
+            let id = format!("g{i}");
+            games.push(sample_game(&id, &id, Source::Steam, false, false, None));
+        }
+        let all = (0..games.len()).collect();
+        let feed = HomeFeed::compute(&sample_library(games), all);
+        let titles: Vec<_> = feed.shelves.iter().map(|s| s.title).collect();
+        assert_eq!(titles, ["Continue playing", "Ready to play", "Favorites"]);
+        assert_eq!(feed.shelves.iter().filter(|s| s.wide).count(), 1);
+        assert_eq!(feed.all.len(), 23);
+
+        let empty = HomeFeed::compute(&sample_library(vec![]), vec![]);
+        assert!(empty.shelves.is_empty() && empty.spotlight.is_none());
     }
 
     #[test]

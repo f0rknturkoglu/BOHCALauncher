@@ -22,12 +22,13 @@
 - Default to ordinary Cargo incremental development builds. Use sccache only
   as an explicit experiment with `CARGO_INCREMENTAL=0`; do not combine the two
   and claim a cache benefit. See `docs/DEVELOPMENT.md`.
-- Do not automatically generate screenshots, browser automation, or unrelated
-  end-to-end test scaffolding.
+- UI work may be checked visually: capture only the BOHCA window, running on an
+  isolated `--data-dir` copy, and keep captures outside the repository. Do not add
+  browser automation or unrelated end-to-end test scaffolding.
 - Read `docs/DEVELOPMENT.md` for setup and `docs/AGENT-HARNESS.md` for agent use.
 - Account interoperability may use an explicitly configured, verified upstream
   helper or an isolated BOHCA-owned WebView2 authentication surface. The main
-  library/UI stays egui/wgpu. Never copy launcher client secrets or unrelated
+  library/UI stays native GPUI. Never copy launcher client secrets or unrelated
   credential/browser profiles. Read CONNECTORS.md and current release notes.
 - Exception explicitly authorized by the user on 2026-10-16: the published Epic
   launcher-compatible OAuth client used by the native 0.4.2 connector. This does

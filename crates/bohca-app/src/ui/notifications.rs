@@ -3,12 +3,12 @@ use crate::{
         BohcaApp,
         assets::Icon,
         components::{
-            accordion_header, btn_compact, btn_primary_md, btn_standard, surface_elevated,
+            accordion_header, btn_compact, btn_icon, btn_primary_md, btn_standard, surface_elevated,
         },
         state::Surface,
         theme::{
-            RADIUS_MD, SPACE_1, SPACE_2, SPACE_3, SPACE_4, STATUS_BAR_HEIGHT, TEXT_BASE, TEXT_MD,
-            TEXT_SM, ThemeTokens,
+            RADIUS_MD, SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_5, TEXT_BASE, TEXT_LG, TEXT_SM,
+            TITLEBAR_HEIGHT, ThemeTokens,
         },
     },
     worker::Command,
@@ -46,9 +46,7 @@ impl BohcaApp {
             .gap(SPACE_1)
             .p(SPACE_3)
             .rounded(RADIUS_MD)
-            .bg(theme.faint_bg)
-            .border_1()
-            .border_color(theme.border_subtle)
+            .bg(theme.glass)
             .child(
                 div()
                     .flex()
@@ -61,7 +59,7 @@ impl BohcaApp {
                             .text_size(TEXT_BASE)
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text)
-                            .child("Activity"),
+                            .child("Right now"),
                     )
                     .when(self.error.is_some(), |d| {
                         d.child(
@@ -98,9 +96,7 @@ impl BohcaApp {
                 .gap(SPACE_2)
                 .p(SPACE_3)
                 .rounded(RADIUS_MD)
-                .bg(theme.faint_bg)
-                .border_1()
-                .border_color(theme.border_subtle)
+                .bg(theme.glass)
                 .child(
                     div()
                         .flex()
@@ -233,10 +229,11 @@ impl BohcaApp {
         let popover = surface_elevated(theme)
             .id("notif-popover")
             .absolute()
+            .occlude()
             .right(SPACE_4)
-            .bottom(px(STATUS_BAR_HEIGHT + 8.0))
-            .w(px(410.0))
-            .max_h(px(540.0))
+            .top(px(TITLEBAR_HEIGHT + 2.0))
+            .bottom(px(16.0))
+            .w(px(430.0))
             .p(px(0.0))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
@@ -245,19 +242,20 @@ impl BohcaApp {
                     .flex_row()
                     .items_center()
                     .justify_between()
-                    .px(SPACE_4)
-                    .py(SPACE_3)
-                    .border_b_1()
-                    .border_color(theme.border_subtle)
+                    .flex_shrink_0()
+                    .pl(SPACE_5)
+                    .pr(SPACE_3)
+                    .pt(SPACE_4)
+                    .pb(SPACE_2)
                     .child(
                         div()
-                            .text_size(TEXT_MD)
-                            .font_weight(FontWeight::BOLD)
+                            .text_size(TEXT_LG)
+                            .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text)
-                            .child("Notifications & Activity"),
+                            .child("Activity"),
                     )
                     .child(
-                        btn_compact("notif-close", theme, "Close", None, false).on_click(
+                        btn_icon("notif-close", theme, Icon::Close, 32.0, false).on_click(
                             cx.listener(|this, _, _, cx| {
                                 this.notifications_open = false;
                                 cx.notify();

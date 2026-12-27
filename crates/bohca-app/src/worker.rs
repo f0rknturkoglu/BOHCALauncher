@@ -526,9 +526,17 @@ impl Worker {
                             .and_then(|n| n.to_str())
                             .is_some_and(|n| n.contains("-icon-"))
                         {
-                            bohca_metadata::decode_thumbnail_bounded(&req.path, 64, 64)
+                            bohca_metadata::decode_thumbnail_bounded(&req.path, 96, 96)
+                        } else if req
+                            .path
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .is_some_and(|n| n.contains("-hero-") || n.contains("-logo-"))
+                        {
+                            // Landscape shelf cards are wider than a cover thumbnail.
+                            bohca_metadata::decode_thumbnail_bounded(&req.path, 960, 480)
                         } else {
-                            bohca_metadata::decode_thumbnail_bounded(&req.path, 260, 390)
+                            bohca_metadata::decode_thumbnail_bounded(&req.path, 320, 480)
                         }
                         .map(|(w, h, rgba)| {
                             let is_logo = req

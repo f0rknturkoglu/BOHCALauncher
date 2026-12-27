@@ -22,6 +22,7 @@ fn start() -> Result<()> {
     let mut smoke = false;
     let mut smoke_scroll = false;
     let mut smoke_review = false;
+    let mut smoke_seconds = 5;
     let mut diagnose = false;
     let mut scan_local = false;
     let mut fps_override = None;
@@ -37,6 +38,18 @@ fn start() -> Result<()> {
                 ))
             }
             "--smoke-ui" => smoke = true,
+            "--smoke-seconds" => {
+                smoke = true;
+                smoke_seconds = args
+                    .next()
+                    .context("--smoke-seconds needs a number of seconds")?
+                    .parse()
+                    .context("Invalid smoke duration")?;
+                anyhow::ensure!(
+                    (1..=600).contains(&smoke_seconds),
+                    "Smoke duration must be 1-600 seconds"
+                );
+            }
             "--smoke-review" => {
                 smoke = true;
                 smoke_scroll = true;
@@ -71,7 +84,7 @@ fn start() -> Result<()> {
             }
             "--help" | "-h" => {
                 println!(
-                    "BOHCA Launcher\n  --data-dir <absolute path>  Isolated library directory\n  --diagnose                  Validate/open storage without launching a window\n  --scan-local                Import Steam/Epic/GOG/Amazon local records, without launching games\n  --smoke-ui                  Close an idle native window after 8 seconds\n  --smoke-scroll              Close after an 8-second native scrolling measurement\n  --smoke-review              Review saved library surfaces offline, close after 8 seconds\n  --fps <60|120|144|240>       Temporary UI frame cap\n  --frame-latency <1|2|3>      Temporary swapchain latency override\n  --present-mode <vsync|immediate>  Temporary presentation diagnostic"
+                    "BOHCA Launcher\n  --data-dir <absolute path>  Isolated library directory\n  --diagnose                  Validate/open storage without launching a window\n  --scan-local                Import Steam/Epic/GOG/Amazon local records, without launching games\n  --smoke-ui                  Close an idle native window after 5 seconds\n  --smoke-seconds <1-600>     Like --smoke-ui, but stay open this long\n  --smoke-scroll              Close after an 8-second native scrolling measurement\n  --smoke-review              Review saved library surfaces offline, close after 8 seconds\n  --fps <60|120|144|240>       Temporary UI frame cap\n  --frame-latency <1|2|3>      Temporary swapchain latency override\n  --present-mode <vsync|immediate>  Temporary presentation diagnostic"
                 );
                 return Ok(());
             }
@@ -156,6 +169,7 @@ fn start() -> Result<()> {
         enabled: smoke,
         scroll: smoke_scroll,
         review: smoke_review,
+        seconds: smoke_seconds,
     };
 
     gpui_platform::application()

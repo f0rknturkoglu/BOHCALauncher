@@ -1,17 +1,19 @@
 pub mod ambience;
 pub mod assets;
+mod cards;
+mod collections;
 pub mod components;
 mod details;
 mod health;
+mod home;
 mod library;
 mod modals;
 mod notifications;
 mod settings;
-mod sidebar;
+mod shell;
 mod sources;
 pub mod state;
 mod stats;
-mod status_bar;
 pub mod theme;
 
 pub use assets::BohcaAssets;
@@ -20,17 +22,15 @@ pub use state::SmokeOptions;
 use crate::{
     ui::{
         assets::{Icon, ImageCache, MAX_UPLOADS_PER_FRAME},
-        components::{
-            icon_svg,
-            text_input::{self, TextInput},
-        },
+        components::text_input::{self, TextInput},
+        home::HomeLayout,
         state::{
             ArtworkModalState, CardDensity, CardMeta, CompletionEditState, FilterCriteria,
-            HltbDialog, LibraryFilters, LibrarySummary, ManualForm, MatchesModalState,
+            HltbDialog, HomeFeed, LibraryFilters, LibrarySummary, ManualForm, MatchesModalState,
             MetadataEditorState, PerfStats, SortBy, Surface, build_card_meta,
             compute_filtered_indices,
         },
-        theme::{SPACE_2, SPACE_3, TEXT_SM, TITLEBAR_HEIGHT, ThemeTokens, rgb_u8},
+        theme::{TITLEBAR_HEIGHT, ThemeTokens, init_fonts, text_family},
     },
     worker::{Command, Event, LibraryData, Worker},
 };
@@ -46,10 +46,10 @@ use bohca_platform_windows::{
     SystemThemeInfo, TrayIcon, query_system_theme,
 };
 use gpui::{
-    App, Context, Entity, FocusHandle, Focusable, FontWeight, KeyBinding, MouseButton,
-    MouseDownEvent, MouseMoveEvent, NavigationDirection, ObjectFit, Pixels, Point, Render,
-    ScrollHandle, ScrollStrategy, SharedString, Task, UniformListScrollHandle, Window,
-    WindowAppearance, WindowControlArea, actions, div, img, prelude::*, px,
+    App, Context, Entity, FocusHandle, Focusable, KeyBinding, ListAlignment, ListState,
+    MouseButton, MouseDownEvent, MouseMoveEvent, NavigationDirection, Pixels, Point, Render,
+    ScrollHandle, ScrollStrategy, Task, UniformListScrollHandle, Window, WindowAppearance, actions,
+    div, prelude::*, px,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -65,7 +65,13 @@ use tokio::sync::Notify;
 
 actions!(
     bohca_app,
-    [FocusSearch, DismissOverlay, PrevMedia, NextMedia, ToggleMediaPlay]
+    [
+        FocusSearch,
+        DismissOverlay,
+        PrevMedia,
+        NextMedia,
+        ToggleMediaPlay
+    ]
 );
 
 pub fn bind_keys(cx: &mut App) {
@@ -97,7 +103,17 @@ pub struct BohcaApp {
     settings: Settings,
     loaded: bool,
     surface: Surface,
+    /// Surface to restore when a game page closes.
+    details_return: Surface,
     settings_section: usize,
+
+    // Home stage
+    home: HomeFeed,
+    home_list: ListState,
+    home_layout: HomeLayout,
+    spotlight: Option<String>,
+    spotlight_prev: Option<String>,
+    shelf_pages: HashMap<usize, usize>,
     metadata_busy: bool,
 
     // Library filtering & view state
@@ -120,9 +136,9 @@ pub struct BohcaApp {
     selected: Option<String>,
     settings_initialized: bool,
 
-    // Sidebar & Grid virtual scroll / tagging state
+    // Collections, grid virtual scroll & tagging state
     library_grid_scroll: UniformListScrollHandle,
-    sidebar_games_scroll: UniformListScrollHandle,
+    docked_games_scroll: UniformListScrollHandle,
     last_scroll_row: usize,
     scroll_direction_down: bool,
     last_grid_cols: usize,
@@ -130,7 +146,8 @@ pub struct BohcaApp {
     new_collection_input: Entity<TextInput>,
     more_collections_open: bool,
     saved_views_open: bool,
-    sidebar_filter_open: bool,
+    collections_open: bool,
+    sort_menu_open: bool,
     library_filter_open: bool,
     tags_accordion_open: bool,
     tag_rename_open: bool,
@@ -294,11 +311,12 @@ impl BohcaApp {
             &system_theme,
         );
         cx.set_global(initial_theme);
+        init_fonts(&cx.text_system().all_font_names());
 
         let weak_self = cx.entity().downgrade();
         let search_input = cx.new(move |cx| {
             let weak = weak_self.clone();
-            TextInput::new(cx, "Search games or tags… (Ctrl+F)")
+            TextInput::new(cx, "Search your games")
                 .borderless(true)
                 .on_change(move |text, _, cx| {
                     let next = text.to_owned();
@@ -306,6 +324,9 @@ impl BohcaApp {
                         if app.query != next {
                             app.query = next;
                             app.refilter();
+                            if !app.query.is_empty() && app.surface != Surface::Library {
+                                app.go_to(Surface::Library, cx);
+                            }
                             cx.notify();
                         }
                     });
@@ -465,7 +486,9 @@ impl BohcaApp {
                             .await;
                     }
                 } else {
-                    cx.background_executor().timer(Duration::from_secs(5)).await;
+                    cx.background_executor()
+                        .timer(Duration::from_secs(smoke.seconds))
+                        .await;
                 }
                 let _ = this.update(cx, |app, cx| {
                     tracing::info!(
@@ -533,8 +556,15 @@ impl BohcaApp {
             },
             settings: Settings::default(),
             loaded: false,
-            surface: Surface::Library,
+            surface: Surface::Home,
+            details_return: Surface::Home,
             settings_section: 0,
+            home: HomeFeed::default(),
+            home_list: ListState::new(0, ListAlignment::Top, px(600.0)),
+            home_layout: HomeLayout::default(),
+            spotlight: None,
+            spotlight_prev: None,
+            shelf_pages: HashMap::new(),
             metadata_busy: false,
             query: String::new(),
             search_input,
@@ -555,7 +585,7 @@ impl BohcaApp {
             selected: None,
             settings_initialized: false,
             library_grid_scroll: UniformListScrollHandle::new(),
-            sidebar_games_scroll: UniformListScrollHandle::new(),
+            docked_games_scroll: UniformListScrollHandle::new(),
             last_scroll_row: 0,
             scroll_direction_down: true,
             last_grid_cols: 4,
@@ -563,7 +593,8 @@ impl BohcaApp {
             new_collection_input,
             more_collections_open: false,
             saved_views_open: false,
-            sidebar_filter_open: false,
+            collections_open: false,
+            sort_menu_open: false,
             library_filter_open: false,
             tags_accordion_open: false,
             tag_rename_open: false,
@@ -729,6 +760,44 @@ impl BohcaApp {
             .collect();
         self.tag_selection
             .retain(|id| visible.contains(id.as_str()));
+    }
+
+    fn refresh_home(&mut self) {
+        let all = compute_filtered_indices(
+            &self.data,
+            &FilterCriteria {
+                search_text: &self.search_text,
+                candidate_games: &self.candidate_games,
+                query: "",
+                preset: Preset::All,
+                filters: &LibraryFilters::default(),
+                sort_by: SortBy::Title,
+                sort_ascending: true,
+                hide_lower_priority_duplicates: self.settings.hide_lower_priority_duplicates,
+            },
+        )
+        .indices;
+        self.home = HomeFeed::compute(&self.data, all);
+        self.shelf_pages.clear();
+        let exists = |id: &Option<String>| {
+            id.as_ref()
+                .is_some_and(|id| self.data.games.iter().any(|g| &g.id == id))
+        };
+        if !exists(&self.spotlight_prev) {
+            self.spotlight_prev = None;
+        }
+        if !exists(&self.spotlight) {
+            self.spotlight = self.home.spotlight.clone();
+        }
+    }
+
+    /// Games in the order the visible grid shows them.
+    fn grid_games(&self) -> &[usize] {
+        if self.surface == Surface::Home {
+            &self.home.all
+        } else {
+            &self.filtered
+        }
     }
 
     pub(super) fn select_game(&mut self, id: String) {
@@ -936,6 +1005,12 @@ impl BohcaApp {
             {
                 self.request_game_media(&game);
             }
+            if self.surface != Surface::GameDetails {
+                self.details_return = match self.surface {
+                    Surface::Home => Surface::Home,
+                    _ => Surface::Library,
+                };
+            }
             self.surface = Surface::GameDetails;
             cx.notify();
         }
@@ -947,7 +1022,7 @@ impl BohcaApp {
         self.details_desc_expanded = false;
         self.images.drop_prefix("detail-media-", None);
         self.images.drop_originals_except(None, None);
-        self.surface = Surface::Library;
+        self.surface = self.details_return;
         cx.notify();
     }
 
@@ -1117,13 +1192,14 @@ impl BohcaApp {
                     {
                         self.selected = None;
                         if self.surface == Surface::GameDetails {
-                            self.surface = Surface::Library;
+                            self.surface = self.details_return;
                         }
                     }
                     let initial = !self.loaded;
                     self.loaded = true;
                     self.refresh_summary();
                     self.refilter();
+                    self.refresh_home();
                     if initial {
                         tracing::info!(
                             games = self.data.games.len(),
@@ -1157,7 +1233,12 @@ impl BohcaApp {
                         self.settings_initialized = true;
                         self.settings_section = if settings.setup_complete { 0 } else { 5 };
                     }
+                    let duplicates_changed = self.settings.hide_lower_priority_duplicates
+                        != settings.hide_lower_priority_duplicates;
                     self.settings = settings;
+                    if duplicates_changed && self.loaded {
+                        self.refresh_home();
+                    }
                     self.refresh_theme(self.last_appearance, cx);
                 }
                 Event::Credentials(values) => self.credentials = values.into_iter().collect(),
@@ -1249,10 +1330,8 @@ impl BohcaApp {
     }
 
     fn on_focus_search(&mut self, _: &FocusSearch, window: &mut Window, cx: &mut Context<Self>) {
-        if matches!(self.surface, Surface::Library | Surface::GameDetails) {
-            let handle = self.search_input.focus_handle(cx);
-            window.focus(&handle, cx);
-        }
+        let handle = self.search_input.focus_handle(cx);
+        window.focus(&handle, cx);
     }
 
     fn on_prev_media(&mut self, _: &PrevMedia, _window: &mut Window, cx: &mut Context<Self>) {
@@ -1320,6 +1399,9 @@ impl BohcaApp {
         if self.context_menu.is_some() {
             self.context_menu = None;
             cx.notify();
+        } else if self.sort_menu_open {
+            self.sort_menu_open = false;
+            cx.notify();
         } else if self.detail_lightbox_index.is_some() {
             self.detail_lightbox_index = None;
             cx.notify();
@@ -1384,24 +1466,10 @@ impl BohcaApp {
         use bohca_platform_windows::{GamepadAction, NavDirection};
         match action {
             GamepadAction::PrevTab => {
-                self.surface = match self.surface {
-                    Surface::Library => Surface::Settings,
-                    Surface::Stats => Surface::Library,
-                    Surface::Sources => Surface::Stats,
-                    Surface::Health => Surface::Sources,
-                    Surface::Settings => Surface::Health,
-                    Surface::GameDetails => Surface::Library,
-                };
+                self.step_surface(false, cx);
             }
             GamepadAction::NextTab => {
-                self.surface = match self.surface {
-                    Surface::Library => Surface::Stats,
-                    Surface::Stats => Surface::Sources,
-                    Surface::Sources => Surface::Health,
-                    Surface::Health => Surface::Settings,
-                    Surface::Settings => Surface::Library,
-                    Surface::GameDetails => Surface::Library,
-                };
+                self.step_surface(true, cx);
             }
             GamepadAction::Back => {
                 if self.has_open_modal() {
@@ -1437,7 +1505,7 @@ impl BohcaApp {
             }
             GamepadAction::ToggleFav => {
                 if let Some(pos) = self.gamepad_focus_index
-                    && let Some(&game_idx) = self.filtered.get(pos)
+                    && let Some(&game_idx) = self.grid_games().get(pos)
                     && let Some(meta) = self.card_meta.get(game_idx)
                 {
                     let id = meta.id.clone();
@@ -1450,9 +1518,9 @@ impl BohcaApp {
                     && let Some(selected_id) = self.selected.clone()
                 {
                     self.launch_game(&selected_id);
-                } else if self.surface == Surface::Library
+                } else if matches!(self.surface, Surface::Home | Surface::Library)
                     && let Some(pos) = self.gamepad_focus_index
-                    && let Some(&game_idx) = self.filtered.get(pos)
+                    && let Some(&game_idx) = self.grid_games().get(pos)
                     && let Some(meta) = self.card_meta.get(game_idx)
                 {
                     let id = meta.id.clone();
@@ -1460,7 +1528,8 @@ impl BohcaApp {
                 }
             }
             GamepadAction::Navigate(dir) => {
-                if self.surface == Surface::Library && !self.filtered.is_empty() {
+                let total = self.grid_games().len();
+                if matches!(self.surface, Surface::Home | Surface::Library) && total > 0 {
                     let cols = self.last_grid_cols.max(1);
                     let mut pos = self.gamepad_focus_index.unwrap_or(0);
                     match dir {
@@ -1468,23 +1537,45 @@ impl BohcaApp {
                             pos = pos.saturating_sub(1);
                         }
                         NavDirection::Right => {
-                            pos = (pos + 1).min(self.filtered.len().saturating_sub(1));
+                            pos = (pos + 1).min(total - 1);
                         }
                         NavDirection::Up => {
                             pos = pos.saturating_sub(cols);
                         }
                         NavDirection::Down => {
-                            pos = (pos + cols).min(self.filtered.len().saturating_sub(1));
+                            pos = (pos + cols).min(total - 1);
                         }
                     }
                     self.gamepad_focus_index = Some(pos);
                     let row = pos / cols;
-                    self.library_grid_scroll
-                        .scroll_to_item(row, ScrollStrategy::Center);
+                    if self.surface == Surface::Home {
+                        self.home_list
+                            .scroll_to_reveal_item(self.home_layout.first_row() + row);
+                    } else {
+                        self.library_grid_scroll
+                            .scroll_to_item(row, ScrollStrategy::Center);
+                    }
                 }
             }
         }
         cx.notify();
+    }
+
+    fn step_surface(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let order: Vec<Surface> = Surface::nav_items()
+            .iter()
+            .map(|(surface, _)| *surface)
+            .chain([Surface::Settings])
+            .collect();
+        let current = if self.surface == Surface::GameDetails {
+            self.details_return
+        } else {
+            self.surface
+        };
+        let index = order.iter().position(|s| *s == current).unwrap_or(0);
+        let step = if forward { 1 } else { order.len() - 1 };
+        self.gamepad_focus_index = None;
+        self.go_to(order[(index + step) % order.len()], cx);
     }
 
     fn run_smoke_review_phase(&mut self, step: u64, cx: &mut Context<Self>) {
@@ -1494,7 +1585,11 @@ impl BohcaApp {
         self.search_input
             .update(cx, |i, cx| i.set_text(String::new(), cx));
         match step {
-            0 | 1 => {
+            0 => {
+                self.surface = Surface::Home;
+                self.settings.grid = true;
+            }
+            1 => {
                 self.surface = Surface::Library;
                 self.settings.grid = true;
             }
@@ -1537,150 +1632,13 @@ impl BohcaApp {
 
     pub(super) fn surface_icon(surface: Surface) -> Icon {
         match surface {
+            Surface::Home => Icon::Home,
             Surface::Library | Surface::GameDetails => Icon::Library,
             Surface::Stats => Icon::Stats,
             Surface::Sources => Icon::Connections,
             Surface::Health => Icon::Health,
             Surface::Settings => Icon::Settings,
         }
-    }
-
-    fn surface_label(surface: Surface) -> &'static str {
-        match surface {
-            Surface::Library => "Library",
-            Surface::GameDetails => "Game Details",
-            Surface::Stats => "Library Stats",
-            Surface::Sources => "Connections",
-            Surface::Health => "Library Health",
-            Surface::Settings => "Settings",
-        }
-    }
-
-    fn render_titlebar(
-        &self,
-        theme: &ThemeTokens,
-        window: &Window,
-        _cx: &mut Context<Self>,
-    ) -> gpui::Div {
-        let is_maximized = window.is_maximized();
-        let hover_ctrl = theme.widget_hover_bg;
-        let active_ctrl = theme.widget_active_bg;
-        let close_hover = rgb_u8(196, 43, 28);
-        let close_active = rgb_u8(168, 34, 21);
-        let hover_fg = theme.text;
-        let white = rgb_u8(255, 255, 255);
-
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_between()
-            .flex_shrink_0()
-            .w_full()
-            .h(px(TITLEBAR_HEIGHT))
-            .bg(theme.sidebar_bg)
-            .border_b_1()
-            .border_color(theme.border_subtle)
-            .child(
-                div()
-                    .id("titlebar-drag")
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(SPACE_2)
-                    .flex_1()
-                    .h_full()
-                    .pl(SPACE_3)
-                    .window_control_area(WindowControlArea::Drag)
-                    .child(
-                        img(SharedString::from("brand/bohca-logo.svg"))
-                            .size(px(20.0))
-                            .object_fit(ObjectFit::Contain),
-                    )
-                    .child(
-                        div()
-                            .text_size(TEXT_SM)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme.text)
-                            .child("BOHCA"),
-                    )
-                    .child(
-                        div()
-                            .text_size(TEXT_SM)
-                            .text_color(theme.text_muted)
-                            .child(format!("· {}", Self::surface_label(self.surface))),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .h_full()
-                    .flex_shrink_0()
-                    .child(
-                        div()
-                            .id("win-min")
-                            .group("win-min")
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .w(px(46.0))
-                            .h_full()
-                            .cursor_pointer()
-                            .window_control_area(WindowControlArea::Min)
-                            .hover(move |s| s.bg(hover_ctrl))
-                            .active(move |s| s.bg(active_ctrl))
-                            .child(
-                                icon_svg(Icon::WindowMinimize, 12.0, theme.text_muted)
-                                    .group_hover("win-min", move |s| s.text_color(hover_fg)),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .id("win-max")
-                            .group("win-max")
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .w(px(46.0))
-                            .h_full()
-                            .cursor_pointer()
-                            .window_control_area(WindowControlArea::Max)
-                            .hover(move |s| s.bg(hover_ctrl))
-                            .active(move |s| s.bg(active_ctrl))
-                            .child(
-                                icon_svg(
-                                    if is_maximized {
-                                        Icon::WindowRestore
-                                    } else {
-                                        Icon::WindowMaximize
-                                    },
-                                    12.0,
-                                    theme.text_muted,
-                                )
-                                .group_hover("win-max", move |s| s.text_color(hover_fg)),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .id("win-close")
-                            .group("win-close")
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .w(px(46.0))
-                            .h_full()
-                            .cursor_pointer()
-                            .window_control_area(WindowControlArea::Close)
-                            .hover(move |s| s.bg(close_hover))
-                            .active(move |s| s.bg(close_active))
-                            .child(
-                                icon_svg(Icon::WindowClose, 12.0, theme.text_muted)
-                                    .group_hover("win-close", move |s| s.text_color(white)),
-                            ),
-                    ),
-            )
     }
 }
 
@@ -1712,9 +1670,10 @@ impl Render for BohcaApp {
             )
         });
 
-        let titlebar_el = self.render_titlebar(&theme, window, cx).into_any_element();
-        let sidebar_el = self.render_sidebar(&theme, cx).into_any_element();
+        // Rail and title bar follow the artwork's mood on immersive pages.
+        let shell_theme = self.ambient_theme(&theme);
         let main_el = match self.surface {
+            Surface::Home => self.render_home(&shell_theme, window, cx),
             Surface::Library => self.render_library(&theme, window, cx).into_any_element(),
             Surface::GameDetails => self.render_details(&theme, window, cx).into_any_element(),
             Surface::Stats => self.render_stats(&theme, window, cx).into_any_element(),
@@ -1722,15 +1681,47 @@ impl Render for BohcaApp {
             Surface::Health => self.render_health(&theme, cx).into_any_element(),
             Surface::Settings => self.render_settings(&theme, window, cx).into_any_element(),
         };
+        // These surfaces lay themselves out next to the rail and below the title bar.
+        let main_el = match self.surface {
+            Surface::Stats | Surface::Sources | Surface::Health | Surface::Settings => div()
+                .flex()
+                .size_full()
+                .pl(px(self.rail_width()))
+                .child(main_el)
+                .into_any_element(),
+            Surface::Home | Surface::Library | Surface::GameDetails => main_el,
+        };
+        let rail_el = self
+            .render_rail(&shell_theme, window, cx)
+            .into_any_element();
+        let titlebar_el = self
+            .render_titlebar(&shell_theme, window, cx)
+            .into_any_element();
+        // On a light canvas the artwork sits inside a frame, so chrome stays legible over it.
+        let frame = (self.is_immersive() && !theme.dark).then(|| {
+            let side = shell_theme.panel_fill;
+            let edge = div().absolute().left_0().top_0().bg(side);
+            div()
+                .absolute()
+                .inset_0()
+                .child(edge.bottom_0().w(px(self.rail_width())))
+                .child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .top_0()
+                        .h(px(TITLEBAR_HEIGHT))
+                        .bg(side),
+                )
+        });
+        let dock_el = self.render_activity_dock(&shell_theme, cx);
         if self.surface != Surface::GameDetails && self.inline_video.is_some() {
             self.stop_inline_video(Some(window));
         }
-        let status_el = self.render_status_bar(&theme, cx).into_any_element();
-        let error_toast_el = self
-            .render_error_toast(&theme, cx)
-            .map(IntoElement::into_any_element);
+        let error_toast_el = self.render_error_toast(&theme, cx);
         let notifications_el = self
-            .render_notifications_popover(&theme, cx)
+            .render_notifications_popover(&shell_theme, cx)
             .map(IntoElement::into_any_element);
         let edit_game_el = self
             .render_edit_game_modal(&theme, cx)
@@ -1805,24 +1796,15 @@ impl Render for BohcaApp {
                     }
                 }),
             )
-            .flex()
-            .flex_col()
             .size_full()
-            .font_family("Segoe UI")
-            .bg(theme.panel_fill)
+            .font_family(text_family())
+            .bg(shell_theme.panel_fill)
             .text_color(theme.text)
+            .child(div().absolute().inset_0().child(main_el))
+            .children(frame)
+            .child(rail_el)
             .child(titlebar_el)
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .child(sidebar_el)
-                    .child(main_el),
-            )
-            .child(status_el)
+            .children(dock_el)
             .children(error_toast_el)
             .children(notifications_el)
             .children(edit_game_el)

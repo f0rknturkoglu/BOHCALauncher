@@ -73,7 +73,13 @@ pub fn extract_ambient_colors(
     bgra: &[u8],
     is_logo: bool,
 ) -> Option<AmbientColors> {
-    if width == 0 || height == 0 || bgra.len() < (width as usize).saturating_mul(height as usize).saturating_mul(4) {
+    if width == 0
+        || height == 0
+        || bgra.len()
+            < (width as usize)
+                .saturating_mul(height as usize)
+                .saturating_mul(4)
+    {
         return None;
     }
 
@@ -140,7 +146,8 @@ pub fn extract_ambient_colors(
             // Accent strongly favors vivid, mid-bright colors.
             if s >= 0.22 && (0.16..=0.84).contains(&l) {
                 let accent_l_factor = (1.0 - ((l - 0.52).abs() * 2.1)).clamp(0.15, 1.0);
-                let accent_w = center_boost * accent_l_factor * s * s * if is_logo { 1.6 } else { 1.0 };
+                let accent_w =
+                    center_boost * accent_l_factor * s * s * if is_logo { 1.6 } else { 1.0 };
                 accent_buckets[bucket_idx].add(rgb, accent_w, s);
             }
         }
@@ -185,7 +192,7 @@ mod tests {
         for y in 0..32 {
             for x in 0..32 {
                 let idx = (y * 32 + x) * 4;
-                if x >= 10 && x < 22 && y >= 10 && y < 22 {
+                if (10..22).contains(&x) && (10..22).contains(&y) {
                     // Vivid cyan/blue (BGRA)
                     bgra[idx] = 240;
                     bgra[idx + 1] = 175;
@@ -194,7 +201,9 @@ mod tests {
                 }
             }
         }
-        let colors = extract_ambient_colors(32, 32, &bgra, true).expect("should extract logo color");
+        let Some(colors) = extract_ambient_colors(32, 32, &bgra, true) else {
+            panic!("should extract logo color");
+        };
         assert!(colors.accent[2] > 200);
         assert!(colors.accent[0] < 80);
     }
@@ -220,8 +229,14 @@ mod tests {
                 }
             }
         }
-        let colors = extract_ambient_colors(40, 40, &bgra, false).expect("should extract");
-        assert!(colors.accent[0] > 180, "expected vivid red accent, got {:?}", colors.accent);
+        let Some(colors) = extract_ambient_colors(40, 40, &bgra, false) else {
+            panic!("should extract");
+        };
+        assert!(
+            colors.accent[0] > 180,
+            "expected vivid red accent, got {:?}",
+            colors.accent
+        );
         assert!(
             colors.dominant[2] > colors.dominant[0],
             "expected slate-blue dominant mood, got {:?}",

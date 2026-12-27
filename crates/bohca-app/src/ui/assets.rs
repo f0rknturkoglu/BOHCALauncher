@@ -26,6 +26,10 @@ const BAR_CHART_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="
 
 const GAMEPAD_OFF_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><line x1="6" x2="10" y1="12" y2="12"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="15" x2="15.01" y1="13" y2="13"/><line x1="18" x2="18.01" y1="11" y2="11"/><rect width="20" height="12" x="2" y="6" rx="2"/><line x1="3" x2="21" y1="20" y2="4"/></svg>"#;
 
+const HOME_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10.6 12 4l8 6.6V19a1.6 1.6 0 0 1-1.6 1.6H5.6A1.6 1.6 0 0 1 4 19z"/><path d="M9.5 20.6V14h5v6.6"/></svg>"#;
+
+const SORT_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7h14"/><path d="M8 12h8"/><path d="M10.5 17h3"/></svg>"#;
+
 pub struct BohcaAssets;
 
 impl AssetSource for BohcaAssets {
@@ -92,6 +96,8 @@ impl AssetSource for BohcaAssets {
             "icons/x.svg" => Some(include_bytes!("../../assets/icons/x.svg")),
             "icons/bar-chart-3.svg" => Some(BAR_CHART_SVG),
             "icons/gamepad-off.svg" => Some(GAMEPAD_OFF_SVG),
+            "icons/home.svg" => Some(HOME_SVG),
+            "icons/sort.svg" => Some(SORT_SVG),
 
             "providers/steam.svg" => Some(include_bytes!("../../assets/providers/steam.svg")),
             "providers/epic.svg" => Some(include_bytes!("../../assets/providers/epic.svg")),
@@ -138,6 +144,7 @@ impl AssetSource for BohcaAssets {
                 "icons/grid-2x2.svg",
                 "icons/heart.svg",
                 "icons/heart-filled.svg",
+                "icons/home.svg",
                 "icons/info.svg",
                 "icons/layers.svg",
                 "icons/library.svg",
@@ -153,6 +160,7 @@ impl AssetSource for BohcaAssets {
                 "icons/search.svg",
                 "icons/settings.svg",
                 "icons/sliders-horizontal.svg",
+                "icons/sort.svg",
                 "icons/window-close.svg",
                 "icons/window-maximize.svg",
                 "icons/window-minimize.svg",
@@ -221,6 +229,8 @@ pub enum Icon {
     Info,
     Stats,
     SlashedController,
+    Home,
+    Sort,
 }
 
 impl Icon {
@@ -265,6 +275,8 @@ impl Icon {
             Self::Info => "icons/info.svg",
             Self::Stats => "icons/bar-chart-3.svg",
             Self::SlashedController => "icons/gamepad-off.svg",
+            Self::Home => "icons/home.svg",
+            Self::Sort => "icons/sort.svg",
         }
     }
 }
@@ -507,7 +519,9 @@ impl ImageCache {
             let Some(victim) = self
                 .entries
                 .iter()
-                .filter(|(_, entry)| entry.is_detail_media && entry.last_used_frame + 1 < self.clock)
+                .filter(|(_, entry)| {
+                    entry.is_detail_media && entry.last_used_frame + 1 < self.clock
+                })
                 .min_by_key(|(_, entry)| entry.last_used_frame)
                 .map(|(path, _)| path.clone())
             else {
@@ -527,7 +541,9 @@ impl ImageCache {
             let Some(victim) = self
                 .entries
                 .iter()
-                .filter(|(_, entry)| !entry.is_detail_media && entry.last_used_frame + 1 < self.clock)
+                .filter(|(_, entry)| {
+                    !entry.is_detail_media && entry.last_used_frame + 1 < self.clock
+                })
                 .min_by_key(|(_, entry)| entry.last_used_frame)
                 .map(|(path, _)| path.clone())
             else {

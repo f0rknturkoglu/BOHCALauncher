@@ -3,8 +3,11 @@ use crate::{
     ui::{
         BohcaApp,
         assets::Icon,
-        components::{btn_compact, btn_icon, icon_svg, pill, surface_card},
-        theme::{RADIUS_MD, RADIUS_SM, SPACE_1, SPACE_2, SPACE_3, TEXT_LG, TEXT_SM, TEXT_XS, ThemeTokens, rgba_u8},
+        components::{btn_compact, btn_icon, icon_svg, pill, section_title},
+        theme::{
+            RADIUS_MD, RADIUS_SM, SPACE_1, SPACE_2, SPACE_3, SPACE_4, TEXT_SM, TEXT_XS,
+            ThemeTokens, rgba_u8,
+        },
     },
     worker::Command,
 };
@@ -33,7 +36,7 @@ impl BohcaApp {
         );
 
         // Dynamic 16:9 stage height eliminates vertical cropping on standard 16:9 store media.
-        let stage_inner_w = (reading_w - 32.0).max(280.0);
+        let stage_inner_w = reading_w.max(280.0);
         let stage_h = (stage_inner_w * 9.0 / 16.0).clamp(240.0, if narrow { 300.0 } else { 520.0 });
         let trailer_count = media_items
             .iter()
@@ -41,7 +44,7 @@ impl BohcaApp {
             .count();
         let shot_count = media_items.len().saturating_sub(trailer_count);
 
-        let mut card = surface_card(theme).gap(SPACE_3).child(
+        let mut card = div().flex().flex_col().w_full().gap(SPACE_4).child(
             div()
                 .flex()
                 .flex_row()
@@ -55,13 +58,7 @@ impl BohcaApp {
                         .flex_row()
                         .items_center()
                         .gap(SPACE_2)
-                        .child(
-                            div()
-                                .text_size(TEXT_LG)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.text)
-                                .child("Trailers & Screenshots"),
-                        )
+                        .child(section_title(theme, "Trailers and screenshots"))
                         .when(trailer_count > 0 || shot_count > 0, |d| {
                             d.child(pill(
                                 format!("{trailer_count} trailers · {shot_count} screenshots"),
@@ -360,11 +357,8 @@ impl BohcaApp {
                                                 .bg(theme.accent),
                                         );
                                         if dur_secs > 0.0 {
-                                            let mut segs = div()
-                                                .absolute()
-                                                .inset_0()
-                                                .flex()
-                                                .flex_row();
+                                            let mut segs =
+                                                div().absolute().inset_0().flex().flex_row();
                                             for seg in 0..20usize {
                                                 let target = dur_secs * (seg as f64 / 20.0);
                                                 segs = segs.child(
@@ -373,13 +367,17 @@ impl BohcaApp {
                                                         .flex_1()
                                                         .h_full()
                                                         .cursor_pointer()
-                                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                                            cx.stop_propagation();
-                                                            if let Some(p) = this.inline_video.as_ref() {
-                                                                p.seek(target);
-                                                            }
-                                                            cx.notify();
-                                                        })),
+                                                        .on_click(cx.listener(
+                                                            move |this, _, _, cx| {
+                                                                cx.stop_propagation();
+                                                                if let Some(p) =
+                                                                    this.inline_video.as_ref()
+                                                                {
+                                                                    p.seek(target);
+                                                                }
+                                                                cx.notify();
+                                                            },
+                                                        )),
                                                 );
                                             }
                                             bar = bar.child(segs);
@@ -413,7 +411,8 @@ impl BohcaApp {
                                                     .hover(|s| s.bg(rgba_u8(255, 255, 255, 52)))
                                                     .on_click(cx.listener(|this, _, _, cx| {
                                                         cx.stop_propagation();
-                                                        if let Some(p) = this.inline_video.as_ref() {
+                                                        if let Some(p) = this.inline_video.as_ref()
+                                                        {
                                                             p.toggle_pause();
                                                         }
                                                         cx.notify();
@@ -446,7 +445,8 @@ impl BohcaApp {
                                                         cx.stop_propagation();
                                                         let next = !this.inline_video_muted;
                                                         this.inline_video_muted = next;
-                                                        if let Some(p) = this.inline_video.as_ref() {
+                                                        if let Some(p) = this.inline_video.as_ref()
+                                                        {
                                                             p.set_muted(next);
                                                         }
                                                         cx.notify();
@@ -490,14 +490,17 @@ impl BohcaApp {
                                                     .hover(|s| s.bg(rgba_u8(255, 255, 255, 48)))
                                                     .on_click(cx.listener(move |this, _, _, cx| {
                                                         cx.stop_propagation();
-                                                        if let Some(p) = this.inline_video.as_ref() {
+                                                        if let Some(p) = this.inline_video.as_ref()
+                                                        {
                                                             p.pause();
                                                         }
                                                         this.send(Command::OpenTrailer {
                                                             title: title_theater.clone(),
                                                             video_url: video_url_theater.clone(),
                                                             youtube_id: yt_theater.clone(),
-                                                            poster_url: Some(poster_theater.clone()),
+                                                            poster_url: Some(
+                                                                poster_theater.clone(),
+                                                            ),
                                                         });
                                                         cx.notify();
                                                     }))
@@ -522,7 +525,11 @@ impl BohcaApp {
                                                         cx.stop_propagation();
                                                         cx.open_url(&web_url);
                                                     }))
-                                                    .child(icon_svg(Icon::External, 11.0, theme.cinema_text))
+                                                    .child(icon_svg(
+                                                        Icon::External,
+                                                        11.0,
+                                                        theme.cinema_text,
+                                                    ))
                                                     .child("Browser"),
                                             ),
                                     ),
@@ -556,34 +563,39 @@ impl BohcaApp {
                                     .flex_row()
                                     .items_center()
                                     .gap(SPACE_1)
-                                    .when(video_url_theater.is_some() || yt_theater.is_some(), |d| {
-                                        d.child(
-                                            div()
-                                                .id("stage-trailer-theater")
-                                                .px(px(10.0))
-                                                .py(px(5.0))
-                                                .rounded(RADIUS_SM)
-                                                .bg(rgba_u8(12, 16, 22, 200))
-                                                .border_1()
-                                                .border_color(rgba_u8(255, 255, 255, 36))
-                                                .text_size(TEXT_XS)
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .text_color(theme.cinema_text)
-                                                .cursor_pointer()
-                                                .hover(|s| s.bg(rgba_u8(12, 16, 22, 240)))
-                                                .on_click(cx.listener(move |this, _, _, cx| {
-                                                    cx.stop_propagation();
-                                                    this.send(Command::OpenTrailer {
-                                                        title: title_theater.clone(),
-                                                        video_url: video_url_theater.clone(),
-                                                        youtube_id: yt_theater.clone(),
-                                                        poster_url: Some(poster_theater.clone()),
-                                                    });
-                                                    cx.notify();
-                                                }))
-                                                .child("Pop-out theater"),
-                                        )
-                                    })
+                                    .when(
+                                        video_url_theater.is_some() || yt_theater.is_some(),
+                                        |d| {
+                                            d.child(
+                                                div()
+                                                    .id("stage-trailer-theater")
+                                                    .px(px(10.0))
+                                                    .py(px(5.0))
+                                                    .rounded(RADIUS_SM)
+                                                    .bg(rgba_u8(12, 16, 22, 200))
+                                                    .border_1()
+                                                    .border_color(rgba_u8(255, 255, 255, 36))
+                                                    .text_size(TEXT_XS)
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .text_color(theme.cinema_text)
+                                                    .cursor_pointer()
+                                                    .hover(|s| s.bg(rgba_u8(12, 16, 22, 240)))
+                                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                                        cx.stop_propagation();
+                                                        this.send(Command::OpenTrailer {
+                                                            title: title_theater.clone(),
+                                                            video_url: video_url_theater.clone(),
+                                                            youtube_id: yt_theater.clone(),
+                                                            poster_url: Some(
+                                                                poster_theater.clone(),
+                                                            ),
+                                                        });
+                                                        cx.notify();
+                                                    }))
+                                                    .child("Pop-out theater"),
+                                            )
+                                        },
+                                    )
                                     .child(
                                         div()
                                             .id("stage-trailer-ext")
@@ -606,7 +618,11 @@ impl BohcaApp {
                                                 cx.stop_propagation();
                                                 cx.open_url(&web_url);
                                             }))
-                                            .child(icon_svg(Icon::External, 12.0, theme.cinema_text))
+                                            .child(icon_svg(
+                                                Icon::External,
+                                                12.0,
+                                                theme.cinema_text,
+                                            ))
                                             .child("Open in browser"),
                                     ),
                             )
@@ -652,11 +668,7 @@ impl BohcaApp {
                         div()
                             .relative()
                             .size_full()
-                            .child(
-                                img(render_img)
-                                    .size_full()
-                                    .object_fit(ObjectFit::Contain),
-                            )
+                            .child(img(render_img).size_full().object_fit(ObjectFit::Contain))
                             .into_any_element()
                     } else {
                         div()

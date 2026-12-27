@@ -27,7 +27,7 @@ install that exact package. BOHCA does not silently install system prerequisites
 
 ## Guided setup and connected accounts
 
-Open **Settings → Setup** (or **Continue setup** in the sidebar). Follow eleven
+Open **Settings → Setup** (or **Continue setup** in the library panel). Follow eleven
 optional steps: appearance/Store region, Steam, Epic, GOG, Xbox, Amazon,
 SteamGridDB, IGDB, Steam Web API, local discovery and finish. Back, Skip and the
 step picker let you return later; progress is saved. Account sign-in does not
@@ -294,7 +294,7 @@ and source counts follow the selected scope; details retain historical scopes.
 Steam scope switching similarly requires Forget Steam inventory scope first;
 your API key remains managed separately in Settings.
 
-Use sidebar owned views for connected services, owned-but-uninstalled games,
+Use the owned views in the collections panel for connected services, owned-but-uninstalled games,
 subscription observations and duplicate candidates. Historical Amazon cache
 imports remain distinct from verified Amazon account observations. Xbox permanent
 ownership and supported Game Pass access remain separate; a saved observation
@@ -313,7 +313,10 @@ closes after eight seconds; never use a production directory for acceptance.
 
 ## Library usability follow-up
 
-The sidebar can collapse and keeps advanced collections under More collections.
+BOHCA opens on Home: one game on stage, shelves for what you can continue or start,
+and the whole library below. The rail on the left switches pages and can expand to
+show labels. In the library, the collections panel keeps advanced collections under
+More.
 Use the library filter bar for service, installation, tags, favorites and personal
 score. Tags → Select games enables cover/list checkboxes. Apply targets only
 explicitly selected visible games; changing filters drops hidden selections.
@@ -322,7 +325,7 @@ labelled library-wide action; removal requires confirmation. Edit game contains 
 metadata, artwork and launch-profile controls, leaving the main game page focused
 on its description, media, activity and completion estimates.
 
-The bell opens Notifications & downloads; its badge reports failed or active tasks.
+The bell opens Activity; its badge reports failed or active tasks.
 Queue, pause, resume and retry metadata work there. Use Failed or Full download log
 to search stored tasks and open/copy complete failure details. See
 [the implementation and verification note](LIBRARY-UX-2026-10-17.md) for current
@@ -343,8 +346,8 @@ copy/identity management. HLTB estimates download automatically and remain cache
 Search / change match corrects a suggestion, while manual/imported times are
 preserved. Trailer links open in your browser.
 
-The sidebar panel icon shares the wordmark row; collapsed navigation uses icons
-and tooltips. Filters combine installation with the selected source: GOG +
+The button at the bottom of the rail expands it; the narrow rail uses icons and
+tooltips. Filters combine installation with the selected source: GOG +
 Installed requires an installed GOG copy, even if a Steam copy is installed.
 
 Settings → Library & storage and Library health display the final Windows database
@@ -353,7 +356,7 @@ library action. It opens a separate normal session; no databases are moved or
 merged. Keep using `scripts/start-windows.ps1` from Store-hosted development tools.
 
 
-List view now lives in the sidebar, with game details in the main area; the grid
+List view opens games beside the list when the window is wide enough; the grid
 icon returns to covers. Identical-title duplicates prefer Steam → Xbox → Epic →
 GOG. General → Hide duplicate entries by source priority can show all entries
 again; this preference never deletes records. Sources cards share a fixed layout,

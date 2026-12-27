@@ -8,24 +8,25 @@ use crate::{
         BohcaApp,
         ambience::AmbientColors,
         assets::Icon,
-        components::{btn_compact, btn_primary_md, btn_standard, icon_svg, surface_card},
+        components::{
+            btn_compact, btn_icon, btn_primary, btn_standard, display_text, icon_svg, progress_bar,
+            section_title, surface_card,
+        },
+        home::top_scrim,
         state::Surface,
         theme::{
-            RADIUS_MD, RADIUS_SM, SIDEBAR_WIDTH_COLLAPSED, SIDEBAR_WIDTH_EXPANDED, SPACE_1,
-            SPACE_2, SPACE_3, SPACE_4, SPACE_5, SPACE_6, TEXT_LG, TEXT_SM, TEXT_XS, ThemeTokens,
-            rgba_u8,
+            GUTTER, RADIUS_PILL, SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_8, TEXT_BASE, TEXT_SM,
+            TEXT_XS, ThemeTokens, rgba_u8,
         },
     },
     worker::Command,
 };
 use bohca_core::{
     ArtworkKind, CatalogRecord, CompletionStyle, Game, LaunchAvailability, LaunchProfile, Source,
-    ThemePalette,
 };
 use bohca_metadata::{GameMediaBundle, GameScreenshot, GameTrailer};
 use gpui::{
-    Context, FontWeight, ObjectFit, RenderImage, SharedString, Window, div, img,
-    linear_color_stop, linear_gradient, prelude::*, px, relative,
+    Context, FontWeight, ObjectFit, RenderImage, SharedString, Window, div, img, prelude::*, px,
 };
 use std::{path::PathBuf, sync::Arc};
 
@@ -37,6 +38,9 @@ pub(super) enum DetailMediaItem {
         shot: GameScreenshot,
     },
 }
+
+/// Width of the game list docked beside the page in list mode.
+const DOCKED_LIST_WIDTH: f32 = 272.0;
 
 pub(super) fn fnv1a_64(text: &str) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325_u64;
@@ -139,7 +143,11 @@ impl BohcaApp {
         }
     }
 
-    pub(super) fn detail_asset(&mut self, game: &Game, kind: ArtworkKind) -> Option<Arc<RenderImage>> {
+    pub(super) fn detail_asset(
+        &mut self,
+        game: &Game,
+        kind: ArtworkKind,
+    ) -> Option<Arc<RenderImage>> {
         let asset = game.assets.iter().find(|a| a.kind == kind)?;
         self.images
             .get_or_request(Some(&asset.path), &self.worker.thumbnails, 0)
@@ -200,9 +208,9 @@ impl BohcaApp {
         let hero_remote = media
             .and_then(|m| m.header_image.as_deref())
             .and_then(|u| remote_color("hero", u));
-        let ss_remote = media
-            .and_then(|m| m.screenshots.first())
-            .and_then(|s| remote_color("hero-ss", &s.full_url).or_else(|| remote_color("stage-ss", &s.full_url)));
+        let ss_remote = media.and_then(|m| m.screenshots.first()).and_then(|s| {
+            remote_color("hero-ss", &s.full_url).or_else(|| remote_color("stage-ss", &s.full_url))
+        });
 
         let bg_source = asset_color(ArtworkKind::Hero)
             .or_else(|| asset_color(ArtworkKind::Grid))
@@ -306,19 +314,8 @@ impl BohcaApp {
         let media_loading = self.game_media_loading.contains(&game.id);
         let media_items = Self::collect_media_items(&game, media.as_ref());
 
-        // Derive per-game ambient theme from Hero/Cover/Logo colors while keeping WCAG AA contrast.
-        let ambient_colors = self.resolve_game_ambience(&game, media.as_ref());
-        let ambient_intensity = self.settings.game_ambience.intensity();
-        let oled_dark = base_theme.dark && self.settings.theme_palette == ThemePalette::OledBlack;
-        let ambient_theme = match ambient_colors {
-            Some(colors) if ambient_intensity > 0.0 => base_theme.with_game_ambience(
-                colors.dominant,
-                colors.accent,
-                ambient_intensity,
-                oled_dark,
-            ),
-            _ => *base_theme,
-        };
+        // Hero, cover and logo colors tint this page while keeping WCAG AA contrast.
+        let ambient_theme = self.ambient_theme(base_theme);
         let theme = &ambient_theme;
 
         let pos = self
@@ -335,135 +332,43 @@ impl BohcaApp {
             .and_then(|&i| self.data.games.get(i))
             .map(|g| g.id.clone());
 
-        let viewport_w: f32 = window.viewport_size().width.into();
-        let sidebar_w = if self.settings.sidebar_collapsed {
-            SIDEBAR_WIDTH_COLLAPSED
+        let viewport = window.viewport_size();
+        let (viewport_w, viewport_h): (f32, f32) = (viewport.width.into(), viewport.height.into());
+        // List mode keeps the game list docked next to the page for quick browsing.
+        let docked_list = !self.settings.grid && viewport_w >= 1040.0;
+        let page_w = if docked_list {
+            viewport_w - self.rail_width() - DOCKED_LIST_WIDTH
         } else {
-            SIDEBAR_WIDTH_EXPANDED
+            viewport_w
         };
-        let content_w = (viewport_w - sidebar_w - 48.0).max(320.0);
+        let left = if docked_list {
+            GUTTER
+        } else {
+            self.rail_width() + GUTTER
+        };
+        let content_w = (page_w - left - GUTTER).max(320.0);
         let narrow = content_w < 820.0;
         let two_column = content_w >= 860.0;
         let reading_w = if two_column {
-            (content_w - 24.0) * 0.64
+            (content_w - 40.0) * 0.64
         } else {
             content_w
         };
+        let hero_h = (viewport_h * 0.62).clamp(430.0, 640.0);
 
-        let pos_label = pos
-            .map(|idx| format!("{} / {}", idx + 1, self.filtered.len()))
-            .unwrap_or_default();
-
-        let nav_bg = theme.cinema_bg.opacity(0.68);
-        let nav_hover = theme.cinema_bg.opacity(0.92);
-        let nav_border = rgba_u8(255, 255, 255, 38);
-
-        let floating_nav = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_between()
-            .w_full()
-            .child(
-                div()
-                    .id("details-back")
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(6.0))
-                    .h(px(32.0))
-                    .px(SPACE_3)
-                    .rounded(RADIUS_MD)
-                    .bg(nav_bg)
-                    .border_1()
-                    .border_color(nav_border)
-                    .text_size(TEXT_SM)
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(theme.cinema_text)
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(nav_hover))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.close_game_details(cx);
-                    }))
-                    .child(icon_svg(Icon::Back, 14.0, theme.cinema_text))
-                    .child("Library"),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(SPACE_2)
-                    .when(!pos_label.is_empty(), |d| {
-                        d.child(
-                            div()
-                                .px(px(10.0))
-                                .py(px(5.0))
-                                .rounded(RADIUS_MD)
-                                .bg(nav_bg)
-                                .border_1()
-                                .border_color(rgba_u8(255, 255, 255, 26))
-                                .text_size(TEXT_SM)
-                                .text_color(theme.cinema_muted)
-                                .child(pos_label),
-                        )
-                    })
-                    .child(
-                        div()
-                            .id("details-prev")
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .size(px(32.0))
-                            .rounded(RADIUS_MD)
-                            .bg(nav_bg)
-                            .border_1()
-                            .border_color(nav_border)
-                            .when(previous.is_none(), |d| d.opacity(0.4))
-                            .when(previous.is_some(), |d| {
-                                d.cursor_pointer().hover(move |s| s.bg(nav_hover))
-                            })
-                            .when_some(previous, |btn, id| {
-                                btn.on_click(cx.listener(move |this, _, _, cx| {
-                                    this.open_game_details(id.clone(), cx);
-                                }))
-                            })
-                            .child(icon_svg(Icon::Back, 14.0, theme.cinema_text)),
-                    )
-                    .child(
-                        div()
-                            .id("details-next")
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .size(px(32.0))
-                            .rounded(RADIUS_MD)
-                            .bg(nav_bg)
-                            .border_1()
-                            .border_color(nav_border)
-                            .when(next.is_none(), |d| d.opacity(0.4))
-                            .when(next.is_some(), |d| {
-                                d.cursor_pointer().hover(move |s| s.bg(nav_hover))
-                            })
-                            .when_some(next, |btn, id| {
-                                btn.on_click(cx.listener(move |this, _, _, cx| {
-                                    this.open_game_details(id.clone(), cx);
-                                }))
-                            })
-                            .child(icon_svg(Icon::Forward, 14.0, theme.cinema_text)),
-                    ),
-            );
-
+        let nav = self.render_details_nav(pos, previous, next, cx);
         let hero = self.render_cinematic_hero(
             &game,
             media.as_ref(),
             &media_items,
-            ambient_colors,
             theme,
-            narrow,
-            floating_nav,
+            left,
+            content_w,
+            hero_h,
+            nav,
             cx,
         );
+        let facts = self.render_fact_strip(&game, media.as_ref(), theme, cx);
         let reading = self.render_details_reading(
             &game,
             media.as_ref(),
@@ -482,171 +387,25 @@ impl BohcaApp {
                 .flex_row()
                 .items_start()
                 .w_full()
-                .gap(SPACE_6)
-                .child(div().w(relative(0.64)).min_w_0().child(reading))
-                .child(div().w(relative(0.36)).min_w_0().child(secondary))
+                .gap(px(40.0))
+                .child(div().w(px(reading_w)).flex_shrink_0().child(reading))
+                .child(div().flex_1().min_w_0().child(secondary))
         } else {
             div()
                 .flex()
                 .flex_col()
                 .w_full()
-                .gap(SPACE_4)
+                .gap(SPACE_8)
                 .child(reading)
                 .child(secondary)
         };
 
-        // Sticky mini action bar appears cleanly once scrolled past the hero.
         let scroll_y: f32 = self.details_scroll_handle.offset().y.into();
-        let show_sticky = scroll_y < -280.0;
-        let sticky_bar = show_sticky.then(|| {
-            let mini_cover = self
-                .detail_asset(&game, ArtworkKind::Grid)
-                .or_else(|| {
-                    game.thumbnail
-                        .as_deref()
-                        .and_then(|p| self.images.get_cached(p))
-                });
-            let gid_play = game.id.clone();
-            let gid_fav = game.id.clone();
-            let was_fav = game.favorite;
-            let ready = self.preferred_ready(&game);
+        let past_hero = -scroll_y > hero_h - 120.0;
+        let sticky = past_hero.then(|| self.render_sticky_actions(&game, theme, left, cx));
 
-            div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .right_0()
-                .h(px(54.0))
-                .px(SPACE_5)
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .gap(SPACE_3)
-                .bg(theme.cinema_bg.opacity(0.92))
-                .border_b_1()
-                .border_color(theme.border)
-                .shadow_md()
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(SPACE_3)
-                        .min_w_0()
-                        .child(
-                            div()
-                                .id("sticky-back")
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .size(px(30.0))
-                                .rounded(RADIUS_SM)
-                                .bg(rgba_u8(255, 255, 255, 18))
-                                .cursor_pointer()
-                                .hover(|s| s.bg(rgba_u8(255, 255, 255, 36)))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.close_game_details(cx);
-                                }))
-                                .child(icon_svg(Icon::Back, 14.0, theme.cinema_text)),
-                        )
-                        .when_some(mini_cover, |d, cover| {
-                            d.child(
-                                div()
-                                    .w(px(26.0))
-                                    .h(px(38.0))
-                                    .rounded(px(4.0))
-                                    .overflow_hidden()
-                                    .flex_shrink_0()
-                                    .child(img(cover).size_full().object_fit(ObjectFit::Cover)),
-                            )
-                        })
-                        .child(
-                            div()
-                                .text_size(px(15.0))
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(theme.cinema_text)
-                                .truncate()
-                                .child(game.title.clone()),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(SPACE_2)
-                        .flex_shrink_0()
-                        .child(
-                            div()
-                                .id("sticky-top")
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .size(px(30.0))
-                                .rounded(RADIUS_SM)
-                                .bg(rgba_u8(255, 255, 255, 16))
-                                .cursor_pointer()
-                                .hover(|s| s.bg(rgba_u8(255, 255, 255, 32)))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.details_scroll_handle
-                                        .set_offset(gpui::point(px(0.0), px(0.0)));
-                                    cx.notify();
-                                }))
-                                .child(icon_svg(Icon::ArrowUp, 14.0, theme.cinema_text)),
-                        )
-                        .child(
-                            div()
-                                .id("sticky-fav")
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .size(px(30.0))
-                                .rounded(RADIUS_SM)
-                                .bg(rgba_u8(255, 255, 255, 16))
-                                .cursor_pointer()
-                                .hover(|s| s.bg(rgba_u8(255, 255, 255, 32)))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.toggle_favorite(&gid_fav, was_fav);
-                                    cx.notify();
-                                }))
-                                .child(icon_svg(
-                                    if was_fav {
-                                        Icon::HeartFilled
-                                    } else {
-                                        Icon::Heart
-                                    },
-                                    14.0,
-                                    if was_fav {
-                                        theme.heart_pink
-                                    } else {
-                                        theme.cinema_text
-                                    },
-                                )),
-                        )
-                        .when(ready, |d| {
-                            d.child(
-                                btn_primary_md("sticky-play", theme, "Play", Some(Icon::Play))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.launch_game(&gid_play);
-                                        cx.notify();
-                                    })),
-                            )
-                        }),
-                )
-        });
-
-        // Subtle ambient wash bleeding softly from the hero edge across the whole page body.
-        let top_wash = theme.accent.opacity(if theme.dark {
-            0.10 * ambient_intensity
-        } else {
-            0.07 * ambient_intensity
-        });
-
-        div()
+        let page = div()
             .relative()
-            .flex()
-            .flex_col()
             .flex_1()
             .min_w_0()
             .h_full()
@@ -656,49 +415,190 @@ impl BohcaApp {
                 div()
                     .id("details-scroll")
                     .track_scroll(&self.details_scroll_handle)
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
+                    .size_full()
                     .overflow_y_scroll()
                     .child(
-                        div()
-                            .relative()
-                            .flex()
-                            .flex_col()
-                            .flex_shrink_0()
-                            .w_full()
-                            .child(hero)
-                            .child(
-                                div()
-                                    .relative()
-                                    .w_full()
-                                    .px(SPACE_5)
-                                    .pt(SPACE_4)
-                                    .pb(SPACE_6)
-                                    .child(
-                                        div()
-                                            .absolute()
-                                            .top_0()
-                                            .left_0()
-                                            .right_0()
-                                            .h(px(280.0))
-                                            .bg(linear_gradient(
-                                                180.0,
-                                                linear_color_stop(top_wash, 0.0),
-                                                linear_color_stop(
-                                                    theme.panel_fill.opacity(0.0),
-                                                    1.0,
-                                                ),
-                                            )),
-                                    )
-                                    .child(div().relative().w_full().child(body)),
-                            ),
+                        div().flex().flex_col().w_full().child(hero).child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .w_full()
+                                .gap(px(36.0))
+                                .pl(px(left))
+                                .pr(px(GUTTER))
+                                .pt(px(6.0))
+                                .pb(px(64.0))
+                                .child(facts)
+                                .child(body),
+                        ),
                     ),
             )
-            .when_some(sticky_bar, |d, bar| d.child(bar))
-            .into_any_element()
+            .when(-scroll_y > 60.0, |d| d.child(top_scrim(theme)))
+            .children(sticky);
+
+        if docked_list {
+            div()
+                .flex()
+                .flex_row()
+                .size_full()
+                .pl(px(self.rail_width()))
+                .child(self.render_docked_games(theme, DOCKED_LIST_WIDTH, cx))
+                .child(page)
+                .into_any_element()
+        } else {
+            div().flex().size_full().child(page).into_any_element()
+        }
+    }
+
+    fn render_details_nav(
+        &self,
+        position: Option<usize>,
+        previous: Option<String>,
+        next: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let light = rgba_u8(255, 255, 255, 240);
+        let chip = |id: &'static str| {
+            div()
+                .id(id)
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_center()
+                .gap(px(6.0))
+                .h(px(34.0))
+                .min_w(px(34.0))
+                .rounded(RADIUS_PILL)
+                .bg(rgba_u8(10, 12, 16, 120))
+                .text_size(TEXT_BASE)
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(light)
+                .cursor_pointer()
+                .hover(|s| s.bg(rgba_u8(10, 12, 16, 200)))
+        };
+        let step =
+            |id: &'static str, icon: Icon, target: Option<String>, cx: &mut Context<Self>| {
+                chip(id)
+                    .when(target.is_none(), |d| d.opacity(0.4))
+                    .when_some(target, |d, game| {
+                        d.on_click(cx.listener(move |this, _, _, cx| {
+                            this.open_game_details(game.clone(), cx);
+                        }))
+                    })
+                    .child(icon_svg(icon, 14.0, light))
+            };
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .w_full()
+            .child(
+                chip("details-back")
+                    .pl(px(12.0))
+                    .pr(px(16.0))
+                    .on_click(cx.listener(|this, _, _, cx| this.close_game_details(cx)))
+                    .child(icon_svg(Icon::Back, 14.0, light))
+                    .child(if self.details_return == Surface::Home {
+                        "Home"
+                    } else {
+                        "Library"
+                    }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(SPACE_2)
+                    .when_some(position, |d, index| {
+                        d.child(
+                            div()
+                                .pr(SPACE_2)
+                                .text_size(TEXT_SM)
+                                .text_color(rgba_u8(255, 255, 255, 180))
+                                .child(format!("{} of {}", index + 1, self.filtered.len())),
+                        )
+                    })
+                    .child(step("details-prev", Icon::Back, previous, cx))
+                    .child(step("details-next", Icon::Forward, next, cx)),
+            )
+    }
+
+    /// Title and Play stay reachable after the hero scrolls away.
+    fn render_sticky_actions(
+        &mut self,
+        game: &Game,
+        theme: &ThemeTokens,
+        left: f32,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let cover = game
+            .thumbnail
+            .as_deref()
+            .and_then(|p| self.images.get_cached(p));
+        let play_id = game.id.clone();
+        let ready = self.preferred_ready(game);
+        div()
+            .absolute()
+            .top(px(60.0))
+            .left(px(left - 8.0))
+            .right(px(GUTTER))
+            .h(px(60.0))
+            .pl(px(10.0))
+            .pr(px(12.0))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(SPACE_3)
+            .rounded(RADIUS_PILL)
+            .bg(theme.elevated_bg)
+            .border_1()
+            .border_color(theme.border)
+            .shadow_xl()
+            .child(
+                btn_icon("sticky-back", theme, Icon::Back, 38.0, false)
+                    .on_click(cx.listener(|this, _, _, cx| this.close_game_details(cx))),
+            )
+            .when_some(cover, |d, image| {
+                d.child(
+                    img(image)
+                        .w(px(28.0))
+                        .h(px(40.0))
+                        .rounded(px(6.0))
+                        .object_fit(ObjectFit::Cover)
+                        .flex_shrink_0(),
+                )
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(15.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.text)
+                    .child(game.title.clone()),
+            )
+            .child(
+                btn_icon("sticky-top", theme, Icon::ArrowUp, 38.0, false).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.details_scroll_handle
+                            .set_offset(gpui::point(px(0.0), px(0.0)));
+                        cx.notify();
+                    },
+                )),
+            )
+            .when(ready, |d| {
+                d.child(
+                    btn_primary("sticky-play", theme, "Play", Some(Icon::Play)).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            this.launch_game(&play_id);
+                            cx.notify();
+                        }),
+                    ),
+                )
+            })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -713,7 +613,7 @@ impl BohcaApp {
         narrow: bool,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
-        let mut col = div().flex().flex_col().w_full().gap(SPACE_4);
+        let mut col = div().flex().flex_col().w_full().gap(SPACE_8);
 
         // 1. Trailers & Screenshots Showcase
         col = col.child(self.render_media_showcase(
@@ -729,26 +629,18 @@ impl BohcaApp {
         // 2. About this game Card (collapsible for long storefront descriptions)
         let gid_info = game.id.clone();
         let short_desc = media.and_then(|m| m.short_description.as_ref());
-        let mut desc_card = surface_card(theme).gap(SPACE_3).child(
-            div()
-                .text_size(TEXT_LG)
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme.text)
-                .child("About this game"),
-        );
+        let mut desc_card = div()
+            .flex()
+            .flex_col()
+            .gap(SPACE_4)
+            .child(section_title(theme, "About this game"));
         if let Some(lead) = short_desc
             && lead.trim() != game.description.trim()
         {
             desc_card = desc_card.child(
                 div()
-                    .p(SPACE_3)
-                    .rounded(RADIUS_MD)
-                    .bg(theme.extreme_bg)
-                    .border_1()
-                    .border_color(theme.border_subtle)
-                    .text_size(px(14.0))
-                    .line_height(px(21.0))
-                    .font_weight(FontWeight::MEDIUM)
+                    .text_size(px(17.0))
+                    .line_height(px(27.0))
                     .text_color(theme.text)
                     .child(lead.clone()),
             );
@@ -791,7 +683,7 @@ impl BohcaApp {
             const COLLAPSE_CHARS: usize = 680;
             let total_chars = game.description.chars().count();
             let can_collapse = total_chars > COLLAPSE_CHARS;
-            let display_text = if can_collapse && !self.details_desc_expanded {
+            let body_text = if can_collapse && !self.details_desc_expanded {
                 let mut truncated: String = game.description.chars().take(COLLAPSE_CHARS).collect();
                 if let Some(last_space) = truncated.rfind(' ') {
                     truncated.truncate(last_space);
@@ -803,10 +695,10 @@ impl BohcaApp {
             };
             desc_card = desc_card.child(
                 div()
-                    .text_size(px(14.0))
-                    .line_height(px(22.0))
-                    .text_color(theme.text)
-                    .child(display_text),
+                    .text_size(px(15.0))
+                    .line_height(px(25.0))
+                    .text_color(theme.text_muted)
+                    .child(body_text),
             );
             if can_collapse {
                 let expanded = self.details_desc_expanded;
@@ -869,7 +761,7 @@ impl BohcaApp {
         );
         let played_hours = total_seconds as f64 / 3600.0;
 
-        let mut hltb_grid = div().flex().flex_row().flex_wrap().gap(SPACE_2);
+        let mut hltb_grid = div().flex().flex_row().flex_wrap().gap(SPACE_4);
         for style in CompletionStyle::ALL {
             let entry = game.completion_times.iter().find(|t| t.style == style);
             let value_text = entry
@@ -886,7 +778,11 @@ impl BohcaApp {
                     let label = if played_hours >= t.hours() {
                         format!("{}% · past avg", pct.min(999))
                     } else {
-                        format!("{}% · {:.1} h left", pct, (t.hours() - played_hours).max(0.0))
+                        format!(
+                            "{}% · {:.1} h left",
+                            pct,
+                            (t.hours() - played_hours).max(0.0)
+                        )
                     };
                     (ratio, label)
                 });
@@ -897,29 +793,22 @@ impl BohcaApp {
                     .flex_col()
                     .flex_1()
                     .min_w(px(125.0))
-                    .p(SPACE_3)
-                    .gap(px(4.0))
-                    .rounded(RADIUS_MD)
-                    .bg(theme.extreme_bg)
-                    .border_1()
-                    .border_color(theme.border_subtle)
+                    .gap(px(5.0))
                     .child(
                         div()
-                            .text_size(TEXT_XS)
+                            .text_size(TEXT_BASE)
                             .text_color(theme.text_muted)
                             .child(style.label()),
                     )
-                    .child(
-                        div()
-                            .text_size(px(18.0))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(if entry.is_some() {
-                                theme.text
-                            } else {
-                                theme.text_muted
-                            })
-                            .child(value_text),
-                    )
+                    .child(display_text(
+                        26.0,
+                        if entry.is_some() {
+                            theme.text
+                        } else {
+                            theme.text_muted
+                        },
+                        value_text,
+                    ))
                     .when_some(progress_opt, |d, (ratio, label)| {
                         d.child(
                             div()
@@ -927,24 +816,10 @@ impl BohcaApp {
                                 .flex_col()
                                 .gap(px(3.0))
                                 .pt(px(2.0))
+                                .child(progress_bar(theme, ratio, 5.0))
                                 .child(
                                     div()
-                                        .w_full()
-                                        .h(px(4.0))
-                                        .rounded(px(2.0))
-                                        .overflow_hidden()
-                                        .bg(theme.border_subtle)
-                                        .child(
-                                            div()
-                                                .h_full()
-                                                .w(relative(ratio))
-                                                .rounded(px(2.0))
-                                                .bg(theme.accent),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(10.5))
+                                        .text_size(TEXT_XS)
                                         .text_color(theme.accent_text)
                                         .child(label),
                                 ),
@@ -976,18 +851,12 @@ impl BohcaApp {
                         div()
                             .flex()
                             .flex_col()
-                            .child(
-                                div()
-                                    .text_size(TEXT_LG)
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(theme.text)
-                                    .child("HowLongToBeat"),
-                            )
+                            .child(section_title(theme, "How long to beat"))
                             .child(
                                 div()
                                     .text_size(TEXT_SM)
                                     .text_color(theme.text_muted)
-                                    .child("Community completion estimates vs. your playtime"),
+                                    .child("Community averages next to your own playtime"),
                             ),
                     )
                     .child(
@@ -1041,11 +910,6 @@ impl BohcaApp {
                         .flex()
                         .flex_col()
                         .gap(SPACE_1)
-                        .p(SPACE_3)
-                        .rounded(RADIUS_MD)
-                        .bg(theme.extreme_bg)
-                        .border_1()
-                        .border_color(theme.border_subtle)
                         .child(
                             div()
                                 .text_size(TEXT_SM)
@@ -1069,11 +933,6 @@ impl BohcaApp {
                         .flex()
                         .flex_col()
                         .gap(SPACE_1)
-                        .p(SPACE_3)
-                        .rounded(RADIUS_MD)
-                        .bg(theme.extreme_bg)
-                        .border_1()
-                        .border_color(theme.border_subtle)
                         .child(
                             div()
                                 .text_size(TEXT_SM)
@@ -1093,13 +952,7 @@ impl BohcaApp {
             col = col.child(
                 surface_card(theme)
                     .gap(SPACE_3)
-                    .child(
-                        div()
-                            .text_size(TEXT_LG)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme.text)
-                            .child("PC System Requirements"),
-                    )
+                    .child(section_title(theme, "System requirements"))
                     .child(req_row),
             );
         }

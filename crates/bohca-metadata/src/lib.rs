@@ -582,7 +582,7 @@ pub fn decode_detail_bounded(path: &Path) -> Result<(usize, usize, Vec<u8>)> {
         .and_then(|n| n.to_str())
         .unwrap_or_default();
     let (w, h) = if name.contains("-hero-") {
-        (1280, 720)
+        (1920, 1080)
     } else if name.contains("-logo-") {
         (680, 160)
     } else if name.contains("-icon-") {
@@ -817,11 +817,11 @@ mod tests {
         assert!(bw <= 260 && bh <= 390);
         let hero_orig = temp.path().join("game-hero-abc.original");
         let mut hero_bytes = Cursor::new(vec![]);
-        image::DynamicImage::new_rgba8(1920, 1080)
+        image::DynamicImage::new_rgba8(3840, 2160)
             .write_to(&mut hero_bytes, image::ImageFormat::Png)?;
         std::fs::write(&hero_orig, hero_bytes.get_ref())?;
         let (hw, hh, _) = decode_detail_bounded(&hero_orig)?;
-        assert_eq!((hw, hh), (1280, 720));
+        assert_eq!((hw, hh), (1920, 1080));
         Ok(())
     }
     #[tokio::test]

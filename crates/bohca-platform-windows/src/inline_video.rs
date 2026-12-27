@@ -29,8 +29,8 @@ use windows::{
                 MF_SOURCE_READER_MEDIASOURCE, MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED,
                 MF_SOURCE_READERF_ENDOFSTREAM, MF_SOURCE_READERF_ERROR, MF_VERSION,
                 MFAudioFormat_PCM, MFCreateAttributes, MFCreateMediaType,
-                MFCreateSourceReaderFromURL, MFMediaType_Audio, MFMediaType_Video,
-                MFSTARTUP_LITE, MFShutdown, MFStartup, MFVideoFormat_RGB32,
+                MFCreateSourceReaderFromURL, MFMediaType_Audio, MFMediaType_Video, MFSTARTUP_LITE,
+                MFShutdown, MFStartup, MFVideoFormat_RGB32,
             },
         },
         System::Com::{
@@ -98,11 +98,7 @@ pub struct InlineVideoPlayer {
 }
 
 impl InlineVideoPlayer {
-    pub fn start(
-        url: String,
-        muted: bool,
-        wakeup: Arc<dyn Fn() + Send + Sync>,
-    ) -> Result<Self> {
+    pub fn start(url: String, muted: bool, wakeup: Arc<dyn Fn() + Send + Sync>) -> Result<Self> {
         let validated = validate_video_url(&url)?;
         let (cmd_tx, cmd_rx) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
@@ -168,7 +164,10 @@ impl InlineVideoPlayer {
     }
 
     pub fn take_frame(&self) -> Option<VideoFrame> {
-        self.shared.lock().ok().and_then(|mut g| g.latest_frame.take())
+        self.shared
+            .lock()
+            .ok()
+            .and_then(|mut g| g.latest_frame.take())
     }
 
     pub fn play(&self) {
@@ -351,7 +350,10 @@ fn parse_video_geometry(media_type: &IMFMediaType) -> Result<(usize, usize, i32)
     let packed = unsafe { media_type.GetUINT64(&MF_MT_FRAME_SIZE)? };
     let w = (packed >> 32) as usize;
     let h = (packed & 0xFFFF_FFFF) as usize;
-    ensure!(w > 0 && h > 0 && w <= 8192 && h <= 8192, "Invalid video frame size");
+    ensure!(
+        w > 0 && h > 0 && w <= 8192 && h <= 8192,
+        "Invalid video frame size"
+    );
     let stride = unsafe {
         match media_type.GetUINT32(&MF_MT_DEFAULT_STRIDE) {
             Ok(raw) => raw as i32,
@@ -410,10 +412,7 @@ fn convert_rgb32_to_bounded_bgra(
 
 fn read_duration_secs(reader: &IMFSourceReader) -> f64 {
     let Ok(prop) = (unsafe {
-        reader.GetPresentationAttribute(
-            MF_SOURCE_READER_MEDIASOURCE.0 as u32,
-            &MF_PD_DURATION,
-        )
+        reader.GetPresentationAttribute(MF_SOURCE_READER_MEDIASOURCE.0 as u32, &MF_PD_DURATION)
     }) else {
         return 0.0;
     };
@@ -467,9 +466,15 @@ fn run_decoder(
     let mut audio_out: Option<AudioOutput> = None;
     if let Ok(audio_type) = unsafe { MFCreateMediaType() } {
         let configured = unsafe {
-            audio_type.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio).is_ok()
-                && audio_type.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_PCM).is_ok()
-                && audio_type.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16).is_ok()
+            audio_type
+                .SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)
+                .is_ok()
+                && audio_type
+                    .SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_PCM)
+                    .is_ok()
+                && audio_type
+                    .SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)
+                    .is_ok()
                 && reader
                     .SetCurrentMediaType(
                         MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32,

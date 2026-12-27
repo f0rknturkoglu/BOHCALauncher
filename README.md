@@ -203,7 +203,8 @@ Filesystem, database and network work run outside the UI thread. See
 
 The notification bell now manages missing-field provider fallbacks, native HLTB
 lookup and live connection/key status. Sources offer uniform cards and repair
-shortcuts; list view lives in the sidebar. See
+shortcuts; list view docks the games beside the open one. The interface is described
+in [Sahne](docs/DESIGN-SAHNE.md). See
 [metadata and connection health](docs/METADATA-AND-CONNECTION-HEALTH.md).
 
 ### Checks

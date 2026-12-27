@@ -96,9 +96,11 @@ impl BohcaApp {
                                                 Some(Icon::External),
                                                 false,
                                             )
-                                            .on_click(cx.listener(move |_, _, _, cx| {
-                                                cx.open_url(&ext_url);
-                                            })),
+                                            .on_click(
+                                                cx.listener(move |_, _, _, cx| {
+                                                    cx.open_url(&ext_url);
+                                                }),
+                                            ),
                                         )
                                         .child(
                                             btn_compact(

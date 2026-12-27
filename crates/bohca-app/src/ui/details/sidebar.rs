@@ -226,7 +226,11 @@ impl BohcaApp {
                                     .gap(SPACE_1)
                                     .min_w_0()
                                     .when(locked, |d| {
-                                        d.child(pill("Locked", theme.accent_text, theme.selection_bg))
+                                        d.child(pill(
+                                            "Locked",
+                                            theme.accent_text,
+                                            theme.selection_bg,
+                                        ))
                                     })
                                     .child(
                                         div().text_size(px(12.5)).text_color(theme.text).child(val),

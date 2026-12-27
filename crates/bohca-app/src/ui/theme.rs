@@ -1,6 +1,7 @@
 use bohca_core::{ConnectionStatus, Source, ThemeMode, ThemePalette};
 use bohca_platform_windows::SystemThemeInfo;
 use gpui::{Hsla, Pixels, WindowAppearance, hsla, px, rgb, rgba};
+use std::sync::OnceLock;
 
 /// Convert an `(r, g, b)` byte triple into GPUI `Hsla`.
 pub fn rgb_u8(r: u8, g: u8, b: u8) -> Hsla {
@@ -14,35 +15,60 @@ pub fn rgba_u8(r: u8, g: u8, b: u8, a: u8) -> Hsla {
     rgba(packed).into()
 }
 
-pub const GOLD_RGB: [u8; 3] = [225, 184, 95];
+pub const GOLD_RGB: [u8; 3] = [247, 190, 78];
 
-// Spacing & geometry rhythm (strict 4px / 8px grid)
+// Spacing & geometry rhythm (4px grid)
 pub const SPACE_1: Pixels = px(4.0);
 pub const SPACE_2: Pixels = px(8.0);
 pub const SPACE_3: Pixels = px(12.0);
 pub const SPACE_4: Pixels = px(16.0);
 pub const SPACE_5: Pixels = px(20.0);
 pub const SPACE_6: Pixels = px(24.0);
+pub const SPACE_8: Pixels = px(32.0);
 
-pub const RADIUS_SM: Pixels = px(6.0);
-pub const RADIUS_MD: Pixels = px(8.0);
-pub const RADIUS_PILL: Pixels = px(9.0);
-pub const RADIUS_CARD: Pixels = px(10.0);
-pub const RADIUS_SURFACE: Pixels = px(12.0);
-pub const RADIUS_GROUP: Pixels = px(12.0);
+pub const RADIUS_SM: Pixels = px(8.0);
+pub const RADIUS_MD: Pixels = px(12.0);
+pub const RADIUS_PILL: Pixels = px(999.0);
+pub const RADIUS_CARD: Pixels = px(14.0);
+pub const RADIUS_SURFACE: Pixels = px(20.0);
 
-// Disciplined 6-step typography scale
 pub const TEXT_XS: Pixels = px(11.0);
 pub const TEXT_SM: Pixels = px(12.0);
 pub const TEXT_BASE: Pixels = px(13.0);
 pub const TEXT_MD: Pixels = px(14.0);
-pub const TEXT_LG: Pixels = px(18.0);
-pub const TEXT_XL: Pixels = px(24.0);
+pub const TEXT_LG: Pixels = px(17.0);
 
-pub const TITLEBAR_HEIGHT: f32 = 36.0;
-pub const SIDEBAR_WIDTH_EXPANDED: f32 = 256.0;
-pub const SIDEBAR_WIDTH_COLLAPSED: f32 = 64.0;
-pub const STATUS_BAR_HEIGHT: f32 = 32.0;
+/// Height of the transparent title bar that floats above every surface.
+pub const TITLEBAR_HEIGHT: f32 = 56.0;
+/// Navigation rail widths (icons only / icons with labels).
+pub const RAIL_WIDTH: f32 = 76.0;
+pub const RAIL_WIDTH_OPEN: f32 = 208.0;
+/// Horizontal gutter between the rail and page content.
+pub const GUTTER: f32 = 28.0;
+
+static DISPLAY_FAMILY: OnceLock<&'static str> = OnceLock::new();
+static TEXT_FAMILY: OnceLock<&'static str> = OnceLock::new();
+
+/// Windows 11 ships optically sized Segoe UI Variable faces; Windows 10 falls back.
+pub fn init_fonts(installed: &[String]) {
+    let pick = |name: &'static str| {
+        if installed.iter().any(|f| f == name) {
+            name
+        } else {
+            "Segoe UI"
+        }
+    };
+    let _ = DISPLAY_FAMILY.set(pick("Segoe UI Variable Display"));
+    let _ = TEXT_FAMILY.set(pick("Segoe UI Variable Text"));
+}
+
+pub fn display_family() -> &'static str {
+    DISPLAY_FAMILY.get().copied().unwrap_or("Segoe UI")
+}
+
+pub fn text_family() -> &'static str {
+    TEXT_FAMILY.get().copied().unwrap_or("Segoe UI")
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct ThemeTokens {
@@ -57,16 +83,18 @@ pub struct ThemeTokens {
 
     // 5-tier surface elevation hierarchy
     pub panel_fill: Hsla,
-    pub sidebar_bg: Hsla,
     pub faint_bg: Hsla,
     pub elevated_bg: Hsla,
     pub extreme_bg: Hsla,
 
+    // Translucent layers for controls that sit on artwork or the bare canvas
+    pub glass: Hsla,
+    pub glass_hover: Hsla,
+    pub glass_border: Hsla,
+
     // Interactive widget surfaces
-    pub widget_bg: Hsla,
     pub widget_weak_bg: Hsla,
     pub widget_hover_bg: Hsla,
-    pub widget_hover_weak_bg: Hsla,
     pub widget_active_bg: Hsla,
 
     // Multi-tier borders & focus ring
@@ -89,7 +117,6 @@ pub struct ThemeTokens {
     pub error_text: Hsla,
     pub error_bg: Hsla,
     pub bell_error_bg: Hsla,
-    pub bell_active_bg: Hsla,
 
     // Cinema hero header (deep dark backdrop harmonious with active palette)
     pub cinema_bg: Hsla,
@@ -189,7 +216,7 @@ fn resolve_accent_and_canvas(
     match palette {
         ThemePalette::Default => {
             if dark {
-                (GOLD_RGB, [18, 22, 29])
+                (GOLD_RGB, [11, 12, 16])
             } else {
                 ([146, 91, 14], [244, 245, 248])
             }
@@ -203,7 +230,7 @@ fn resolve_accent_and_canvas(
         }
         ThemePalette::Emerald => {
             if dark {
-                ([16, 185, 129], [12, 21, 18])
+                ([16, 185, 129], [8, 14, 12])
             } else {
                 ([4, 120, 87], [241, 248, 244])
             }
@@ -211,7 +238,7 @@ fn resolve_accent_and_canvas(
         ThemePalette::Crimson => {
             if dark {
                 // High-contrast crimson with crisp white ink (> 4.7:1)
-                ([225, 29, 72], [22, 13, 16])
+                ([225, 29, 72], [15, 9, 11])
             } else {
                 ([190, 18, 60], [250, 243, 244])
             }
@@ -219,14 +246,14 @@ fn resolve_accent_and_canvas(
         ThemePalette::Amethyst => {
             if dark {
                 // Vibrant amethyst passing AA 4.5:1 with white ink
-                ([147, 51, 234], [19, 14, 28])
+                ([147, 51, 234], [13, 10, 20])
             } else {
                 ([126, 34, 206], [246, 243, 251])
             }
         }
         ThemePalette::NordicFrost => {
             if dark {
-                ([34, 211, 238], [11, 20, 25])
+                ([34, 211, 238], [8, 14, 18])
             } else {
                 ([14, 116, 144], [241, 248, 250])
             }
@@ -234,14 +261,14 @@ fn resolve_accent_and_canvas(
         ThemePalette::CleanPorcelain => {
             if dark {
                 // Clean cobalt blue passing AA 4.5:1 with white ink
-                ([37, 99, 235], [16, 22, 34])
+                ([37, 99, 235], [10, 14, 23])
             } else {
                 ([29, 78, 216], [243, 246, 251])
             }
         }
         ThemePalette::WarmSepia => {
             if dark {
-                ([245, 158, 11], [24, 21, 18])
+                ([245, 158, 11], [16, 14, 12])
             } else {
                 ([161, 72, 10], [248, 244, 238])
             }
@@ -250,7 +277,7 @@ fn resolve_accent_and_canvas(
             let raw = sys_theme.accent_rgb.unwrap_or([216, 169, 72]);
             let accent = clamp_system_accent(raw, dark);
             let canvas = if dark {
-                blend_rgb([17, 20, 26], accent, 0.07)
+                blend_rgb([11, 12, 16], accent, 0.05)
             } else {
                 blend_rgb([245, 246, 248], accent, 0.04)
             };
@@ -299,26 +326,20 @@ impl ThemeTokens {
         let [br, bg, bb] = canvas_rgb;
 
         let (
-            sidebar_rgb,
             card_rgb,
             elevated_rgb,
             extreme_rgb,
-            widget_rgb,
             widget_weak_rgb,
             widget_hover_rgb,
-            widget_hover_weak_rgb,
             widget_active_rgb,
         ) = if oled_dark {
             // Pure neutral carbon elevation for true OLED displays (zero blue tint bias).
             (
-                [9, 9, 11],
                 [17, 17, 21],
                 [25, 25, 31],
-                [6, 6, 8],
-                [26, 26, 32],
+                [24, 24, 29],
                 [20, 20, 25],
                 [38, 38, 46],
-                [32, 32, 39],
                 [46, 46, 56],
             )
         } else if dark {
@@ -329,43 +350,16 @@ impl ThemeTokens {
                     bb.saturating_add(d + d / 4),
                 ]
             };
-            (
-                lift(5),
-                lift(11),
-                lift(19),
-                [
-                    br.saturating_sub(5),
-                    bg.saturating_sub(5),
-                    bb.saturating_sub(5),
-                ],
-                lift(18),
-                lift(13),
-                lift(28),
-                lift(22),
-                lift(35),
-            )
+            (lift(10), lift(16), lift(18), lift(13), lift(28), lift(35))
         } else {
             // Modern crisp Fluent/Linear Light elevation: clean white cards over tinted canvas.
             let card = [255, 255, 255];
             let elevated = [255, 255, 255];
-            let sidebar = blend_rgb(canvas_rgb, [214, 219, 228], 0.34);
             let extreme = blend_rgb(canvas_rgb, [202, 208, 218], 0.42);
             let w_weak = blend_rgb(card, canvas_rgb, 0.55);
-            let w_base = blend_rgb(card, canvas_rgb, 0.85);
-            let w_hover_weak = blend_rgb(canvas_rgb, [196, 204, 216], 0.36);
             let w_hover = blend_rgb(canvas_rgb, [186, 194, 208], 0.52);
             let w_active = blend_rgb(canvas_rgb, [168, 177, 194], 0.65);
-            (
-                sidebar,
-                card,
-                elevated,
-                extreme,
-                w_base,
-                w_weak,
-                w_hover,
-                w_hover_weak,
-                w_active,
-            )
+            (card, elevated, extreme, w_weak, w_hover, w_active)
         };
 
         let accent_text_rgb = ensure_accent_ink_on_surface(accent_rgb, card_rgb, dark);
@@ -382,8 +376,8 @@ impl ThemeTokens {
             warning_bg,
         ) = if dark {
             (
-                rgba_u8(255, 255, 255, 12),
-                rgba_u8(255, 255, 255, 22),
+                rgba_u8(255, 255, 255, 13),
+                rgba_u8(255, 255, 255, 24),
                 rgba_u8(255, 255, 255, 42),
                 rgb_u8(236, 240, 246),
                 rgb_u8(158, 168, 186),
@@ -409,7 +403,7 @@ impl ThemeTokens {
         let cinema_rgb = if oled_dark {
             [12, 12, 15]
         } else {
-            blend_rgb([16, 20, 27], canvas_rgb, if dark { 0.35 } else { 0.08 })
+            blend_rgb([10, 11, 15], canvas_rgb, if dark { 0.6 } else { 0.06 })
         };
 
         let installed_rgb = if dark { [74, 212, 148] } else { [21, 128, 61] };
@@ -425,21 +419,29 @@ impl ThemeTokens {
             warning_text,
             warning_bg,
             panel_fill: rgb_u8(canvas_rgb[0], canvas_rgb[1], canvas_rgb[2]),
-            sidebar_bg: rgb_u8(sidebar_rgb[0], sidebar_rgb[1], sidebar_rgb[2]),
             faint_bg: rgb_u8(card_rgb[0], card_rgb[1], card_rgb[2]),
             elevated_bg: rgb_u8(elevated_rgb[0], elevated_rgb[1], elevated_rgb[2]),
             extreme_bg: rgb_u8(extreme_rgb[0], extreme_rgb[1], extreme_rgb[2]),
-            widget_bg: rgb_u8(widget_rgb[0], widget_rgb[1], widget_rgb[2]),
+            glass: if dark {
+                rgba_u8(255, 255, 255, 16)
+            } else {
+                rgba_u8(15, 23, 42, 12)
+            },
+            glass_hover: if dark {
+                rgba_u8(255, 255, 255, 32)
+            } else {
+                rgba_u8(15, 23, 42, 24)
+            },
+            glass_border: if dark {
+                rgba_u8(255, 255, 255, 22)
+            } else {
+                rgba_u8(15, 23, 42, 22)
+            },
             widget_weak_bg: rgb_u8(widget_weak_rgb[0], widget_weak_rgb[1], widget_weak_rgb[2]),
             widget_hover_bg: rgb_u8(
                 widget_hover_rgb[0],
                 widget_hover_rgb[1],
                 widget_hover_rgb[2],
-            ),
-            widget_hover_weak_bg: rgb_u8(
-                widget_hover_weak_rgb[0],
-                widget_hover_weak_rgb[1],
-                widget_hover_weak_rgb[2],
             ),
             widget_active_bg: rgb_u8(
                 widget_active_rgb[0],
@@ -470,7 +472,6 @@ impl ThemeTokens {
                 if dark { 32 } else { 20 },
             ),
             bell_error_bg: rgb_u8(190, 56, 62),
-            bell_active_bg: rgb_u8(140, 92, 24),
             cinema_bg: rgb_u8(cinema_rgb[0], cinema_rgb[1], cinema_rgb[2]),
             cinema_text: rgb_u8(244, 247, 251),
             cinema_muted: rgb_u8(186, 196, 212),
@@ -496,20 +497,11 @@ impl ThemeTokens {
             return *self;
         }
         let dark = self.dark;
+        let panel = self.panel_fill.to_rgb();
         let base_canvas = if oled_dark && dark {
             [0, 0, 0]
-        } else if dark {
-            [
-                (self.panel_fill.to_rgb().r * 255.0).round() as u8,
-                (self.panel_fill.to_rgb().g * 255.0).round() as u8,
-                (self.panel_fill.to_rgb().b * 255.0).round() as u8,
-            ]
         } else {
-            [
-                (self.panel_fill.to_rgb().r * 255.0).round() as u8,
-                (self.panel_fill.to_rgb().g * 255.0).round() as u8,
-                (self.panel_fill.to_rgb().b * 255.0).round() as u8,
-            ]
+            [panel.r, panel.g, panel.b].map(|c| (c * 255.0).round() as u8)
         };
 
         let mood_rgb = if dark {
@@ -543,13 +535,13 @@ impl ThemeTokens {
         };
 
         let extreme_rgb = if oled_dark && dark {
-            blend_rgb([7, 7, 10], dominant_rgb, 0.06 * amount)
+            blend_rgb([22, 22, 27], dominant_rgb, 0.06 * amount)
         } else if dark {
             blend_rgb(
                 [
-                    canvas_rgb[0].saturating_sub(6),
-                    canvas_rgb[1].saturating_sub(6),
-                    canvas_rgb[2].saturating_sub(6),
+                    canvas_rgb[0].saturating_add(20),
+                    canvas_rgb[1].saturating_add(20),
+                    canvas_rgb[2].saturating_add(24),
                 ],
                 dominant_rgb,
                 0.09 * amount,
@@ -567,10 +559,7 @@ impl ThemeTokens {
             (base_accent.b * 255.0).round() as u8,
         ];
         let (final_accent_rgb, contrast_rgb) = ensure_cta_contrast(
-            clamp_system_accent(
-                blend_rgb(base_accent_rgb, clamped_accent, accent_mix),
-                dark,
-            ),
+            clamp_system_accent(blend_rgb(base_accent_rgb, clamped_accent, accent_mix), dark),
             dark,
         );
         let hover_rgb = if dark {
@@ -587,11 +576,15 @@ impl ThemeTokens {
         let cinema_rgb = if oled_dark && dark {
             blend_rgb([10, 10, 14], dominant_rgb, 0.18 * amount)
         } else {
-            blend_rgb([14, 17, 24], dominant_rgb, 0.34 * amount)
+            blend_rgb([9, 10, 14], dominant_rgb, 0.22 * amount)
         };
 
         let mut derived = *self;
-        let accent = rgb_u8(final_accent_rgb[0], final_accent_rgb[1], final_accent_rgb[2]);
+        let accent = rgb_u8(
+            final_accent_rgb[0],
+            final_accent_rgb[1],
+            final_accent_rgb[2],
+        );
         derived.accent = accent;
         derived.accent_hover = rgb_u8(hover_rgb[0], hover_rgb[1], hover_rgb[2]);
         derived.accent_active = rgb_u8(active_rgb[0], active_rgb[1], active_rgb[2]);
@@ -628,6 +621,12 @@ impl ThemeTokens {
             },
         );
         derived.cinema_bg = rgb_u8(cinema_rgb[0], cinema_rgb[1], cinema_rgb[2]);
+        // Floating surfaces share the game's tint, otherwise they read as foreign.
+        derived.elevated_bg = if dark {
+            derived.extreme_bg
+        } else {
+            derived.faint_bg
+        };
         derived
     }
 
@@ -727,7 +726,11 @@ mod tests {
         ];
         for dark in [true, false] {
             let base = ThemeTokens::resolve_with_system(
-                if dark { ThemeMode::Dark } else { ThemeMode::Light },
+                if dark {
+                    ThemeMode::Dark
+                } else {
+                    ThemeMode::Light
+                },
                 ThemePalette::Default,
                 if dark {
                     WindowAppearance::Dark

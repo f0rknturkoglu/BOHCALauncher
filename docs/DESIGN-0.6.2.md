@@ -1,5 +1,7 @@
 # BOHCA 0.6.2 design translation
 
+> Superseded by [DESIGN-SAHNE.md](DESIGN-SAHNE.md). Kept as history.
+
 | Reference | Principle studied | Native component | Implemented behavior |
 | --- | --- | --- | --- |
 | [Helium](https://github.com/darklinkpower/Helium/tree/b7cf6928183b699e9f1bc9b55a4011bc877e0170) DetailsViewGameOverview / GridViewGameOverview / DetailsViewItemTemplate | Separate identity, primary launch action and readable details | ui/details.rs | One full page, preferred-profile action, ownership context, reading and secondary columns |
