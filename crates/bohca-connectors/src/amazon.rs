@@ -98,14 +98,9 @@ impl Connector for Amazon {
             .query_map([], |r| r.get::<_, String>(1))?
             .collect::<rusqlite::Result<HashSet<_>>>()?;
         ensure!(
-            [
-                "Id",
-                "ProductTitle",
-                "InstallDirectory",
-                t!("common.installed")
-            ]
-            .iter()
-            .all(|c| columns.iter().any(|v| v.eq_ignore_ascii_case(c))),
+            ["Id", "ProductTitle", "InstallDirectory", "Installed"]
+                .iter()
+                .all(|c| columns.iter().any(|v| v.eq_ignore_ascii_case(c))),
             t!("connectors.unsupported_amazon_schema_required")
         );
         let mut q = conn

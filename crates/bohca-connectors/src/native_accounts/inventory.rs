@@ -408,7 +408,7 @@ fn parse_store_item(value: Value) -> Result<StoreItem> {
         ("productId", "ProductId"),
         ("productKind", "ProductKind"),
         ("productType", "ProductType"),
-        ("status", t!("common.status")),
+        ("status", "Status"),
         ("ownershipType", "OwnershipType"),
         ("startDate", "StartDate"),
         ("endDate", "EndDate"),

@@ -44,6 +44,27 @@ Real verification on 2026-10-16 found a valid installed database with zero rows.
 Multiple installed/uninstalled/duplicate/missing-path cases are fixture-tested;
 the reader also passes a live-WAL fixture byte-preservation check.
 
+In the Turkish interface this reader failed for a while with "unsupported schema": the
+name of the column `Installed` had been translated along with the texts. Fixed on 2026-12-29.
+
+## No Amazon downloader — looked at on 2026-12-29
+
+BOHCA does not download Amazon games itself, for now:
+
+- Amazon's terms for its games give a limited, revocable licence for personal use and
+  forbid reverse engineering. The download service is not documented; what is known about it
+  comes from watching the launcher. **The pages could not be opened during the review, only
+  summaries by a search engine.** Whether they say more on other programs or on closing
+  accounts is not settled. It would be an Amazon account, which is used for more than games.
+- No case of an account closed for using nile or Heroic was found. One person reported a
+  temporary lock after signing in with them. The search was short.
+- Their users report again and again that signing in, the library or downloads stopped
+  working after changes at Amazon.
+- Most of Amazon's monthly games are codes for other stores.
+
+What fits better is to hand over to Amazon's own launcher, as with Epic. It registers the
+`amazon-games` link, and several other programs start games with it. BOHCA does not do that yet.
+
 ## Amazon cached account observations
 
 After the user installed/signed into the Amazon client and requested real data,
