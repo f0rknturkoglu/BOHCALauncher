@@ -687,7 +687,9 @@ impl BohcaApp {
         for source in Source::ALL {
             cards_grid = cards_grid.child(self.render_source_card(theme, source, cx));
         }
-        inner = inner.child(cards_grid);
+        inner = inner
+            .child(cards_grid)
+            .child(self.render_achievement_sources(theme, cx));
 
         // Recent synchronization history accordion
         inner = inner.child(self.render_sync_history_section(theme, cx));
@@ -700,6 +702,7 @@ impl BohcaApp {
             .min_h_0()
             .w_full()
             .overflow_y_scroll()
+            .track_scroll(&self.sources_scroll)
             .pr(SPACE_1)
             .child(inner);
 

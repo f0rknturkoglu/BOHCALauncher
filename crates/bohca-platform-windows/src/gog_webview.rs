@@ -79,6 +79,11 @@ impl Environment {
         window: &windows_window::Window,
         cancel: &AtomicBool,
     ) -> Result<Controller> {
+        self.create_controller_in(HWND(window.hwnd()), cancel)
+    }
+
+    /// `window` is a live window of this thread that outlives the controller.
+    pub fn create_controller_in(&self, window: HWND, cancel: &AtomicBool) -> Result<Controller> {
         let slot = Rc::new(RefCell::new(None));
         let sink = slot.clone();
         let callback =
@@ -87,10 +92,9 @@ impl Environment {
                     Some(status.and_then(|()| value.ok_or_else(windows::core::Error::empty)));
                 Ok(())
             }));
-        // SAFETY: the borrowed window outlives its controller and owns a live HWND.
+        // SAFETY: the window outlives its controller and is a live HWND.
         unsafe {
-            self.0
-                .CreateCoreWebView2Controller(HWND(window.hwnd()), &callback)?;
+            self.0.CreateCoreWebView2Controller(window, &callback)?;
         }
         Ok(Controller(wait(&slot, cancel)?))
     }

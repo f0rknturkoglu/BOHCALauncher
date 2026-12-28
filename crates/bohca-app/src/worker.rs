@@ -117,6 +117,8 @@ pub enum Event {
         sets: Vec<bohca_core::achievements::AchievementSet>,
     },
     AchievementOverview(bohca_core::achievements::Overview),
+    /// The sign-ins for achievements, and why Epic or GOG does not answer.
+    AchievementAccounts(Vec<achievements::Account>),
     /// Every screenshot and clip there is.
     Captures(Vec<bohca_core::captures::Capture>),
     /// The picture of a year, or nothing if it could not be made.
@@ -182,6 +184,10 @@ pub enum Command {
     ConnectAccount {
         source: Source,
         interactive: bool,
+    },
+    AchievementAccount {
+        source: Source,
+        action: achievements::Action,
     },
     VerifyGog,
     ImportAccount {
@@ -955,7 +961,11 @@ enum Task {
     CaptureOpened(Result<()>),
     Review(Result<review::Picture>),
     ReviewSaved(Result<Option<PathBuf>>),
-    AchievementAnswer(Result<achievements::Answer>),
+    AchievementAnswer(achievements::Asked),
+    AchievementAccount {
+        source: Source,
+        result: Result<achievements::Visited>,
+    },
     UploadArtwork {
         game: String,
         kind: ArtworkKind,
@@ -999,6 +1009,12 @@ async fn run(
     let mut saves = saves::Saves::new(&paths.root, &paths.backups);
     let mut outside = outside_play::Watch::default();
     let mut achievements = achievements::Achievements::new();
+    let mut achievement_accounts = achievements::Accounts::new(paths.root.join("auth"));
+    emit(
+        &events,
+        &ctx,
+        Event::AchievementAccounts(achievement_accounts.list()),
+    );
     let mut updates = updates::Watch::new(&paths.root, custom_data_dir)?;
     let mut tasks = JoinSet::new();
     let mut health_pending = connection_health::State::default();
@@ -1122,6 +1138,14 @@ async fn run(
                                 Command::InstallGame{source,source_id}=>platform::open_install_target(source,&source_id)?,
                                 Command::OpenItchApiKeys=>{platform::open_itch_api_keys_page()?;return Ok(false);},
                                 Command::CancelSource(source)=>{if let Some(cancel)=scans.get(&source){cancel.store(true,Ordering::Relaxed);}},
+                                Command::AchievementAccount{source,action}=>{
+                                    ensure!(!settings.offline||action==achievements::Action::SignOut,t!("worker.offline_mode_disable_it_to_sign"));
+                                    ensure!(!scans.contains_key(&source),t!("worker.a_source_operation_is_already_running"));
+                                    let cancel=Arc::new(AtomicBool::new(false));
+                                    if achievement_accounts.visit(source,action,(&db,&settings),cancel.clone(),&mut tasks)? {scans.insert(source,cancel);}
+                                    emit(&events,&ctx,Event::AchievementAccounts(achievements.with_trouble(&achievement_accounts)));
+                                    return Ok(false);
+                                },
                                 Command::VerifyGog=>{gog_verify.as_ref().context(t!("worker.start_gog_sign_in_first"))?.store(true,Ordering::Relaxed);return Ok(false);},
                                 Command::ConnectAccount{source,interactive}=>{
                                     ensure!(matches!(source,Source::Epic|Source::Gog|Source::Amazon|Source::Xbox|Source::Itch),t!("worker.account_connection_unavailable"));
@@ -1378,7 +1402,7 @@ async fn run(
                                         // Another person's achievements are not kept as this one's.
                                         if !settings.steam_id.is_empty() {db.forget_achievements(Source::Steam)?;}
                                     }
-                                    if (value.language,&value.steam_id,&value.steam_roots)!=(settings.language,&settings.steam_id,&settings.steam_roots) {achievements.start_over();}
+                                    if (value.language,&value.steam_id,&value.steam_roots)!=(settings.language,&settings.steam_id,&settings.steam_roots) {achievements.start_over();achievement_accounts.start_over();}
                                     if value.offline {metadata_plan=None;health_pending.suspend();emit(&events,&ctx,Event::MetadataActivity(false));}
                                     if value.offline && !settings.offline {for source in [Source::Steam,Source::Epic,Source::Gog,Source::Amazon,Source::Xbox,Source::Itch] {if let Some(cancel)=scans.get(&source){cancel.store(true,Ordering::Relaxed);}}}db.save_settings(&value)?;if (value.jobs_paused && !settings.jobs_paused) || (value.offline && !settings.offline){abort_jobs(&mut jobs,None);db.pause_jobs()?;}settings=value;bohca_core::i18n::set_language(settings.language);emit(&events,&ctx,Event::Notice(t!("worker.settings_saved").into()));},
                                 Command::Secret{slot,value}=>{
@@ -1671,8 +1695,18 @@ async fn run(
                             },
                             Task::AchievementAnswer(answer)=>{
                                 let changed=achievements.answered(&mut db,answer)?;
+                                emit(&events,&ctx,Event::AchievementAccounts(achievements.with_trouble(&achievement_accounts)));
                                 if changed {emit(&events,&ctx,Event::AchievementsChanged);}
                                 return Ok(changed);
+                            },
+                            Task::AchievementAccount{source,result}=>{
+                                scans.remove(&source);
+                                let changed=achievement_accounts.visited(&mut db,source,result);
+                                emit(&events,&ctx,Event::AchievementAccounts(achievements.with_trouble(&achievement_accounts)));
+                                let changed=changed?;
+                                if changed.person {achievements.start_over();}
+                                if changed.lists {emit(&events,&ctx,Event::AchievementsChanged);}
+                                return Ok(changed.lists);
                             },
                             Task::SaveLocations(result)=>{
                                 match result {
@@ -1682,12 +1716,12 @@ async fn run(
                                 }
                                 return Ok(false);
                             },
-                            Task::Session{game,session,outside,result}=>{achievements.soon();if sessions.finish(&db,&game,&session,outside,result)? {
+                            Task::Session{game,session,outside,result}=>{let copies=db.copies_of(&game)?;achievements.soon(&copies);achievement_accounts.soon(&copies);if sessions.finish(&db,&game,&session,outside,result)? {
                                 emit(&events,&ctx,Event::Notice(t!("worker.the_game_was_not_seen_running").into()));
                             }},
                             Task::Thumbnail{path,result}=>{emit(&events,&ctx,Event::Thumbnail{path,result:result.map(|(w,h,rgba)|decode_with_ambient(w,h,rgba,false)).map_err(|e|format!("{e:#}"))});return Ok(false);},
                             Task::GameMedia{game,result}=>{if let Ok(bundle)=&result{media_cache.insert(game.clone(),bundle.clone());}emit(&events,&ctx,Event::GameMedia{game,media:result.map_err(|e|format!("{e:#}"))});return Ok(false);},
-                            Task::File{action,path}=>{cached_identity = None; if let Some(path)=path {if matches!(action,FileAction::Import|FileAction::Restore){metadata_plan=None;emit(&events,&ctx,Event::MetadataActivity(false));ensure!(!cache_running,t!("worker.wait_for_cache_maintenance_before"));}match action{FileAction::Export=>db.export_json(&path)?,FileAction::Import=>{db.import_json(&path)?;emit(&events,&ctx,Event::LibraryReplaced);},FileAction::Backup=>db.backup(&path)?,FileAction::Restore=>{ensure!(jobs.is_empty()&&scans.is_empty(),t!("worker.cancel_active_operations_before"));let recovery=paths.backups.join(format!("before-restore-{}-{}.sqlite3",now(),Uuid::new_v4()));db.restore(&path,&recovery)?;settings=db.settings()?;bohca_core::i18n::set_language(settings.language);achievements.start_over();emit(&events,&ctx,Event::LibraryReplaced);emit(&events,&ctx,Event::Settings(settings.clone()));}}emit(&events,&ctx,Event::Notice(t!("worker.completed", path = path.display())));}},
+                            Task::File{action,path}=>{cached_identity = None; if let Some(path)=path {if matches!(action,FileAction::Import|FileAction::Restore){metadata_plan=None;emit(&events,&ctx,Event::MetadataActivity(false));ensure!(!cache_running,t!("worker.wait_for_cache_maintenance_before"));}match action{FileAction::Export=>db.export_json(&path)?,FileAction::Import=>{db.import_json(&path)?;emit(&events,&ctx,Event::LibraryReplaced);},FileAction::Backup=>db.backup(&path)?,FileAction::Restore=>{ensure!(jobs.is_empty()&&scans.is_empty(),t!("worker.cancel_active_operations_before"));let recovery=paths.backups.join(format!("before-restore-{}-{}.sqlite3",now(),Uuid::new_v4()));db.restore(&path,&recovery)?;settings=db.settings()?;bohca_core::i18n::set_language(settings.language);achievements.start_over();achievement_accounts.start_over();emit(&events,&ctx,Event::LibraryReplaced);emit(&events,&ctx,Event::Settings(settings.clone()));}}emit(&events,&ctx,Event::Notice(t!("worker.completed", path = path.display())));}},
                         }Ok(true)})();
                         match result {Ok(true)=>{if let Err(e)=refresh(&db,&events,&ctx,&mut cached_identity){emit(&events,&ctx,Event::Error(format!("{e:#}")));}},Ok(false)=>{},Err(e)=>emit(&events,&ctx,Event::Error(format!("{e:#}")))}
                     },
@@ -1723,8 +1757,20 @@ async fn run(
                                 tracing::warn!(error=%error,"Looking for achievements failed");
                             }
                             if settings.automatic_metadata && !settings.offline && !settings.jobs_paused
-                                && let Err(error)=achievements.ask_if_due(&db,&settings,&providers,&mut tasks) {
+                                && let Err(error)=achievements.ask_if_due(&mut db,&settings,&providers,&mut tasks) {
                                 tracing::warn!(error=%error,"Asking about achievements failed");
+                            }
+                            if settings.automatic_metadata && !settings.offline && !settings.jobs_paused
+                                && let Some(source)=achievement_accounts.due() && !scans.contains_key(&source) {
+                                let cancel=Arc::new(AtomicBool::new(false));
+                                match achievement_accounts.visit(source,achievements::Action::ReadNew,(&db,&settings),cancel.clone(),&mut tasks) {
+                                    Ok(true)=>{
+                                        scans.insert(source,cancel);
+                                        emit(&events,&ctx,Event::AchievementAccounts(achievements.with_trouble(&achievement_accounts)));
+                                    },
+                                    Ok(false)=>{},
+                                    Err(error)=>tracing::warn!(error=%error,"Asking a store for achievements failed"),
+                                }
                             }
                         }
                         if settings.track_outside_games {

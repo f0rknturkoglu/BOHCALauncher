@@ -489,7 +489,23 @@ impl BohcaApp {
                     .px(px(GUTTER))
                     .pb(px(64.0))
                     .gap(px(40.0))
-                    .child(page_header(theme, t!("achievements.achievements"), ""))
+                    .child(
+                        page_header(theme, t!("achievements.achievements"), "").child(
+                            btn_compact(
+                                "achievements-more-stores",
+                                theme,
+                                t!("achievements.connect_more_stores"),
+                                Some(Icon::Connections),
+                                false,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.surface = Surface::Sources;
+                                // The sign-ins for achievements are at the end.
+                                this.sources_scroll.scroll_to_bottom();
+                                cx.notify();
+                            })),
+                        ),
+                    )
                     .child(body),
             )
             .into_any_element()

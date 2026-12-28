@@ -416,14 +416,39 @@ startup/15-minute checks; offline mode performs no probes. See
 | Steam | `appcache/stats/UserGameStatsSchema_<app>.bin` and `UserGameStats_<account>_<app>.bin` | Read-only, no key. Only games that were started on this PC. The account is the SteamID set in BOHCA, otherwise the one that signed in last |
 | Steam, online | `ISteamUserStats` on `api.steampowered.com` | Shares of players without a key, with only the number of the game. The person's own list for other games needs the Web API key and the SteamID, which are sent to Steam alone |
 | GOG, Epic, EA | `galaxy-2.0.db` of GOG Galaxy | Opened read-only. Only for accounts the person connected in Galaxy |
+| Epic, online | `store.epicgames.com/graphql` | The question behind the achievements on Epic's store page, without a sign-in. Gets the number of the game and the public account number of the connected Epic account. The profile must not be private |
+| GOG, online | `www.gog.com/u/<name>/game/<id>` | The person's public profile page, without a sign-in. Needs the connected GOG account for the name. Texts are in English only |
+| Xbox | `titlehub.xboxlive.com`, `achievements.xboxlive.com` | A Microsoft sign-in of its own that is used only for this, with the same public client and the same steps as the library's. Only titles that changed are read. Games are matched through Microsoft's public catalog, which gets their numbers and no sign-in |
+| EA | `accounts.ea.com`, `service-aggregation-layer.juno.ea.com` | Sign-in on EA's own page. The token comes from EA's page for its own website |
+| Ubisoft Connect | `connect.ubisoft.com`, `public-ubiservices.ubi.com`, `api-ubiservices.ubi.com` | Sign-in on Ubisoft's own page, with the public application number of Ubisoft Connect |
 
 Files are looked at on start, every five minutes, and after a game closes, and are only read
 when they changed. Online questions go out one at a time, and not while offline, paused or
 with automatic metadata turned off.
 
-Not covered: Xbox (the achievements service should accept the existing sign-in, but this
-was not tried; Galaxy numbers Xbox games differently), Epic without Galaxy (its service is
-meant for Epic's own launcher), and Ubisoft Connect (Galaxy uses other numbers).
+Lists from online sources are read again after a game of that store closes, after seven days
+(thirty when a game has none), and in another language. The signed-in stores are visited after
+start, after a game of theirs closes, and every twelve hours, only when the library has games
+of theirs. When two sources know the same copy, the one with more unlocked stays.
+
+The three sign-ins are separate from the library's and are in **Connections → Achievements**.
+The person signs in on the store's page in a WebView2 window of BOHCA with a profile below
+`auth/<store>`; Xbox shares that profile with the library's Microsoft sign-in. Only the store
+and the usual identity providers may open there. For EA and Ubisoft a second page in a window
+that is never shown tells when the sign-in worked. Windows Credential Manager keeps the name
+and number of the account, and for Xbox the refresh token. EA's token and Ubisoft's ticket
+stay in memory and are never written or logged; their own session cookies are in the browser
+profile. Signing out removes the credential and, for EA and Ubisoft, the browser profile's
+data. No client secret is used.
+
+All of these except Steam's Web API are unofficial and may change without notice. The user
+asked on 2026-12-28 for achievements from every store that has them. The parts without a
+sign-in were tried against the real services, and the three sign-in pages open. **Reading the
+achievements of a real Epic, GOG, Xbox, EA or Ubisoft account was not tried**, because the
+accounts belong to the user; only the answer formats are covered by tests.
+
+Not covered: Battle.net and Riot (no common list, only profiles of single games), Rockstar
+(no usable way was found), Amazon Games and itch.io (they have no achievements).
 
 ## Screenshots and clips — 2026-12-28
 

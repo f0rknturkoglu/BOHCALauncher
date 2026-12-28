@@ -1,8 +1,12 @@
-//! Keeps the achievements up to date: from files of other launchers on this PC, and online
-//! from Steam where those files do not know a game or how many players have something.
+//! Keeps the achievements up to date: from files of other launchers on this PC, online from
+//! Steam, Epic and GOG where those files do not know a game, and from the stores that only
+//! tell them to the signed-in person.
+mod accounts;
+
 use super::{
     Database, Duration, HashMap, HashSet, Instant, JoinSet, Path, Result, Task, now, secret,
 };
+pub use accounts::{Account, Accounts, Action, Visited};
 use bohca_connectors::achievements::{Galaxy, SteamFiles};
 use bohca_core::{
     Settings, Source,
@@ -18,6 +22,10 @@ const LOOK_EVERY: Duration = Duration::from_secs(5 * 60);
 const AFTER_GAME: Duration = Duration::from_secs(8);
 const AFTER_FAILURE: Duration = Duration::from_secs(3600);
 const SHARES_AGE: i64 = 14 * 24 * 3600;
+/// Games may also be played where BOHCA does not see it.
+const LIST_AGE: i64 = 7 * 24 * 3600;
+/// Games seldom get achievements later.
+const NONE_AGE: i64 = 30 * 24 * 3600;
 
 pub struct Achievements {
     next_look: Instant,
@@ -27,6 +35,12 @@ pub struct Achievements {
     asking: bool,
     /// What was asked since the start, so that an answer without use is not asked again.
     asked: HashSet<String>,
+    /// Those that got no answer; they have another turn after all others.
+    failed: Vec<String>,
+    /// Whose achievements were asked for, to notice that it is another person now.
+    people: HashMap<Source, String>,
+    /// Stores that did not answer: until when they are left alone, and why.
+    trouble: HashMap<Source, (Instant, String)>,
 }
 
 /// A list that was read, for one store copy.
@@ -50,6 +64,13 @@ pub enum Answer {
     List(Box<Found>),
 }
 
+/// What came back from a store.
+pub struct Asked {
+    source: Source,
+    question: String,
+    answer: Result<Answer>,
+}
+
 impl Achievements {
     pub fn new() -> Self {
         Self {
@@ -59,12 +80,35 @@ impl Achievements {
             next_question: Instant::now(),
             asking: false,
             asked: HashSet::new(),
+            failed: Vec::new(),
+            people: HashMap::new(),
+            trouble: HashMap::new(),
         }
     }
 
-    /// A game closed, or there are new ones.
-    pub fn soon(&mut self) {
+    /// A game closed; `copies` are its copies in stores.
+    pub fn soon(&mut self, copies: &[(String, Source)]) {
         self.next_look = self.next_look.min(Instant::now() + AFTER_GAME);
+        self.next_question = self.next_question.min(Instant::now() + AFTER_GAME);
+        self.asked
+            .retain(|question| !copies.iter().any(|(copy, _)| question.ends_with(copy)));
+    }
+
+    /// The sign-ins, and the stores that are asked without one and do not answer.
+    pub fn with_trouble(&self, accounts: &Accounts) -> Vec<Account> {
+        let mut list = accounts.list();
+        for source in [Source::Epic, Source::Gog] {
+            if let Some((_, why)) = self.trouble.get(&source) {
+                list.push(Account {
+                    source,
+                    label: None,
+                    busy: false,
+                    expired: false,
+                    error: Some(why.clone()),
+                });
+            }
+        }
+        list
     }
 
     /// The language, the account or the whole library may be another one now.
@@ -72,7 +116,41 @@ impl Achievements {
         self.next_look = Instant::now();
         self.next_question = Instant::now();
         self.asked.clear();
+        self.failed.clear();
+        self.trouble.clear();
         self.galaxy.clear();
+    }
+
+    /// The people signed in for the libraries of Epic and GOG.
+    fn people(&mut self, db: &mut Database) -> Result<People> {
+        let mut found = People::default();
+        for account in db.store_accounts()? {
+            // The key starts with how the account was connected.
+            let id = account.account_key.rsplit(':').next().unwrap_or_default();
+            match account.source {
+                Source::Epic if id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()) => {
+                    found.epic = Some(id.to_owned());
+                }
+                Source::Gog if !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()) => {
+                    found.gog = Some((id.to_owned(), account.label));
+                }
+                _ => {}
+            }
+        }
+        let ids = [
+            (Source::Epic, found.epic.as_ref()),
+            (Source::Gog, found.gog.as_ref().map(|(id, _)| id)),
+        ];
+        for (source, id) in ids {
+            let Some(id) = id else { continue };
+            let before = self.people.insert(source, id.clone());
+            if before.is_some_and(|before| before != *id) {
+                // Another person's achievements are not kept as this one's.
+                db.forget_achievements(source)?;
+                self.start_over();
+            }
+        }
+        Ok(found)
     }
 
     pub(super) fn look_if_due(
@@ -120,10 +198,10 @@ impl Achievements {
         Ok(changed)
     }
 
-    /// One question at a time. Without a key only for how many players have something.
+    /// One question at a time.
     pub(super) fn ask_if_due(
         &mut self,
-        db: &Database,
+        db: &mut Database,
         settings: &Settings,
         providers: &Providers,
         tasks: &mut JoinSet<Task>,
@@ -131,26 +209,61 @@ impl Achievements {
         if self.asking || self.looking || Instant::now() < self.next_question {
             return Ok(());
         }
+        let people = self.people(db)?;
+        self.trouble.retain(|_, (until, _)| *until > Instant::now());
         let known = db.known_achievements(None)?;
         let key = (!settings.steam_id.is_empty())
             .then(|| secret("steam_key").ok())
             .flatten();
         let next = (db.copies_with_achievements()?.into_iter())
-            .filter(|copy| copy.source == Source::Steam)
+            .filter(|copy| !self.trouble.contains_key(&copy.source))
             .find_map(|copy| {
-                let question = question(&copy, known.get(&copy.id), key.is_some())?;
-                (self.asked.insert(format!("{question:?} {}", copy.id))).then_some((copy, question))
+                let known = known.get(&copy.id);
+                let question = match copy.source {
+                    Source::Steam => question(&copy, known, key.is_some())?,
+                    _ => people.question(&copy, known, language(), now())?,
+                };
+                let read_at = known.map_or(0, |known| known.read_at);
+                let name = format!("{question:?} {read_at} {}", copy.id);
+                (self.asked.insert(name.clone())).then_some((copy, question, name))
             });
-        let Some((copy, question)) = next else {
+        let Some((copy, question, name)) = next else {
+            for failed in self.failed.drain(..) {
+                self.asked.remove(&failed);
+            }
             self.next_question = Instant::now() + LOOK_EVERY;
             return Ok(());
         };
         self.asking = true;
         let (client, steam_id, language) =
             (providers.clone(), settings.steam_id.clone(), language());
+        let source = copy.source;
         tasks.spawn(async move {
             let answer = async {
                 Ok(match question {
+                    Question::Epic { sandbox, account } => {
+                        let app = &copy.source_id;
+                        let set = client
+                            .epic_achievements(&sandbox, &account, app, language, now())
+                            .await?;
+                        Answer::List(Box::new(Found {
+                            stamp: String::new(),
+                            copy: copy.id,
+                            language,
+                            set,
+                        }))
+                    }
+                    Question::Gog { person, name } => {
+                        let set = client
+                            .gog_achievements(&person, &name, &copy.source_id, now())
+                            .await?;
+                        Answer::List(Box::new(Found {
+                            stamp: String::new(),
+                            copy: copy.id,
+                            language,
+                            set,
+                        }))
+                    }
                     Question::Shares => Answer::Shares {
                         shares: client.achievement_shares(&copy.source_id).await?,
                         copy: copy.id,
@@ -169,15 +282,20 @@ impl Achievements {
                     }
                 })
             };
-            Task::AchievementAnswer(answer.await)
+            Task::AchievementAnswer(Asked {
+                source,
+                question: name,
+                answer: answer.await,
+            })
         });
         Ok(())
     }
 
     /// Returns whether a list changed.
-    pub fn answered(&mut self, db: &mut Database, answer: Result<Answer>) -> Result<bool> {
+    pub fn answered(&mut self, db: &mut Database, asked: Asked) -> Result<bool> {
         self.asking = false;
-        match answer {
+        let source = asked.source;
+        match asked.answer {
             Ok(Answer::Shares { copy, shares }) => {
                 db.save_achievement_shares(&copy, &shares)?;
                 Ok(false)
@@ -185,8 +303,11 @@ impl Achievements {
             Ok(Answer::List(found)) => store(db, &found),
             Err(error) => {
                 // Not worth a message: it is tried again later.
-                tracing::warn!(error=%format!("{error:#}"), "Steam did not answer about achievements");
-                self.next_question = Instant::now() + AFTER_FAILURE;
+                let why = format!("{error:#}");
+                self.failed.push(asked.question);
+                tracing::warn!(source=source.key(), error=%why, "A store did not answer about achievements");
+                self.trouble
+                    .insert(source, (Instant::now() + AFTER_FAILURE, why));
                 Ok(false)
             }
         }
@@ -206,6 +327,61 @@ enum Question {
     Shares,
     /// With what makes the answer outdated.
     List(String),
+    Epic {
+        sandbox: String,
+        account: String,
+    },
+    Gog {
+        person: String,
+        name: String,
+    },
+}
+
+#[derive(Default)]
+struct People {
+    epic: Option<String>,
+    /// The number and the name of the profile.
+    gog: Option<(String, String)>,
+}
+
+impl People {
+    fn question(
+        &self,
+        copy: &Copy,
+        known: Option<&KnownSet>,
+        language: Language,
+        now: i64,
+    ) -> Option<Question> {
+        if !is_due(copy, known, language, now) {
+            return None;
+        }
+        match copy.source {
+            Source::Epic => Some(Question::Epic {
+                sandbox: copy.namespace.clone()?,
+                account: self.epic.clone()?,
+            }),
+            Source::Gog => {
+                let (person, name) = self.gog.clone()?;
+                Some(Question::Gog { person, name })
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Whether a list that a store tells online should be read again.
+fn is_due(copy: &Copy, known: Option<&KnownSet>, language: Language, now: i64) -> bool {
+    let Some(known) = known else {
+        return true;
+    };
+    let age = if known.progress.total == 0 {
+        NONE_AGE
+    } else {
+        LIST_AGE
+    };
+    known.language != language.code()
+        || copy.last_played.is_some_and(|time| time > known.read_at)
+        || known.read_at < now - age
 }
 
 fn question(copy: &Copy, known: Option<&KnownSet>, has_key: bool) -> Option<Question> {
@@ -322,4 +498,107 @@ fn content(set: &AchievementSet) -> String {
         a.rarity.map(|share| share.round() as i32).hash(&mut hash);
     }
     format!("{:016x}", hash.finish())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bohca_core::achievements::Progress;
+
+    const DAY: i64 = 24 * 3600;
+
+    fn copy(source: Source, namespace: Option<&str>, last_played: Option<i64>) -> Copy {
+        Copy {
+            id: "copy".into(),
+            source,
+            source_id: "1".into(),
+            played: None,
+            title: "Fixture".into(),
+            namespace: namespace.map(Into::into),
+            last_played,
+        }
+    }
+
+    fn known(total: u32, read_at: i64) -> KnownSet {
+        KnownSet {
+            origin: Origin::EpicStore,
+            language: "en".into(),
+            stamp: String::new(),
+            read_at,
+            rarity_at: None,
+            progress: Progress { unlocked: 0, total },
+        }
+    }
+
+    #[test]
+    fn a_list_is_read_again_after_playing_with_time_or_in_another_language() {
+        let now = 100 * DAY;
+        let due = |played, set: Option<&KnownSet>, language| {
+            is_due(&copy(Source::Epic, None, played), set, language, now)
+        };
+        assert!(due(None, None, Language::English));
+        assert!(!due(None, Some(&known(5, now - DAY)), Language::English));
+        assert!(!due(
+            Some(now - 2 * DAY),
+            Some(&known(5, now - DAY)),
+            Language::English
+        ));
+        assert!(due(
+            Some(now),
+            Some(&known(5, now - DAY)),
+            Language::English
+        ));
+        assert!(due(None, Some(&known(5, now - 8 * DAY)), Language::English));
+        assert!(!due(
+            None,
+            Some(&known(0, now - 8 * DAY)),
+            Language::English
+        ));
+        assert!(due(
+            None,
+            Some(&known(0, now - 31 * DAY)),
+            Language::English
+        ));
+        assert!(due(None, Some(&known(5, now - DAY)), Language::Turkish));
+    }
+
+    #[test]
+    fn stores_are_only_asked_with_a_connected_account() {
+        let nobody = People::default();
+        let both = People {
+            epic: Some("a".into()),
+            gog: Some(("7".into(), "Name".into())),
+        };
+        let epic = copy(Source::Epic, Some("space"), None);
+        let gog = copy(Source::Gog, None, None);
+        let ask = |people: &People, copy: &Copy| people.question(copy, None, Language::English, 0);
+        assert_eq!(ask(&nobody, &epic), None);
+        assert_eq!(ask(&nobody, &gog), None);
+        assert!(matches!(ask(&both, &epic), Some(Question::Epic { .. })));
+        assert!(matches!(ask(&both, &gog), Some(Question::Gog { .. })));
+        assert_eq!(ask(&both, &copy(Source::Epic, None, None)), None);
+        assert_eq!(ask(&both, &copy(Source::Xbox, None, None)), None);
+    }
+
+    #[test]
+    fn one_store_without_an_answer_does_not_stop_the_others() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut db = Database::open(&dir.path().join("a.db"))?;
+        let mut all = Achievements::new();
+        let asked = Asked {
+            source: Source::Gog,
+            question: "q".into(),
+            answer: Err(anyhow::anyhow!("private")),
+        };
+        assert!(!all.answered(&mut db, asked)?);
+        assert_eq!(all.trouble.len(), 1);
+        assert_eq!(all.failed, ["q"]);
+        let shown = all.with_trouble(&Accounts::new(dir.path().join("auth")));
+        let error =
+            |source| (shown.iter().find(|a| a.source == source)).and_then(|a| a.error.as_deref());
+        assert_eq!(error(Source::Gog), Some("private"));
+        assert_eq!(error(Source::Epic), None);
+        assert_eq!(error(Source::Xbox), None);
+        Ok(())
+    }
 }

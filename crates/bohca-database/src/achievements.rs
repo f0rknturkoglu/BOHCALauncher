@@ -38,12 +38,17 @@ pub struct Copy {
     pub source_id: String,
     /// Seconds, as the store tells it.
     pub played: Option<i64>,
+    pub title: String,
+    /// Epic's number for the game, which its parts share.
+    pub namespace: Option<String>,
+    /// When a session that BOHCA counted ended last.
+    pub last_played: Option<i64>,
 }
 
 impl Database {
     pub fn copies_with_achievements(&self) -> Result<Vec<Copy>> {
         // What was played most is looked up first.
-        let mut query = self.conn.prepare_cached("SELECT id,source,source_id,imported_playtime_seconds FROM catalog_entries WHERE source IN('steam','gog','epic','ea') ORDER BY imported_playtime_seconds DESC,id")?;
+        let mut query = self.conn.prepare_cached("SELECT c.id,c.source,c.source_id,c.imported_playtime_seconds,c.title,(SELECT i.value FROM catalog_identity i WHERE i.catalog_id=c.id AND i.field='namespace'),(SELECT max(p.ended_at) FROM play_sessions p WHERE p.game_id=c.game_id) FROM catalog_entries c WHERE c.source IN('steam','gog','epic','ea','xbox','ubisoft') AND NOT EXISTS(SELECT 1 FROM catalog_identity i WHERE i.catalog_id=c.id AND i.field='content_type' AND i.value='dlc') ORDER BY c.imported_playtime_seconds DESC,c.id")?;
         let mut rows = query.query([])?;
         let mut copies = Vec::new();
         while let Some(r) = rows.next()? {
@@ -52,9 +57,25 @@ impl Database {
                 source: Source::parse(&r.get::<_, String>(1)?)?,
                 source_id: r.get(2)?,
                 played: r.get(3)?,
+                title: r.get(4)?,
+                namespace: r.get(5)?,
+                last_played: r.get(6)?,
             });
         }
         Ok(copies)
+    }
+
+    /// The store copies of a game.
+    pub fn copies_of(&self, game: &str) -> Result<Vec<(String, Source)>> {
+        let mut query = self
+            .conn
+            .prepare_cached("SELECT id,source FROM catalog_entries WHERE game_id=?1")?;
+        let rows = query.query_map([game], |r| Ok((r.get(0)?, r.get::<_, String>(1)?)))?;
+        rows.map(|row| {
+            let (id, source) = row?;
+            Ok((id, Source::parse(&source)?))
+        })
+        .collect()
     }
 
     pub fn forget_achievements(&mut self, source: Source) -> Result<()> {

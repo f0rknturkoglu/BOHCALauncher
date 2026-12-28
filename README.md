@@ -38,9 +38,9 @@ no binary release or version tag is implied. See the
   use favorites and saved views, and choose a launch profile.
 - **Decide what to play next:** mark games as Playing, Backlog, Completed or Dropped, add
   notes, change many games at once with undo, or let BOHCA suggest one that fits your time.
-- **See what you achieved:** achievements from Steam, GOG and Epic Games in one place, with
-  the rarest and the nearly complete games. A calendar shows every day you played, and your
-  year becomes a picture you can share.
+- **See what you achieved:** achievements from Steam, GOG, Epic Games, Xbox, EA and
+  Ubisoft Connect in one place, with the rarest and the nearly complete games. A calendar
+  shows every day you played, and your year becomes a picture you can share.
 - **Look back:** screenshots and clips from Steam and the Game Bar, sorted by game and month.
 - **Use it your way:** everything works from the keyboard, with a larger interface, high
   contrast, less motion and names for screen readers.

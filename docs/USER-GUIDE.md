@@ -207,20 +207,29 @@ separately and never merged into a single "owned" claim.
 
 ## Achievements
 
-BOHCA finds achievements on its own; there is nothing to set up:
+**Connections → Achievements** shows where they come from and what each store needs:
 
 - **Steam:** from the files of the Steam client on this PC, for games you started here.
   With a Steam Web API key in **Settings → Setup**, all other Steam games too.
-- **GOG and Epic Games:** from GOG Galaxy, when it is installed and the account is connected
-  in it. Without Galaxy, or for Xbox, BOHCA cannot read achievements yet.
+- **Epic Games:** connect your Epic account under **Connections**. Your Epic achievements
+  must be visible to others.
+- **GOG:** connect your GOG account under **Connections**. Your GOG profile must be public,
+  and the texts are in English.
+- **Xbox, EA and Ubisoft Connect:** select **Sign in** next to the store and sign in on its
+  own page. BOHCA never sees your password. **Sign out** removes the sign-in from this PC.
+- **GOG Galaxy,** if it is installed, is read as well, for the accounts connected in it.
+
+Except for Steam's, these are not official services for other programs. If a store changes
+something, its list may stop being updated; what BOHCA already read stays. Battle.net, Riot
+and Rockstar offer no usable list, and Amazon Games and itch.io have no achievements.
 
 The **Achievements** page shows what you unlocked last, your rarest ones, and the games that
 are complete or nearly so. On the page of a game, the tab lists all of them. Hidden
 achievements keep their secret until you click them. After you close a game, new ones appear
-within seconds.
+within seconds from Steam and within a few minutes from other stores.
 
-How many players have an achievement is asked from Steam with the number of the game only.
-Offline mode, paused downloads or turning off automatic metadata also stops this.
+How many players have an achievement on Steam is asked with the number of the game only.
+Offline mode, paused downloads or turning off automatic metadata stops all online questions.
 
 ## Your year
 

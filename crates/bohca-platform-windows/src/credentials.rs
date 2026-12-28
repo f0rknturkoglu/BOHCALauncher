@@ -19,11 +19,9 @@ fn target(name: &str) -> Result<Vec<u16>> {
             "itch_key",
         ]
         .contains(&name)
-            || name
-                .strip_prefix("epic_refresh_")
-                .is_some_and(|v| v.len() == 64 && v.bytes().all(|b| b.is_ascii_hexdigit()))
-            || name
-                .strip_prefix("native_refresh_")
+            || ["epic_refresh_", "native_refresh_", "achievements_"]
+                .iter()
+                .find_map(|kind| name.strip_prefix(kind))
                 .is_some_and(|v| v.len() == 64 && v.bytes().all(|b| b.is_ascii_hexdigit())),
         t!("windows.unknown_credential_slot")
     );

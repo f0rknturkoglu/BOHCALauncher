@@ -1,3 +1,4 @@
+mod achievement_sources;
 mod achievements;
 pub mod ambience;
 pub mod assets;
@@ -340,6 +341,8 @@ pub struct BohcaApp {
     /// The saves of one game, by its id.
     saves: Option<(String, SavesView)>,
     achievements: achievements::AchievementState,
+    achievement_accounts: Vec<crate::worker::achievements::Account>,
+    sources_scroll: ScrollHandle,
     calendar: calendar::CalendarState,
     gallery: gallery::GalleryState,
     /// The save backup whose deletion was asked for once; a second click deletes it.
@@ -883,6 +886,8 @@ impl BohcaApp {
             completion_hours_input,
             saves: None,
             achievements: achievements::AchievementState::default(),
+            achievement_accounts: Vec::new(),
+            sources_scroll: ScrollHandle::new(),
             calendar: calendar::CalendarState::default(),
             gallery: gallery::GalleryState::default(),
             save_delete_armed: None,
@@ -1688,6 +1693,7 @@ impl BohcaApp {
                 Event::AchievementOverview(overview) => {
                     self.achievements.overview = Some(overview);
                 }
+                Event::AchievementAccounts(accounts) => self.achievement_accounts = accounts,
                 Event::Captures(found) => self.on_captures(found),
                 Event::Review(picture) => self.on_review(picture),
                 Event::Activity(activity) => self.calendar.activity = Some(activity),

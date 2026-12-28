@@ -11,17 +11,41 @@ pub enum Origin {
     SteamClient,
     /// Steam's Web API, with the person's own key.
     SteamWeb,
+    /// The Epic Games Store, which shows public profiles to everyone.
+    EpicStore,
+    /// The person's public profile on gog.com.
+    GogProfile,
+    /// Xbox services, with a sign-in of their own.
+    Xbox,
+    /// EA, with a sign-in of its own.
+    Ea,
+    /// Ubisoft Connect, with a sign-in of its own.
+    Ubisoft,
     /// The database that GOG Galaxy keeps on this PC, for every store connected there.
     Galaxy,
 }
 
 impl Origin {
-    pub const ALL: [Self; 3] = [Self::SteamClient, Self::SteamWeb, Self::Galaxy];
+    pub const ALL: [Self; 8] = [
+        Self::SteamClient,
+        Self::SteamWeb,
+        Self::EpicStore,
+        Self::GogProfile,
+        Self::Xbox,
+        Self::Ea,
+        Self::Ubisoft,
+        Self::Galaxy,
+    ];
 
     pub fn key(self) -> &'static str {
         match self {
             Self::SteamClient => "steam_client",
             Self::SteamWeb => "steam_web",
+            Self::EpicStore => "epic_store",
+            Self::GogProfile => "gog_profile",
+            Self::Xbox => "xbox",
+            Self::Ea => "ea",
+            Self::Ubisoft => "ubisoft",
             Self::Galaxy => "galaxy",
         }
     }
@@ -34,6 +58,11 @@ impl Origin {
         match self {
             Self::SteamClient => t!("achievements.from_steam_client"),
             Self::SteamWeb => t!("achievements.from_steam_web"),
+            Self::EpicStore => t!("achievements.from_epic_store"),
+            Self::GogProfile => t!("achievements.from_gog_profile"),
+            Self::Xbox => "Xbox",
+            Self::Ea => "EA",
+            Self::Ubisoft => "Ubisoft Connect",
             Self::Galaxy => t!("achievements.from_galaxy"),
         }
     }

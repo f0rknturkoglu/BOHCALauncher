@@ -63,6 +63,8 @@ mod media_player;
 #[cfg(windows)]
 pub mod native_auth;
 #[cfg(windows)]
+pub mod page_session;
+#[cfg(windows)]
 pub use entitlement_data::unprotect_amazon_entitlement;
 #[cfg(windows)]
 pub use inline_video::{InlineVideoPlayer, InlineVideoSnapshot, InlineVideoState, VideoFrame};
@@ -809,7 +811,7 @@ pub fn battlenet_uninstall_entries() -> Result<Vec<BattleNetUninstallEntry>> {
                     .get_value::<String, _>("UninstallString")
                     .unwrap_or_default();
                 let publisher = entry
-                    .get_value::<String, _>(t!("common.publisher"))
+                    .get_value::<String, _>("Publisher")
                     .unwrap_or_default();
                 let is_bnet = uninstall_str.contains("Battle.net")
                     || uninstall_str.contains("Blizzard Uninstaller")
@@ -891,7 +893,7 @@ pub fn ea_installs() -> Result<Vec<EaInstall>> {
 
                     let title = entry
                         .get_value::<String, _>("DisplayName")
-                        .or_else(|_| entry.get_value::<String, _>(t!("common.title")))
+                        .or_else(|_| entry.get_value::<String, _>("Title"))
                         .ok()
                         .map(|s| s.trim().to_owned())
                         .filter(|s| !s.is_empty())
@@ -930,7 +932,7 @@ pub fn ea_installs() -> Result<Vec<EaInstall>> {
                     continue;
                 };
                 let publisher = entry
-                    .get_value::<String, _>(t!("common.publisher"))
+                    .get_value::<String, _>("Publisher")
                     .unwrap_or_default();
                 if !publisher.contains("Electronic Arts") && !publisher.contains("EA") {
                     continue;
@@ -1014,7 +1016,7 @@ pub fn rockstar_installs() -> Result<Vec<RockstarInstall>> {
 
                 let title = entry
                     .get_value::<String, _>("DisplayName")
-                    .or_else(|_| entry.get_value::<String, _>(t!("common.title")))
+                    .or_else(|_| entry.get_value::<String, _>("Title"))
                     .ok()
                     .map(|s| s.trim().to_owned())
                     .filter(|s| !s.is_empty())
@@ -1045,7 +1047,7 @@ pub fn rockstar_installs() -> Result<Vec<RockstarInstall>> {
                     continue;
                 };
                 let publisher = entry
-                    .get_value::<String, _>(t!("common.publisher"))
+                    .get_value::<String, _>("Publisher")
                     .unwrap_or_default();
                 if !publisher.contains("Rockstar") {
                     continue;

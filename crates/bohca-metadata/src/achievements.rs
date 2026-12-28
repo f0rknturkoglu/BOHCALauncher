@@ -11,6 +11,9 @@ use bohca_core::{
 use serde::{Deserialize, Deserializer};
 use std::collections::HashMap;
 
+mod epic;
+mod gog;
+
 const API: &str = "https://api.steampowered.com/ISteamUserStats";
 
 #[derive(Deserialize)]

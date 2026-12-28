@@ -172,3 +172,48 @@ fn lists_follow_their_copy_through_merges_exports_and_the_overview() -> Result<(
     assert_eq!(other.achievements(&gog)?, db.achievements(&gog)?);
     Ok(())
 }
+
+#[test]
+fn copies_tell_what_stores_ask_for_and_leave_out_extra_content() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let (mut db, _) = library(&dir.path().join("a.db"))?;
+    let part = |id: &str, kind: &str| DiscoveredGame {
+        identities: [
+            ("namespace".to_owned(), "space".to_owned()),
+            ("content_type".to_owned(), kind.to_owned()),
+        ]
+        .into(),
+        source_id: id.into(),
+        title: format!("Epic {id}"),
+        install_path: None,
+        executable: None,
+        launch: None,
+        owned: false,
+        subscription: false,
+        imported_playtime_seconds: None,
+    };
+    let run = db.begin_sync(Source::Epic, SnapshotScope::Local)?;
+    db.apply_snapshot(
+        run,
+        &Snapshot {
+            source: Source::Epic,
+            scope: SnapshotScope::Local,
+            complete: true,
+            warnings: vec![],
+            games: vec![part("game", "game"), part("extra", "dlc")],
+        },
+    )?;
+    let copies = db.copies_with_achievements()?;
+    assert_eq!(copies.len(), 3);
+    let epic = (copies.iter().find(|c| c.source == Source::Epic)).context("copy")?;
+    assert_eq!((&*epic.source_id, &*epic.title), ("game", "Epic game"));
+    assert_eq!(epic.namespace.as_deref(), Some("space"));
+    assert_eq!(epic.last_played, None);
+    let games = db.library()?;
+    let game = (games
+        .iter()
+        .find(|g| g.records.iter().any(|r| r.id == epic.id)))
+    .context("game")?;
+    assert_eq!(db.copies_of(&game.id)?, [(epic.id.clone(), Source::Epic)]);
+    Ok(())
+}

@@ -26,6 +26,7 @@ const AMAZON_DEVICE: &str = "A2UMVHOX7UP4V7";
 const AMAZON_AUTH_AGENT: &str = "AGSLauncher/1.0.0";
 const AMAZON_LIBRARY_AGENT: &str = "com.amazon.agslauncher.win/3.0.9495.3";
 const STEAM_RETURN: &str = "http://127.0.0.1:43821/bohca/steam";
+pub mod achievements;
 mod inventory;
 pub use inventory::sync;
 
@@ -225,8 +226,8 @@ pub fn connect(
             };
             let (identity, refresh, serial) = match source {
                 Source::Xbox => {
-                    let (identity, refresh) = xbox(&client, profile, saved.as_ref()).await?;
-                    (identity, refresh, String::new())
+                    let session = xbox(&client, profile, saved.as_ref()).await?;
+                    (session.identity, Some(session.refresh), String::new())
                 }
                 Source::Amazon => {
                     let s = amazon(&client, profile, saved.as_ref()).await?;
@@ -286,11 +287,14 @@ pub fn disconnect(source: Source, profile: PathBuf, cancel: Arc<AtomicBool>) -> 
     Ok(())
 }
 
-async fn xbox(
-    client: &Client,
-    profile: PathBuf,
-    saved: Option<&Saved>,
-) -> Result<(Identity, Option<String>)> {
+/// Deliberately without `Debug`: the header is what Xbox services accept as the person.
+struct XboxSession {
+    identity: Identity,
+    header: String,
+    refresh: String,
+}
+
+async fn xbox(client: &Client, profile: PathBuf, saved: Option<&Saved>) -> Result<XboxSession> {
     let state = nonce();
     let verifier = nonce();
     let grant = if let Some(saved) = saved {
@@ -365,7 +369,7 @@ async fn xbox(
                 .http
                 .post("https://profile.xboxlive.com/users/batch/profile/settings")
                 .header("x-xbl-contract-version", "2")
-                .header("Authorization", header)
+                .header("Authorization", header.as_str())
                 .header("Content-Type", "application/json")
                 .body(serde_json::to_vec(
                     &json!({"settings":["GameDisplayName"],"userIds":[id.clone()]}),
@@ -387,7 +391,11 @@ async fn xbox(
         .and_then(Value::as_str)
         .ok_or(AccountFailure::InvalidData)?
         .into();
-    Ok((Identity { id, label }, Some(refresh)))
+    Ok(XboxSession {
+        identity: Identity { id, label },
+        header,
+        refresh,
+    })
 }
 
 async fn amazon(client: &Client, profile: PathBuf, saved: Option<&Saved>) -> Result<AmazonSession> {
