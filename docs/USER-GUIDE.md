@@ -19,11 +19,30 @@ Identical-looking logical paths do not prove that the same library was opened.
 Do not replace either database to work around this; open the normal EXE from
 Explorer. Isolated acceptance still uses explicit `--data-dir` fixtures.
 
-The alpha binary uses the Microsoft Visual C++ x64 runtime (`VCRUNTIME140.dll`).
-If it is missing on a fresh Windows installation, install Microsoft's official
-Visual C++ v14 Redistributable first. With WinGet, inspect
-`winget show --id 'Microsoft.VCRedist.2015+.x64' --exact --source winget`, then
-install that exact package. BOHCA does not silently install system prerequisites.
+## Installing, updating and removing
+
+BOHCA needs Windows 10 version 1809 or newer, 64-bit. Neither way needs administrator
+rights or another download first. Signing in to stores uses Microsoft's WebView2, which is
+part of Windows 11 and of most Windows 10 PCs.
+
+**Installer** (`BOHCA-<version>-windows-x64-setup.exe`): installs for your Windows account in
+`%LOCALAPPDATA%\Programs\BOHCA`. Run a newer installer to update; it asks a running BOHCA to
+quit first. Remove BOHCA in Windows Settings → Apps. Your library, artwork and backups stay
+in `%LOCALAPPDATA%\BOHCA`; delete that folder yourself if you no longer need it.
+
+**Portable ZIP** (`BOHCA-<version>-windows-x64.zip`): unpack it anywhere you may write and run
+`bohca.exe`. Because of the file `portable.txt`, the library is kept in the `data` folder
+beside the program. To update, quit BOHCA and unpack the newer ZIP over the folder. Store
+sign-ins and API keys stay in Windows, so another PC asks for them again. Only one BOHCA runs
+at a time, so quit an installed copy before starting a portable one.
+
+**Checksums:** compare the result with the line in `SHA256SUMS.txt`:
+
+```powershell
+Get-FileHash .\BOHCA-*-windows-x64-setup.exe -Algorithm SHA256
+```
+
+The files are not signed yet, so Windows SmartScreen may warn about an unknown publisher.
 
 ## Guided setup and connected accounts
 
@@ -288,7 +307,8 @@ filename: existing backups/exports are never overwritten.
 ## Diagnostics and release limitations
 
 `bohca.exe --diagnose` opens/validates storage without a window.
-`--data-dir C:\absolute\path` isolates all state for testing/portable usage.
+`--data-dir C:\absolute\path` isolates all state for testing.
+`--quit` asks the BOHCA running from the same folder to quit and waits for it.
 `--scan-local` imports Steam/Epic/GOG/Amazon local records into that selected library.
 `--smoke-ui` auto-closes an idle window; `--smoke-scroll` measures a short native
 scrolling sample. These developer modes never seed production sample games.

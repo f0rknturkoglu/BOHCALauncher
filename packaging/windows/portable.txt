@@ -1,0 +1,16 @@
+This file makes this copy of BOHCA portable: your library, artwork, logs and backups are
+kept in the "data" folder beside bohca.exe instead of in your Windows profile.
+
+To update, close BOHCA and unpack the newer ZIP over this folder. "data" is not touched.
+
+Store sign-ins and API keys stay in Windows on this PC. On another PC you sign in again.
+
+--
+
+Bu dosya, bu BOHCA kopyasını taşınabilir yapar: kitaplığın, görsellerin, günlüklerin ve
+yedeklerin Windows profilinde değil, bohca.exe'nin yanındaki "data" klasöründe tutulur.
+
+Güncellemek için BOHCA'yı kapat ve yeni ZIP'i bu klasörün üzerine aç. "data" değişmez.
+
+Mağaza oturumları ve API anahtarları bu bilgisayardaki Windows'ta kalır. Başka bir
+bilgisayarda yeniden giriş yaparsın.

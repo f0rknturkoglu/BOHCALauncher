@@ -147,18 +147,14 @@ winget install --id jqlang.jq --exact --source winget
 winget show --id JRSoftware.InnoSetup --exact --source winget
 winget install --id JRSoftware.InnoSetup --exact --source winget
 
-# BOHCA çalıştırma önkoşulu:
-winget show --id Microsoft.VCRedist.2015+.x64 --exact --source winget
-winget install --id Microsoft.VCRedist.2015+.x64 --exact --source winget
-
 # Epic/GOG giriş yüzeyi için; offline kütüphaneyi açmak için gerekmez:
 winget show --id Microsoft.EdgeWebView2Runtime --exact --source winget
 winget install --id Microsoft.EdgeWebView2Runtime --exact --source winget
 ```
 
 Inno Setup 6.7.3 kullanıldı. Paketleme betiği `ISCC.exe` PATH'te olmasa da standart
-kullanıcı/makine Inno Setup 6 dizinlerini arar. WebView2 ve VC++ runtime uygulama
-tarafından sessizce kurulmaz. VS Code isteğe bağlıdır; önceki ortamda kurulmamıştı.
+kullanıcı/makine Inno Setup 6 dizinlerini arar. WebView2 uygulama tarafından
+sessizce kurulmaz. VC++ runtime `bohca.exe` içindedir, ayrıca kurulması gerekmez. VS Code isteğe bağlıdır; önceki ortamda kurulmamıştı.
 WSL, MinGW, MSYS2, Docker ve nightly bu proje için gerekli değildir.
 
 ## 5. Codex, OMP ve Pi'yi geri kurma

@@ -134,3 +134,76 @@ pub fn window_is_visible(handle: isize) -> bool {
         true
     }
 }
+
+/// Asks every running BOHCA that was started from this very file to quit, and waits for it.
+/// Other copies are left alone. Returns false when one is still running afterwards.
+#[cfg(windows)]
+pub fn quit_running_copies(patience: std::time::Duration) -> Result<bool> {
+    use windows::Win32::{
+        Foundation::{LPARAM, WAIT_OBJECT_0, WPARAM},
+        System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject},
+        UI::WindowsAndMessaging::{
+            FindWindowExW, GetWindowThreadProcessId, PostMessageW, WM_CLOSE,
+        },
+    };
+
+    let own_path = std::env::current_exe()?.canonicalize()?;
+    let deadline = std::time::Instant::now() + patience;
+    let mut all_gone = true;
+    let mut previous = None;
+    // SAFETY: only looks up a top-level window by its class name.
+    while let Ok(window) = unsafe { FindWindowExW(None, previous, crate::tray::WINDOW_CLASS, None) }
+    {
+        previous = Some(window);
+        let mut pid = 0;
+        // SAFETY: `pid` is writable; a window that is gone leaves it at zero.
+        unsafe { GetWindowThreadProcessId(window, Some(&mut pid)) };
+        let same_file = crate::process_monitor::process_path(pid)
+            .and_then(|path| std::path::Path::new(&path).canonicalize().ok())
+            .is_some_and(|path| path == own_path);
+        if !same_file {
+            continue;
+        }
+        // SAFETY: the handle only allows waiting and is closed below. Posting to a window
+        // that is already gone is an error, not a fault.
+        unsafe {
+            let Ok(process) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) else {
+                continue;
+            };
+            let _ = PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0));
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            all_gone &= WaitForSingleObject(process, left.as_millis() as u32) == WAIT_OBJECT_0;
+            let _ = CloseHandle(process);
+        }
+        // The list of windows changed.
+        if !all_gone {
+            break;
+        }
+        previous = None;
+    }
+    Ok(all_gone)
+}
+
+#[cfg(not(windows))]
+pub fn quit_running_copies(_: std::time::Duration) -> anyhow::Result<bool> {
+    Ok(true)
+}
+
+/// A plain Windows message, for when BOHCA has no window of its own.
+pub fn show_error(title: &str, text: &str) {
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
+        // SAFETY: both texts outlive the call, which returns when the user closes it.
+        unsafe {
+            MessageBoxW(
+                None,
+                &HSTRING::from(text),
+                &HSTRING::from(title),
+                MB_OK | MB_ICONERROR,
+            );
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = (title, text);
+}

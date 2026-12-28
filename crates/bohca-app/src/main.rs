@@ -12,6 +12,10 @@ use tracing_subscriber::EnvFilter;
 fn main() {
     if let Err(error) = start() {
         eprintln!("BOHCA could not start: {error:#}");
+        // Started with a double click, nobody would see the line above.
+        if std::env::args().len() == 1 {
+            bohca_platform_windows::show_error("BOHCA could not start", &format!("{error:#}"));
+        }
         std::process::exit(1);
     }
 }
@@ -72,6 +76,13 @@ fn start() -> Result<()> {
             "--diagnose" => diagnose = true,
             "--scan-local" => scan_local = true,
             "--tray" => start_in_tray = true,
+            "--quit" => {
+                anyhow::ensure!(
+                    bohca_platform_windows::quit_running_copies(Duration::from_secs(15))?,
+                    "BOHCA is still running"
+                );
+                return Ok(());
+            }
             "--fps" => {
                 fps_override = Some(bohca_core::FrameRate::parse(
                     &args.next().context("--fps needs 60, 120, 144 or 240")?,
@@ -95,7 +106,7 @@ fn start() -> Result<()> {
             }
             "--help" | "-h" => {
                 println!(
-                    "BOHCA Launcher\n  --data-dir <absolute path>  Isolated library directory\n  --diagnose                  Validate/open storage without launching a window\n  --scan-local                Import Steam/Epic/GOG/Amazon local records, without launching games\n  --tray                      Start hidden, with only the tray icon\n  --smoke-ui                  Close an idle native window after 5 seconds\n  --smoke-seconds <1-600>     Like --smoke-ui, but stay open this long\n  --smoke-scroll              Close after an 8-second native scrolling measurement\n  --smoke-review              Review saved library surfaces offline, close after 8 seconds\n  --fps <60|120|144|240>       Temporary UI frame cap\n  --frame-latency <1|2|3>      Temporary swapchain latency override\n  --present-mode <vsync|immediate>  Temporary presentation diagnostic"
+                    "BOHCA Launcher\n  --data-dir <absolute path>  Isolated library directory\n  --diagnose                  Validate/open storage without launching a window\n  --scan-local                Import Steam/Epic/GOG/Amazon local records, without launching games\n  --tray                      Start hidden, with only the tray icon\n  --quit                      Ask the running BOHCA of this folder to quit, and wait for it\n  --smoke-ui                  Close an idle native window after 5 seconds\n  --smoke-seconds <1-600>     Like --smoke-ui, but stay open this long\n  --smoke-scroll              Close after an 8-second native scrolling measurement\n  --smoke-review              Review saved library surfaces offline, close after 8 seconds\n  --fps <60|120|144|240>       Temporary UI frame cap\n  --frame-latency <1|2|3>      Temporary swapchain latency override\n  --present-mode <vsync|immediate>  Temporary presentation diagnostic"
                 );
                 return Ok(());
             }

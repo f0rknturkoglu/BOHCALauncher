@@ -1,0 +1,4 @@
+# The Microsoft C++ runtime becomes part of bohca.exe. A fresh Windows does not have it, and
+# BOHCA would not start there.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

@@ -85,7 +85,7 @@ listed for completeness and are not targets.
 
 ### Where BOHCA is behind
 
-1. **Nobody can install it.** There is no public release, installer or updater.
+1. **Nobody can download it.** There is an installer, but no public release or updater.
    All nine launchers above have a download.
 2. **Playtime is incomplete.** Games are followed wherever they were started and across
    a BOHCA restart (steps 1.1 to 1.4), but this is not confirmed with real store games yet.
@@ -172,7 +172,7 @@ Fix what would lose a new user's trust on day one, then let them have the app.
 | 1.7 | ✅ Continuous checks on GitHub | S | Format, clippy and tests on every push, in `.github/workflows/checks.yml`. The first run passed |
 | 1.8 | ✅ Repair performance measurement | S | `--smoke-scroll` opens the cover grid and logs frame times; `measure-windows.ps1` refuses a run that showed no covers and fails when a given budget is exceeded |
 | 1.9 | ✅ Meet the performance budget | M | On the PC above: idle CPU at most 0.1 % of a core, window within 500 ms, at most 200 MiB while browsing 1,000 games, artwork memory released in the tray. What appears within 500 ms is a small launch screen; the library itself takes 1.0 to 1.1 s there, see "Performance". Needs two changed GPUI crates in `vendor/` |
-| 1.10 | Per-user installer, portable ZIP, checksums | M | No administrator rights |
+| 1.10 | ✅ Per-user installer, portable ZIP, checksums | M | No administrator rights, and no Visual C++ package needed first. The portable copy keeps its library in its own folder. `test-installer.ps1` installs, updates and removes BOHCA under a test name; it passed on the PC above. Still to be confirmed on a clean Windows 10 and 11. The files are not signed, and no release is published |
 | 1.11 | Signed update check | M | Off-switch included; sends no library data |
 
 **Exit check:** a clean Windows 10 and a clean Windows 11 PC can install, update and

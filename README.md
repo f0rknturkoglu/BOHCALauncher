@@ -228,15 +228,16 @@ for validation and acceptance limits. If nextest is unavailable, use
 ### Windows packaging
 
 ```powershell
-cargo build --release --locked -p bohca-app
-# PowerShell 7 and Inno Setup 6 are required for packaging:
-.\scripts\package-windows.ps1 -SkipBuild
+# PowerShell 7 and Inno Setup 6 are required. -PortableOnly makes just the ZIP.
+.\scripts\package-windows.ps1
+.\scripts\test-installer.ps1
 ```
 
-Outputs are written to `dist/`: a versioned portable folder, ZIP, Windows
-installer and SHA-256 manifest. Packaging includes dependency/font license
-notices. The executable requires Microsoft's Visual C++ x64 runtime; the
-installer checks for it. Packaging does not publish a GitHub release.
+`dist/` then holds a per-user installer, a portable ZIP and `SHA256SUMS.txt`. The second script
+installs, updates and removes BOHCA under a test name in a temporary folder and tries the
+ZIP. The C++ runtime is part of `bohca.exe`. GitHub does the same in the
+[Package](.github/workflows/package.yml) workflow and keeps the files with the run. Neither
+publishes a release.
 
 ## Roadmap
 

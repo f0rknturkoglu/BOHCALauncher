@@ -5,7 +5,7 @@ mod launch_state;
 mod storage_context;
 pub use launch_state::{cached_launch_availability, clear_launch_cache, launch_availability};
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, Command},
 };
 pub mod activity;
@@ -31,7 +31,7 @@ pub use save_backup::{
 pub use save_places::{FoundBy, FoundSaves, SavePlace, chosen_saves, find_saves};
 pub use single_instance::{
     SingleInstanceGuard, SingleInstanceStatus, acquire_single_instance, activate_existing_window,
-    hide_window, show_window, window_is_visible,
+    hide_window, quit_running_copies, show_error, show_window, window_is_visible,
 };
 pub use storage_context::{StorageContext, inspect_storage_context, open_desktop_library};
 pub use tray::{TrayEvent, TrayIcon};
@@ -77,6 +77,17 @@ pub fn open_trailer_player(
     anyhow::bail!("In-app trailer player is supported on Windows")
 }
 
+/// A file of this name beside `bohca.exe` makes that copy portable.
+const PORTABLE_MARK: &str = "portable.txt";
+
+/// Where a portable copy keeps its library: in `data`, beside the program.
+fn portable_root(program_folder: &Path) -> Option<PathBuf> {
+    program_folder
+        .join(PORTABLE_MARK)
+        .is_file()
+        .then(|| program_folder.join("data"))
+}
+
 #[derive(Clone, Debug)]
 pub struct DataPaths {
     pub root: PathBuf,
@@ -86,8 +97,10 @@ pub struct DataPaths {
     pub backups: PathBuf,
 }
 impl DataPaths {
+    /// The folder named by the user, else the one of a portable copy, else the Windows profile.
     pub fn resolve(explicit: Option<PathBuf>) -> Result<Self> {
-        let root = match explicit {
+        let portable = || portable_root(std::env::current_exe().ok()?.parent()?);
+        let root = match explicit.or_else(portable) {
             Some(path) => path,
             None => directories::ProjectDirs::from("org", "BOHCA", "BOHCA")
                 .context("Cannot resolve Windows user data directory")?
@@ -1008,4 +1021,29 @@ pub fn rockstar_installs() -> Result<Vec<RockstarInstall>> {
 #[cfg(not(windows))]
 pub fn rockstar_installs() -> Result<Vec<RockstarInstall>> {
     anyhow::bail!("Rockstar Games registry discovery requires Windows")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_marked_folder_is_portable() -> Result<()> {
+        let folder = tempfile::tempdir()?;
+        assert_eq!(portable_root(folder.path()), None);
+        std::fs::write(folder.path().join(PORTABLE_MARK), "")?;
+        assert_eq!(
+            portable_root(folder.path()),
+            Some(folder.path().join("data"))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_named_folder_wins() -> Result<()> {
+        let folder = tempfile::tempdir()?;
+        let paths = DataPaths::resolve(Some(folder.path().into()))?;
+        assert_eq!(paths.root, folder.path());
+        Ok(())
+    }
 }

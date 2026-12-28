@@ -1,43 +1,111 @@
+﻿; Installs BOHCA for the current user, without administrator rights.
+; Built by scripts\package-windows.ps1, which passes the values below.
 #ifndef SourceDir
-  #error SourceDir must point at the prepared portable directory
+  #error SourceDir must point at the prepared program folder
+#endif
+#ifndef OutputDir
+  #error OutputDir must point at the folder for the finished installer
 #endif
 #ifndef BohcaVersion
-  #define BohcaVersion "0.4.2-alpha"
+  #error BohcaVersion is missing
 #endif
 #ifndef BohcaNumericVersion
-  #define BohcaNumericVersion "0.4.2"
+  #error BohcaNumericVersion is missing
 #endif
+#ifndef SetupIcon
+  #error SetupIcon must point at bohca.ico
+#endif
+; scripts\test-installer.ps1 uses another identity, so that it never touches a real BOHCA.
+#ifndef AppIdentity
+  #define AppIdentity "{79C226E3-0CC1-47D7-A7AF-DB3DF9728D06}"
+#endif
+#ifndef AppTitle
+  #define AppTitle "BOHCA Launcher"
+#endif
+
 [Setup]
-AppId={{79C226E3-0CC1-47D7-A7AF-DB3DF9728D06}
-AppName=BOHCA Launcher
+AppId={{#AppIdentity}
+AppName={#AppTitle}
 AppVersion={#BohcaVersion}
-VersionInfoVersion={#BohcaNumericVersion}
-MinVersion=10.0
+AppVerName={#AppTitle} {#BohcaVersion}
 AppPublisher=BOHCA contributors
+AppPublisherURL=https://github.com/f0rknturkoglu/BOHCALauncher
+VersionInfoVersion={#BohcaNumericVersion}
+; Windows 10 1809. GPUI draws its window through functions that older versions lack.
+MinVersion=10.0.17763
 DefaultDirName={localappdata}\Programs\BOHCA
-DefaultGroupName=BOHCA Launcher
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-OutputDir=..\..\dist
+OutputDir={#OutputDir}
 OutputBaseFilename=BOHCA-{#BohcaVersion}-windows-x64-setup
+SetupIconFile={#SetupIcon}
+UninstallDisplayIcon={app}\bohca.exe
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
-UninstallDisplayIcon={app}\bohca.exe
-CloseApplications=yes
 DisableProgramGroupPage=yes
+CloseApplications=yes
+RestartApplications=no
+
+[Languages]
+Name: "en"; MessagesFile: "compiler:Default.isl"
+Name: "tr"; MessagesFile: "compiler:Languages\Turkish.isl"
+
+[Messages]
+en.ConfirmUninstall=Remove %1 from this PC?%n%nYour library, artwork and backups stay in AppData\Local\BOHCA. Delete that folder yourself if you no longer need it.
+tr.ConfirmUninstall=%1 bu bilgisayardan kaldırılsın mı?%n%nKitaplığın, görsellerin ve yedeklerin AppData\Local\BOHCA klasöründe kalır. Artık gerekmiyorsa o klasörü kendin silebilirsin.
+
+[Tasks]
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
+
 [Files]
-Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SourceDir}\*"; DestDir: "{app}"; Excludes: "portable.txt"; Flags: ignoreversion recursesubdirs createallsubdirs
+
 [Icons]
-Name: "{group}\BOHCA Launcher"; Filename: "{app}\bohca.exe"
+Name: "{autoprograms}\{#AppTitle}"; Filename: "{app}\bohca.exe"
+Name: "{autodesktop}\{#AppTitle}"; Filename: "{app}\bohca.exe"; Tasks: desktopicon
+
 [Run]
-Filename: "{app}\bohca.exe"; Description: "Launch BOHCA"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\bohca.exe"; Description: "{cm:LaunchProgram,{#AppTitle}}"; Flags: nowait postinstall skipifsilent
 
 [Code]
-function InitializeSetup(): Boolean;
+const
+  StartupList = 'Software\Microsoft\Windows\CurrentVersion\Run';
+  StartupName = 'BOHCA Launcher';
+
+// BOHCA often runs with only its tray icon, where Windows cannot close it for us.
+// Older versions do not know --quit; for them Setup asks to close the program.
+procedure QuitInstalledBohca;
+var
+  Code: Integer;
 begin
-  Result := FileExists(ExpandConstant('{sys}\vcruntime140.dll'));
-  if not Result then
-    MsgBox('Microsoft Visual C++ v14 Redistributable (x64) is required. Install the official Microsoft package and run BOHCA setup again: https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist', mbError, MB_OK);
+  if FileExists(ExpandConstant('{app}\bohca.exe')) then
+    Exec(ExpandConstant('{app}\bohca.exe'), '--quit', '', SW_HIDE, ewWaitUntilTerminated, Code);
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  QuitInstalledBohca;
+  Result := '';
+end;
+
+// "Start with Windows" is set by BOHCA itself, so Setup has to clean it up.
+// Another copy of BOHCA may have written it, and then it stays.
+procedure RemoveFromStartup;
+var
+  Command: String;
+begin
+  if RegQueryStringValue(HKCU, StartupList, StartupName, Command) then
+    if Pos(Lowercase('"' + ExpandConstant('{app}\bohca.exe') + '"'), Lowercase(Command)) = 1 then
+      RegDeleteValue(HKCU, StartupList, StartupName);
+end;
+
+procedure CurUninstallStepChanged(Step: TUninstallStep);
+begin
+  if Step = usUninstall then
+  begin
+    QuitInstalledBohca;
+    RemoveFromStartup;
+  end;
 end;

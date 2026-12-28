@@ -9,6 +9,8 @@ pub enum TrayEvent {
 
 #[cfg(windows)]
 pub use native::TrayIcon;
+#[cfg(windows)]
+pub(crate) use native::WINDOW_CLASS;
 
 #[cfg(not(windows))]
 pub struct TrayIcon;
@@ -50,7 +52,7 @@ mod native {
                     DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW, IDI_APPLICATION,
                     LoadIconW, MF_STRING, MSG, PostMessageW, PostQuitMessage, RegisterClassW,
                     RegisterWindowMessageW, SetForegroundWindow, TPM_NONOTIFY, TPM_RETURNCMD,
-                    TPM_RIGHTBUTTON, TrackPopupMenu, WINDOW_EX_STYLE, WM_APP, WM_DESTROY,
+                    TPM_RIGHTBUTTON, TrackPopupMenu, WINDOW_EX_STYLE, WM_APP, WM_CLOSE, WM_DESTROY,
                     WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSW, WS_POPUP,
                 },
             },
@@ -58,6 +60,7 @@ mod native {
         core::{PCWSTR, w},
     };
 
+    pub(crate) const WINDOW_CLASS: PCWSTR = w!("BohcaTrayIcon");
     const ICON_ID: u32 = 1001;
     const ICON_USED: u32 = WM_APP + 1;
     const NOTIFY: u32 = WM_APP + 2;
@@ -155,7 +158,7 @@ mod native {
             let class = WNDCLASSW {
                 lpfnWndProc: Some(window_proc),
                 hInstance: instance,
-                lpszClassName: w!("BohcaTrayIcon"),
+                lpszClassName: WINDOW_CLASS,
                 ..Default::default()
             };
             // Fails when an earlier icon registered it already, which is fine.
@@ -163,7 +166,7 @@ mod native {
             // A hidden top-level window: message-only ones do not hear about a new taskbar.
             let window = CreateWindowExW(
                 WINDOW_EX_STYLE(0),
-                w!("BohcaTrayIcon"),
+                WINDOW_CLASS,
                 w!("BOHCA tray icon"),
                 WS_POPUP,
                 0,
@@ -256,6 +259,9 @@ mod native {
                     }
                 });
             }
+            // Nobody can close this window by hand: a newer BOHCA is being installed, or
+            // Windows wants the program gone.
+            WM_CLOSE => report(TrayEvent::Quit),
             REMOVE => {
                 // SAFETY: called on the thread that created the window.
                 let _ = unsafe { DestroyWindow(window) };
