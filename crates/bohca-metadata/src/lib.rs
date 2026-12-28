@@ -14,6 +14,7 @@ use tokio::sync::Mutex;
 mod achievements;
 pub mod animated;
 pub mod cache;
+pub mod fetch;
 pub mod hltb;
 pub mod save_locations;
 mod storefront;

@@ -12,6 +12,7 @@ pub mod activity;
 pub mod captures;
 pub mod collections;
 pub mod display;
+pub mod downloads;
 pub mod edits;
 pub mod i18n;
 pub mod identity;
@@ -1169,6 +1170,10 @@ pub struct Settings {
     /// The columns of the list view, in their order.
     pub list_columns: Vec<listing::Column>,
     pub steam_roots: Vec<PathBuf>,
+    /// Where BOHCA installs games; nothing means its suggestion.
+    pub games_folder: Option<PathBuf>,
+    /// Keep the installers of a store after installing.
+    pub keep_installers: bool,
     pub sync_on_start: bool,
     /// Count playtime of library games that were not started from BOHCA.
     pub track_outside_games: bool,
@@ -1213,6 +1218,8 @@ impl Default for Settings {
             library_sort_ascending: true,
             list_columns: listing::Column::USUAL.to_vec(),
             steam_roots: vec![],
+            games_folder: None,
+            keep_installers: false,
             sync_on_start: false,
             track_outside_games: true,
             close_to_tray: true,

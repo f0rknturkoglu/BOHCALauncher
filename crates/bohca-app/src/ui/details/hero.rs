@@ -80,27 +80,29 @@ impl BohcaApp {
                 }))
                 .into_any_element();
         }
+        if let Some(download) = self.download_of(&game.id) {
+            return btn_hero(
+                id,
+                theme,
+                self.download_label(download),
+                Some(Icon::Download),
+            )
+            .h(height)
+            .on_click(cx.listener(|this, _, _, cx| this.go_to(crate::ui::Surface::Downloads, cx)))
+            .into_any_element();
+        }
         if let Some(record) = game
             .records
             .iter()
             .find(|r| !r.installed && install_supported(r))
         {
             let (source, source_id) = (record.source, record.source_id.clone());
-            return btn_hero(
-                id,
-                theme,
-                t!("hero.install_on", source = source.name()),
-                Some(Icon::Download),
-            )
-            .h(height)
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.send(Command::InstallGame {
-                    source,
-                    source_id: source_id.clone(),
-                });
-                cx.notify();
-            }))
-            .into_any_element();
+            return btn_hero(id, theme, Self::install_label(source), Some(Icon::Download))
+                .h(height)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.install(&game_id, source, source_id.clone(), cx);
+                }))
+                .into_any_element();
         }
         if let Some(record) = game.records.iter().find(|r| open_store_action(r).is_some()) {
             let source = record.source;

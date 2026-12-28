@@ -69,6 +69,7 @@ const EMBEDDED: &[(&str, &[u8])] = embedded![
     "icons/dots-three-bold.svg",
     "icons/dots-three.svg",
     "icons/download-simple-bold.svg",
+    "icons/download-simple-fill.svg",
     "icons/download-simple.svg",
     "icons/flag-checkered-bold.svg",
     "icons/flag-checkered.svg",
@@ -289,6 +290,7 @@ impl Icon {
             Self::Home => "icons/house-fill.svg",
             Self::Trophy => "icons/trophy-fill.svg",
             Self::Picture => "icons/image-fill.svg",
+            Self::Download => "icons/download-simple-fill.svg",
             other => other.path(f32::MAX),
         }
     }

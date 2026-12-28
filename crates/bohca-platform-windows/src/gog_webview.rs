@@ -273,6 +273,12 @@ event!(
     remove_PermissionRequested
 );
 impl Starting {
+    /// Stays the same while a page is sent on to other addresses.
+    pub fn id(&self) -> u64 {
+        let mut id = 0;
+        let _ = unsafe { self.0.NavigationId(&mut id) };
+        id
+    }
     pub fn uri(&self) -> String {
         text(|p| unsafe { self.0.Uri(p) })
     }
@@ -284,6 +290,11 @@ impl Starting {
     }
 }
 impl Completed {
+    pub fn id(&self) -> u64 {
+        let mut id = 0;
+        let _ = unsafe { self.0.NavigationId(&mut id) };
+        id
+    }
     pub fn status(&self) -> u16 {
         let mut status = 0i32;
         if let Ok(args) = self.0.cast::<ICoreWebView2NavigationCompletedEventArgs2>() {

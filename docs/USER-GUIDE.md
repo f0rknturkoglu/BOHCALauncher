@@ -382,8 +382,37 @@ SteamGridDB are offered in **Edit game** when its key is set up. Covers never mo
 **Less motion**, or when turned off in the settings. The short sounds can be turned off there or
 in the menu.
 
+**Install** on a GOG game starts the download with the usual choices; pressing it again
+pauses it, and once more goes on.
+
 Connecting accounts, editing details and the install windows of the stores still need a
 mouse or keyboard.
+
+## Install games from GOG
+
+Games you own on GOG can be installed without GOG Galaxy. Connect GOG under **Connections**,
+open a game that is not installed and choose **Install**. BOHCA asks GOG for its installers
+and shows the languages, the size, the free space and your add-ons. The language of BOHCA is
+chosen when GOG has it, otherwise English.
+
+The page **Downloads** shows how far everything is. One game is fetched at a time; the others
+wait and can be moved to the front. A download can be paused at any time. It also survives
+closing BOHCA, a crash or a power cut: BOHCA checks what is already there and fetches only
+the rest. Without a connection it tries again by itself.
+
+When all files are here and checked, GOG's installer runs without its windows, but never while
+a game is running. Windows may ask for permission. **Show the installer's own windows** lets
+you make the choices there yourself. By installing you accept the licence agreement of the
+game's publisher. After a restart of BOHCA, a finished download waits until you press
+**Install**.
+
+Games go to `C:\GOG Games` until you choose another folder, in the install window, on the
+Downloads page or in **Settings → General → Downloads**. The installers lie beside them in
+`BOHCA downloads` and are deleted after installing, unless you keep them with the setting
+there. The download and the installed game need space at the same time.
+
+BOHCA does not update, move or remove these games yet. Remove them in the Windows settings like
+any other program. Goodies, older versions and installers for other systems are not offered.
 
 ## Tray and starting with Windows
 

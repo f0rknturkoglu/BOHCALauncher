@@ -6,6 +6,7 @@ mod amazon;
 pub mod battlenet;
 pub mod ea;
 pub mod epic;
+pub mod gog_downloads;
 pub mod itch;
 #[cfg(windows)]
 pub mod native_accounts;

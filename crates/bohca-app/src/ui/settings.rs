@@ -1578,6 +1578,7 @@ impl BohcaApp {
             .child(couch)
             .child(accessibility)
             .child(connectivity)
+            .child(self.render_download_settings(theme, cx))
             .child(self.render_update_settings(theme, cx))
             .child(care)
             .child(steam_itch)

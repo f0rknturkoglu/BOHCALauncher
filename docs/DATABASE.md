@@ -263,3 +263,12 @@ versions refuse a schema 11 library. Two tables are added:
 
 They follow their copy when games are merged or split, and are part of JSON exports.
 Exports made before schema 11 can still be imported.
+
+## Schema 12 downloads
+
+Schema 1–11 upgrades create a `before-schema-12-<id>.sqlite3` backup first. Older BOHCA
+versions refuse a schema 12 library. The table `downloads` holds the download queue in its
+order: which copy of which game, the pages of the store that hand out its files, the folder,
+and how far it is. Temporary download addresses are never stored. How much of a file is good
+is not stored either; it is read from the file itself. The queue belongs to this PC and is
+not part of JSON exports.

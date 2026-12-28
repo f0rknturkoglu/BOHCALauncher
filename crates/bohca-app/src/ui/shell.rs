@@ -7,7 +7,7 @@ use crate::{
     ui::{
         BohcaApp,
         assets::Icon,
-        components::{btn_compact, btn_icon, icon_svg, spinner, surface_elevated},
+        components::{btn_compact, btn_icon, icon_svg, progress_bar, spinner, surface_elevated},
         state::Surface,
         theme::{
             RADIUS_CONTROL, RADIUS_MD, RADIUS_PILL, RADIUS_SM, RADIUS_SURFACE, RAIL_WIDTH,
@@ -113,6 +113,19 @@ impl BohcaApp {
                 icon_svg(Self::surface_icon(target), 21.0, fg).when(selected, |s| {
                     s.path(Self::surface_icon(target).solid_path())
                 }),
+            )
+            .children(
+                (target == Surface::Downloads)
+                    .then(|| self.downloads_share())
+                    .flatten()
+                    .map(|share| {
+                        div()
+                            .absolute()
+                            .bottom(px(3.0))
+                            .left(px(8.0))
+                            .right(px(8.0))
+                            .child(progress_bar(theme, share, 3.0))
+                    }),
             )
             .when(open, |d| {
                 d.child(

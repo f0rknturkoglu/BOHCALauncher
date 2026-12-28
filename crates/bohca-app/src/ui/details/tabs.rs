@@ -417,7 +417,7 @@ impl BohcaApp {
                                 .flex_wrap()
                                 .gap(SPACE_1)
                                 .when(can_install, |row| {
-                                    let sid = src_id.clone();
+                                    let (game_id, sid) = (game.id.clone(), src_id.clone());
                                     row.child(
                                         btn_compact(
                                             SharedString::from(format!(
@@ -425,17 +425,13 @@ impl BohcaApp {
                                                 record.id
                                             )),
                                             theme,
-                                            t!("tabs.install_on", source = src.name()),
+                                            Self::install_label(src),
                                             Some(Icon::Download),
                                             false,
                                         )
                                         .on_click(
                                             cx.listener(move |this, _, _, cx| {
-                                                this.send(Command::InstallGame {
-                                                    source: src,
-                                                    source_id: sid.clone(),
-                                                });
-                                                cx.notify();
+                                                this.install(&game_id, src, sid.clone(), cx);
                                             }),
                                         ),
                                     )

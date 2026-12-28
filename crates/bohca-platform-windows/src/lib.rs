@@ -14,6 +14,7 @@ pub mod activity;
 pub mod autostart;
 pub mod captures;
 pub mod couch;
+pub mod game_setup;
 pub mod game_watcher;
 pub mod gamepad;
 pub mod launch_screen;
@@ -41,7 +42,9 @@ pub use single_instance::{
     bring_to_front, hide_window, park_pointer, quit_running_copies, show_error, show_window,
     window_is_visible,
 };
-pub use storage_context::{StorageContext, inspect_storage_context, open_desktop_library};
+pub use storage_context::{
+    StorageContext, inspect_storage_context, open_desktop_library, open_folder,
+};
 pub use tray::{TrayEvent, TrayIcon};
 #[cfg(windows)]
 mod auth_window;
@@ -53,6 +56,8 @@ mod entitlement_data;
 pub mod epic_auth;
 #[cfg(windows)]
 pub mod gog_browser;
+#[cfg(windows)]
+pub mod gog_files;
 #[cfg(windows)]
 pub mod gog_navigation;
 #[cfg(windows)]

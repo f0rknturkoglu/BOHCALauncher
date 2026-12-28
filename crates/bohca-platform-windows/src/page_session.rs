@@ -102,7 +102,7 @@ pub fn run(
         .map_err(|_| anyhow::anyhow!(t!("windows.native_sign_in_thread_stopped")))?
 }
 
-struct Close(Rc<Controller>);
+pub(crate) struct Close(pub(crate) Rc<Controller>);
 impl Drop for Close {
     fn drop(&mut self) {
         let _ = self.0.close();
@@ -110,12 +110,12 @@ impl Drop for Close {
 }
 
 /// A window that is never shown and never takes the focus, for example from a game.
-struct Hidden(HWND);
+pub(crate) struct Hidden(pub(crate) HWND);
 impl Hidden {
-    const WIDTH: i32 = 1000;
-    const HEIGHT: i32 = 760;
+    pub(crate) const WIDTH: i32 = 1000;
+    pub(crate) const HEIGHT: i32 = 760;
 
-    fn new() -> Result<Self> {
+    pub(crate) fn new() -> Result<Self> {
         // SAFETY: a system class without a parent, menu or data; all texts are static.
         let window = unsafe {
             CreateWindowExW(

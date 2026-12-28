@@ -43,6 +43,17 @@ fn final_path(path: &std::path::Path) -> Option<PathBuf> {
 fn final_path(path: &std::path::Path) -> Option<PathBuf> {
     path.canonicalize().ok()
 }
+/// Shows what is in a folder.
+pub fn open_folder(folder: &std::path::Path) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        folder.is_absolute() && folder.is_dir(),
+        bohca_core::t!("downloads.the_folder_is_gone")
+    );
+    std::process::Command::new("explorer.exe")
+        .arg(folder)
+        .spawn()?;
+    Ok(())
+}
 pub fn open_desktop_library() -> anyhow::Result<()> {
     #[cfg(windows)]
     {

@@ -34,6 +34,10 @@ impl Sessions {
         self.live.contains_key(game)
     }
 
+    pub fn any(&self) -> bool {
+        !self.live.is_empty()
+    }
+
     /// The games that run now, if that is not what was told last.
     pub fn news(&mut self) -> Option<Vec<String>> {
         std::mem::take(&mut self.changed).then(|| self.live.keys().cloned().collect())

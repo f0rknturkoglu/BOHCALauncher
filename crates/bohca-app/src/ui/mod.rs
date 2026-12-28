@@ -9,6 +9,7 @@ mod collections;
 pub mod components;
 mod couch;
 mod details;
+mod downloads;
 mod edits;
 pub(crate) mod gallery;
 mod health;
@@ -329,6 +330,8 @@ pub struct BohcaApp {
     manual_workdir_input: Entity<TextInput>,
     manual_args_input: Entity<TextInput>,
     hltb_dialog: Option<HltbDialog>,
+    install_dialog: Option<downloads::InstallDialog>,
+    downloads: downloads::Downloads,
     hltb_query_input: Entity<TextInput>,
     matches: Option<MatchesModalState>,
     artwork: Option<ArtworkModalState>,
@@ -891,6 +894,8 @@ impl BohcaApp {
             manual_workdir_input,
             manual_args_input,
             hltb_dialog: None,
+            install_dialog: None,
+            downloads: downloads::Downloads::default(),
             hltb_query_input,
             matches: None,
             artwork: None,
@@ -1020,6 +1025,12 @@ impl BohcaApp {
                         ..
                     }
             )
+            || self.smoke.enabled
+                && !crate::worker::downloads::is_test()
+                && matches!(
+                    command,
+                    Command::Offer { .. } | Command::Download(_) | Command::DownloadAct { .. }
+                )
         {
             self.status = t!("app.test_window_nothing_was_started_or").into();
             return;
@@ -1377,7 +1388,10 @@ impl BohcaApp {
             }
             if self.surface != Surface::GameDetails {
                 self.details_return = match self.surface {
-                    from @ (Surface::Home | Surface::Achievements | Surface::Gallery) => from,
+                    from @ (Surface::Home
+                    | Surface::Achievements
+                    | Surface::Gallery
+                    | Surface::Downloads) => from,
                     _ => Surface::Library,
                 };
             }
@@ -1442,6 +1456,7 @@ impl BohcaApp {
             || self.detail_lightbox_index.is_some()
             || self.copy_info.is_some()
             || self.hltb_dialog.is_some()
+            || self.install_dialog.is_some()
             || self.notifications_open
             || self.details_edit_open
             || self.metadata_editor.is_some()
@@ -1511,6 +1526,9 @@ impl BohcaApp {
                         dialog.loading = false;
                     }
                 }
+                Event::Offer { source_id, result } => self.on_offer(&source_id, result),
+                Event::Downloads(list) => self.downloads.list = list,
+                Event::DownloadProgress(progress) => self.downloads.progress = progress,
                 Event::Storage(storage) => self.storage_context = Some(storage),
                 Event::Playing(games) => self.on_playing(games),
                 Event::StartsWithWindows(enabled) => self.starts_with_windows = enabled,
@@ -1609,6 +1627,7 @@ impl BohcaApp {
                         .map(|p| p.display().to_string())
                         .collect::<Vec<_>>()
                         .join("\n");
+                    let moved = settings.games_folder != self.settings.games_folder;
                     let steam_id = settings.steam_id.clone();
                     let itch_id = settings.itch_client_id.clone();
                     let market = settings.store_market.clone();
@@ -1634,6 +1653,9 @@ impl BohcaApp {
                             self.settings.library_sort_ascending,
                         ) != (settings.library_sort, settings.library_sort_ascending);
                     self.settings = settings;
+                    if moved {
+                        self.look_for_free_space(cx);
+                    }
                     self.assists_due = true;
                     self.refresh_smart();
                     self.refresh_palette();
@@ -1845,6 +1867,9 @@ impl BohcaApp {
         } else if self.metadata_editor.is_some() {
             self.metadata_editor = None;
             cx.notify();
+        } else if self.install_dialog.is_some() {
+            self.install_dialog = None;
+            cx.notify();
         } else if self.hltb_dialog.is_some() {
             self.hltb_dialog = None;
             cx.notify();
@@ -1957,6 +1982,7 @@ impl BohcaApp {
                     self.close_capture(cx);
                     self.metadata_editor = None;
                     self.hltb_dialog = None;
+                    self.install_dialog = None;
                     self.artwork = None;
                     self.matches = None;
                     self.manual = None;
@@ -2124,6 +2150,7 @@ impl BohcaApp {
             Surface::Library | Surface::GameDetails => Icon::Library,
             Surface::Achievements => Icon::Trophy,
             Surface::Gallery => Icon::Picture,
+            Surface::Downloads => Icon::Download,
             Surface::Stats => Icon::Stats,
             Surface::Sources => Icon::Connections,
             Surface::Health => Icon::Health,
@@ -2239,6 +2266,7 @@ impl Render for BohcaApp {
             Surface::GameDetails => self.render_details(&theme, window, cx).into_any_element(),
             Surface::Achievements => self.render_achievement_hub(&theme, window, cx),
             Surface::Gallery => self.render_gallery(&theme, window, cx),
+            Surface::Downloads => self.render_downloads(&theme, cx),
             Surface::Stats => self.render_stats(&theme, window, cx).into_any_element(),
             Surface::Sources => self.render_sources(&theme, window, cx).into_any_element(),
             Surface::Health => self.render_health(&theme, cx).into_any_element(),
@@ -2248,6 +2276,7 @@ impl Render for BohcaApp {
         let main_el = match self.surface {
             Surface::Achievements
             | Surface::Gallery
+            | Surface::Downloads
             | Surface::Stats
             | Surface::Sources
             | Surface::Health
@@ -2307,6 +2336,9 @@ impl Render for BohcaApp {
         let job_details_el = self
             .render_job_details_modal(&theme, cx)
             .map(IntoElement::into_any_element);
+        let install_el = self
+            .render_install_dialog(&theme, cx)
+            .map(IntoElement::into_any_element);
         let hltb_el = self
             .render_hltb_modal(&theme, cx)
             .map(IntoElement::into_any_element);
@@ -2351,6 +2383,7 @@ impl Render for BohcaApp {
         let dialogs = [
             notifications_el,
             suggest_el,
+            install_el,
             review_el,
             edit_game_el,
             copy_info_el,

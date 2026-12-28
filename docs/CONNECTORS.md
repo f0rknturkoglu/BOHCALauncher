@@ -174,6 +174,24 @@ Current acceptance returned **190 visible products over two pages plus zero hidd
 products in one page**, retained all 1,751 games and did not add jobs. Optional stats
 and broader extras do not gate primary ownership. Web endpoints remain unofficial.
 
+### GOG downloads
+
+Installing uses the same isolated session, in an invisible page of `auth/gog`:
+
+- `www.gog.com/account/gameDetails/<id>.json` lists the installers. Only titles, languages,
+  pages, names and sizes for Windows leave the page; serial numbers do not.
+- The page of a file (`/downlink/…` or `/downloads/…`, nothing else) sends the browser on to
+  GOG's file servers. BOHCA stops it there and takes only that address. It is good for some
+  hours, is asked for again when it has expired, and is neither stored nor logged.
+- The files are fetched with plain HTTPS requests without cookies. GOG puts a list of MD5
+  checksums beside most files, one for about every 10 MB. Each piece is checked while it
+  arrives and again after an interruption. Without that list only the size can be checked.
+- Only `.exe` and `.bin` files with plain names are accepted. The `.exe` files are started
+  with the options of Inno Setup, which GOG uses; add-ons after the game.
+
+These pages are not documented by GOG and may change. **Not tried with a real account so
+far**, only with a stand-in server that answers in the same way.
+
 All account sign-in windows need Microsoft WebView2 Evergreen Runtime; the loader
 is statically linked so ordinary offline use does not require it. It is not silently
 installed. Reopen/import/restore cannot manufacture Connected; explicit verification

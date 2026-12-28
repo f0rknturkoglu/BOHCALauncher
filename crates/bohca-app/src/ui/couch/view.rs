@@ -954,7 +954,10 @@ impl BohcaApp {
             let (label, icon): (SharedString, Icon) = match &button {
                 GameButton::Play => (t!("common.play").into(), Icon::Play),
                 GameButton::Install { source, .. } => (
-                    t!("hero.install_on", source = source.name()).into(),
+                    match self.download_of(&game.id) {
+                        Some(download) => self.download_label(download).into(),
+                        None => Self::install_label(*source).into(),
+                    },
                     Icon::Download,
                 ),
                 GameButton::OpenStore(source) => (

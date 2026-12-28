@@ -227,18 +227,21 @@ same path in the program.*
 
 ### Phase 5 — Install without the store client (1.x)
 
-**Needs a decision first:** `PRODUCT-CONTRACT.md` excludes a downloader.
+**Decided on 2026-12-28:** `PRODUCT-CONTRACT.md` now allows downloads of owned games from
+the store itself, and says under which rules. Each further store is a decision of its own.
 
 | # | Step | Size | Notes |
 | --- | --- | :-: | --- |
-| 5.1 | One download queue | L | Pause, resume, verify, disk-space check, survives a restart |
-| 5.2 | GOG | L | Best first target: DRM-free, and BOHCA already has the library |
+| 5.1 | ✅ One download queue | L | Pause, resume, order, disk-space check. After a restart, what is on the disk is checked piece by piece and only the rest is fetched. A lost connection is waited for |
+| 5.2 | ✅ GOG | L | The official offline installers with owned add-ons, in the chosen language, through the GOG sign-in BOHCA already has. GOG Galaxy is not needed. **Not yet tried with a real GOG account**, only with a stand-in server |
 | 5.3 | itch.io | M | Through butler, itch.io's own tool |
 | 5.4 | Epic, then Amazon | L | Account risk and provider terms reviewed before each |
 | 5.5 | Update, repair, move, uninstall | L | |
 | 5.6 | Storage map | M | |
 
-**Exit check:** an install interrupted by a power cut resumes and verifies correctly.
+**Exit check:** an install interrupted by a power cut resumes and verifies correctly. *Done
+with the stand-in server: BOHCA was killed while downloading and the end of the file was
+overwritten; it went on at the last good piece, and the installed file was identical.*
 
 ### Phase 6 — Emulators (1.x)
 

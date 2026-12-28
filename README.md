@@ -42,6 +42,8 @@ no binary release or version tag is implied. See the
   Ubisoft Connect in one place, with the rarest and the nearly complete games. A calendar
   shows every day you played, and your year becomes a picture you can share.
 - **Look back:** screenshots and clips from Steam and the Game Bar, sorted by game and month.
+- **Install from GOG without Galaxy:** pick the language and folder, and BOHCA downloads,
+  checks and installs your game. Downloads can be paused and survive a restart.
 - **Play from the couch:** F11 or a controller opens a fullscreen view with big covers, an
   on-screen keyboard and a menu for volume, sleep and shutdown. Xbox, PlayStation and
   other controllers work, each with its own button icons.
@@ -83,7 +85,7 @@ BOHCA has no telemetry, embedded web server, browser frontend or always-running
 daemon. Opening an existing library does not require an account or a connection.
 When online, automatic library care fills missing metadata and checks saved
 connections in the background. General settings control this behavior; offline
-mode prevents provider requests and paused downloads stop metadata work.
+mode prevents provider requests, and artwork and information can be paused separately.
 
 ## Store support
 

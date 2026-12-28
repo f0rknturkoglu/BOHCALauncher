@@ -240,3 +240,8 @@ derlemesinde bu değişkenler yoktur.
 Aynı şekilde `BOHCA_SAMPLE_CAPTURES`, geliştirme derlemesinde galeriye bu bilgisayarın
 klasörleri yerine örnek bir klasör gösterir; içinde `steam` (Steam klasörünün düzeniyle) ve
 `game-bar` bulunur.
+
+`BOHCA_TEST_GOG`, geliştirme derlemesinde GOG indirmelerini `http://127.0.0.1:<port>`
+adresindeki bir deneme sunucusuna yönlendirir. Dosyaları başka bir porttan vermelidir.
+`--smoke-…` ile açılan pencereler bu değişken yoksa indirme başlatmaz ve sürdürmez; böylece
+gerçek bir kitaplığın kopyası gerçek oyun klasörüne yazmaz.

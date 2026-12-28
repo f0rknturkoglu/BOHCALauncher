@@ -9,8 +9,8 @@ use super::{
     details::{install_supported, open_store_action},
     state::{FilterCriteria, LibraryFilters, SortBy, compute_filtered_indices, game_playtime},
 };
-use crate::worker::Command;
-use bohca_core::{ArtworkKind, Game, Preset, Source, i18n, t};
+use crate::worker::{Command, downloads::Act};
+use bohca_core::{ArtworkKind, Game, Preset, Source, downloads::State, i18n, t};
 use bohca_platform_windows::{
     GamepadAction, NavDirection, PadFamily,
     couch::{Console, Cue, Power, Reply, Request, Volume, local_time, saves_power},
@@ -869,10 +869,7 @@ impl BohcaApp {
                 match buttons.get(screen.button) {
                     Some(GameButton::Play) => self.couch_launch(&game.id, cx),
                     Some(GameButton::Install { source, source_id }) => {
-                        self.send(Command::InstallGame {
-                            source: *source,
-                            source_id: source_id.clone(),
-                        });
+                        self.couch_install(&game.id, *source, source_id.clone());
                         self.couch_cue(Cue::Select);
                     }
                     Some(GameButton::OpenStore(source)) => {
@@ -899,6 +896,28 @@ impl BohcaApp {
             couch.screen = Screen::Game(screen);
         }
         self.couch_cue(cue);
+    }
+
+    /// Without questions: the usual choices are made. A second press pauses, a third goes on.
+    fn couch_install(&mut self, game: &str, source: Source, source_id: String) {
+        let known = self.download_of(game).map(|d| (d.id.clone(), d.state));
+        let command = match known {
+            Some((id, State::Waiting)) => Command::DownloadAct {
+                id,
+                act: Act::Pause,
+            },
+            Some((id, _)) => Command::DownloadAct {
+                id,
+                act: Act::Resume,
+            },
+            None if source == Source::Gog => Command::Offer {
+                game: game.to_owned(),
+                source_id,
+                take: true,
+            },
+            None => Command::InstallGame { source, source_id },
+        };
+        self.send(command);
     }
 
     fn couch_launch(&mut self, id: &str, cx: &mut Context<Self>) {

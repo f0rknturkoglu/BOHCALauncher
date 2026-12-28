@@ -604,6 +604,7 @@ dependencies = [
  "aws-lc-rs",
  "bohca-core",
  "image",
+ "md-5",
  "reqwest",
  "saphyr-parser",
  "serde",

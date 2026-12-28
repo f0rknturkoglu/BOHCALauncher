@@ -25,6 +25,7 @@ mod auto_metadata;
 mod automatic_metadata;
 mod captures;
 mod connection_health;
+pub mod downloads;
 mod outside_play;
 pub mod review;
 pub mod saves;
@@ -58,6 +59,14 @@ pub enum Event {
     /// Whether Windows starts this copy of BOHCA at sign-in.
     StartsWithWindows(bool),
     Update(updates::State),
+    /// What GOG offers for a game.
+    Offer {
+        source_id: String,
+        result: Result<bohca_core::downloads::Offer, String>,
+    },
+    Downloads(Vec<bohca_core::downloads::Download>),
+    /// How far the running download is; nothing when none runs.
+    DownloadProgress(Option<bohca_core::downloads::Progress>),
     MetadataActivity(bool),
     AccountProgress(AccountProgress),
     AccountActivity {
@@ -203,6 +212,18 @@ pub enum Command {
         source: Source,
         source_id: String,
     },
+    /// Asks GOG what can be installed. With `take`, the usual choice is made at once.
+    Offer {
+        game: String,
+        source_id: String,
+        take: bool,
+    },
+    Download(downloads::Order),
+    DownloadAct {
+        id: String,
+        act: downloads::Act,
+    },
+    PickGamesFolder,
     UploadArtwork {
         game: String,
         kind: ArtworkKind,
@@ -583,7 +604,7 @@ impl Worker {
             .spawn(move || {
                 let runtime = tokio::runtime::Builder::new_current_thread()
                     .enable_all()
-                    .max_blocking_threads(6)
+                    .max_blocking_threads(8)
                     .build();
                 match runtime {
                     Ok(runtime) => {
@@ -868,6 +889,21 @@ fn find_game(db: &Database, id: &str) -> Result<Game> {
 
 enum Task {
     UpdateChecked(Result<Option<bohca_metadata::updates::Update>>),
+    Offer {
+        game: String,
+        source_id: String,
+        take: bool,
+        result: Result<bohca_core::downloads::Offer>,
+    },
+    Downloaded {
+        id: String,
+        result: Result<downloads::Ended>,
+    },
+    GameInstalled {
+        id: String,
+        result: Result<()>,
+    },
+    GamesFolder(Option<PathBuf>),
     /// Setup closes BOHCA, so this only arrives when it did not get that far.
     UpdateStopped(anyhow::Error),
     Connection {
@@ -1017,6 +1053,8 @@ async fn run(
         &ctx,
         Event::AchievementAccounts(achievement_accounts.list()),
     );
+    let mut downloads = downloads::Downloads::load(&db, &paths.root)?;
+    emit(&events, &ctx, Event::Downloads(downloads.list()));
     let mut updates = updates::Watch::new(&paths.root, custom_data_dir)?;
     let mut tasks = JoinSet::new();
     let mut health_pending = connection_health::State::default();
@@ -1083,7 +1121,7 @@ async fn run(
                     command=commands.recv()=>{
                         let Some(command)=command else {break};
                         let result=(||->Result<bool>{
-                            if settings.offline && matches!(&command, Command::QueueMissing{..} | Command::SearchHltb{..} | Command::AutoMetadata | Command::ConnectAccount{..} | Command::SteamOwned | Command::Search{..} | Command::ApproveMatch{..} | Command::Preview{..} | Command::OpenTrailer{..}) { anyhow::bail!(t!("worker.offline_mode_disable_it_in_settings")); }
+                            if settings.offline && matches!(&command, Command::QueueMissing{..} | Command::SearchHltb{..} | Command::Offer{..} | Command::AutoMetadata | Command::ConnectAccount{..} | Command::SteamOwned | Command::Search{..} | Command::ApproveMatch{..} | Command::Preview{..} | Command::OpenTrailer{..}) { anyhow::bail!(t!("worker.offline_mode_disable_it_in_settings")); }
                             match command {
                                 Command::Achievements(game)=>{
                                     emit(&events,&ctx,match game {
@@ -1141,6 +1179,28 @@ async fn run(
                                 },
                                 Command::OpenStore(source)=>platform::open_store(source)?,
                                 Command::InstallGame{source,source_id}=>platform::open_install_target(source,&source_id)?,
+                                Command::Offer{game,source_id,take}=>{downloads.ask(game,source_id,take,&mut tasks);return Ok(false);},
+                                Command::Download(order)=>{
+                                    let title=find_game(&db,&order.game)?.title;
+                                    downloads.add(order,title)?;
+                                    downloads.save(&mut db)?;
+                                    emit(&events,&ctx,Event::Downloads(downloads.list()));
+                                    return Ok(false);
+                                },
+                                Command::DownloadAct{id,act}=>{
+                                    downloads.act(&id,act)?;
+                                    downloads.save(&mut db)?;
+                                    emit(&events,&ctx,Event::Downloads(downloads.list()));
+                                    return Ok(false);
+                                },
+                                Command::PickGamesFolder=>{
+                                    let now=downloads::library(&settings);
+                                    tasks.spawn_blocking(move||{
+                                        let dialog=rfd::FileDialog::new().set_title(t!("downloads.choose_the_folder_for_games"));
+                                        Task::GamesFolder(if now.is_dir() {dialog.set_directory(now)} else {dialog}.pick_folder())
+                                    });
+                                    return Ok(false);
+                                },
                                 Command::OpenItchApiKeys=>{platform::open_itch_api_keys_page()?;return Ok(false);},
                                 Command::CancelSource(source)=>{if let Some(cancel)=scans.get(&source){cancel.store(true,Ordering::Relaxed);}},
                                 Command::AchievementAccount{source,action}=>{
@@ -1571,6 +1631,49 @@ async fn run(
                                     Err(e)=>{db.fail_sync(run,source,&format!("{e:#}"))?;return Err(e);}
                                 }
                             },
+                            Task::Offer{game,source_id,take,result}=>{
+                                if take {
+                                    let title=find_game(&db,&game)?.title;
+                                    let order=result.and_then(|offer|downloads::Downloads::usual_order(game,source_id,&offer,&settings));
+                                    match order.and_then(|order|downloads.add(order,title.clone())) {
+                                        Ok(())=>{downloads.save(&mut db)?;emit(&events,&ctx,Event::Downloads(downloads.list()));},
+                                        Err(error)=>emit(&events,&ctx,Event::Error(format!("{title}: {error:#}"))),
+                                    }
+                                } else {
+                                    emit(&events,&ctx,Event::Offer{source_id,result:result.map_err(|error|if matches!(error.downcast_ref::<AccountFailure>(),Some(AccountFailure::Expired)) {t!("downloads.sign_in_to_gog_first").into()} else {format!("{error:#}")})});
+                                }
+                                return Ok(false);
+                            },
+                            Task::Downloaded{id,result}=>{
+                                if let Some(Err(error))=downloads.downloaded(&id,result) {emit(&events,&ctx,Event::Error(format!("{error:#}")));}
+                                downloads.save(&mut db)?;
+                                emit(&events,&ctx,Event::Downloads(downloads.list()));
+                                return Ok(false);
+                            },
+                            Task::GameInstalled{id,result}=>{
+                                let told=downloads.installed(&id,result,settings.keep_installers);
+                                downloads.save(&mut db)?;
+                                emit(&events,&ctx,Event::Downloads(downloads.list()));
+                                match told {
+                                    Some(Ok(message))=>{
+                                        emit(&events,&ctx,Event::Notice(message));
+                                        // Its installer told Windows about the game; now the library learns of it.
+                                        platform::clear_launch_cache();
+                                        if !scans.contains_key(&Source::Gog) {start_scan(Source::Gog,&settings,&db,&mut scans,&mut tasks,false)?;}
+                                    },
+                                    Some(Err(error))=>emit(&events,&ctx,Event::Error(format!("{error:#}"))),
+                                    None=>{},
+                                }
+                            },
+                            Task::GamesFolder(path)=>{
+                                if let Some(path)=path {
+                                    ensure!(bohca_core::downloads::is_usable_library(&path),t!("downloads.choose_another_folder"));
+                                    settings.games_folder=Some(path);
+                                    db.save_settings(&settings)?;
+                                    emit(&events,&ctx,Event::Settings(settings.clone()));
+                                }
+                                return Ok(false);
+                            },
                             Task::Scan{run,source,allow_large_removals,steam_id,result}=>{
                                 cached_identity = None;
                                 let cancelled=scans.remove(&source).is_some_and(|c|c.load(Ordering::Relaxed));
@@ -1726,7 +1829,7 @@ async fn run(
                             }},
                             Task::Thumbnail{path,result}=>{emit(&events,&ctx,Event::Thumbnail{path,result:result.map(|(w,h,rgba)|decode_with_ambient(w,h,rgba,false)).map_err(|e|format!("{e:#}"))});return Ok(false);},
                             Task::GameMedia{game,result}=>{if let Ok(bundle)=&result{media_cache.insert(game.clone(),bundle.clone());}emit(&events,&ctx,Event::GameMedia{game,media:result.map_err(|e|format!("{e:#}"))});return Ok(false);},
-                            Task::File{action,path}=>{cached_identity = None; if let Some(path)=path {if matches!(action,FileAction::Import|FileAction::Restore){metadata_plan=None;emit(&events,&ctx,Event::MetadataActivity(false));ensure!(!cache_running,t!("worker.wait_for_cache_maintenance_before"));}match action{FileAction::Export=>db.export_json(&path)?,FileAction::Import=>{db.import_json(&path)?;emit(&events,&ctx,Event::LibraryReplaced);},FileAction::Backup=>db.backup(&path)?,FileAction::Restore=>{ensure!(jobs.is_empty()&&scans.is_empty(),t!("worker.cancel_active_operations_before"));let recovery=paths.backups.join(format!("before-restore-{}-{}.sqlite3",now(),Uuid::new_v4()));db.restore(&path,&recovery)?;settings=db.settings()?;bohca_core::i18n::set_language(settings.language);achievements.start_over();achievement_accounts.start_over();emit(&events,&ctx,Event::LibraryReplaced);emit(&events,&ctx,Event::Settings(settings.clone()));}}emit(&events,&ctx,Event::Notice(t!("worker.completed", path = path.display())));}},
+                            Task::File{action,path}=>{cached_identity = None; if let Some(path)=path {if matches!(action,FileAction::Import|FileAction::Restore){metadata_plan=None;emit(&events,&ctx,Event::MetadataActivity(false));ensure!(!cache_running,t!("worker.wait_for_cache_maintenance_before"));}match action{FileAction::Export=>db.export_json(&path)?,FileAction::Import=>{db.import_json(&path)?;emit(&events,&ctx,Event::LibraryReplaced);},FileAction::Backup=>db.backup(&path)?,FileAction::Restore=>{ensure!(jobs.is_empty()&&scans.is_empty(),t!("worker.cancel_active_operations_before"));let recovery=paths.backups.join(format!("before-restore-{}-{}.sqlite3",now(),Uuid::new_v4()));db.restore(&path,&recovery)?;downloads.save(&mut db)?;settings=db.settings()?;bohca_core::i18n::set_language(settings.language);achievements.start_over();achievement_accounts.start_over();emit(&events,&ctx,Event::LibraryReplaced);emit(&events,&ctx,Event::Settings(settings.clone()));}}emit(&events,&ctx,Event::Notice(t!("worker.completed", path = path.display())));}},
                         }Ok(true)})();
                         match result {Ok(true)=>{if let Err(e)=refresh(&db,&events,&ctx,&mut cached_identity){emit(&events,&ctx,Event::Error(format!("{e:#}")));}},Ok(false)=>{},Err(e)=>emit(&events,&ctx,Event::Error(format!("{e:#}")))}
                     },
@@ -1748,6 +1851,12 @@ async fn run(
                                 Err(error)=>tracing::warn!(error=%error,"Automatic metadata planning deferred"),
                             }
                             last_automatic=Instant::now();
+                        }
+                        if downloads.turn(settings.offline,sessions.any(),&mut tasks) {
+                            emit(&events,&ctx,Event::Downloads(downloads.list()));
+                        }
+                        if let Some(progress)=downloads.progress(&mut db) {
+                            emit(&events,&ctx,Event::DownloadProgress(progress));
                         }
                         if let Err(error)=sessions.save_if_due(&db) {
                             tracing::warn!(error=%error,"Saving playtime so far failed");

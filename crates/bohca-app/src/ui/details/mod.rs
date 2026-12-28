@@ -598,6 +598,7 @@ impl BohcaApp {
                         Surface::Home => t!("common.home"),
                         Surface::Achievements => t!("achievements.achievements"),
                         Surface::Gallery => t!("gallery.gallery"),
+                        Surface::Downloads => t!("downloads.downloads"),
                         _ => t!("common.library"),
                     }),
             )
@@ -739,6 +740,7 @@ pub(super) fn install_supported(record: &CatalogRecord) -> bool {
             record.source,
             Source::Steam
                 | Source::Epic
+                | Source::Gog
                 | Source::Ubisoft
                 | Source::Ea
                 | Source::Xbox
