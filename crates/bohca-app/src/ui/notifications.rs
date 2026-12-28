@@ -39,6 +39,8 @@ impl BohcaApp {
             .w_full()
             .gap(SPACE_3);
 
+        inner = inner.children(self.render_update_card(theme, cx));
+
         // 1. Live activity summary
         let mut activity = div()
             .flex()

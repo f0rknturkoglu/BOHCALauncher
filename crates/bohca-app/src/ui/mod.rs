@@ -17,6 +17,7 @@ mod sources;
 pub mod state;
 mod stats;
 pub mod theme;
+mod updates;
 
 pub use assets::BohcaAssets;
 pub use state::SmokeOptions;
@@ -37,6 +38,7 @@ use crate::{
     worker::{
         Command, Event, LibraryData, Worker,
         saves::{self, SavesView},
+        updates::State as UpdateState,
     },
 };
 use bohca_core::{
@@ -294,6 +296,7 @@ pub struct BohcaApp {
     hiding: bool,
     native_window: isize,
     starts_with_windows: bool,
+    update: UpdateState,
     /// Controllers are only read while BOHCA is in front, never while a game is.
     window_minimized: Arc<AtomicBool>,
     gamepad_rx: mpsc::Receiver<GamepadAction>,
@@ -775,6 +778,7 @@ impl BohcaApp {
             hiding: false,
             native_window,
             starts_with_windows: false,
+            update: UpdateState::default(),
             window_minimized,
             gamepad_rx,
             gamepad_stop,
@@ -849,6 +853,7 @@ impl BohcaApp {
                     | Command::OpenStore(_)
                     | Command::OpenDesktopLibrary
                     | Command::StartWithWindows(_)
+                    | Command::InstallUpdate
                     | Command::Saves {
                         work: saves::Work::Restore(_),
                         ..
@@ -1298,6 +1303,7 @@ impl BohcaApp {
                 }
                 Event::Storage(storage) => self.storage_context = Some(storage),
                 Event::StartsWithWindows(enabled) => self.starts_with_windows = enabled,
+                Event::Update(state) => self.update = state,
                 Event::MetadataActivity(busy) => self.metadata_busy = busy,
                 Event::AccountProgress(progress) => {
                     self.status = progress.message.clone();

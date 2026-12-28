@@ -1392,6 +1392,7 @@ impl BohcaApp {
             .gap(SPACE_4)
             .child(appearance)
             .child(connectivity)
+            .child(self.render_update_settings(theme, cx))
             .child(care)
             .child(steam_itch)
     }

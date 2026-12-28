@@ -538,6 +538,7 @@ impl BohcaApp {
                                 }),
                         )
                     })
+                    .children(self.render_update_button(theme, cx))
                     .child(bell),
             )
             .child(

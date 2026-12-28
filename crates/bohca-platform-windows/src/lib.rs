@@ -16,6 +16,7 @@ pub mod launch_screen;
 pub mod process_monitor;
 pub mod save_backup;
 pub mod save_places;
+mod setup;
 pub mod single_instance;
 pub mod tray;
 
@@ -29,6 +30,7 @@ pub use save_backup::{
     SaveSnapshot, create_backup, delete_backup, format_size, list_backups, restore_backup,
 };
 pub use save_places::{FoundBy, FoundSaves, SavePlace, chosen_saves, find_saves};
+pub use setup::{is_installed_by_setup, start_setup};
 pub use single_instance::{
     SingleInstanceGuard, SingleInstanceStatus, acquire_single_instance, activate_existing_window,
     hide_window, quit_running_copies, show_error, show_window, window_is_visible,

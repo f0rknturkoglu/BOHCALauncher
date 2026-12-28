@@ -1043,6 +1043,8 @@ pub struct Settings {
     /// Closing the window keeps BOHCA running beside the clock.
     pub close_to_tray: bool,
     pub check_connections_on_start: bool,
+    /// Look for a newer BOHCA once a day.
+    pub check_for_updates: bool,
     pub automatic_metadata: bool,
     pub automatic_hltb: bool,
     pub hide_lower_priority_duplicates: bool,
@@ -1072,6 +1074,7 @@ impl Default for Settings {
             track_outside_games: true,
             close_to_tray: true,
             check_connections_on_start: true,
+            check_for_updates: true,
             automatic_metadata: true,
             automatic_hltb: true,
             hide_lower_priority_duplicates: true,

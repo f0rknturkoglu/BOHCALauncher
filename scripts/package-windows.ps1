@@ -6,7 +6,9 @@ param(
     # Overwrite this version's files in dist\. The old ones move to dist\previous\.
     [switch]$ReplaceArtifacts,
     # For machines without Inno Setup.
-    [switch]$PortableOnly
+    [switch]$PortableOnly,
+    # Without this key BOHCA does not tell anyone about the release. See docs\DEVELOPMENT.md.
+    [string]$SigningKey=(Join-Path $HOME '.bohca-signing\update.key')
 )
 $ErrorActionPreference='Stop'
 $repo=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
@@ -39,7 +41,7 @@ try {
     $name="BOHCA-$version-windows-x64"
     $dist=Join-Path $repo 'dist'
     $artifacts=@("$name.zip";if($compiler){"$name-setup.exe"})
-    $written=@($artifacts;'SHA256SUMS.txt')
+    $written=@($artifacts;'SHA256SUMS.txt';'update.json';'update.json.sig')
     New-Item -ItemType Directory -Force -Path $dist | Out-Null
     $existing=@($written | ForEach-Object {Join-Path $dist $_} | Where-Object {Test-Path -LiteralPath $_})
     if($existing){
@@ -78,6 +80,19 @@ try {
         "$((Get-FileHash -LiteralPath (Join-Path $dist $artifact) -Algorithm SHA256).Hash.ToLowerInvariant())  $artifact"
     }
     [IO.File]::WriteAllText((Join-Path $dist 'SHA256SUMS.txt'),($sums -join "`n")+"`n")
+
+    # What an installed BOHCA reads to learn about this version.
+    if($compiler -and (Test-Path -LiteralPath $SigningKey)){
+        $setup=Get-Item -LiteralPath (Join-Path $dist "$name-setup.exe")
+        $update=Join-Path $dist 'update.json'
+        $information=[ordered]@{version=$version;size=$setup.Length;sha256=(Get-FileHash -LiteralPath $setup.FullName -Algorithm SHA256).Hash.ToLowerInvariant()}
+        [IO.File]::WriteAllText($update,($information | ConvertTo-Json -Compress))
+        & cargo run --quiet --locked -p bohca-metadata --example sign_update -- sign $SigningKey $update
+        if($LASTEXITCODE -ne 0){Remove-Item -LiteralPath $update;throw 'The update information could not be signed'}
+    }elseif($compiler){
+        Write-Warning "No signing key at $SigningKey, so there is no update.json. Installed copies will not hear of these files."
+    }
+
     Get-ChildItem -LiteralPath $dist -File | Where-Object Name -in $written | Select-Object Name,@{n='MiB';e={[math]::Round($_.Length/1MB,1)}} | Format-Table
     $sums
 } finally {Pop-Location}

@@ -25,6 +25,7 @@ mod outside_play;
 pub mod saves;
 mod sessions;
 mod smart_metadata;
+pub mod updates;
 
 pub struct LibraryData {
     #[allow(dead_code)]
@@ -49,6 +50,7 @@ pub enum Event {
     Storage(platform::StorageContext),
     /// Whether Windows starts this copy of BOHCA at sign-in.
     StartsWithWindows(bool),
+    Update(updates::State),
     MetadataActivity(bool),
     AccountProgress(AccountProgress),
     AccountActivity {
@@ -100,6 +102,8 @@ pub enum Event {
 }
 pub enum Command {
     StartWithWindows(bool),
+    CheckForUpdates,
+    InstallUpdate,
     Saves {
         game: Box<Game>,
         work: saves::Work,
@@ -776,6 +780,9 @@ fn find_game(db: &Database, id: &str) -> Result<Game> {
 }
 
 enum Task {
+    UpdateChecked(Result<Option<bohca_metadata::updates::Update>>),
+    /// Setup closes BOHCA, so this only arrives when it did not get that far.
+    UpdateStopped(anyhow::Error),
     Connection {
         health: ConnectionHealth,
         guarded: bool,
@@ -905,6 +912,7 @@ async fn run(
     let mut sessions = sessions::Sessions::default();
     let mut saves = saves::Saves::new(&paths.root, &paths.backups);
     let mut outside = outside_play::Watch::default();
+    let mut updates = updates::Watch::new(&paths.root, custom_data_dir)?;
     let mut tasks = JoinSet::new();
     let mut health_pending = connection_health::State::default();
     let mut last_health = Instant::now();
@@ -1183,6 +1191,16 @@ async fn run(
                                 Command::Favorite{game,value}=>db.set_favorite(&game,value)?,
                                 Command::Rate{game,score}=>db.set_user_rating(&game,score)?,
                                 Command::SetTags{game,tags}=>db.set_tags(&game,&tags)?,
+                                Command::CheckForUpdates=>{
+                                    ensure!(!settings.offline,"Offline mode: disable it to look for updates");
+                                    if let Some(state)=updates.check(&mut tasks){emit(&events,&ctx,Event::Update(state));}
+                                    return Ok(false);
+                                },
+                                Command::InstallUpdate=>{
+                                    ensure!(!settings.offline,"Offline mode: disable it to download the update");
+                                    if let Some(state)=updates.install(&mut tasks){emit(&events,&ctx,Event::Update(state));}
+                                    return Ok(false);
+                                },
                                 Command::StartWithWindows(enabled)=>{
                                     let changed=platform::set_start_with_windows(enabled,custom_data_dir);
                                     // Show what Windows really has, also after a failure.
@@ -1504,6 +1522,8 @@ async fn run(
                                 emit(&events,&ctx,Event::Saves{game,view});
                                 return Ok(false);
                             },
+                            Task::UpdateChecked(result)=>{emit(&events,&ctx,Event::Update(updates.checked(result)));return Ok(false);},
+                            Task::UpdateStopped(error)=>{emit(&events,&ctx,Event::Update(updates.stopped(&error)));return Ok(false);},
                             Task::SaveLocations(result)=>{
                                 match result {
                                     Ok(())=>emit(&events,&ctx,Event::SaveLocationsUpdated),
@@ -1542,6 +1562,10 @@ async fn run(
                         }
                         if let Err(error)=sessions.save_if_due(&db) {
                             tracing::warn!(error=%error,"Saving playtime so far failed");
+                        }
+                        if !cfg!(test) && settings.check_for_updates && !settings.offline && updates.is_due()
+                            && let Some(state)=updates.check(&mut tasks) {
+                                emit(&events,&ctx,Event::Update(state));
                         }
                         if settings.track_outside_games {
                             match outside.start_sessions(&db,&mut sessions,&mut tasks) {

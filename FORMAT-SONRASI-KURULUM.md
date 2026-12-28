@@ -15,7 +15,8 @@ diske veya özel yedeğe ayrıca alınmalıdır.
 | BOHCA kütüphanesi | `%LOCALAPPDATA%\BOHCA\BOHCA\data` — Settings içinden kesin yolu kontrol et |
 | Tutarlı veritabanı yedeği | BOHCA'nın SQLite backup işlemiyle yeni bir dosya oluştur; JSON export'u da ayrı al |
 | Kapaklar ve görseller | Veri klasöründeki `artwork` ve varsa başka yerde tutulan kullanıcı görsellerini kopyala; tek SQLite/JSON dosyası görselleri taşımaz |
-| Yerel dağıtım paketleri | Projedeki `dist\` — EXE, portable ZIP, setup, SHA256SUMS.json ve eski sürümler; bu klasör Git tarafından yok sayılır |
+| Yerel dağıtım paketleri | Projedeki `dist\` — EXE, portable ZIP, setup, sağlama toplamları, güncelleme bilgisi ve eski sürümler; bu klasör Git tarafından yok sayılır |
+| **Güncelleme imza anahtarı** | `%USERPROFILE%\.bohca-signing\update.key` — çevrimdışı ve özel bir yere kopyala, format sonrası aynı yere koy. Kaybolursa kurulu BOHCA'lar yeni sürümleri tanımaz ve aynısı yeniden üretilemez |
 | Kişisel ajan ayarları | `%USERPROFILE%\.codex`, `.omp`, `.pi` içindeki kendi talimat/ayar/skill dosyalarını özel yedekte sakla; kimlik bilgilerini repoya koyma |
 | Diğer projeler | Commit edilmemiş dosyalar, `.env` dosyaları, özel SSH anahtarları ve başka uygulama verileri kendi özel yedeklerinde kalmalı |
 

@@ -14,6 +14,7 @@ pub mod cache;
 pub mod hltb;
 pub mod save_locations;
 mod storefront;
+pub mod updates;
 
 #[derive(Clone, Debug)]
 pub struct ProviderMatch {

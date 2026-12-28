@@ -36,6 +36,14 @@ beside the program. To update, quit BOHCA and unpack the newer ZIP over the fold
 sign-ins and API keys stay in Windows, so another PC asks for them again. Only one BOHCA runs
 at a time, so quit an installed copy before starting a portable one.
 
+**New versions:** once a day BOHCA asks the project's GitHub page for the newest version. The
+request carries only the word "BOHCA": no account, library, settings or version. GitHub sees
+your IP address, as with any web page. The answer counts only when it is signed with BOHCA's
+key. When there is a newer version, a button appears in the title bar. **Update now** downloads
+the installer, checks it, closes BOHCA and opens the new version with the same library. Nothing
+is installed until you choose that. A portable copy only leads you to the download page. Turn this
+off in **Settings → General → Updates**; **Check now** still works. Offline mode stops both.
+
 **Checksums:** compare the result with the line in `SHA256SUMS.txt`:
 
 ```powershell

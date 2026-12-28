@@ -68,6 +68,8 @@ Name: "{autodesktop}\{#AppTitle}"; Filename: "{app}\bohca.exe"; Tasks: desktopic
 
 [Run]
 Filename: "{app}\bohca.exe"; Description: "{cm:LaunchProgram,{#AppTitle}}"; Flags: nowait postinstall skipifsilent
+; When BOHCA updates itself, there is no last page with the box above.
+Filename: "{app}\bohca.exe"; Parameters: "{code:LibraryParameters}"; Flags: nowait; Check: StartedByBohca
 
 [Code]
 const
@@ -82,6 +84,18 @@ var
 begin
   if FileExists(ExpandConstant('{app}\bohca.exe')) then
     Exec(ExpandConstant('{app}\bohca.exe'), '--quit', '', SW_HIDE, ewWaitUntilTerminated, Code);
+end;
+
+function StartedByBohca: Boolean;
+begin
+  Result := WizardSilent and (ExpandConstant('{param:STARTBOHCA|0}') = '1');
+end;
+
+function LibraryParameters(Param: String): String;
+begin
+  Result := ExpandConstant('{param:LIBRARY|}');
+  if Result <> '' then
+    Result := '--data-dir "' + Result + '"';
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;

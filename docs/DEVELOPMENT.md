@@ -190,3 +190,25 @@ kapakları olan bir kitaplığın kopyasını içeren klasör verilir:
 .\scripts\measure-windows.ps1 -Counts 2000 -MaxIdleCpuPercent 0.1
 .\scripts\measure-windows.ps1 -Counts 1000 -FixtureRoot <klasör> -Scroll -MaxWorkingSetMiB 200
 ```
+
+## Sürüm hazırlama ve imza anahtarı
+
+`scripts\package-windows.ps1` kurulum dosyasını, taşınabilir ZIP'i ve `SHA256SUMS.txt`
+dosyasını `dist\` içine yazar. İmza anahtarı varsa `update.json` ve `update.json.sig`
+dosyalarını da ekler. Kurulu BOHCA'lar yeni sürümü bu ikisinden öğrenir.
+
+- Gizli anahtar deponun dışında, `%USERPROFILE%\.bohca-signing\update.key` dosyasındadır.
+  Başka bir yerdeyse `-SigningKey` ile verilir. Depoya, GitHub'a veya günlüklere girmez.
+- Açık anahtar `crates/bohca-metadata/src/update-key.pub` dosyasındadır ve programın içine
+  girer. İkisi eşleşmezse imzalama reddedilir.
+- **Gizli anahtarın çevrimdışı bir yedeği olmalıdır.** Kaybolursa kurulu BOHCA'lar yeni
+  sürümleri tanımaz ve herkesin elle yeniden kurması gerekir.
+
+Yayınlarken GitHub sürümünün etiketi `v<sürüm>` olmalı, `dist\` içindeki beş dosyanın hepsi
+eklenmeli ve sürüm "pre-release" işaretlenmemelidir; BOHCA yalnızca GitHub'ın "latest"
+saydığı sürüme bakar. GitHub'daki Package iş akışında anahtar yoktur, onun dosyaları
+güncelleme duyurmaz.
+
+Güncellemeyi yayınlamadan denemek için geliştirme derlemesi, `BOHCA_TEST_UPDATE_SERVER` ve
+`BOHCA_TEST_UPDATE_KEY` değişkenleriyle bir deneme sunucusuna yönlendirilebilir. Sürüm
+derlemesinde bu değişkenler yoktur.
