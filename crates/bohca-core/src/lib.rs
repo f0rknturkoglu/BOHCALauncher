@@ -7,6 +7,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 pub use uuid::Uuid;
+pub mod collections;
 pub mod display;
 pub mod i18n;
 pub mod identity;
@@ -1071,6 +1072,7 @@ pub struct Settings {
     pub steam_id: String,
     pub itch_client_id: String,
     pub saved_filters: Vec<SavedFilter>,
+    pub smart_collections: Vec<collections::SmartCollection>,
     pub frame_rate: FrameRate,
     pub jobs_paused: bool,
     pub cache_limit_mib: u64,
@@ -1102,6 +1104,7 @@ impl Default for Settings {
             steam_id: String::new(),
             itch_client_id: String::new(),
             saved_filters: vec![],
+            smart_collections: vec![],
             frame_rate: FrameRate::default(),
             jobs_paused: false,
             cache_limit_mib: 1024,

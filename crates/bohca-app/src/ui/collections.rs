@@ -5,7 +5,7 @@ use crate::ui::{
     assets::Icon,
     cards::title_tint,
     components::{
-        accordion_header, btn_compact, btn_icon, btn_standard, icon_svg, segment, segmented,
+        accordion_header, btn_compact, btn_icon, btn_standard, icon_svg, segment, segmented, tip,
     },
     state::Surface,
     theme::{
@@ -128,6 +128,61 @@ impl BohcaApp {
             panel = panel.child(self.tag_row(theme, &tag, count, selected, cx));
         }
 
+        panel = panel.child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .pt(px(22.0))
+                .pb(px(6.0))
+                .pl(SPACE_3)
+                .child(panel_heading(theme, t!("smart.smart_collections")))
+                .child(
+                    btn_icon("smart-new", theme, Icon::Plus, 28.0, false)
+                        .tooltip(tip(t!("smart.new_smart_collection")))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.new_smart(Vec::new(), cx);
+                        })),
+                ),
+        );
+        if self.settings.smart_collections.is_empty() {
+            panel = panel.child(
+                div()
+                    .px(SPACE_3)
+                    .text_size(TEXT_SM)
+                    .line_height(px(18.0))
+                    .text_color(theme.text_muted)
+                    .child(t!("smart.they_fill_themselves")),
+            );
+        }
+        let shown = self.filters.smart.as_ref().map(|smart| smart.id);
+        for (at, smart) in self.settings.smart_collections.iter().enumerate() {
+            let id = smart.id;
+            let selected = shown == Some(id);
+            panel = panel.child(
+                panel_row(
+                    ("smart", id as usize),
+                    theme,
+                    Icon::Filter,
+                    smart.name.clone(),
+                    self.smart_counts.get(at).copied(),
+                    selected,
+                )
+                .when(selected, |d| {
+                    d.child(
+                        btn_icon("smart-edit", theme, Icon::Edit, 26.0, false)
+                            .tooltip(tip(t!("smart.edit_rules")))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.edit_smart_by_id(id, cx);
+                            })),
+                    )
+                })
+                .on_click(cx.listener(move |this, _, _, cx| this.open_smart(id, cx))),
+            );
+        }
+
         panel = panel.child(div().h(px(14.0)).flex_shrink_0()).child(
             accordion_header(
                 "collections-more",
@@ -235,7 +290,8 @@ impl BohcaApp {
         icon: Icon,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let selected = self.preset == preset && self.filters.tag.is_empty();
+        let selected =
+            self.preset == preset && self.filters.tag.is_empty() && self.filters.smart.is_none();
         panel_row(
             ("collection", preset as usize),
             theme,
@@ -246,7 +302,7 @@ impl BohcaApp {
         )
         .on_click(cx.listener(move |this, _, _, cx| {
             this.preset = preset;
-            this.filters.tag.clear();
+            this.filters.leave_collection();
             this.refilter();
             cx.notify();
         }))
@@ -273,6 +329,7 @@ impl BohcaApp {
             if this.filters.tag == owned {
                 this.filters.tag.clear();
             } else {
+                this.filters.leave_collection();
                 this.filters.tag = owned.clone();
                 this.preset = Preset::All;
             }

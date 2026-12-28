@@ -651,7 +651,21 @@ impl BohcaApp {
                     ),
             )
             .when(self.filters.is_active(), |d| {
+                let shown = self.filters.smart.as_ref().map(|smart| smart.id);
+                let (label, icon) = if shown.is_some() {
+                    (t!("smart.edit_rules"), Icon::Edit)
+                } else {
+                    (t!("smart.keep_as_smart_collection"), Icon::Plus)
+                };
                 d.child(
+                    btn_compact("flt-smart", theme, label, Some(icon), false).on_click(
+                        cx.listener(move |this, _, _, cx| match shown {
+                            Some(id) => this.edit_smart_by_id(id, cx),
+                            None => this.new_smart_from_filters(cx),
+                        }),
+                    ),
+                )
+                .child(
                     btn_compact("flt-reset-all", theme, t!("library.reset_all"), None, false)
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.filters.reset();
@@ -842,6 +856,8 @@ impl BohcaApp {
                                         let new_name =
                                             this.tag_new_input.read(cx).text().trim().to_string();
                                         if !this.tag_old.is_empty() && !new_name.is_empty() {
+                                            let old = this.tag_old.clone();
+                                            this.rename_tag_in_smart(&old, &new_name);
                                             this.send(Command::RenameTag {
                                                 old: this.tag_old.clone(),
                                                 new: Some(new_name),

@@ -15,6 +15,7 @@ mod palette;
 mod quick_view;
 mod settings;
 mod shell;
+mod smart;
 mod sources;
 pub mod state;
 mod stats;
@@ -150,7 +151,7 @@ pub struct BohcaApp {
     palette_input: Entity<TextInput>,
     palette: Option<palette::Palette>,
     /// What had the keyboard before the palette opened.
-    palette_return: Option<FocusHandle>,
+    focus_next: Option<FocusHandle>,
     filters: LibraryFilters,
     preset: Preset,
     sort_by: SortBy,
@@ -178,6 +179,10 @@ pub struct BohcaApp {
     last_grid_cols: usize,
     show_new_collection: bool,
     new_collection_input: Entity<TextInput>,
+    smart_name_input: Entity<TextInput>,
+    smart_editor: Option<smart::SmartEditor>,
+    /// Games in each smart collection, in the order of the settings.
+    smart_counts: Vec<usize>,
     more_collections_open: bool,
     saved_views_open: bool,
     collections_open: bool,
@@ -196,6 +201,9 @@ pub struct BohcaApp {
     // Details view local UI state
     details_scroll_handle: ScrollHandle,
     filmstrip_scroll_handle: ScrollHandle,
+    tabs_scroll: ScrollHandle,
+    /// The library tab last brought into view, and whether the panel was open.
+    tab_in_view: std::cell::Cell<(usize, bool)>,
     details_desc_expanded: bool,
     detail_tab: details::DetailTab,
     /// Game shown in the library side panel.
@@ -411,6 +419,14 @@ impl BohcaApp {
                 let _ = weak.update(cx, |app, cx| {
                     app.commit_new_collection(window, cx);
                 });
+            })
+        });
+
+        let weak_smart = cx.entity().downgrade();
+        let smart_name_input = cx.new(move |cx| {
+            let weak = weak_smart.clone();
+            TextInput::new(cx, "app.collection_name").on_submit(move |_, _, cx| {
+                let _ = weak.update(cx, |app, cx| app.save_smart(cx));
             })
         });
 
@@ -676,7 +692,7 @@ impl BohcaApp {
             search_input,
             palette_input,
             palette: None,
-            palette_return: None,
+            focus_next: None,
             filters: LibraryFilters::default(),
             preset: Preset::All,
             sort_by: SortBy::default(),
@@ -701,6 +717,9 @@ impl BohcaApp {
             last_grid_cols: 4,
             show_new_collection: false,
             new_collection_input,
+            smart_name_input,
+            smart_editor: None,
+            smart_counts: Vec::new(),
             more_collections_open: false,
             saved_views_open: false,
             collections_open: false,
@@ -717,6 +736,8 @@ impl BohcaApp {
             context_menu: None,
             details_scroll_handle: ScrollHandle::new(),
             filmstrip_scroll_handle: ScrollHandle::new(),
+            tabs_scroll: ScrollHandle::new(),
+            tab_in_view: std::cell::Cell::default(),
             details_desc_expanded: false,
             detail_tab: details::DetailTab::default(),
             quick_view: None,
@@ -918,6 +939,7 @@ impl BohcaApp {
     pub(super) fn refresh_summary(&mut self) {
         self.summary =
             LibrarySummary::compute(&self.data, &self.candidate_games, &self.connection_health);
+        self.refresh_smart();
     }
 
     fn refresh_theme(&mut self, appearance: WindowAppearance, cx: &mut Context<Self>) {
@@ -1311,6 +1333,7 @@ impl BohcaApp {
             || self.details_edit_open
             || self.metadata_editor.is_some()
             || self.completion_edit.is_some()
+            || self.smart_editor.is_some()
             || self.manual.is_some()
             || self.matches.is_some()
             || self.artwork.is_some()
@@ -1482,6 +1505,7 @@ impl BohcaApp {
                         != settings.hide_lower_priority_duplicates;
                     let language_changed = self.settings.language != settings.language;
                     self.settings = settings;
+                    self.refresh_smart();
                     self.refresh_palette();
                     if language_changed {
                         self.show_language();
@@ -1661,6 +1685,8 @@ impl BohcaApp {
         } else if self.job_details.is_some() {
             self.job_details = None;
             cx.notify();
+        } else if self.smart_editor.is_some() {
+            self.close_smart(cx);
         } else if self.completion_edit.is_some() {
             self.completion_edit = None;
             cx.notify();
@@ -1747,6 +1773,7 @@ impl BohcaApp {
                     self.detail_lightbox_index = None;
                     self.job_details = None;
                     self.completion_edit = None;
+                    self.smart_editor = None;
                     self.metadata_editor = None;
                     self.hltb_dialog = None;
                     self.artwork = None;
@@ -1765,8 +1792,8 @@ impl BohcaApp {
                     self.search_input
                         .update(cx, |i, cx| i.set_text(String::new(), cx));
                     self.refilter();
-                } else if !self.filters.tag.is_empty() {
-                    self.filters.tag.clear();
+                } else if !self.filters.tag.is_empty() || self.filters.smart.is_some() {
+                    self.filters.leave_collection();
                     self.refilter();
                 }
             }
@@ -1983,7 +2010,7 @@ impl Render for BohcaApp {
         self.images.begin_frame(&self.worker.thumbnails);
         self.poll_gamepad(in_front, cx);
         self.drain_worker_events(Some(window), cx);
-        if let Some(handle) = self.palette_focus_to_restore() {
+        if let Some(handle) = self.take_focus_next() {
             window.focus(&handle, cx);
         }
 
@@ -2074,6 +2101,9 @@ impl Render for BohcaApp {
         let completion_edit_el = self
             .render_completion_edit_modal(&theme, cx)
             .map(IntoElement::into_any_element);
+        let smart_el = self
+            .render_smart_editor(&theme, cx)
+            .map(IntoElement::into_any_element);
         let metadata_editor_el = self
             .render_metadata_editor_modal(&theme, cx)
             .map(IntoElement::into_any_element);
@@ -2144,6 +2174,7 @@ impl Render for BohcaApp {
             .children(job_details_el)
             .children(hltb_el)
             .children(completion_edit_el)
+            .children(smart_el)
             .children(metadata_editor_el)
             .children(manual_el)
             .children(matches_el)

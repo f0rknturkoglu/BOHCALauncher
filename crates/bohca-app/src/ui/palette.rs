@@ -49,6 +49,7 @@ enum Action {
     EditDetails,
     AddGame,
     AddWindowsApps,
+    NewSmartCollection,
     SyncStores,
     Offline,
     Downloads,
@@ -66,6 +67,7 @@ enum Target {
     Page(Surface),
     SettingsTab(usize),
     Collection(Preset),
+    Smart(u32),
     /// Looks for the typed text in the library itself, which also searches tags.
     Library(String),
     Do(Action),
@@ -316,7 +318,7 @@ impl BohcaApp {
         };
         palette.show("");
         self.palette = Some(palette);
-        self.palette_return = window.focused(cx);
+        self.focus_next = window.focused(cx);
         self.palette_input
             .update(cx, |input, cx| input.clear(window, cx));
         let handle = self.palette_input.focus_handle(cx);
@@ -325,11 +327,11 @@ impl BohcaApp {
     }
 
     /// Gives the keyboard back once the palette is gone, however it was closed.
-    pub(super) fn palette_focus_to_restore(&mut self) -> Option<FocusHandle> {
+    pub(super) fn take_focus_next(&mut self) -> Option<FocusHandle> {
         if self.palette.is_some() {
             return None;
         }
-        self.palette_return.take()
+        self.focus_next.take()
     }
 
     pub(super) fn type_in_palette(&mut self, typed: &str, cx: &mut Context<Self>) {
@@ -484,6 +486,16 @@ impl BohcaApp {
                 also,
             );
         }
+        for smart in &self.settings.smart_collections {
+            add(
+                Group::Pages,
+                Target::Smart(smart.id),
+                Icon::Filter,
+                smart.name.clone().into(),
+                say("common.library"),
+                say("palette.smart_collection_rules"),
+            );
+        }
         add(
             Group::Pages,
             Target::Page(Surface::Settings),
@@ -533,6 +545,12 @@ impl BohcaApp {
             Icon::Plus,
             say("palette.add_installed_windows_apps"),
             say("palette.xbox_microsoft_store_new"),
+        );
+        act(
+            Action::NewSmartCollection,
+            Icon::Plus,
+            say("smart.new_smart_collection"),
+            say("palette.smart_collection_rules"),
         );
         act(
             Action::SyncStores,
@@ -631,7 +649,7 @@ impl BohcaApp {
         };
         self.palette = None;
         // The field that had the keyboard may belong to the page being left.
-        self.palette_return = Some(self.focus_handle.clone());
+        self.focus_next = Some(self.focus_handle.clone());
         match row.target {
             Target::Game(id) => {
                 let ready = self.card_meta.iter().any(|m| m.id == id && m.launchable);
@@ -647,6 +665,7 @@ impl BohcaApp {
                 self.go_to(Surface::Settings, cx);
             }
             Target::Collection(preset) => self.open_preset(preset, cx),
+            Target::Smart(id) => self.open_smart(id, cx),
             Target::Library(typed) => {
                 self.open_preset(Preset::All, cx);
                 self.query.clone_from(&typed);
@@ -672,6 +691,7 @@ impl BohcaApp {
             Action::EditDetails => self.open_edit_game(cx),
             Action::AddGame => self.send(Command::PickExecutable(None)),
             Action::AddWindowsApps => self.send(Command::Packages),
+            Action::NewSmartCollection => self.new_smart(Vec::new(), cx),
             Action::SyncStores => self.sync_all_stores(cx),
             Action::Offline => {
                 self.settings.offline = !self.settings.offline;

@@ -650,7 +650,7 @@ impl BohcaApp {
             (Preset::Recent, t!("quick_view.recent"), Icon::Clock),
             (Preset::Unplayed, t!("common.unplayed"), Icon::Play),
         ];
-        let tag_active = !self.filters.tag.is_empty();
+        let tag_active = !self.filters.tag.is_empty() || self.filters.smart.is_some();
         // Narrow windows scroll the tabs sideways, so the covers never move down.
         let mut row = div()
             .id("collection-tabs")
@@ -659,13 +659,18 @@ impl BohcaApp {
             .flex_1()
             .min_w_0()
             .overflow_x_scroll()
+            .track_scroll(&self.tabs_scroll)
             .items_center()
             .gap(px(4.0));
+        let mut count = 0;
+        let mut chosen = 0;
         if !tabs.iter().any(|(preset, _, _)| *preset == self.preset) {
             tabs.push((self.preset, self.preset.label(), Icon::Collections));
         }
         for (preset, label, icon) in tabs {
             let selected = !tag_active && self.preset == preset;
+            chosen = if selected { count } else { chosen };
+            count += 1;
             row = row.child(
                 collection_tab(
                     ("collection-tab", preset as usize),
@@ -677,19 +682,43 @@ impl BohcaApp {
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.preset = preset;
-                    this.filters.tag.clear();
+                    this.filters.leave_collection();
                     this.refilter();
                     cx.notify();
                 })),
             );
         }
+        let shown = self.filters.smart.as_ref().map(|smart| smart.id);
+        for (at, smart) in self.settings.smart_collections.iter().enumerate() {
+            let selected = shown == Some(smart.id);
+            // The rest is one click away in the panel.
+            if at >= 4 && !selected {
+                continue;
+            }
+            let id = smart.id;
+            chosen = if selected { count } else { chosen };
+            count += 1;
+            row = row.child(
+                collection_tab(
+                    ("smart-tab", id as usize),
+                    theme,
+                    &smart.name,
+                    (!compact).then_some(Icon::Filter),
+                    self.smart_counts.get(at).copied().unwrap_or(0),
+                    selected,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| this.open_smart(id, cx))),
+            );
+        }
         let mut tags: Vec<&String> = self.known_tags.iter().take(4).collect();
-        if tag_active && !tags.contains(&&self.filters.tag) {
+        if !self.filters.tag.is_empty() && !tags.contains(&&self.filters.tag) {
             tags.push(&self.filters.tag);
         }
         for tag in tags {
             let selected = self.filters.tag == *tag;
             let target = tag.clone();
+            chosen = if selected { count } else { chosen };
+            count += 1;
             row = row.child(
                 collection_tab(
                     SharedString::from(format!("collection-tab-{tag}")),
@@ -701,11 +730,17 @@ impl BohcaApp {
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.preset = Preset::All;
+                    this.filters.leave_collection();
                     this.filters.tag = target.clone();
                     this.refilter();
                     cx.notify();
                 })),
             );
+        }
+        // Only when the choice or the room changes, so the tabs can still be scrolled by hand.
+        let in_view = (chosen, self.collections_open);
+        if self.tab_in_view.replace(in_view) != in_view {
+            self.tabs_scroll.scroll_to_item(chosen);
         }
         row
     }

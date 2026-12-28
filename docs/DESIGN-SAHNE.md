@@ -12,7 +12,7 @@ history.
 | Command palette | `ui/palette.rs` | Ctrl+K. One field and one list over the dimmed page: games with their icon and store, then pages and actions |
 | Title bar | `ui/shell.rs` | Transparent, floats over content. Search, offline or paused state, activity bell, window controls |
 | Home | `ui/home.rs` | Full-width stage for one game, paged shelves, then the whole library as a grid |
-| Library | `ui/library.rs`, `ui/collections.rs` | Collections panel, store segments, filters, sorting, density, grid or list |
+| Library | `ui/library.rs`, `ui/collections.rs`, `ui/smart.rs` | Collections panel, smart collection dialog, store segments, filters, sorting, density, grid or list |
 | Details | `ui/details/` | Full-bleed hero, facts, reading column and secondary column. List mode docks the game list beside it |
 | Activity | `ui/shell.rs`, `ui/notifications.rs` | A dock appears only while work is running. There is no status bar |
 

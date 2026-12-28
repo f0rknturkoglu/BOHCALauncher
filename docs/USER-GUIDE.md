@@ -118,7 +118,19 @@ favorites, and save current queries/presets as named views in Settings. Click a
 game to show it in a side panel, and choose **Open game page** there for the rest.
 When the window is too narrow for the panel, a click opens the game page. Clicking
 the shown game twice launches its preferred profile. The stack icon beside the tabs
-opens the collections panel. Multiple copies
+opens the collections panel.
+
+**Smart collections** in that panel fill themselves. Press **+**, give a name and add
+rules, such as "Time to beat: at most 10 hours" and "Played: Never played". Choose whether a game has
+to fit all rules or any one of them; the dialog shows which games fit while you change
+the rules. Rules can look at the store, tags, genre, installation, favorites, playtime,
+last played, time to beat and your rating. A game without a known time to beat or rating
+fits neither "at least" nor "at most". The pencil beside the chosen collection changes or
+deletes it; games are never deleted with it. **Keep as smart collection** in the filter
+panel starts one from the current filters. The first four are also tabs above the
+library, and Ctrl+K finds all of them by name.
+
+Multiple copies
 have separate source badges and launch targets. Context menus offer common actions.
 
 ## Synchronization and identity review

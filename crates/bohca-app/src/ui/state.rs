@@ -3,6 +3,7 @@ use bohca_core::t;
 use bohca_core::{
     ArtworkCandidate, ArtworkKind, CatalogRecord, CompletionStyle, ConnectionHealth,
     ConnectionStatus, Game, LaunchAvailability, Preset, Source,
+    collections::SmartCollection,
     search::{Search, SearchKey},
 };
 use bohca_metadata::{ProviderMatch, hltb::HltbMatch};
@@ -84,6 +85,8 @@ pub struct LibraryFilters {
     pub tag: String,
     pub favorite: bool,
     pub minimum_rating: u8,
+    /// The smart collection that is shown.
+    pub smart: Option<SmartCollection>,
 }
 
 impl LibraryFilters {
@@ -93,22 +96,25 @@ impl LibraryFilters {
             || !self.tag.is_empty()
             || self.favorite
             || self.minimum_rating > 0
+            || self.smart.is_some()
     }
 
     pub fn reset(&mut self) {
         *self = Self::default();
     }
 
-    pub fn accepts(&self, game: &Game) -> bool {
+    /// Leaves the tag or smart collection that is shown, and keeps the other filters.
+    pub fn leave_collection(&mut self) {
+        self.tag.clear();
+        self.smart = None;
+    }
+
+    pub fn accepts(&self, game: &Game, now: i64) -> bool {
         source_install_matches(game, self.source, self.installed)
             && (self.tag.is_empty() || game.tags.contains(&self.tag))
             && (!self.favorite || game.favorite)
-            && (self.minimum_rating == 0
-                || game
-                    .metadata
-                    .get("user_rating")
-                    .and_then(|v| v.parse::<u8>().ok())
-                    .is_some_and(|v| v >= self.minimum_rating))
+            && (self.minimum_rating == 0 || game.rating().is_some_and(|v| v >= self.minimum_rating))
+            && (self.smart.as_ref()).is_none_or(|smart| smart.accepts(game, now))
     }
 }
 
@@ -564,12 +570,15 @@ impl CardMeta {
     }
 }
 
-pub fn format_relative_time(ts: i64) -> String {
-    let now = std::time::SystemTime::now()
+pub fn unix_now() -> i64 {
+    std::time::SystemTime::now()
         .duration_since(std::time::SystemTime::UNIX_EPOCH)
         .unwrap_or_default()
-        .as_secs() as i64;
-    let diff = (now - ts).max(0);
+        .as_secs() as i64
+}
+
+pub fn format_relative_time(ts: i64) -> String {
+    let diff = (unix_now() - ts).max(0);
     if diff < 60 {
         t!("state.just_now").into()
     } else if diff < 3600 {
@@ -677,15 +686,7 @@ pub fn build_card_meta(data: &LibraryData) -> Vec<CardMeta> {
                         && data.launch_states.get(&p.id) == Some(&LaunchAvailability::Ready)
                 }),
             last_played: g.last_played,
-            playtime_minutes: {
-                let imported = g
-                    .records
-                    .iter()
-                    .filter_map(|r| r.imported_playtime_seconds)
-                    .max()
-                    .unwrap_or(0);
-                g.observed_seconds.max(imported) / 60
-            },
+            playtime_minutes: g.playtime_seconds() / 60,
             thumbnail: g.thumbnail.clone(),
             icon: g
                 .assets
@@ -718,38 +719,24 @@ pub struct FilterCriteria<'a> {
 }
 
 pub fn game_playtime(game: &Game) -> i64 {
-    let imported = game
-        .records
-        .iter()
-        .filter_map(|r| r.imported_playtime_seconds)
-        .max()
-        .unwrap_or(0);
-    game.observed_seconds.max(imported)
+    game.playtime_seconds()
 }
 
-fn game_rating(game: &Game) -> u8 {
-    game.metadata
-        .get("user_rating")
-        .and_then(|v| v.parse::<u8>().ok())
-        .unwrap_or(0)
-}
-
+/// Games without a known time come last.
 pub fn game_main_hltb_secs(game: &Game) -> i64 {
-    game.completion_times
-        .iter()
-        .find(|t| t.style == CompletionStyle::MainStory && t.seconds > 0)
-        .map_or(i64::MAX, |t| t.seconds)
+    game.main_story_seconds().unwrap_or(i64::MAX)
 }
 
 pub fn compute_filtered_indices(data: &LibraryData, criteria: &FilterCriteria<'_>) -> FilterResult {
     let search = Search::new(criteria.query, criteria.search_keys.iter());
+    let now = unix_now();
     let mut indices: Vec<usize> = data
         .games
         .iter()
         .enumerate()
         .filter(|(i, g)| {
             criteria.preset.accepts(g)
-                && criteria.filters.accepts(g)
+                && criteria.filters.accepts(g, now)
                 && (criteria.preset != Preset::DuplicateCandidates
                     || criteria.candidate_games.contains(&g.id))
                 && (criteria.query.is_empty()
@@ -774,7 +761,7 @@ pub fn compute_filtered_indices(data: &LibraryData, criteria: &FilterCriteria<'_
             SortBy::Title => ga.sort_title.cmp(&gb.sort_title),
             SortBy::RecentlyPlayed => gb.last_played.cmp(&ga.last_played),
             SortBy::MostPlayed => game_playtime(gb).cmp(&game_playtime(ga)),
-            SortBy::HighestRated => game_rating(gb).cmp(&game_rating(ga)),
+            SortBy::HighestRated => gb.rating().cmp(&ga.rating()),
             SortBy::ShortestHltb => game_main_hltb_secs(ga).cmp(&game_main_hltb_secs(gb)),
         };
         let ordered = if criteria.sort_ascending != (effective_sort == SortBy::Title) {
