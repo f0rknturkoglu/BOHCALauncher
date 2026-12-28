@@ -1,14 +1,17 @@
 //! Tells whether somebody is using the PC, and how long it has been awake.
-use crate::gamepad::controller_in_use;
+use crate::gamepad::{controller_in_use, has_silent_controller};
 use std::time::{Duration, Instant};
 
 /// Asking for a controller that is not plugged in is slow, so new ones are looked for rarely.
 const FIND_CONTROLLERS_EVERY: Duration = Duration::from_secs(10);
 
 /// Notices keyboard, mouse and Xbox-compatible controller input. It never sees which key.
+/// Other controllers tell only the program in front what they do, so while one is connected,
+/// play is not called idle.
 #[derive(Default)]
 pub struct InputWatch {
     controllers: [bool; 4],
+    silent: bool,
     searched: Option<Instant>,
 }
 
@@ -27,8 +30,9 @@ impl InputWatch {
             .is_none_or(|t| t.elapsed() >= FIND_CONTROLLERS_EVERY);
         if search {
             self.searched = Some(Instant::now());
+            self.silent = has_silent_controller();
         }
-        let mut touched = false;
+        let mut touched = self.silent;
         for (index, connected) in (0u32..).zip(&mut self.controllers) {
             if *connected || search {
                 let state = controller_in_use(index);

@@ -116,6 +116,20 @@ impl BohcaApp {
         }
     }
 
+    /// How far a game is, for its first copy. Asks for it when it is not known yet.
+    pub(super) fn achievement_progress(&mut self, game: &str) -> Option<Progress> {
+        match &self.achievements.game {
+            Some((id, sets)) if id == game => (sets.first())
+                .map(AchievementSet::progress)
+                .filter(|progress| progress.total > 0),
+            _ => {
+                self.achievements.start(game);
+                self.send(Command::Achievements(Some(game.to_owned())));
+                None
+            }
+        }
+    }
+
     fn achievement_icon(
         &mut self,
         achievement: &Achievement,

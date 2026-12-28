@@ -53,6 +53,8 @@ pub enum Event {
         error: Option<String>,
     },
     Storage(platform::StorageContext),
+    /// The games that run now, by their ids.
+    Playing(Vec<String>),
     /// Whether Windows starts this copy of BOHCA at sign-in.
     StartsWithWindows(bool),
     Update(updates::State),
@@ -1074,6 +1076,9 @@ async fn run(
         if shutdown.load(Ordering::Relaxed) {
             break;
         }
+        if let Some(playing) = sessions.news() {
+            emit(&events, &ctx, Event::Playing(playing));
+        }
         tokio::select! {
                     command=commands.recv()=>{
                         let Some(command)=command else {break};
@@ -1430,7 +1435,7 @@ async fn run(
                                 },
                                 Command::ApproveMatch{game,provider,id,kind}=>{
                                     db.approve_identity(&game,&provider,&id.to_string())?;
-                                    if provider=="steamgriddb" {let key=secret("steamgriddb")?;let client=providers.clone();let permit=network.clone();tasks.spawn(async move{let _permit=permit.acquire_owned().await;Task::Artwork{game,kind,result:client.sgdb_assets(&key,&id.to_string(),false,kind).await}});}
+                                    if provider=="steamgriddb" {let key=secret("steamgriddb")?;let client=providers.clone();let permit=network.clone();tasks.spawn(async move{let _permit=permit.acquire_owned().await;Task::Artwork{game,kind,result:client.sgdb_choices(&key,&id.to_string(),kind).await}});}
                                     else {db.enqueue(&game,&provider)?;}
                                 },
                                 Command::ChooseArtwork{game,url,kind}=>{for job in db.jobs()?.into_iter().filter(|j|j.game_id==game && j.asset_kind==kind && j.provider=="steamgriddb"){if let Some((_,handle))=jobs.remove(&job.id){handle.abort();}db.cancel_job(job.id)?;}db.enqueue_asset(&game,"steamgriddb",kind,Some(&url))?;},

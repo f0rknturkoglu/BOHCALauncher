@@ -541,6 +541,13 @@ impl BohcaApp {
                         )
                     })
                     .children(self.render_update_button(theme, cx))
+                    .child(
+                        btn_icon("titlebar-couch", theme, Icon::Television, 38.0, false)
+                            .named(t!("couch.open_mode"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.toggle_couch(window, cx);
+                            })),
+                    )
                     .child(bell),
             )
             .child(

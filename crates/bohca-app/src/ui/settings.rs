@@ -1241,6 +1241,58 @@ impl BohcaApp {
                 )
                 .child(row)
         };
+        let couch = section_group(theme, t!("couch.mode"), t!("couch.mode_note"))
+            .child(
+                div().flex().child(
+                    btn_standard(
+                        "open-couch",
+                        theme,
+                        t!("couch.open_mode"),
+                        Some(Icon::Television),
+                        false,
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_couch(window, cx))),
+                ),
+            )
+            .child(
+                checkbox(
+                    "set-couch-start",
+                    theme,
+                    t!("couch.open_at_start"),
+                    self.settings.couch_at_start,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.settings.couch_at_start = !this.settings.couch_at_start;
+                    this.send(Command::Settings(this.settings.clone()));
+                    cx.notify();
+                })),
+            )
+            .child(
+                checkbox(
+                    "set-couch-sounds",
+                    theme,
+                    t!("couch.play_sounds"),
+                    self.settings.couch_sounds,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.settings.couch_sounds = !this.settings.couch_sounds;
+                    this.send(Command::Settings(this.settings.clone()));
+                    cx.notify();
+                })),
+            )
+            .child(
+                checkbox(
+                    "set-animated-covers",
+                    theme,
+                    t!("couch.animated_covers"),
+                    self.settings.animated_covers,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.settings.animated_covers = !this.settings.animated_covers;
+                    this.send(Command::Settings(this.settings.clone()));
+                    cx.notify();
+                })),
+            );
         let accessibility = section_group(
             theme,
             t!("settings.accessibility"),
@@ -1523,6 +1575,7 @@ impl BohcaApp {
             .gap(SPACE_4)
             .child(language)
             .child(appearance)
+            .child(couch)
             .child(accessibility)
             .child(connectivity)
             .child(self.render_update_settings(theme, cx))

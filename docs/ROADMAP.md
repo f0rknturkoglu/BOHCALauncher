@@ -214,14 +214,16 @@ above has Steam files with achievements for only one game.*
 
 | # | Step | Size | Notes |
 | --- | --- | :-: | --- |
-| 4.1 | Fullscreen console layout | L | Extends Sahne; opens with F11 or the controller |
-| 4.2 | All controllers | M | Today only XInput is read. Add PlayStation and generic pads, hot-plugging and matching button icons |
-| 4.3 | On-screen keyboard | M | |
-| 4.4 | System menu | S | Volume, sleep, restart, shut down; destructive items need holding |
-| 4.5 | Animated covers and sound cues | M | Must stay inside the performance budget; off on battery |
+| 4.1 | ✅ Fullscreen console layout | L | Opens with F11, the View, Share or minus button, `--couch` or at every start. Sections for recent, installed, favorite and all games, a page for each game, and the search for installed games on first run |
+| 4.2 | ✅ All controllers | M | All four XInput places, and everything else through Windows.Gaming.Input. Connected and removed at any time; the icons follow the controller used last. **Not yet tried with a real controller** |
+| 4.3 | ✅ On-screen keyboard | M | In the search of couch mode, with Turkish letters in Turkish. Other text fields still need a real keyboard |
+| 4.4 | ✅ System menu | S | Volume, sleep, restart, shut down; the last two need holding for 1.3 s |
+| 4.5 | ✅ Animated covers and sound cues | M | Only the chosen cover moves, at most 24 MB of pictures; never on battery, with less motion or while the window is not in front |
 
 **Exit check:** first run, finding, launching and leaving a game all work without
-touching a keyboard, with an Xbox and a PlayStation controller.
+touching a keyboard, with an Xbox and a PlayStation controller. *Still open: it needs
+someone with both controllers. The same steps were tried with the keyboard, which takes the
+same path in the program.*
 
 ### Phase 5 — Install without the store client (1.x)
 

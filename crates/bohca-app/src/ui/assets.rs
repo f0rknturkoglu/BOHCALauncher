@@ -102,6 +102,12 @@ const EMBEDDED: &[(&str, &[u8])] = embedded![
     "icons/lock-simple.svg",
     "icons/magnifying-glass-bold.svg",
     "icons/magnifying-glass.svg",
+    "icons/moon-bold.svg",
+    "icons/moon.svg",
+    "icons/pad-circle.svg",
+    "icons/pad-cross.svg",
+    "icons/pad-square.svg",
+    "icons/pad-triangle.svg",
     "icons/pause-fill.svg",
     "icons/pencil-simple-bold.svg",
     "icons/pencil-simple.svg",
@@ -111,10 +117,14 @@ const EMBEDDED: &[(&str, &[u8])] = embedded![
     "icons/plug.svg",
     "icons/plus-bold.svg",
     "icons/plus.svg",
+    "icons/power-bold.svg",
+    "icons/power.svg",
     "icons/sidebar-simple-bold.svg",
     "icons/sidebar-simple.svg",
     "icons/sliders-horizontal-bold.svg",
     "icons/sliders-horizontal.svg",
+    "icons/speaker-bold.svg",
+    "icons/speaker.svg",
     "icons/squares-four-bold.svg",
     "icons/squares-four.svg",
     "icons/stack-bold.svg",
@@ -122,6 +132,8 @@ const EMBEDDED: &[(&str, &[u8])] = embedded![
     "icons/star-bold.svg",
     "icons/star-fill.svg",
     "icons/star.svg",
+    "icons/television-bold.svg",
+    "icons/television.svg",
     "icons/trophy-bold.svg",
     "icons/trophy-fill.svg",
     "icons/trophy.svg",
@@ -251,6 +263,14 @@ icons! {
     Trophy => "trophy", "trophy-bold";
     Lock => "lock-simple", "lock-simple-bold";
     Picture => "image", "image-bold";
+    PadCross => "pad-cross", "pad-cross";
+    PadCircle => "pad-circle", "pad-circle";
+    PadSquare => "pad-square", "pad-square";
+    PadTriangle => "pad-triangle", "pad-triangle";
+    Volume => "speaker", "speaker-bold";
+    Moon => "moon", "moon-bold";
+    Power => "power", "power-bold";
+    Television => "television", "television-bold";
     WindowMinimize => "window-minimize", "window-minimize";
     WindowMaximize => "window-maximize", "window-maximize";
     WindowRestore => "window-restore", "window-restore";

@@ -1,0 +1,445 @@
+//! What the full-screen mode needs from Windows: the volume, putting the PC to sleep or
+//! turning it off, short sounds, the clock and whether the PC runs on its battery.
+//! Everything that may take a moment happens on a thread of its own.
+use anyhow::{Context, Result};
+use bohca_core::t;
+use std::sync::mpsc;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Volume {
+    pub percent: u8,
+    pub muted: bool,
+}
+
+impl Volume {
+    /// Steps of five from wherever it was. Turning it up or down also ends the silence.
+    pub fn stepped(self, up: bool) -> Self {
+        let percent = if up {
+            (self.percent / 5 * 5 + 5).min(100)
+        } else {
+            self.percent.div_ceil(5).saturating_sub(1) * 5
+        };
+        Self {
+            percent,
+            muted: false,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Power {
+    Sleep,
+    Restart,
+    ShutDown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cue {
+    Move,
+    /// There is nothing further in this direction.
+    Edge,
+    Select,
+    Back,
+    Launch,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Request {
+    ReadVolume,
+    SetVolume(Volume),
+    Power(Power),
+    Play(Cue),
+}
+
+pub enum Reply {
+    /// `None` when the PC has nothing to play sound on.
+    Volume(Option<Volume>),
+    Failed(String),
+}
+
+/// Answers until it is dropped.
+pub struct Console(mpsc::Sender<Request>);
+
+impl Console {
+    pub fn open(reply: impl Fn(Reply) + Send + 'static) -> Result<Self> {
+        let (sender, requests) = mpsc::channel();
+        std::thread::Builder::new()
+            .name("bohca-couch".into())
+            .spawn(move || serve(&requests, &reply))?;
+        Ok(Self(sender))
+    }
+
+    pub fn ask(&self, request: Request) {
+        // The thread only ends together with this.
+        let _ = self.0.send(request);
+    }
+}
+
+fn serve(requests: &mpsc::Receiver<Request>, reply: &dyn Fn(Reply)) {
+    let mut sounds = None;
+    let mut waiting: Option<Request> = None;
+    loop {
+        let Some(request) = waiting.take().or_else(|| requests.recv().ok()) else {
+            return;
+        };
+        let result = match request {
+            Request::ReadVolume => {
+                reply(Reply::Volume(system::volume().ok()));
+                Ok(())
+            }
+            Request::SetVolume(volume) => system::set_volume(volume),
+            Request::Power(power) => system::power(power),
+            Request::Play(cue) => {
+                // Someone who moves fast hears the last step, not a queue of old ones.
+                let mut last = cue;
+                while let Ok(next) = requests.try_recv() {
+                    match next {
+                        Request::Play(cue) => last = cue,
+                        other => {
+                            waiting = Some(other);
+                            break;
+                        }
+                    }
+                }
+                sounds.get_or_insert_with(Sounds::new).play(last);
+                Ok(())
+            }
+        };
+        if let Err(error) = result {
+            reply(Reply::Failed(format!("{error:#}")));
+        }
+    }
+}
+
+const RATE: u32 = 44_100;
+
+/// The sounds, computed once. They are BOHCA's own: a few fading sine tones.
+struct Sounds([Vec<u8>; 5]);
+
+impl Sounds {
+    fn new() -> Self {
+        // Pitch in Hz, start and length in ms, and loudness.
+        Self([
+            wave(&[(880.0, 0, 38, 0.10)]),
+            wave(&[(196.0, 0, 60, 0.10)]),
+            wave(&[(660.0, 0, 70, 0.12), (990.0, 45, 110, 0.12)]),
+            wave(&[(660.0, 0, 60, 0.10), (440.0, 45, 100, 0.10)]),
+            wave(&[
+                (392.0, 0, 240, 0.12),
+                (587.3, 90, 260, 0.12),
+                (784.0, 180, 420, 0.13),
+            ]),
+        ])
+    }
+
+    fn of(&self, cue: Cue) -> &[u8] {
+        let [moved, edge, select, back, launch] = &self.0;
+        match cue {
+            Cue::Move => moved,
+            Cue::Edge => edge,
+            Cue::Select => select,
+            Cue::Back => back,
+            Cue::Launch => launch,
+        }
+    }
+
+    fn play(&self, cue: Cue) {
+        system::play(self.of(cue));
+    }
+}
+
+impl Drop for Sounds {
+    fn drop(&mut self) {
+        // Windows reads the sound from this memory until it has ended.
+        system::silence();
+    }
+}
+
+/// A WAV file with one channel of 16 bits.
+fn wave(tones: &[(f32, u32, u32, f32)]) -> Vec<u8> {
+    let samples = |ms: u32| (RATE * ms / 1000) as usize;
+    let length = (tones.iter())
+        .map(|(_, start, length, _)| samples(start + length))
+        .max()
+        .unwrap_or(0);
+    let mut mixed = vec![0.0f32; length];
+    for &(pitch, start, length, loudness) in tones {
+        let count = samples(length);
+        let place = mixed.iter_mut().skip(samples(start)).take(count);
+        for (n, sample) in place.enumerate() {
+            let along = n as f32 / count as f32;
+            // Without the short rise and the end at zero it would click.
+            let shape = (n as f32 / 90.0).min(1.0) * (1.0 - along).powi(2);
+            let angle = std::f32::consts::TAU * pitch * n as f32 / RATE as f32;
+            *sample += (angle.sin() + 0.25 * (2.0 * angle).sin()) * shape * loudness;
+        }
+    }
+    let size = (length * 2) as u32;
+    let mut file = Vec::with_capacity(44 + length * 2);
+    file.extend_from_slice(b"RIFF");
+    file.extend_from_slice(&(36 + size).to_le_bytes());
+    file.extend_from_slice(b"WAVEfmt ");
+    file.extend_from_slice(&16u32.to_le_bytes());
+    file.extend_from_slice(&1u16.to_le_bytes());
+    file.extend_from_slice(&1u16.to_le_bytes());
+    file.extend_from_slice(&RATE.to_le_bytes());
+    file.extend_from_slice(&(RATE * 2).to_le_bytes());
+    file.extend_from_slice(&2u16.to_le_bytes());
+    file.extend_from_slice(&16u16.to_le_bytes());
+    file.extend_from_slice(b"data");
+    file.extend_from_slice(&size.to_le_bytes());
+    for sample in mixed {
+        let value = (sample.clamp(-1.0, 1.0) * f32::from(i16::MAX)) as i16;
+        file.extend_from_slice(&value.to_le_bytes());
+    }
+    file
+}
+
+/// Hours and minutes of the clock on the wall.
+pub fn local_time() -> (u16, u16) {
+    system::local_time()
+}
+
+/// Whether the PC runs on its battery, or saves power for another reason.
+pub fn saves_power() -> bool {
+    system::saves_power()
+}
+
+#[cfg(windows)]
+mod system {
+    use super::{Context, Power, Result, Volume, t};
+    use anyhow::ensure;
+    use windows::{
+        Win32::{
+            Foundation::{CloseHandle, HANDLE, LUID},
+            Media::Audio::{
+                Endpoints::IAudioEndpointVolume, IMMDeviceEnumerator, MMDeviceEnumerator,
+                PlaySoundW, SND_ASYNC, SND_FLAGS, SND_MEMORY, SND_NODEFAULT, eConsole, eRender,
+            },
+            Security::{
+                AdjustTokenPrivileges, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW,
+                SE_PRIVILEGE_ENABLED, SE_SHUTDOWN_NAME, TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES,
+                TOKEN_QUERY,
+            },
+            System::{
+                Com::{
+                    CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
+                    CoUninitialize,
+                },
+                Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS, SetSuspendState},
+                Shutdown::{EWX_REBOOT, EWX_SHUTDOWN, ExitWindowsEx, SHTDN_REASON_FLAG_PLANNED},
+                SystemInformation::GetLocalTime,
+                Threading::{GetCurrentProcess, OpenProcessToken},
+            },
+        },
+        core::PCWSTR,
+    };
+
+    struct Apartment;
+    impl Apartment {
+        fn new() -> Result<Self> {
+            // SAFETY: balanced by the drop on this same thread.
+            unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.ok()?;
+            Ok(Self)
+        }
+    }
+    impl Drop for Apartment {
+        fn drop(&mut self) {
+            // SAFETY: only exists after a successful `CoInitializeEx` on this thread.
+            unsafe { CoUninitialize() }
+        }
+    }
+
+    /// Runs with the device that plays sound now; it may change at any time.
+    fn with_device<T>(work: impl FnOnce(&IAudioEndpointVolume) -> Result<T>) -> Result<T> {
+        let _apartment = Apartment::new()?;
+        // SAFETY: plain COM calls; every object is released before the apartment ends.
+        let device: IAudioEndpointVolume = unsafe {
+            let all: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+            all.GetDefaultAudioEndpoint(eRender, eConsole)?
+                .Activate(CLSCTX_ALL, None)?
+        };
+        work(&device)
+    }
+
+    pub(super) fn volume() -> Result<Volume> {
+        with_device(|device| {
+            // SAFETY: queries of a live object.
+            let (level, muted) =
+                unsafe { (device.GetMasterVolumeLevelScalar()?, device.GetMute()?) };
+            Ok(Volume {
+                percent: (level * 100.0).round().clamp(0.0, 100.0) as u8,
+                muted: muted.as_bool(),
+            })
+        })
+    }
+
+    pub(super) fn set_volume(volume: Volume) -> Result<()> {
+        with_device(|device| {
+            // SAFETY: a live object, a value between 0 and 1, and no event context.
+            unsafe {
+                device.SetMasterVolumeLevelScalar(
+                    f32::from(volume.percent.min(100)) / 100.0,
+                    std::ptr::null(),
+                )?;
+                device.SetMute(volume.muted, std::ptr::null())?;
+            }
+            Ok(())
+        })
+        .context(t!("couch.the_volume_cannot_be_changed"))
+    }
+
+    pub(super) fn power(power: Power) -> Result<()> {
+        allow_power().context(t!("couch.windows_refused"))?;
+        // Never forced: a program with unsaved work may still ask to wait.
+        // SAFETY: neither call takes pointers.
+        unsafe {
+            match power {
+                Power::Sleep => ensure!(
+                    SetSuspendState(false, false, false),
+                    t!("couch.windows_refused")
+                ),
+                Power::Restart => ExitWindowsEx(EWX_REBOOT, SHTDN_REASON_FLAG_PLANNED)
+                    .context(t!("couch.windows_refused"))?,
+                Power::ShutDown => ExitWindowsEx(EWX_SHUTDOWN, SHTDN_REASON_FLAG_PLANNED)
+                    .context(t!("couch.windows_refused"))?,
+            }
+        }
+        Ok(())
+    }
+
+    struct Token(HANDLE);
+    impl Drop for Token {
+        fn drop(&mut self) {
+            // SAFETY: opened by `allow_power` and closed only here.
+            unsafe {
+                let _ = CloseHandle(self.0);
+            }
+        }
+    }
+
+    /// Everyone at the PC may turn it off, but a program has to say that it wants to.
+    fn allow_power() -> Result<()> {
+        let mut token = HANDLE::default();
+        let mut right = LUID::default();
+        // SAFETY: all pointers are to live local values for the duration of each call.
+        unsafe {
+            OpenProcessToken(
+                GetCurrentProcess(),
+                TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY,
+                &mut token,
+            )?;
+            let token = Token(token);
+            LookupPrivilegeValueW(None, SE_SHUTDOWN_NAME, &mut right)?;
+            let wanted = TOKEN_PRIVILEGES {
+                PrivilegeCount: 1,
+                Privileges: [LUID_AND_ATTRIBUTES {
+                    Luid: right,
+                    Attributes: SE_PRIVILEGE_ENABLED,
+                }],
+            };
+            AdjustTokenPrivileges(token.0, false, Some(&wanted), 0, None, None)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn play(wave: &[u8]) {
+        // SAFETY: with SND_MEMORY the pointer is a WAV file in memory. It belongs to `Sounds`,
+        // which stops the sound before it frees it.
+        unsafe {
+            let _ = PlaySoundW(
+                PCWSTR(wave.as_ptr().cast()),
+                None,
+                SND_MEMORY | SND_ASYNC | SND_NODEFAULT,
+            );
+        }
+    }
+
+    pub(super) fn silence() {
+        // SAFETY: a null sound stops the one that is playing.
+        unsafe {
+            let _ = PlaySoundW(PCWSTR::null(), None, SND_FLAGS(0));
+        }
+    }
+
+    pub(super) fn local_time() -> (u16, u16) {
+        // SAFETY: takes no arguments.
+        let now = unsafe { GetLocalTime() };
+        (now.wHour, now.wMinute)
+    }
+
+    pub(super) fn saves_power() -> bool {
+        let mut status = SYSTEM_POWER_STATUS::default();
+        // SAFETY: `status` is live and writable.
+        let known = unsafe { GetSystemPowerStatus(&mut status) }.is_ok();
+        // 0 means no mains; the flag is Windows' battery saver.
+        known && (status.ACLineStatus == 0 || status.SystemStatusFlag == 1)
+    }
+}
+
+#[cfg(not(windows))]
+mod system {
+    use super::{Power, Result, Volume};
+    pub(super) fn volume() -> Result<Volume> {
+        anyhow::bail!("not on this system")
+    }
+    pub(super) fn set_volume(_: Volume) -> Result<()> {
+        anyhow::bail!("not on this system")
+    }
+    pub(super) fn power(_: Power) -> Result<()> {
+        anyhow::bail!("not on this system")
+    }
+    pub(super) fn play(_: &[u8]) {}
+    pub(super) fn silence() {}
+    pub(super) fn local_time() -> (u16, u16) {
+        (0, 0)
+    }
+    pub(super) fn saves_power() -> bool {
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_volume_moves_in_steps_of_five_and_ends_the_silence() {
+        let at = |percent| Volume {
+            percent,
+            muted: true,
+        };
+        assert_eq!(at(42).stepped(true).percent, 45);
+        assert_eq!(at(42).stepped(false).percent, 40);
+        assert_eq!(at(45).stepped(false).percent, 40);
+        assert_eq!(at(98).stepped(true).percent, 100);
+        assert_eq!(at(3).stepped(false).percent, 0);
+        assert_eq!(at(0).stepped(false).percent, 0);
+        assert!(!at(50).stepped(true).muted);
+    }
+
+    #[test]
+    fn sounds_are_quiet_short_wave_files_that_end_in_silence() {
+        for sound in Sounds::new().0.iter() {
+            assert_eq!(&sound[..4], b"RIFF");
+            let size = u32::from_le_bytes([sound[40], sound[41], sound[42], sound[43]]);
+            assert_eq!(sound.len(), 44 + size as usize);
+            assert!(size > 1000 && size < RATE * 2, "{size}");
+            let (samples, _) = sound[44..].as_chunks::<2>();
+            let loudest = (samples.iter())
+                .map(|s| i16::from_le_bytes(*s).unsigned_abs())
+                .max();
+            assert!(
+                loudest.is_some_and(|l| (1000..12_000).contains(&l)),
+                "{loudest:?}"
+            );
+            assert!((samples.last()).is_some_and(|s| i16::from_le_bytes(*s).abs() < 20));
+        }
+    }
+
+    #[test]
+    fn the_clock_is_a_time_of_day() {
+        let (hour, minute) = local_time();
+        assert!(hour < 24 && minute < 60);
+    }
+}

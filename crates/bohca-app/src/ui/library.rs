@@ -478,6 +478,12 @@ impl BohcaApp {
                         })),
                     ),
             )
+            .child(
+                div()
+                    .text_size(TEXT_SM)
+                    .text_color(theme.text_muted)
+                    .child(t!("couch.open_hint")),
+            )
             .into_any_element()
     }
 

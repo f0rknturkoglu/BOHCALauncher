@@ -7,6 +7,7 @@ pub(crate) mod calendar;
 mod cards;
 mod collections;
 pub mod components;
+mod couch;
 mod details;
 mod edits;
 pub(crate) mod gallery;
@@ -64,8 +65,8 @@ use bohca_core::{
 };
 use bohca_metadata::{GameMediaBundle, cache::CacheReport};
 use bohca_platform_windows::{
-    DataPaths, GamepadAction, GamepadNavigator, LaunchScreen, PackagedApp, StorageContext,
-    SystemThemeInfo, TrayEvent, TrayIcon, query_system_theme,
+    DataPaths, GamepadAction, GamepadNavigator, LaunchScreen, PackagedApp, PadFamily,
+    StorageContext, SystemThemeInfo, TrayEvent, TrayIcon, query_system_theme,
 };
 use gpui::{
     App, Context, Entity, FocusHandle, Focusable, KeyBinding, ListAlignment, ListState,
@@ -106,7 +107,8 @@ actions!(
         PageUp,
         PageDown,
         OpenRinged,
-        RingedMenu
+        RingedMenu,
+        ToggleCouch
     ]
 );
 
@@ -116,9 +118,10 @@ const OUTSIDE_TEXT: &str = "BohcaApp && !TextInput";
 pub fn bind_keys(cx: &mut App) {
     text_input::bind_keys(cx);
     cx.bind_keys([
-        KeyBinding::new("ctrl-f", FocusSearch, None),
-        KeyBinding::new("ctrl-k", OpenPalette, None),
-        KeyBinding::new("escape", DismissOverlay, None),
+        KeyBinding::new("ctrl-f", FocusSearch, Some("BohcaApp")),
+        KeyBinding::new("ctrl-k", OpenPalette, Some("BohcaApp")),
+        KeyBinding::new("escape", DismissOverlay, Some("BohcaApp")),
+        KeyBinding::new("f11", ToggleCouch, None),
         KeyBinding::new("left", PrevMedia, Some("BohcaApp")),
         KeyBinding::new("right", NextMedia, Some("BohcaApp")),
         KeyBinding::new("space", ToggleMediaPlay, Some(OUTSIDE_TEXT)),
@@ -153,6 +156,7 @@ pub struct AppLaunchConfig {
     pub launch_started: Instant,
     pub fps_override: Option<FrameRate>,
     pub start_in_tray: bool,
+    pub start_in_couch: bool,
     pub launch_screen: Option<LaunchScreen>,
 }
 
@@ -374,7 +378,14 @@ pub struct BohcaApp {
     update: UpdateState,
     /// Controllers are only read while BOHCA is in front, never while a game is.
     window_minimized: Arc<AtomicBool>,
-    gamepad_rx: mpsc::Receiver<GamepadAction>,
+    gamepad_rx: mpsc::Receiver<(GamepadAction, PadFamily)>,
+    /// The controller that was used last.
+    pad_family: PadFamily,
+    couch: Option<couch::Couch>,
+    /// Couch mode opens with the next frame.
+    couch_due: bool,
+    /// Games that run now, by their ids.
+    playing: Vec<String>,
     gamepad_stop: Arc<AtomicBool>,
     gamepad_active: bool,
     gamepad_focus_index: Option<usize>,
@@ -410,6 +421,7 @@ impl BohcaApp {
             launch_started,
             fps_override,
             start_in_tray,
+            start_in_couch,
             launch_screen,
         } = config;
 
@@ -603,18 +615,26 @@ impl BohcaApp {
                 .name("bohca-gamepad".into())
                 .spawn(move || {
                     let mut nav = GamepadNavigator::new();
+                    let mut away = false;
                     while !stop_flag.load(Ordering::Relaxed) {
                         if minimized_flag.load(Ordering::Relaxed) {
-                            std::thread::sleep(Duration::from_millis(1000));
+                            away = true;
+                            std::thread::sleep(Duration::from_millis(300));
                             continue;
                         }
-                        if let Some(action) = nav.update() {
-                            if gamepad_tx.send(action).is_err() {
+                        if std::mem::take(&mut away) {
+                            // The button that ended a game must not start the next one.
+                            nav.skip_held();
+                        }
+                        let done = nav.update();
+                        if !done.is_empty() {
+                            let family = nav.family();
+                            if (done.into_iter()).any(|a| gamepad_tx.send((a, family)).is_err()) {
                                 break;
                             }
                             wakeup_gp.notify_one();
                         }
-                        let sleep_ms = if nav.last_state().connected { 32 } else { 1000 };
+                        let sleep_ms = if nav.is_connected() { 24 } else { 1000 };
                         std::thread::sleep(Duration::from_millis(sleep_ms));
                     }
                 });
@@ -910,6 +930,10 @@ impl BohcaApp {
             update: UpdateState::default(),
             window_minimized,
             gamepad_rx,
+            pad_family: PadFamily::default(),
+            couch: None,
+            couch_due: start_in_couch && !start_in_tray,
+            playing: Vec::new(),
             gamepad_stop,
             gamepad_active: false,
             gamepad_focus_index: None,
@@ -946,8 +970,8 @@ impl BohcaApp {
                 }
             }
         }
-        if self.in_tray {
-            // Nothing is drawn now, and a full queue would stop the worker.
+        if self.in_tray || self.couch.is_some() {
+            // Nothing is drawn now, or a game covers it, and a full queue would stop the worker.
             self.drain_worker_events(Some(window), cx);
         }
         cx.notify();
@@ -1092,6 +1116,7 @@ impl BohcaApp {
         )
         .indices;
         self.home = HomeFeed::compute(&self.data, all);
+        self.refresh_couch();
         self.shelf_pages.clear();
         let exists = |id: &Option<String>| {
             id.as_ref()
@@ -1487,6 +1512,7 @@ impl BohcaApp {
                     }
                 }
                 Event::Storage(storage) => self.storage_context = Some(storage),
+                Event::Playing(games) => self.on_playing(games),
                 Event::StartsWithWindows(enabled) => self.starts_with_windows = enabled,
                 Event::Update(state) => self.update = state,
                 Event::MetadataActivity(busy) => self.metadata_busy = busy,
@@ -1597,6 +1623,7 @@ impl BohcaApp {
                     if !self.settings_initialized {
                         self.settings_initialized = true;
                         self.settings_section = if settings.setup_complete { 0 } else { 5 };
+                        self.couch_due |= settings.couch_at_start && !self.in_tray;
                     }
                     let duplicates_changed = self.settings.hide_lower_priority_duplicates
                         != settings.hide_lower_priority_duplicates;
@@ -1861,14 +1888,25 @@ impl BohcaApp {
         }
     }
 
-    fn poll_gamepad(&mut self, in_front: bool, cx: &mut Context<Self>) {
-        while let Ok(action) = self.gamepad_rx.try_recv() {
+    fn poll_gamepad(&mut self, in_front: bool, window: &mut Window, cx: &mut Context<Self>) {
+        while let Ok((action, family)) = self.gamepad_rx.try_recv() {
             // Meant for the game that is being played, not for the window behind it.
             if !in_front {
                 continue;
             }
             self.gamepad_active = true;
-            self.handle_gamepad_action(action, cx);
+            self.pad_family = family;
+            if let Some(couch) = &mut self.couch {
+                let hands = couch::Hands::Pad(family);
+                if std::mem::replace(&mut couch.hands, hands) == couch::Hands::Keys {
+                    bohca_platform_windows::park_pointer(self.native_window);
+                }
+                self.couch_input(action, window, cx);
+            } else if action == GamepadAction::View {
+                self.toggle_couch(window, cx);
+            } else {
+                self.handle_gamepad_action(action, cx);
+            }
         }
     }
 
@@ -1890,6 +1928,17 @@ impl BohcaApp {
             return;
         }
         match action {
+            GamepadAction::Selected | GamepadAction::Menu | GamepadAction::View => {}
+            GamepadAction::PrevPage | GamepadAction::NextPage => {
+                let way = if action == GamepadAction::NextPage {
+                    NavDirection::Down
+                } else {
+                    NavDirection::Up
+                };
+                for _ in 0..3 {
+                    self.handle_gamepad_action(GamepadAction::Navigate(way), cx);
+                }
+            }
             GamepadAction::PrevTab => {
                 self.step_surface(false, cx);
             }
@@ -2151,8 +2200,18 @@ impl Render for BohcaApp {
             return root;
         }
         self.images.begin_frame(&self.worker.thumbnails);
-        self.poll_gamepad(in_front, cx);
+        self.poll_gamepad(in_front, window, cx);
         self.drain_worker_events(Some(window), cx);
+        if std::mem::take(&mut self.couch_due) && self.couch.is_none() {
+            self.toggle_couch(window, cx);
+        }
+        let root = root.on_action(
+            cx.listener(|this, _: &ToggleCouch, window, cx| this.toggle_couch(window, cx)),
+        );
+        if self.couch.is_some() {
+            self.couch_replies();
+            return self.render_couch(root, window, cx);
+        }
         let was = window.focused(cx);
         if let Some(handle) = self.take_focus_next() {
             window.focus(&handle, cx);

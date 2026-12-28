@@ -121,6 +121,56 @@ pub fn show_window(handle: isize) {
     let _ = handle;
 }
 
+/// Puts the window in front of the others, although another program was used last.
+pub fn bring_to_front(handle: isize) {
+    #[cfg(windows)]
+    {
+        use windows::Win32::{
+            Foundation::HWND,
+            UI::{
+                Input::KeyboardAndMouse::{INPUT, INPUT_MOUSE, SendInput},
+                WindowsAndMessaging::{GetForegroundWindow, SetForegroundWindow},
+            },
+        };
+        show_window(handle);
+        let window = HWND(handle as *mut _);
+        // SAFETY: calls that accept any handle, and an input that moves nothing.
+        unsafe {
+            if !SetForegroundWindow(window).as_bool() || GetForegroundWindow() != window {
+                // Windows only lets the program that got the last input do this.
+                let nothing = INPUT {
+                    r#type: INPUT_MOUSE,
+                    ..Default::default()
+                };
+                SendInput(&[nothing], std::mem::size_of::<INPUT>() as i32);
+                let _ = SetForegroundWindow(window);
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = handle;
+}
+
+/// Puts the mouse pointer into the corner of the window, where it covers nothing.
+pub fn park_pointer(handle: isize) {
+    #[cfg(windows)]
+    {
+        use windows::Win32::{
+            Foundation::{HWND, RECT},
+            UI::WindowsAndMessaging::{GetWindowRect, SetCursorPos},
+        };
+        let mut area = RECT::default();
+        // SAFETY: the rectangle is live and writable; any handle is accepted.
+        unsafe {
+            if GetWindowRect(HWND(handle as *mut _), &mut area).is_ok() {
+                let _ = SetCursorPos(area.right - 1, area.bottom - 1);
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = handle;
+}
+
 pub fn window_is_visible(handle: isize) -> bool {
     #[cfg(windows)]
     {

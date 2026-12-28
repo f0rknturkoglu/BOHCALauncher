@@ -42,6 +42,9 @@ no binary release or version tag is implied. See the
   Ubisoft Connect in one place, with the rarest and the nearly complete games. A calendar
   shows every day you played, and your year becomes a picture you can share.
 - **Look back:** screenshots and clips from Steam and the Game Bar, sorted by game and month.
+- **Play from the couch:** F11 or a controller opens a fullscreen view with big covers, an
+  on-screen keyboard and a menu for volume, sleep and shutdown. Xbox, PlayStation and
+  other controllers work, each with its own button icons.
 - **Use it your way:** everything works from the keyboard, with a larger interface, high
   contrast, less motion and names for screen readers.
 - **Use it in English or Turkish:** BOHCA follows the language of Windows, or the one you

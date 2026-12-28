@@ -296,7 +296,8 @@ meanwhile, the time up to BOHCA's last save is kept; it saves every ten seconds.
 After ten minutes without keyboard, mouse or Xbox-compatible controller input, the whole
 pause is noted as idle, for example "21 min idle" under Playtime on the game page. Idle
 time stays part of the playtime. BOHCA only sees that there was input, not what it was.
-Controllers that Windows does not present as an Xbox controller are not noticed.
+While a controller is connected that is not Xbox-compatible, such as one from PlayStation,
+BOHCA cannot tell whether it is used during a game, and notes no idle time.
 
 Not counted: copies whose folder BOHCA does not know, and, when started outside BOHCA,
 games that share one folder, such as Half-Life and Counter-Strike, because the folder
@@ -346,6 +347,43 @@ Under **Settings → General → Accessibility**:
 - **Less motion** stops fades and spinning icons and never starts trailers by itself.
 
 All three follow Windows at first: its text size, contrast themes and animation effects.
+
+## Couch mode
+
+Couch mode shows your library on the whole screen, for a controller and a chair further
+away. Open and close it with **F11**, the screen button in the title bar, the palette
+(Ctrl+K), or on the controller with View, Share or minus. It opens by itself with
+**Settings → General → Couch mode → Open couch mode when BOHCA starts**, or when you start
+`bohca.exe --couch`.
+
+| | Xbox | PlayStation | Keyboard |
+| --- | --- | --- | --- |
+| Move | Stick or directional buttons | Stick or directional buttons | Arrow keys |
+| Choose | A | Cross | Enter |
+| Back | B | Circle | Esc |
+| Favorite | X | Square | F2 |
+| Search | Y | Triangle | F3 |
+| Previous or next section | LB, RB | L1, R1 | Shift+Tab, Tab |
+| Previous or next letter | LT, RT | L2, R2 | Page Up, Page Down |
+| Menu | Menu | Options | F10 |
+| Leave couch mode | View | Share or Create | F11 |
+
+The bottom of the screen always shows the buttons of what you used last. Controllers can be
+connected and removed at any time. Xbox-compatible ones and those that Windows lists as game
+controllers work; on a make that BOHCA does not know, the names of the buttons may be wrong.
+
+Search opens a keyboard on the screen, with Turkish letters when BOHCA speaks Turkish. You
+can also just type on a real one. The menu changes the volume of Windows, and puts the PC to
+sleep, restarts it or shuts it down. The last two need the button held for a moment, so that
+nothing happens by accident.
+
+The cover you rest on moves when you have chosen an animated one for that game: those from
+SteamGridDB are offered in **Edit game** when its key is set up. Covers never move on battery, with
+**Less motion**, or when turned off in the settings. The short sounds can be turned off there or
+in the menu.
+
+Connecting accounts, editing details and the install windows of the stores still need a
+mouse or keyboard.
 
 ## Tray and starting with Windows
 

@@ -6,4 +6,5 @@ Phosphor Icons 2.1.1, unchanged SVGs from the npm package `@phosphor-icons/core`
 `name.svg` is the regular weight, `name-bold.svg` replaces it at 16 px and below, and
 `name-fill.svg` marks the current page and filled states. The `window-*.svg` title bar
 controls are BOHCA's own. `trophy*`, `lock-simple*` and `image*` follow the same icons but
-were drawn again by hand, so they may differ from the originals in small details.
+were drawn again by hand, so they may differ from the originals in small details. `pad-*`,
+`speaker*`, `moon*`, `power*` and `television*` are BOHCA's own, drawn to match.

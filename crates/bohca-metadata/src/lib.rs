@@ -12,6 +12,7 @@ use std::{
 };
 use tokio::sync::Mutex;
 mod achievements;
+pub mod animated;
 pub mod cache;
 pub mod hltb;
 pub mod save_locations;
@@ -153,6 +154,48 @@ impl Providers {
         steam: bool,
         asset: ArtworkKind,
     ) -> Result<Vec<ArtworkCandidate>> {
+        self.sgdb_of_type(key, id, steam, asset, "static").await
+    }
+
+    /// What a person can choose from: also covers that move, after the best still ones.
+    pub async fn sgdb_choices(
+        &self,
+        key: &str,
+        id: &str,
+        asset: ArtworkKind,
+    ) -> Result<Vec<ArtworkCandidate>> {
+        const STILL_FIRST: usize = 6;
+        const MOST_MOVING: usize = 9;
+        let mut choices = self.sgdb_assets(key, id, false, asset).await?;
+        if asset != ArtworkKind::Grid {
+            return Ok(choices);
+        }
+        // The still ones are enough when this fails.
+        let moving = self.sgdb_of_type(key, id, false, asset, "animated").await;
+        let moving = moving.into_iter().flatten().take(MOST_MOVING);
+        let place = STILL_FIRST.min(choices.len());
+        let moving: Vec<_> = moving
+            .map(|mut choice| {
+                choice.label = format!("{} · {}", t!("metadata.animated"), choice.label);
+                // Their small versions are films, which are not pictures.
+                if choice.thumbnail.ends_with(".webm") {
+                    choice.thumbnail.clone_from(&choice.url);
+                }
+                choice
+            })
+            .collect();
+        choices.splice(place..place, moving);
+        Ok(choices)
+    }
+
+    async fn sgdb_of_type(
+        &self,
+        key: &str,
+        id: &str,
+        steam: bool,
+        asset: ArtworkKind,
+        kinds: &str,
+    ) -> Result<Vec<ArtworkCandidate>> {
         ensure!(
             id.parse::<u64>().is_ok(),
             t!("metadata.invalid_provider_game_id")
@@ -164,7 +207,7 @@ impl Providers {
             asset.endpoint()
         ));
         if asset == ArtworkKind::Grid {
-            request = request.query(&[("dimensions", "600x900"), ("types", "static")]);
+            request = request.query(&[("dimensions", "600x900"), ("types", kinds)]);
         } else if asset == ArtworkKind::Hero {
             request = request.query(&[("types", "static")]);
         }

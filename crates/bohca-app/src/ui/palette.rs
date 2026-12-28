@@ -67,6 +67,7 @@ enum Action {
     Theme(ThemeMode),
     Language(Language),
     Activity,
+    Couch,
     Quit,
 }
 
@@ -581,6 +582,12 @@ impl BohcaApp {
             );
         }
         act(
+            Action::Couch,
+            Icon::Television,
+            say("couch.mode"),
+            say("palette.fullscreen_controller"),
+        );
+        act(
             Action::Suggest,
             Icon::Dice,
             say("suggest.what_should_i_play"),
@@ -788,6 +795,7 @@ impl BohcaApp {
             }
             Action::Language(language) => self.choose_language(language.into(), cx),
             Action::Activity => self.notifications_open = true,
+            Action::Couch => self.couch_due = true,
             Action::Quit => {
                 self.keep_notes(cx);
                 self.tray = None;

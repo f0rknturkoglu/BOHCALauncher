@@ -1158,6 +1158,11 @@ pub struct Settings {
     pub interface_size: InterfaceSize,
     pub high_contrast: Assist,
     pub reduce_motion: Assist,
+    /// Open couch mode when BOHCA starts.
+    pub couch_at_start: bool,
+    pub couch_sounds: bool,
+    /// Covers that move, in couch mode and never on battery.
+    pub animated_covers: bool,
     pub grid: bool,
     pub library_sort: listing::SortBy,
     pub library_sort_ascending: bool,
@@ -1200,6 +1205,9 @@ impl Default for Settings {
             interface_size: InterfaceSize::default(),
             high_contrast: Assist::default(),
             reduce_motion: Assist::default(),
+            couch_at_start: false,
+            couch_sounds: true,
+            animated_covers: true,
             grid: true,
             library_sort: listing::SortBy::Title,
             library_sort_ascending: true,

@@ -1,5 +1,15 @@
-//! Native Windows XInput gamepad reader for couch and handheld navigation.
+//! Controllers for couch and handheld navigation. Xbox-compatible ones are read through
+//! XInput, all others through Windows' own list of controllers. Several can be used at once.
 use std::time::{Duration, Instant};
+
+/// Asking XInput for a controller that is not there is slow, so new ones are looked for rarely.
+const LOOK_EVERY: Duration = Duration::from_secs(2);
+const REPEAT_AFTER: Duration = Duration::from_millis(320);
+const REPEAT_EVERY: Duration = Duration::from_millis(95);
+/// Someone who holds a direction this long wants to get far.
+const HURRY_AFTER: Duration = Duration::from_millis(1500);
+const HURRY_EVERY: Duration = Duration::from_millis(45);
+const STICK: f32 = 0.5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NavDirection {
@@ -9,81 +19,91 @@ pub enum NavDirection {
     Right,
 }
 
-#[derive(Clone, Copy, Debug, Default)]
-pub struct GamepadState {
-    pub connected: bool,
-    pub dpad_up: bool,
-    pub dpad_down: bool,
-    pub dpad_left: bool,
-    pub dpad_right: bool,
-    pub a: bool,
-    pub b: bool,
-    pub x: bool,
-    pub y: bool,
-    pub left_shoulder: bool,
-    pub right_shoulder: bool,
-    pub start: bool,
-    pub back: bool,
-    pub thumb_lx: f32,
-    pub thumb_ly: f32,
+/// Which signs are printed on the buttons.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PadFamily {
+    #[default]
+    Xbox,
+    PlayStation,
+    Nintendo,
 }
 
-impl GamepadState {
-    pub fn is_any_input(&self) -> bool {
-        self.dpad_up
-            || self.dpad_down
-            || self.dpad_left
-            || self.dpad_right
-            || self.a
-            || self.b
-            || self.x
-            || self.y
-            || self.left_shoulder
-            || self.right_shoulder
-            || self.start
-            || self.back
-            || self.thumb_lx.abs() > 0.4
-            || self.thumb_ly.abs() > 0.4
-    }
-
-    pub fn raw_direction(&self) -> Option<NavDirection> {
-        if self.dpad_up || self.thumb_ly > 0.5 {
-            Some(NavDirection::Up)
-        } else if self.dpad_down || self.thumb_ly < -0.5 {
-            Some(NavDirection::Down)
-        } else if self.dpad_left || self.thumb_lx < -0.5 {
-            Some(NavDirection::Left)
-        } else if self.dpad_right || self.thumb_lx > 0.5 {
-            Some(NavDirection::Right)
-        } else {
-            None
-        }
-    }
+/// Buttons by what they do in BOHCA, so by their place, except for Nintendo's, where
+/// people confirm with A on the right.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u16)]
+pub enum PadButton {
+    Confirm = 1,
+    Back = 1 << 1,
+    Left = 1 << 2,
+    Top = 1 << 3,
+    LeftShoulder = 1 << 4,
+    RightShoulder = 1 << 5,
+    LeftTrigger = 1 << 6,
+    RightTrigger = 1 << 7,
+    Menu = 1 << 8,
+    View = 1 << 9,
 }
 
-#[derive(Default)]
-pub struct GamepadNavigator {
-    last_state: GamepadState,
-    last_nav: Option<NavDirection>,
-    nav_held_since: Option<Instant>,
-    last_repeat: Option<Instant>,
-    last_a: bool,
-    last_b: bool,
-    last_x: bool,
-    last_y: bool,
-    last_lb: bool,
-    last_rb: bool,
+/// What is held on one controller, or on all of them together.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PadState {
+    buttons: u16,
+    pub direction: Option<NavDirection>,
+    pub family: PadFamily,
+}
+
+impl PadState {
+    pub fn holds(&self, button: PadButton) -> bool {
+        self.buttons & button as u16 != 0
+    }
+
+    fn press(&mut self, button: PadButton) {
+        self.buttons |= button as u16;
+    }
+
+    fn is_used(&self) -> bool {
+        self.buttons != 0 || self.direction.is_some()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GamepadAction {
     Navigate(NavDirection),
-    Select,    // A
-    Back,      // B
-    ToggleFav, // X
-    Search,    // Y
-    PrevTab,   // LB
-    NextTab,   // RB
+    Select,
+    /// The button of `Select` was let go.
+    Selected,
+    Back,
+    ToggleFav,
+    Search,
+    PrevTab,
+    NextTab,
+    PrevPage,
+    NextPage,
+    Menu,
+    View,
+}
+
+const PRESSES: [(PadButton, GamepadAction); 10] = [
+    (PadButton::Confirm, GamepadAction::Select),
+    (PadButton::Back, GamepadAction::Back),
+    (PadButton::Left, GamepadAction::ToggleFav),
+    (PadButton::Top, GamepadAction::Search),
+    (PadButton::LeftShoulder, GamepadAction::PrevTab),
+    (PadButton::RightShoulder, GamepadAction::NextTab),
+    (PadButton::LeftTrigger, GamepadAction::PrevPage),
+    (PadButton::RightTrigger, GamepadAction::NextPage),
+    (PadButton::Menu, GamepadAction::Menu),
+    (PadButton::View, GamepadAction::View),
+];
+
+/// Turns what is held into single steps, and repeats a direction that stays held.
+#[derive(Default)]
+pub struct GamepadNavigator {
+    pads: Pads,
+    before: PadState,
+    held_since: Option<Instant>,
+    repeated: Option<Instant>,
 }
 
 impl GamepadNavigator {
@@ -91,87 +111,148 @@ impl GamepadNavigator {
         Self::default()
     }
 
-    /// Polls XInput controller index 0 and produces single-shot or repeating actions.
-    pub fn update(&mut self) -> Option<GamepadAction> {
-        let current = poll_controller(0);
-        let action = self.process_state(&current);
-        self.last_state = current;
-        action
+    /// Reads all controllers and tells what was done since the last time.
+    pub fn update(&mut self) -> Vec<GamepadAction> {
+        let state = self.pads.read();
+        self.process(state, Instant::now())
     }
 
-    pub fn last_state(&self) -> &GamepadState {
-        &self.last_state
+    pub fn is_connected(&self) -> bool {
+        self.pads.is_connected()
     }
 
-    fn process_state(&mut self, state: &GamepadState) -> Option<GamepadAction> {
-        if !state.connected {
-            return None;
+    /// The signs on the controller that was used last.
+    pub fn family(&self) -> PadFamily {
+        self.before.family
+    }
+
+    /// What is held now was meant for another program.
+    pub fn skip_held(&mut self) {
+        let state = self.pads.read();
+        self.before = PadState {
+            family: self.before.family,
+            ..state
+        };
+        // A direction that stays held does not start to move here either.
+        self.held_since = None;
+    }
+
+    fn process(&mut self, mut state: PadState, now: Instant) -> Vec<GamepadAction> {
+        if !state.is_used() {
+            state.family = self.before.family;
         }
-
-        // Edge detection for action buttons
-        if state.a && !self.last_a {
-            self.last_a = true;
-            return Some(GamepadAction::Select);
-        }
-        self.last_a = state.a;
-
-        if state.b && !self.last_b {
-            self.last_b = true;
-            return Some(GamepadAction::Back);
-        }
-        self.last_b = state.b;
-
-        if state.x && !self.last_x {
-            self.last_x = true;
-            return Some(GamepadAction::ToggleFav);
-        }
-        self.last_x = state.x;
-
-        if state.y && !self.last_y {
-            self.last_y = true;
-            return Some(GamepadAction::Search);
-        }
-        self.last_y = state.y;
-
-        if state.left_shoulder && !self.last_lb {
-            self.last_lb = true;
-            return Some(GamepadAction::PrevTab);
-        }
-        self.last_lb = state.left_shoulder;
-
-        if state.right_shoulder && !self.last_rb {
-            self.last_rb = true;
-            return Some(GamepadAction::NextTab);
-        }
-        self.last_rb = state.right_shoulder;
-
-        // Navigation (D-Pad or Stick) with auto-repeat
-        let dir = state.raw_direction();
-        let now = Instant::now();
-
-        if let Some(d) = dir {
-            if self.last_nav != Some(d) {
-                // Initial press
-                self.last_nav = Some(d);
-                self.nav_held_since = Some(now);
-                self.last_repeat = Some(now);
-                return Some(GamepadAction::Navigate(d));
-            } else if let (Some(held), Some(last_rep)) = (self.nav_held_since, self.last_repeat) {
-                // Held down: wait 250ms for repeat, then repeat every 100ms
-                if held.elapsed() > Duration::from_millis(250)
-                    && last_rep.elapsed() > Duration::from_millis(100)
-                {
-                    self.last_repeat = Some(now);
-                    return Some(GamepadAction::Navigate(d));
-                }
+        let mut done = Vec::new();
+        for (button, action) in PRESSES {
+            if state.holds(button) && !self.before.holds(button) {
+                done.push(action);
             }
-        } else {
-            self.last_nav = None;
-            self.nav_held_since = None;
-            self.last_repeat = None;
         }
+        if self.before.holds(PadButton::Confirm) && !state.holds(PadButton::Confirm) {
+            done.push(GamepadAction::Selected);
+        }
+        if state.direction != self.before.direction {
+            self.held_since = state.direction.map(|_| now);
+            self.repeated = self.held_since;
+            done.extend(state.direction.map(GamepadAction::Navigate));
+        } else if let (Some(direction), Some(since), Some(last)) =
+            (state.direction, self.held_since, self.repeated)
+        {
+            let held = now.duration_since(since);
+            let every = if held > HURRY_AFTER {
+                HURRY_EVERY
+            } else {
+                REPEAT_EVERY
+            };
+            if held > REPEAT_AFTER && now.duration_since(last) >= every {
+                self.repeated = Some(now);
+                done.push(GamepadAction::Navigate(direction));
+            }
+        }
+        self.before = state;
+        done
+    }
+}
 
+/// The controllers that are connected now.
+#[derive(Default)]
+struct Pads {
+    xbox: [bool; 4],
+    #[cfg(windows)]
+    others: Vec<other::Pad>,
+    looked: Option<Instant>,
+}
+
+impl Pads {
+    fn is_connected(&self) -> bool {
+        #[cfg(windows)]
+        let others = !self.others.is_empty();
+        #[cfg(not(windows))]
+        let others = false;
+        others || self.xbox.contains(&true)
+    }
+
+    fn read(&mut self) -> PadState {
+        let look = self.looked.is_none_or(|t| t.elapsed() >= LOOK_EVERY);
+        if look {
+            self.looked = Some(Instant::now());
+            #[cfg(windows)]
+            other::find(&mut self.others);
+        }
+        let mut all = PadState::default();
+        for (index, connected) in (0u32..).zip(&mut self.xbox) {
+            if *connected || look {
+                let state = read_xbox(index);
+                *connected = state.is_some();
+                merge(&mut all, state);
+            }
+        }
+        #[cfg(windows)]
+        for pad in &mut self.others {
+            merge(&mut all, pad.read());
+        }
+        all
+    }
+}
+
+fn merge(all: &mut PadState, one: Option<PadState>) {
+    if let Some(one) = one.filter(PadState::is_used) {
+        all.buttons |= one.buttons;
+        all.direction = all.direction.or(one.direction);
+        all.family = one.family;
+    }
+}
+
+/// The arrows win over the stick, and of the stick the way it is pushed more.
+fn direction(
+    up: bool,
+    down: bool,
+    left: bool,
+    right: bool,
+    x: f32,
+    y: f32,
+) -> Option<NavDirection> {
+    if up {
+        Some(NavDirection::Up)
+    } else if down {
+        Some(NavDirection::Down)
+    } else if left {
+        Some(NavDirection::Left)
+    } else if right {
+        Some(NavDirection::Right)
+    } else if y.abs().max(x.abs()) <= STICK {
         None
+    } else if y.abs() >= x.abs() {
+        Some(if y > 0.0 {
+            NavDirection::Up
+        } else {
+            NavDirection::Down
+        })
+    } else {
+        Some(if x > 0.0 {
+            NavDirection::Right
+        } else {
+            NavDirection::Left
+        })
     }
 }
 
@@ -205,62 +286,424 @@ pub(crate) fn controller_in_use(user_index: u32) -> Option<bool> {
     }
 }
 
-pub fn poll_controller(user_index: u32) -> GamepadState {
+#[cfg(windows)]
+fn read_xbox(index: u32) -> Option<PadState> {
+    use windows::Win32::UI::Input::XboxController::{
+        XINPUT_GAMEPAD_A, XINPUT_GAMEPAD_B, XINPUT_GAMEPAD_BACK, XINPUT_GAMEPAD_DPAD_DOWN,
+        XINPUT_GAMEPAD_DPAD_LEFT, XINPUT_GAMEPAD_DPAD_RIGHT, XINPUT_GAMEPAD_DPAD_UP,
+        XINPUT_GAMEPAD_LEFT_SHOULDER, XINPUT_GAMEPAD_RIGHT_SHOULDER, XINPUT_GAMEPAD_START,
+        XINPUT_GAMEPAD_X, XINPUT_GAMEPAD_Y, XINPUT_STATE, XInputGetState,
+    };
+    const TRIGGER: u8 = 100;
+    let mut state = XINPUT_STATE::default();
+    // SAFETY: `state` is live and writable for the duration of the call.
+    if unsafe { XInputGetState(index, &mut state) } != 0 {
+        return None;
+    }
+    let pad = state.Gamepad;
+    let held = |button| pad.wButtons.contains(button);
+    let mut found = PadState {
+        direction: direction(
+            held(XINPUT_GAMEPAD_DPAD_UP),
+            held(XINPUT_GAMEPAD_DPAD_DOWN),
+            held(XINPUT_GAMEPAD_DPAD_LEFT),
+            held(XINPUT_GAMEPAD_DPAD_RIGHT),
+            f32::from(pad.sThumbLX) / 32767.0,
+            f32::from(pad.sThumbLY) / 32767.0,
+        ),
+        ..Default::default()
+    };
+    for (is_held, button) in [
+        (held(XINPUT_GAMEPAD_A), PadButton::Confirm),
+        (held(XINPUT_GAMEPAD_B), PadButton::Back),
+        (held(XINPUT_GAMEPAD_X), PadButton::Left),
+        (held(XINPUT_GAMEPAD_Y), PadButton::Top),
+        (held(XINPUT_GAMEPAD_LEFT_SHOULDER), PadButton::LeftShoulder),
+        (
+            held(XINPUT_GAMEPAD_RIGHT_SHOULDER),
+            PadButton::RightShoulder,
+        ),
+        (pad.bLeftTrigger > TRIGGER, PadButton::LeftTrigger),
+        (pad.bRightTrigger > TRIGGER, PadButton::RightTrigger),
+        (held(XINPUT_GAMEPAD_START), PadButton::Menu),
+        (held(XINPUT_GAMEPAD_BACK), PadButton::View),
+    ] {
+        if is_held {
+            found.press(button);
+        }
+    }
+    Some(found)
+}
+
+#[cfg(not(windows))]
+fn read_xbox(_: u32) -> Option<PadState> {
+    None
+}
+
+/// Whether a controller is connected that only tells the program in front what it does.
+pub(crate) fn has_silent_controller() -> bool {
     #[cfg(windows)]
     {
-        use windows::Win32::UI::Input::XboxController::{
-            XINPUT_GAMEPAD_A, XINPUT_GAMEPAD_B, XINPUT_GAMEPAD_BACK, XINPUT_GAMEPAD_DPAD_DOWN,
-            XINPUT_GAMEPAD_DPAD_LEFT, XINPUT_GAMEPAD_DPAD_RIGHT, XINPUT_GAMEPAD_DPAD_UP,
-            XINPUT_GAMEPAD_LEFT_SHOULDER, XINPUT_GAMEPAD_RIGHT_SHOULDER, XINPUT_GAMEPAD_START,
-            XINPUT_GAMEPAD_X, XINPUT_GAMEPAD_Y, XINPUT_STATE, XInputGetState,
+        let mut found = Vec::new();
+        other::find(&mut found);
+        !found.is_empty()
+    }
+    #[cfg(not(windows))]
+    false
+}
+
+/// PlayStation, Nintendo and other controllers that XInput does not know.
+#[cfg(windows)]
+mod other {
+    use super::{PadButton, PadFamily, PadState, direction};
+    use windows::Gaming::Input::{
+        GameControllerButtonLabel as Label, GameControllerSwitchPosition as Switch, Gamepad,
+        RawGameController,
+    };
+
+    const SONY: u16 = 0x054c;
+    const NINTENDO: u16 = 0x057e;
+    /// More than any controller has; protects against nonsense from a driver.
+    const MOST: i32 = 128;
+
+    pub(super) struct Pad {
+        controller: RawGameController,
+        family: PadFamily,
+        map: Vec<Option<PadButton>>,
+        buttons: Vec<bool>,
+        switches: Vec<Switch>,
+        axes: Vec<f64>,
+        /// Where the stick was at first. Until it moved, some drivers report a corner.
+        rest: Option<(f64, f64)>,
+        moved: bool,
+    }
+
+    /// Keeps the ones that are still there and adds new ones.
+    pub(super) fn find(pads: &mut Vec<Pad>) {
+        let Ok(list) = RawGameController::RawGameControllers() else {
+            pads.clear();
+            return;
         };
-
-        let mut state = XINPUT_STATE::default();
-        let result = unsafe { XInputGetState(user_index, &mut state) };
-        if result != 0 {
-            return GamepadState::default();
-        }
-
-        let buttons = state.Gamepad.wButtons;
-        let deadzone: u16 = 7849; // XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE
-
-        let lx = state.Gamepad.sThumbLX;
-        let ly = state.Gamepad.sThumbLY;
-
-        let norm_lx = if lx.unsigned_abs() > deadzone {
-            lx as f32 / 32767.0
-        } else {
-            0.0
-        };
-
-        let norm_ly = if ly.unsigned_abs() > deadzone {
-            ly as f32 / 32767.0
-        } else {
-            0.0
-        };
-
-        GamepadState {
-            connected: true,
-            dpad_up: buttons.contains(XINPUT_GAMEPAD_DPAD_UP),
-            dpad_down: buttons.contains(XINPUT_GAMEPAD_DPAD_DOWN),
-            dpad_left: buttons.contains(XINPUT_GAMEPAD_DPAD_LEFT),
-            dpad_right: buttons.contains(XINPUT_GAMEPAD_DPAD_RIGHT),
-            a: buttons.contains(XINPUT_GAMEPAD_A),
-            b: buttons.contains(XINPUT_GAMEPAD_B),
-            x: buttons.contains(XINPUT_GAMEPAD_X),
-            y: buttons.contains(XINPUT_GAMEPAD_Y),
-            left_shoulder: buttons.contains(XINPUT_GAMEPAD_LEFT_SHOULDER),
-            right_shoulder: buttons.contains(XINPUT_GAMEPAD_RIGHT_SHOULDER),
-            start: buttons.contains(XINPUT_GAMEPAD_START),
-            back: buttons.contains(XINPUT_GAMEPAD_BACK),
-            thumb_lx: norm_lx,
-            thumb_ly: norm_ly,
+        let count = list.Size().unwrap_or(0);
+        let now: Vec<_> = (0..count).filter_map(|i| list.GetAt(i).ok()).collect();
+        pads.retain(|pad| now.contains(&pad.controller));
+        for controller in now {
+            // Those that work like an Xbox controller are read through XInput already.
+            if pads.iter().any(|pad| pad.controller == controller)
+                || Gamepad::FromGameController(&controller).is_ok()
+            {
+                continue;
+            }
+            pads.extend(Pad::new(controller));
         }
     }
 
-    #[cfg(not(windows))]
-    {
-        let _ = user_index;
-        GamepadState::default()
+    impl Pad {
+        fn new(controller: RawGameController) -> Option<Self> {
+            let count = |n: windows::core::Result<i32>| {
+                n.ok()
+                    .filter(|n| (0..=MOST).contains(n))
+                    .and_then(|n| usize::try_from(n).ok())
+            };
+            let buttons = count(controller.ButtonCount())?;
+            // Wheels, pedals and media remotes also call themselves controllers.
+            let axes = count(controller.AxisCount())?;
+            let switches = count(controller.SwitchCount())?;
+            if buttons < 4 || (axes < 2 && switches == 0) {
+                return None;
+            }
+            let family = family(controller.HardwareVendorId().unwrap_or(0));
+            let labels: Vec<_> = (0..buttons)
+                .map(|i| {
+                    i32::try_from(i)
+                        .ok()
+                        .and_then(|i| controller.GetButtonLabel(i).ok())
+                        .unwrap_or(Label::None)
+                })
+                .collect();
+            Some(Self {
+                family,
+                map: map(family, &labels),
+                buttons: vec![false; buttons],
+                switches: vec![Switch::Center; switches],
+                axes: vec![0.5; axes],
+                controller,
+                rest: None,
+                moved: false,
+            })
+        }
+
+        pub(super) fn read(&mut self) -> Option<PadState> {
+            let time = self
+                .controller
+                .GetCurrentReading(&mut self.buttons, &mut self.switches, &mut self.axes)
+                .ok()?;
+            // Nothing arrived yet, so the values mean nothing.
+            if time == 0 {
+                return None;
+            }
+            let stick = match self.axes.as_slice() {
+                [x, y, ..] => Some((*x, *y)),
+                _ => None,
+            };
+            let rest = *self.rest.get_or_insert(stick.unwrap_or((0.5, 0.5)));
+            self.moved |=
+                stick.is_some_and(|(x, y)| (x - rest.0).abs() > 0.05 || (y - rest.1).abs() > 0.05);
+            let centered = |v: f64| (v - 0.5).abs() < 0.2;
+            let stick = stick
+                .filter(|_| self.moved || (centered(rest.0) && centered(rest.1)))
+                .unwrap_or((0.5, 0.5));
+            Some(state(
+                self.family,
+                &self.map,
+                &self.buttons,
+                self.switches.first().copied(),
+                stick,
+            ))
+        }
+    }
+
+    pub(super) fn family(vendor: u16) -> PadFamily {
+        match vendor {
+            SONY => PadFamily::PlayStation,
+            NINTENDO => PadFamily::Nintendo,
+            _ => PadFamily::Xbox,
+        }
+    }
+
+    /// What each button does. Drivers that name their buttons are believed. The others
+    /// nearly all follow the order of Sony's.
+    pub(super) fn map(family: PadFamily, labels: &[Label]) -> Vec<Option<PadButton>> {
+        use PadButton::*;
+        let named: Vec<_> = labels
+            .iter()
+            .map(|label| by_label(family, *label))
+            .collect();
+        if named.contains(&Some(Confirm)) && named.contains(&Some(Back)) {
+            return named;
+        }
+        let order = match family {
+            // B, A, Y, X: people confirm with A.
+            PadFamily::Nintendo => [Back, Confirm, Left, Top],
+            _ => [Left, Confirm, Back, Top],
+        };
+        (order.into_iter())
+            .chain([
+                LeftShoulder,
+                RightShoulder,
+                LeftTrigger,
+                RightTrigger,
+                View,
+                PadButton::Menu,
+            ])
+            .map(Some)
+            .chain(std::iter::repeat(None))
+            .take(labels.len())
+            .collect()
+    }
+
+    fn by_label(family: PadFamily, label: Label) -> Option<PadButton> {
+        use PadButton::*;
+        // Nintendo has X at the top and Y on the left.
+        let swapped = family == PadFamily::Nintendo;
+        Some(match label {
+            Label::XboxA | Label::LetterA | Label::Cross => Confirm,
+            Label::XboxB | Label::LetterB | Label::Circle => Back,
+            Label::XboxX | Label::LetterX if !swapped => Left,
+            Label::XboxY | Label::LetterY if !swapped => Top,
+            Label::LetterY | Label::Square => Left,
+            Label::LetterX | Label::Triangle => Top,
+            Label::XboxLeftBumper | Label::LeftBumper | Label::Left1 | Label::LetterL => {
+                LeftShoulder
+            }
+            Label::XboxRightBumper | Label::RightBumper | Label::Right1 | Label::LetterR => {
+                RightShoulder
+            }
+            Label::XboxLeftTrigger | Label::LeftTrigger | Label::Left2 => LeftTrigger,
+            Label::XboxRightTrigger | Label::RightTrigger | Label::Right2 => RightTrigger,
+            Label::XboxStart
+            | Label::XboxMenu
+            | Label::Start
+            | Label::Menu
+            | Label::Options
+            | Label::Plus => PadButton::Menu,
+            Label::XboxBack
+            | Label::XboxView
+            | Label::Back
+            | Label::View
+            | Label::Select
+            | Label::Share
+            | Label::Minus => View,
+            _ => return None,
+        })
+    }
+
+    pub(super) fn state(
+        family: PadFamily,
+        map: &[Option<PadButton>],
+        held: &[bool],
+        arrows: Option<Switch>,
+        (x, y): (f64, f64),
+    ) -> PadState {
+        let arrows = arrows.unwrap_or(Switch::Center);
+        let is = |any: &[Switch]| any.contains(&arrows);
+        let mut found = PadState {
+            direction: direction(
+                is(&[Switch::Up, Switch::UpLeft, Switch::UpRight]),
+                is(&[Switch::Down, Switch::DownLeft, Switch::DownRight]),
+                is(&[Switch::Left]),
+                is(&[Switch::Right]),
+                // From 0 to 1, and down is more.
+                (x * 2.0 - 1.0) as f32,
+                (1.0 - y * 2.0) as f32,
+            ),
+            family,
+            ..Default::default()
+        };
+        for (button, held) in map.iter().zip(held) {
+            if let (Some(button), true) = (button, held) {
+                found.press(*button);
+            }
+        }
+        found
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn holding(button: PadButton) -> PadState {
+        let mut state = PadState::default();
+        state.press(button);
+        state
+    }
+
+    #[test]
+    fn a_button_counts_once_and_only_confirm_tells_when_it_is_let_go() {
+        let mut nav = GamepadNavigator::new();
+        let now = Instant::now();
+        let confirm = holding(PadButton::Confirm);
+        assert_eq!(nav.process(confirm, now), [GamepadAction::Select]);
+        assert!(nav.process(confirm, now).is_empty());
+        let back = holding(PadButton::Back);
+        assert_eq!(
+            nav.process(back, now),
+            [GamepadAction::Back, GamepadAction::Selected]
+        );
+        assert!(nav.process(PadState::default(), now).is_empty());
+    }
+
+    #[test]
+    fn a_held_direction_repeats_and_then_hurries() {
+        let mut nav = GamepadNavigator::new();
+        let start = Instant::now();
+        let right = PadState {
+            direction: Some(NavDirection::Right),
+            ..Default::default()
+        };
+        let steps = |nav: &mut GamepadNavigator, from: u64, to: u64| -> usize {
+            (from..to)
+                .step_by(10)
+                .map(|ms| nav.process(right, start + Duration::from_millis(ms)).len())
+                .sum()
+        };
+        assert_eq!(steps(&mut nav, 0, 320), 1);
+        let calm = steps(&mut nav, 320, 1320);
+        assert!((9..=11).contains(&calm), "{calm}");
+        steps(&mut nav, 1320, 1520);
+        assert!(steps(&mut nav, 1520, 2520) > calm + 5);
+        nav.process(PadState::default(), start + Duration::from_secs(3));
+        assert_eq!(nav.process(right, start + Duration::from_secs(4)).len(), 1);
+    }
+
+    #[test]
+    fn the_signs_stay_those_of_the_controller_used_last() {
+        let mut nav = GamepadNavigator::new();
+        let now = Instant::now();
+        let mut pressed = holding(PadButton::Confirm);
+        pressed.family = PadFamily::PlayStation;
+        nav.process(pressed, now);
+        nav.process(PadState::default(), now);
+        assert_eq!(nav.family(), PadFamily::PlayStation);
+        nav.process(holding(PadButton::Back), now);
+        assert_eq!(nav.family(), PadFamily::Xbox);
+    }
+
+    #[test]
+    fn a_stick_goes_where_it_is_pushed_most_and_drift_is_ignored() {
+        let stick = |x, y| direction(false, false, false, false, x, y);
+        assert_eq!(stick(0.2, -0.3), None);
+        assert_eq!(stick(0.9, 0.6), Some(NavDirection::Right));
+        assert_eq!(stick(-0.6, -0.9), Some(NavDirection::Down));
+        assert_eq!(
+            direction(true, false, false, false, 0.9, 0.0),
+            Some(NavDirection::Up)
+        );
+    }
+
+    #[cfg(windows)]
+    mod others {
+        use super::super::{other::*, *};
+        use windows::Gaming::Input::{
+            GameControllerButtonLabel as Label, GameControllerSwitchPosition as Switch,
+        };
+
+        #[test]
+        fn a_playstation_controller_works_by_the_place_of_its_buttons() {
+            let map = map(family(0x054c), &[Label::None; 14]);
+            let press = |index: usize| {
+                let mut held = [false; 14];
+                held[index] = true;
+                state(PadFamily::PlayStation, &map, &held, None, (0.5, 0.5))
+            };
+            assert!(press(1).holds(PadButton::Confirm), "cross");
+            assert!(press(2).holds(PadButton::Back), "circle");
+            assert!(press(0).holds(PadButton::Left), "square");
+            assert!(press(3).holds(PadButton::Top), "triangle");
+            assert!(press(9).holds(PadButton::Menu), "options");
+            assert!(!press(12).is_used(), "the PS button belongs to the system");
+            let arrows = state(
+                PadFamily::PlayStation,
+                &map,
+                &[],
+                Some(Switch::DownLeft),
+                (0.5, 0.5),
+            );
+            assert_eq!(arrows.direction, Some(NavDirection::Down));
+            let stick = state(PadFamily::PlayStation, &map, &[], None, (0.5, 0.0));
+            assert_eq!(stick.direction, Some(NavDirection::Up));
+        }
+
+        #[test]
+        fn named_buttons_are_believed_and_nintendo_confirms_with_a() {
+            let labels = [
+                Label::LetterB,
+                Label::LetterA,
+                Label::LetterX,
+                Label::LetterY,
+            ];
+            assert_eq!(
+                map(PadFamily::Nintendo, &labels),
+                [
+                    PadButton::Back,
+                    PadButton::Confirm,
+                    PadButton::Top,
+                    PadButton::Left
+                ]
+                .map(Some)
+            );
+            let unnamed = map(family(0x057e), &[Label::None; 4]);
+            assert_eq!(unnamed[1], Some(PadButton::Confirm));
+            let xbox = map(PadFamily::Xbox, &labels);
+            assert_eq!(xbox[2], Some(PadButton::Left));
+        }
+
+        #[test]
+        fn looking_for_controllers_never_fails() {
+            let mut pads = Vec::new();
+            find(&mut pads);
+            find(&mut pads);
+        }
     }
 }

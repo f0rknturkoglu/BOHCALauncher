@@ -13,6 +13,7 @@ use std::{
 pub mod activity;
 pub mod autostart;
 pub mod captures;
+pub mod couch;
 pub mod game_watcher;
 pub mod gamepad;
 pub mod launch_screen;
@@ -26,7 +27,7 @@ pub mod tray;
 pub use activity::{awake_ms, return_unused_memory};
 pub use autostart::{set_start_with_windows, starts_with_windows};
 pub use game_watcher::GameWatcher;
-pub use gamepad::{GamepadAction, GamepadNavigator, GamepadState, NavDirection, poll_controller};
+pub use gamepad::{GamepadAction, GamepadNavigator, NavDirection, PadFamily};
 pub use language::system_language;
 pub use launch_screen::{LaunchScreen, wake_graphics};
 pub use process_monitor::{PlayProgress, observe_game, place_of_executable, runs_since};
@@ -37,7 +38,8 @@ pub use save_places::{FoundBy, FoundSaves, SavePlace, chosen_saves, find_saves};
 pub use setup::{is_installed_by_setup, start_setup};
 pub use single_instance::{
     SingleInstanceGuard, SingleInstanceStatus, acquire_single_instance, activate_existing_window,
-    hide_window, quit_running_copies, show_error, show_window, window_is_visible,
+    bring_to_front, hide_window, park_pointer, quit_running_copies, show_error, show_window,
+    window_is_visible,
 };
 pub use storage_context::{StorageContext, inspect_storage_context, open_desktop_library};
 pub use tray::{TrayEvent, TrayIcon};

@@ -15,6 +15,7 @@ struct Live {
 #[derive(Default)]
 pub struct Sessions {
     live: HashMap<String, Live>,
+    changed: bool,
     saved: Option<Instant>,
 }
 
@@ -33,6 +34,11 @@ impl Sessions {
         self.live.contains_key(game)
     }
 
+    /// The games that run now, if that is not what was told last.
+    pub fn news(&mut self) -> Option<Vec<String>> {
+        std::mem::take(&mut self.changed).then(|| self.live.keys().cloned().collect())
+    }
+
     pub fn follow(&mut self, start: Start, tasks: &mut JoinSet<Task>) {
         self.follow_from(start, PlayProgress::default(), tasks);
     }
@@ -46,6 +52,7 @@ impl Sessions {
             folders,
         } = start;
         let progress = Arc::new(progress);
+        self.changed = true;
         self.live.insert(
             game.clone(),
             Live {
@@ -121,6 +128,7 @@ impl Sessions {
         outside: bool,
         result: Result<Option<i64>>,
     ) -> Result<bool> {
+        self.changed = true;
         let idle = self.live.remove(game).map_or(0, |l| l.progress.idle());
         match result {
             Ok(seconds) if outside && !outside_play::is_play(seconds) => {
