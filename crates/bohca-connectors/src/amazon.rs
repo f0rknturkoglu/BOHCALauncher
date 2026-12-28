@@ -131,14 +131,10 @@ impl Connector for Amazon {
                 let id: String = row.get(0)?;
                 let title: String = row.get(1)?;
                 let directory: String = row.get(2)?;
-                ensure!(
-                    !id.is_empty()
-                        && id.len() <= 512
-                        && id
-                            .chars()
-                            .all(|c| c.is_ascii_alphanumeric() || "-_.:".contains(c)),
-                    t!("connectors.invalid_amazon_product_id")
-                );
+                let target = LaunchTarget::Amazon {
+                    product_id: id.clone(),
+                };
+                target.validate()?;
                 ensure!(
                     !title.trim().is_empty()
                         && title.len() <= 2048
@@ -160,7 +156,7 @@ impl Connector for Amazon {
                     title,
                     install_path: Some(path),
                     executable: None,
-                    launch: None,
+                    launch: Some(target),
                     owned: false,
                     subscription: false,
                     imported_playtime_seconds: None,

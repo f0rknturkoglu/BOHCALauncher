@@ -49,6 +49,7 @@ fn format_launch_target(target: &LaunchTarget) -> String {
         LaunchTarget::BattleNet { product } => format!("Battle.net · {product}"),
         LaunchTarget::Ea { content_id } => format!("EA App · {content_id}"),
         LaunchTarget::Rockstar { title_id } => format!("Rockstar Games · {title_id}"),
+        LaunchTarget::Amazon { product_id } => format!("Amazon Games · {product_id}"),
     }
 }
 

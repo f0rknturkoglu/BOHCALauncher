@@ -199,6 +199,10 @@ pub fn launch(target: &LaunchTarget, records: &[CatalogRecord]) -> Result<Option
             launch_uri(&format!("rockstar://launch/{title_id}"))?;
             Ok(None)
         }
+        LaunchTarget::Amazon { product_id } => {
+            launch_uri(&format!("amazon-games://play/{product_id}"))?;
+            Ok(None)
+        }
     }
 }
 /// Both of Epic's launchers take the short name of an app, but have to look it up. The full one,
@@ -265,11 +269,62 @@ pub fn open_install_target(
         bohca_core::Source::Gog => launch_uri("https://www.gog.com/account"),
         bohca_core::Source::Itch => launch_uri("https://itch.io/my-collections"),
         bohca_core::Source::Rockstar => launch_uri("https://store.rockstargames.com/"),
-        bohca_core::Source::Amazon => launch_uri("https://gaming.amazon.com/"),
+        bohca_core::Source::Amazon => install_with_amazon(source_id),
         bohca_core::Source::Manual => {
             anyhow::bail!(t!("windows.manual_games_cannot_be_installed_via"))
         }
     }
+}
+
+/// The launcher drops an install link that comes before it is quite there; it only opens then.
+/// So the link is sent again when all of its processes run.
+fn install_with_amazon(product_id: &str) -> Result<()> {
+    LaunchTarget::Amazon {
+        product_id: product_id.into(),
+    }
+    .validate()?;
+    if !launch_state::protocol_registered("amazon-games") {
+        return launch_uri("https://gaming.amazon.com/");
+    }
+    let link = format!("amazon-games://install/{product_id}");
+    let ready = amazon_is_ready();
+    launch_uri(&link)?;
+    if !ready {
+        std::thread::Builder::new()
+            .name("bohca-amazon-install".into())
+            .spawn(move || {
+                for _ in 0..90 {
+                    std::thread::sleep(std::time::Duration::from_secs(1));
+                    if amazon_is_ready() {
+                        // The launcher is open by now; nobody waits for this result.
+                        let _ = launch_uri(&link);
+                        return;
+                    }
+                }
+            })
+            .context(t!("windows.no_installed_store_client_accepted_the"))?;
+    }
+    Ok(())
+}
+
+fn amazon_is_ready() -> bool {
+    let paths: Vec<_> = (process_monitor::process_ids().into_iter())
+        .filter_map(process_monitor::process_path)
+        .collect();
+    amazon_runs(&paths)
+}
+
+fn amazon_runs(paths: &[String]) -> bool {
+    let count = |name: &str| {
+        (paths.iter())
+            .filter(|path| {
+                Path::new(path)
+                    .file_name()
+                    .is_some_and(|file| file.eq_ignore_ascii_case(name))
+            })
+            .count()
+    };
+    count("Amazon Games Services.exe") > 0 && count("Amazon Games UI.exe") >= 4
 }
 
 pub fn open_itch_api_keys_page() -> Result<()> {
@@ -1134,6 +1189,19 @@ pub fn rockstar_installs() -> Result<Vec<RockstarInstall>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn amazon_is_ready_when_all_its_processes_run() {
+        let ui = r"C:\Amazon Games\App\Amazon Games UI\Amazon Games UI.exe".to_owned();
+        let mut paths = vec![ui.clone(), ui.clone(), ui.clone()];
+        paths.push(r"C:\Amazon Games\App\Services\amazon games services.exe".into());
+        assert!(!amazon_runs(&paths));
+        paths.push(ui);
+        assert!(amazon_runs(&paths));
+        paths.remove(3);
+        assert!(!amazon_runs(&paths));
+        assert!(install_with_amazon("a?b=c").is_err());
+    }
 
     #[test]
     fn epic_is_told_the_full_name_if_it_is_known() -> Result<()> {

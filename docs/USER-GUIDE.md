@@ -173,7 +173,7 @@ Amazon cached account library action reads only the local game-entitlement cache
 under the same Windows user. Cached positive ownership is labeled as potentially
 stale; it is not a fresh server login/sync and may include earlier account
 observations. Nothing in this account cache implies installation or a launchable
-EXE. Add a manual executable profile for a locally installed Amazon game.
+EXE. Play and Install open Amazon's own launcher, which has to be installed.
 
 ## Correct details and launch targets
 

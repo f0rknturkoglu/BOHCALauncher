@@ -235,7 +235,7 @@ the store itself, and says under which rules. Each further store is a decision o
 | 5.1 | ✅ One download queue | L | Pause, resume, order, disk-space check. After a restart, what is on the disk is checked piece by piece and only the rest is fetched. A lost connection is waited for |
 | 5.2 | ✅ GOG | L | The official offline installers with owned add-ons, in the chosen language, through the GOG sign-in BOHCA already has. GOG Galaxy is not needed. **Not yet tried with a real GOG account**, only with a stand-in server |
 | 5.3 | ✅ itch.io | M | BOHCA downloads; butler, itch.io's own tool, unpacks and checks. butler is fetched from itch.io once, in one known version, and never gets the account's key. **Not yet tried with a real itch.io account**, only with a stand-in server and the real butler |
-| 5.4 | ◐ Epic, then Amazon | L | Account risk and provider terms reviewed before each. **Epic, reviewed on 2026-12-29:** an own download is put off until the preview of Epic's new launcher ends; its terms do not allow it and the account is at stake. Instead BOHCA now finds the games of the new launcher and hands Install and Play over to it (`docs/CONNECTORS.md`). **Not yet tried with a real game installed by it.** **Amazon, reviewed on 2026-12-29:** no own download either; undocumented service, unclear terms, often broken for others, few games. Starting games through Amazon's launcher is possible and still open |
+| 5.4 | ✅ Epic, then Amazon | L | Account risk and provider terms reviewed before each. **Epic, reviewed on 2026-12-29:** an own download is put off until the preview of Epic's new launcher ends; its terms do not allow it and the account is at stake. Instead BOHCA now finds the games of the new launcher and hands Install and Play over to it (`docs/CONNECTORS.md`). **Not yet tried with a real game installed by it.** **Amazon, reviewed on 2026-12-29:** no own download either; undocumented service, unclear terms, often broken for others, few games. Play and Install are handed over to Amazon's launcher instead. **Not yet tried with a real Amazon game** |
 | 5.5 | Update, repair, move, uninstall | L | |
 | 5.6 | Storage map | M | |
 
@@ -293,7 +293,7 @@ BOHCA reads ten stores plus manual games.
 | Steam | Local discovery, owned-library sync, launch | Needs the user's key, profile visibility and the client |
 | Epic | Account library, local discovery, launch | Provider permissions, MFA and region coverage still apply |
 | GOG | Account library, local discovery, direct launch | Wider MFA and extras acceptance remains open |
-| Amazon | Live inventory and separate local observations | No invented install or launch protocol; cached data stays labelled |
+| Amazon | Live inventory and separate local observations | Play and Install go through Amazon's launcher; cached data stays labelled |
 | Xbox / Microsoft Store | Perpetual licences and bounded PC Game Pass observations | Partial catalog coverage is disclosed; a subscription is not ownership |
 | Ubisoft Connect | Installed games and launch | No account inventory |
 | Battle.net | Installed games and per-product launch | No account inventory; ambiguous WoW branches stay repairable |

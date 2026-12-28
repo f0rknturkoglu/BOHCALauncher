@@ -64,7 +64,7 @@ pub fn capabilities(source: Source) -> Capabilities {
                 | Source::Itch
         ),
         subscription: source == Source::Xbox,
-        launch: source != Source::Amazon,
+        launch: true,
         metadata: source == Source::Steam,
     }
 }

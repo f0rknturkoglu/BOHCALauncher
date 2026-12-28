@@ -7,7 +7,7 @@
 | Epic | The new launcher's `installations.jsonl` and the older launcher's manifests, including namespace/catalog IDs | Native Rust OAuth, immutable account ID and paginated library; JSON fallback | Existing Epic protocol |
 | GOG | HKLM/HKCU registry, 32/64-bit views | Isolated BOHCA web session; verified ID and paginated products | Registered EXE |
 | Xbox / Store | Explicit user selection of current-user packages | Native Store license collection; separate PC Game Pass / Ultimate access; partial coverage disclosed | AppListEntry activation |
-| Amazon | Read-only GameInstallInfo.sqlite | Native Amazon sign-in and paginated live library; historical cache import remains separate | Manual EXE profile required |
+| Amazon | Read-only GameInstallInfo.sqlite | Native Amazon sign-in and paginated live library; historical cache import remains separate | `amazon-games` links |
 | Ubisoft Connect | HKLM/HKCU `Ubisoft\Launcher\Installs\<id>` + `Uplay Install <id>` with verified `.exe` + read-only `configurations` enrichment | Unsupported (no public third-party API without private secrets) | `uplay://launch/<id>/0` or verified EXE |
 | Battle.net | Native Protobuf `product.db` / `.product.db` parser + Windows Uninstall registry with verified `.exe` | Unsupported (no public account inventory endpoint) | `battlenet://<code>` or verified EXE |
 | itch.io | Read-only `butler.db` (`caves`) + validated `.itch.toml` `.exe` actions | Official itch.io API (`/profile` + empty-page-terminated `/profile/owned-keys`) via OAuth 2.0 PKCE S256 or personal API key | Verified `.exe` action or itch.io store page |
@@ -30,8 +30,8 @@ duplicate IDs are excluded rather than selecting an arbitrary winner.
 The layout was cross-checked against the [Playnite installed-game reader](https://github.com/JosefNemec/PlayniteExtensions/blob/886468f65724e6fd104f3a09847a17ba57cfb430/source/Libraries/AmazonGamesLibrary/AmazonGamesLibrary.cs)
 and the user's actual client database. That reference repository is archived;
 its protocol implementation is not treated as proof of maintained launch support.
-BOHCA does not guess executables, parse arbitrary launch scripts, or invoke an
-unverified Amazon URI. A discovered installed game can get a manual EXE profile.
+BOHCA does not guess executables or parse arbitrary launch scripts. Installed games are
+started through Amazon's launcher (see below); a manual EXE profile stays possible.
 
 Source files are opened only through read-only file handles. Bounded main/WAL
 bytes are read twice for stability (up to 3 attempts, 64 MiB per file); any active
@@ -62,8 +62,17 @@ BOHCA does not download Amazon games itself, for now:
   working after changes at Amazon.
 - Most of Amazon's monthly games are codes for other stores.
 
-What fits better is to hand over to Amazon's own launcher, as with Epic. It registers the
-`amazon-games` link, and several other programs start games with it. BOHCA does not do that yet.
+Instead BOHCA hands over to Amazon's own launcher, as with Epic:
+
+- **Play** opens `amazon-games://play/<product id>`. Playnite, BoilR and Steam ROM Manager
+  use the same link.
+- **Install** opens `amazon-games://install/<product id>`, known from Playnite. The launcher
+  drops that link while it is starting. If it was not running, BOHCA waits up to 90 seconds
+  until all of its processes are there and sends the link once more.
+- Without the launcher, Install opens Amazon's website and Play says that the client is missing.
+
+Amazon does not document these links. **Not yet tried with a real Amazon game**, only the
+buttons with made-up ones.
 
 ## Amazon cached account observations
 

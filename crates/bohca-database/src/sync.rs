@@ -37,6 +37,7 @@ fn safe_target(value: Option<&LaunchTarget>) -> Option<String> {
         LaunchTarget::BattleNet { product } => format!("Battle.net {product}"),
         LaunchTarget::Ea { content_id } => format!("EA App {content_id}"),
         LaunchTarget::Rockstar { title_id } => format!("Rockstar {title_id}"),
+        LaunchTarget::Amazon { product_id } => format!("Amazon {product_id}"),
     })
 }
 

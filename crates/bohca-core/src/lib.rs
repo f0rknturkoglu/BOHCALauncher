@@ -132,6 +132,9 @@ pub enum LaunchTarget {
     Rockstar {
         title_id: String,
     },
+    Amazon {
+        product_id: String,
+    },
 }
 /// Keep legacy imported profile codes while handing the current product code to Battle.net.
 pub fn battlenet_uri_product(product: &str) -> &str {
@@ -187,6 +190,7 @@ impl LaunchTarget {
             Self::Rockstar { title_id } => {
                 r.source == Source::Rockstar && r.source_id.eq_ignore_ascii_case(title_id)
             }
+            Self::Amazon { product_id } => r.source == Source::Amazon && r.source_id == *product_id,
             Self::Executable { .. } => true,
         }
     }
@@ -257,6 +261,14 @@ impl LaunchTarget {
                         .chars()
                         .all(|c| c.is_ascii_alphanumeric() || "-_ :.".contains(c)),
                 t!("core.invalid_rockstar_title_id")
+            ),
+            Self::Amazon { product_id } => ensure!(
+                !product_id.is_empty()
+                    && product_id.len() <= 512
+                    && product_id
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || "-_.:".contains(c)),
+                t!("connectors.invalid_amazon_product_id")
             ),
         }
         Ok(())

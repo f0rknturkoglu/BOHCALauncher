@@ -99,7 +99,7 @@ disk does not establish account ownership.
 | Epic Games | Both Epic launchers, the new one of October 2026 too, with catalog/namespace IDs | Native Rust OAuth, immutable account ID and paginated library; JSON fallback | Epic launcher protocol |
 | GOG | Windows registry, including 32/64-bit views | BOHCA-owned web session, verified user ID, paginated products; JSON fallback | Registered EXE |
 | Xbox / Microsoft Store | Installed applications selected by the user | Native Store license collection; separate PC Game Pass / Ultimate access, partial catalog coverage disclosed | Windows application activation |
-| Amazon Games | Read-only installed-game database | Native sign-in and paginated live library; legacy cache import remains separate | Manual EXE profile |
+| Amazon Games | Read-only installed-game database | Native sign-in and paginated live library; legacy cache import remains separate | Amazon Games launcher link |
 | Ubisoft Connect | Registry/configuration with verified local executable | Uninstalled account inventory not implemented | Ubisoft protocol or EXE |
 | Battle.net | Local product database/uninstall records with installation evidence | Uninstalled account inventory not implemented | Battle.net protocol or EXE |
 | itch.io | Read-only butler database and validated Windows EXE manifests | Personal API key or configured OAuth Client ID with PKCE | Verified EXE |

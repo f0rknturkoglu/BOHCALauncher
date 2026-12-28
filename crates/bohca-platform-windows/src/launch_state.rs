@@ -79,6 +79,7 @@ pub fn launch_availability(game: &Game, profile: &LaunchProfile) -> State {
                 LaunchTarget::BattleNet { .. } => Some(bohca_core::Source::BattleNet),
                 LaunchTarget::Ea { .. } => Some(bohca_core::Source::Ea),
                 LaunchTarget::Rockstar { .. } => Some(bohca_core::Source::Rockstar),
+                LaunchTarget::Amazon { .. } => Some(bohca_core::Source::Amazon),
                 _ => None,
             };
             if let Some(source) = source {
@@ -99,6 +100,7 @@ pub fn launch_availability(game: &Game, profile: &LaunchProfile) -> State {
                 LaunchTarget::BattleNet { .. } => Some("battlenet"),
                 LaunchTarget::Ea { .. } => Some("origin2"),
                 LaunchTarget::Rockstar { .. } => Some("rockstar"),
+                LaunchTarget::Amazon { .. } => Some("amazon-games"),
                 _ => None,
             };
             if scheme.is_some_and(|s| !protocol_registered(s)) {
@@ -109,7 +111,7 @@ pub fn launch_availability(game: &Game, profile: &LaunchProfile) -> State {
     State::Ready
 }
 #[cfg(windows)]
-fn protocol_registered(scheme: &str) -> bool {
+pub(crate) fn protocol_registered(scheme: &str) -> bool {
     use winreg::{RegKey, enums::*};
     RegKey::predef(HKEY_CLASSES_ROOT)
         .open_subkey(format!("{scheme}\\shell\\open\\command"))
@@ -161,7 +163,7 @@ fn protocol_command_available(command: &str) -> bool {
     }
 }
 #[cfg(not(windows))]
-fn protocol_registered(_scheme: &str) -> bool {
+pub(crate) fn protocol_registered(_scheme: &str) -> bool {
     false
 }
 #[cfg(test)]

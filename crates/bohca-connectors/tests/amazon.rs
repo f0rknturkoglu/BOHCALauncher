@@ -29,8 +29,7 @@ fn sidecar(path: &Path, suffix: &str) -> PathBuf {
 }
 
 #[test]
-fn empty_and_multiple_installed_records_have_stable_ids_without_launch_or_ownership() -> Result<()>
-{
+fn empty_and_multiple_installed_records_have_stable_ids_without_ownership() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("amazon.sqlite");
     let conn = setup(&path)?;
@@ -49,7 +48,7 @@ fn empty_and_multiple_installed_records_have_stable_ids_without_launch_or_owners
     assert_eq!(s.games[1].source_id, "product-b");
     assert!(s.games.iter().all(|g| !g.owned
         && !g.subscription
-        && g.launch.is_none()
+        && matches!(&g.launch, Some(LaunchTarget::Amazon { product_id }) if *product_id == g.source_id)
         && g.executable.is_none()
         && g.install_path.is_some()));
     Ok(())
