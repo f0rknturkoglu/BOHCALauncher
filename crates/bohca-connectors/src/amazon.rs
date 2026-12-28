@@ -3,6 +3,7 @@
 //! still create/change shared-memory sidecars. Read stable bytes through read-only
 //! file handles, then query a private temporary replica with SQLITE_OPEN_READ_ONLY.
 use super::*;
+use bohca_core::t;
 use rusqlite::{Connection, OpenFlags};
 use std::{collections::HashMap, fs, time::Duration};
 
@@ -16,7 +17,7 @@ fn bytes(path: &Path, cancel: &AtomicBool) -> Result<Vec<u8>> {
     let metadata = fs::symlink_metadata(path)?;
     ensure!(
         metadata.is_file() && !metadata.file_type().is_symlink() && metadata.len() <= MAX_BYTES,
-        "Amazon database/sidecar is not a regular bounded file"
+        t!("connectors.amazon_database_sidecar_is_not_a")
     );
     let mut file = fs::File::open(path)?;
     let mut result = Vec::new();
@@ -29,7 +30,7 @@ fn bytes(path: &Path, cancel: &AtomicBool) -> Result<Vec<u8>> {
         }
         ensure!(
             result.len() + n <= MAX_BYTES as usize,
-            "Amazon database grew beyond 64 MiB"
+            t!("connectors.amazon_database_grew_beyond_64_mib")
         );
         result.extend_from_slice(&block[..n]);
     }
@@ -66,13 +67,13 @@ impl Connector for Amazon {
         match fs::symlink_metadata(&self.database) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 snapshot.complete = false;
-                snapshot.warnings.push("Amazon installation database is absent; client not detected or its data location changed. Previous installations retained.".into());
+                snapshot
+                    .warnings
+                    .push(t!("connectors.amazon_installation_database_is_absent").into());
                 return Ok(snapshot);
             }
             Err(e) => {
-                return Err(e).context(
-                    "Cannot access Amazon installation database; close the client and retry",
-                );
+                return Err(e).context(t!("connectors.cannot_access_amazon_installation"));
             }
             Ok(_) => {}
         }
@@ -90,17 +91,22 @@ impl Connector for Amazon {
                 .trim_start()
                 .to_ascii_uppercase()
                 .starts_with("CREATE TABLE")),
-            "Unsupported Amazon schema: DbSet must be an ordinary table"
+            t!("connectors.unsupported_amazon_schema_dbset_must")
         );
         let mut info = conn.prepare("PRAGMA table_info('DbSet')")?;
         let columns = info
             .query_map([], |r| r.get::<_, String>(1))?
             .collect::<rusqlite::Result<HashSet<_>>>()?;
         ensure!(
-            ["Id", "ProductTitle", "InstallDirectory", "Installed"]
-                .iter()
-                .all(|c| columns.iter().any(|v| v.eq_ignore_ascii_case(c))),
-            "Unsupported Amazon schema: required installed-game columns are missing"
+            [
+                "Id",
+                "ProductTitle",
+                "InstallDirectory",
+                t!("common.installed")
+            ]
+            .iter()
+            .all(|c| columns.iter().any(|v| v.eq_ignore_ascii_case(c))),
+            t!("connectors.unsupported_amazon_schema_required")
         );
         let mut q = conn
             .prepare("SELECT Id,ProductTitle,InstallDirectory,Installed FROM DbSet LIMIT 10001")?;
@@ -115,12 +121,15 @@ impl Connector for Amazon {
                 snapshot.complete = false;
                 snapshot
                     .warnings
-                    .push("Amazon row limit exceeded; scan is partial".into());
+                    .push(t!("connectors.amazon_row_limit_exceeded_scan_is").into());
                 break;
             }
             let read = || -> Result<Option<DiscoveredGame>> {
                 let installed: i64 = row.get(3)?;
-                ensure!(matches!(installed, 0 | 1), "Invalid Amazon Installed flag");
+                ensure!(
+                    matches!(installed, 0 | 1),
+                    t!("connectors.invalid_amazon_installed_flag")
+                );
                 if installed == 0 {
                     return Ok(None);
                 }
@@ -133,22 +142,22 @@ impl Connector for Amazon {
                         && id
                             .chars()
                             .all(|c| c.is_ascii_alphanumeric() || "-_.:".contains(c)),
-                    "Invalid Amazon product ID"
+                    t!("connectors.invalid_amazon_product_id")
                 );
                 ensure!(
                     !title.trim().is_empty()
                         && title.len() <= 2048
                         && !title.chars().any(char::is_control),
-                    "Invalid Amazon product title"
+                    t!("connectors.invalid_amazon_product_title")
                 );
                 let path = PathBuf::from(directory);
                 ensure!(
                     path.is_absolute() && path.as_os_str().len() <= 32768,
-                    "Invalid Amazon installation path"
+                    t!("connectors.invalid_amazon_installation_path")
                 );
                 ensure!(
                     path.is_dir(),
-                    "Amazon installation directory missing or inaccessible for product {id}"
+                    t!("connectors.amazon_installation_directory_missing", id = id)
                 );
                 Ok(Some(DiscoveredGame {
                     identities: Default::default(),
@@ -181,7 +190,7 @@ impl Connector for Amazon {
         if !duplicates.is_empty() {
             snapshot
                 .warnings
-                .push("Duplicate Amazon IDs excluded; scan is partial".into());
+                .push(t!("connectors.duplicate_amazon_ids_excluded_scan_is").into());
         }
         snapshot.games = games
             .into_iter()
@@ -209,16 +218,17 @@ fn open_replica(database: &Path, cancel: &AtomicBool) -> Result<Replica> {
         check_cancel(cancel)?;
         ensure!(
             optional_bytes(&journal, cancel)?.is_none_or(|b| b.is_empty()),
-            "Amazon database has an active rollback journal; retry after the client finishes writing"
+            t!("connectors.amazon_database_has_an_active_rollback")
         );
-        let main = bytes(database, cancel).context("Read Amazon database without write access")?;
+        let main =
+            bytes(database, cancel).context(t!("connectors.read_amazon_database_without_write"))?;
         let log = optional_bytes(&wal, cancel)?;
         if main != bytes(database, cancel)? || log != optional_bytes(&wal, cancel)? {
             continue;
         }
         ensure!(
             optional_bytes(&journal, cancel)?.is_none_or(|b| b.is_empty()),
-            "Amazon database changed during observation; retry scan"
+            t!("connectors.amazon_database_changed_during")
         );
         fs::write(&replica, main)?;
         if let Some(log) = log {
@@ -229,7 +239,7 @@ fn open_replica(database: &Path, cancel: &AtomicBool) -> Result<Replica> {
     }
     ensure!(
         stable,
-        "Amazon database is changing; retry when the client is idle. Previous library preserved"
+        t!("connectors.amazon_database_is_changing_retry_when")
     );
     // Recover/initialize only our private replica so WAL data is visible without
     // ever writing the external DB, WAL, SHM or rollback journal.
@@ -238,7 +248,10 @@ fn open_replica(database: &Path, cancel: &AtomicBool) -> Result<Replica> {
         clone.busy_timeout(Duration::from_millis(250))?;
         clone.pragma_update(None, "trusted_schema", false)?;
         let check: String = clone.query_row("PRAGMA quick_check(1)", [], |r| r.get(0))?;
-        ensure!(check == "ok", "Amazon database integrity check failed");
+        ensure!(
+            check == "ok",
+            t!("connectors.amazon_database_integrity_check_failed")
+        );
     }
     let conn = Connection::open_with_flags(
         &replica,

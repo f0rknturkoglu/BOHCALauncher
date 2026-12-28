@@ -1,4 +1,5 @@
 use super::*;
+use bohca_core::t;
 impl Database {
     pub fn store_accounts(&self) -> Result<Vec<StoreAccount>> {
         let mut q = self.conn.prepare("SELECT source,account_key,label,state,last_sync,connection_mode,identity_kind,verified_at,complete,error FROM store_accounts")?;
@@ -68,7 +69,7 @@ impl Database {
                     | AccountState::TemporarilyUnavailable
                     | AccountState::AuthenticatedLimited
             ),
-            "Invalid failure state"
+            t!("database.invalid_failure_state")
         );
         self.conn.execute("UPDATE store_accounts SET state=?2,error=?3 WHERE source=?1 AND connection_mode IN('legendary','gog_web','epic_native','amazon_native','xbox_store','itch_api')",params![source.key(),format!("{state:?}"),message])?;
         Ok(())
@@ -88,7 +89,7 @@ impl Database {
                     | Source::Ea
                     | Source::Rockstar
             ),
-            "No snapshot account for this source"
+            t!("database.no_snapshot_account_for_this_source")
         );
         self.conn.execute(
             "UPDATE store_accounts SET state='NotConnected',error=NULL WHERE source=?1",

@@ -1,5 +1,6 @@
 //! Finding, copying and restoring saves, off the worker's own thread.
 use super::{Duration, HashSet, Instant, JoinSet, Path, PathBuf, Result, Task, ensure};
+use bohca_core::t;
 use bohca_core::{Game, Source};
 use bohca_metadata::{Providers, save_locations};
 use bohca_platform_windows::{self as platform, FoundBy, FoundSaves, SaveSnapshot};
@@ -57,7 +58,7 @@ impl Saves {
         if exclusive {
             ensure!(
                 self.busy.insert(game.id.clone()),
-                "BOHCA is still working on this game's saves"
+                t!("worker.bohca_is_still_working_on_this")
             );
         }
         let (index, backups) = (self.index.clone(), self.backups.clone());
@@ -100,8 +101,10 @@ fn run(game: &Game, work: Work, index: &Path, backups: &Path) -> Result<Outcome>
                 Some(folder) => {
                     ensure!(
                         folder.is_absolute() && folder.is_dir(),
-                        "This folder does not exist: {}",
-                        folder.display()
+                        t!(
+                            "worker.this_folder_does_not_exist",
+                            folder = folder.display()
+                        )
                     );
                     // Written the way Windows writes it, however it was typed.
                     platform::chosen_saves(folder.components().collect())
@@ -110,23 +113,23 @@ fn run(game: &Game, work: Work, index: &Path, backups: &Path) -> Result<Outcome>
             };
             ensure!(
                 !found.places.is_empty(),
-                "No saves were found for this game. Choose the folder with “Custom folder…”."
+                t!("worker.no_saves_were_found_for_this")
             );
             let made =
                 platform::create_backup(&game.id, &game.title, &found.places, chosen, backups)?;
-            Some(format!(
-                "Saves backed up: {} files, {}",
-                made.file_count,
-                made.formatted_size()
+            Some(t!(
+                "worker.saves_backed_up_files",
+                files = made.file_count,
+                size = made.formatted_size()
             ))
         }
         Work::Restore(snapshot) => Some(match platform::restore_backup(&snapshot, backups)? {
-            Some(_) => "Saves restored. What they replaced is kept as the newest backup.".into(),
-            None => "Saves restored.".into(),
+            Some(_) => t!("worker.saves_restored_what_they_replaced_is").into(),
+            None => t!("worker.saves_restored").into(),
         }),
         Work::Delete(snapshot) => {
             platform::delete_backup(&snapshot, backups)?;
-            Some("Save backup deleted.".into())
+            Some(t!("worker.save_backup_deleted").into())
         }
     };
     Ok(Outcome {

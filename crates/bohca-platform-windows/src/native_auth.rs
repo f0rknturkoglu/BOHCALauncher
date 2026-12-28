@@ -1,6 +1,7 @@
 //! Isolated, cancellable provider OAuth surfaces; no credential DOM scraping.
 use crate::gog_webview::{Apartment, Controller, Environment};
 use anyhow::{Result, ensure};
+use bohca_core::t;
 use bohca_core::{AccountFailure, Source};
 use std::{
     cell::{Cell, RefCell},
@@ -119,13 +120,13 @@ pub fn run(
 ) -> Result<String> {
     ensure!(
         matches!(source, Source::Steam | Source::Xbox | Source::Amazon),
-        "Unsupported sign-in source"
+        t!("windows.unsupported_sign_in_source")
     );
     std::thread::Builder::new()
         .name(format!("bohca-{}-auth", source.key()))
         .spawn(move || surface(source, profile, start, cancel))?
         .join()
-        .map_err(|_| anyhow::anyhow!("Native sign-in thread stopped"))?
+        .map_err(|_| anyhow::anyhow!(t!("windows.native_sign_in_thread_stopped")))?
 }
 
 fn surface(
@@ -136,7 +137,7 @@ fn surface(
 ) -> Result<String> {
     ensure!(
         profile.is_absolute(),
-        "Absolute BOHCA session profile required"
+        t!("windows.absolute_bohca_session_profile")
     );
     ensure!(!cancel.load(Ordering::Relaxed), AccountFailure::Cancelled);
     if start.is_none() && !profile.exists() {
@@ -149,7 +150,7 @@ fn surface(
     let closing = closed.clone();
     let resize = Rc::new(RefCell::new(None::<Rc<Controller>>));
     let resizing = resize.clone();
-    let window = Window::new(&format!("BOHCA — {} sign-in", source.name()))
+    let window = Window::new(&t!("windows.bohca_sign_in", source = source.name()))
         .size(1000, 760)
         .on_message(move |_, msg, _, _| {
             if msg == 0x10 {
@@ -189,20 +190,40 @@ fn surface(
     let _registrations = [
         browser.on_navigation_starting(move |args| {
             let uri = args.uri();
-            if is_callback(source, &uri) { let _ = args.set_cancel(true); *nav_result.borrow_mut() = Some(Ok(uri)); }
-            else if !allowed_navigation(source, &uri) { let _ = args.set_cancel(true); *nav_result.borrow_mut() = Some(Err(anyhow::anyhow!("This external sign-in redirect is not supported. Use the provider's own account sign-in."))); }
+            if is_callback(source, &uri) {
+                let _ = args.set_cancel(true);
+                *nav_result.borrow_mut() = Some(Ok(uri));
+            } else if !allowed_navigation(source, &uri) {
+                let _ = args.set_cancel(true);
+                *nav_result.borrow_mut() = Some(Err(anyhow::anyhow!(t!(
+                    "windows.this_external_sign_in_redirect_is"
+                ))));
+            }
         })?,
         browser.on_new_window_requested(move |args| {
-            let _ = args.set_handled(true); let uri = args.uri();
-            if is_callback(source, &uri) { *popup_result.borrow_mut() = Some(Ok(uri)); }
-            else if allowed_navigation(source, &uri) { if popup_browser.navigate(&uri).is_err() { *popup_result.borrow_mut() = Some(Err(AccountFailure::Unavailable.into())); } }
-            else { *popup_result.borrow_mut() = Some(Err(anyhow::anyhow!("Unsupported external sign-in popup"))); }
-        })?, browser.block_downloads()?, browser.on_permission_requested(|args| { let _ = args.deny(); })?,
+            let _ = args.set_handled(true);
+            let uri = args.uri();
+            if is_callback(source, &uri) {
+                *popup_result.borrow_mut() = Some(Ok(uri));
+            } else if allowed_navigation(source, &uri) {
+                if popup_browser.navigate(&uri).is_err() {
+                    *popup_result.borrow_mut() = Some(Err(AccountFailure::Unavailable.into()));
+                }
+            } else {
+                *popup_result.borrow_mut() = Some(Err(anyhow::anyhow!(t!(
+                    "windows.unsupported_external_sign_in_popup"
+                ))));
+            }
+        })?,
+        browser.block_downloads()?,
+        browser.on_permission_requested(|args| {
+            let _ = args.deny();
+        })?,
     ];
     let timeout = if let Some(start) = start {
         ensure!(
             allowed_navigation(source, &start),
-            "Invalid provider sign-in URL"
+            t!("windows.invalid_provider_sign_in_url")
         );
         browser.navigate(&start)?;
         600

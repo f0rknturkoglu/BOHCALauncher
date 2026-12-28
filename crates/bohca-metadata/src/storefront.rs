@@ -1,11 +1,12 @@
 use super::*;
+use bohca_core::t;
 use serde_json::Value;
 
 impl Providers {
     async fn gog_product(&self, id: &str) -> Result<Value> {
         ensure!(
             id.parse::<u64>().is_ok_and(|id| id > 0),
-            "Invalid GOG product ID"
+            t!("metadata.invalid_gog_product_id")
         );
         self.throttle().await;
         let response = self
@@ -18,7 +19,7 @@ impl Providers {
         let value: Value = self.receive_json(response).await?;
         ensure!(
             value["id"].as_u64() == id.parse().ok(),
-            "GOG metadata identity mismatch"
+            t!("metadata.gog_metadata_identity_mismatch")
         );
         Ok(value)
     }
@@ -52,12 +53,12 @@ impl Providers {
         let field = match kind {
             ArtworkKind::Hero => "background",
             ArtworkKind::Icon => "icon",
-            _ => bail!("GOG does not expose a verified portrait/transparent logo for this record"),
+            _ => bail!(t!("metadata.gog_does_not_expose_a_verified")),
         };
         let value = self.gog_product(id).await?;
         let raw = value["images"][field]
             .as_str()
-            .context("GOG artwork unavailable")?;
+            .context(t!("metadata.gog_artwork_unavailable"))?;
         let url = if raw.starts_with("//") {
             format!("https:{raw}")
         } else {
@@ -69,8 +70,8 @@ impl Providers {
     }
     /// Identity comes only from the existing Steam source record, never a title guess.
     pub async fn steam_information(&self, app: &str) -> Result<MetadataResult> {
-        let id: u32 = app.parse().context("Invalid Steam app ID")?;
-        ensure!(id > 0, "Invalid Steam app ID");
+        let id: u32 = app.parse().context(t!("metadata.invalid_steam_app_id"))?;
+        ensure!(id > 0, t!("metadata.invalid_steam_app_id"));
         self.throttle().await;
         let response = self
             .client
@@ -84,7 +85,7 @@ impl Providers {
         ensure!(
             item["success"].as_bool() == Some(true)
                 && item["data"]["steam_appid"].as_u64() == Some(u64::from(id)),
-            "Steam store metadata unavailable for this product"
+            t!("metadata.steam_store_metadata_unavailable_for")
         );
         let data = &item["data"];
         let description = data["detailed_description"]
@@ -146,16 +147,17 @@ impl Providers {
         game: &str,
         kind: ArtworkKind,
     ) -> Result<MetadataResult> {
-        ensure!(app.parse::<u32>().is_ok(), "Invalid Steam app ID");
+        ensure!(
+            app.parse::<u32>().is_ok(),
+            t!("metadata.invalid_steam_app_id")
+        );
         let files: &[&str] = match kind {
             ArtworkKind::Grid => &["library_600x900_2x.jpg", "library_600x900.jpg"],
             ArtworkKind::Hero => &["library_hero_2x.jpg", "library_hero.jpg"],
             ArtworkKind::Logo => &["logo.png"],
-            ArtworkKind::Icon => bail!(
-                "Steam does not expose a verified icon URL for this record; use SteamGridDB or a local icon"
-            ),
+            ArtworkKind::Icon => bail!(t!("metadata.steam_does_not_expose_a_verified")),
         };
-        let mut error = anyhow::anyhow!("Steam artwork unavailable");
+        let mut error = anyhow::anyhow!(t!("metadata.steam_artwork_unavailable"));
         for file in files {
             match self.download_asset(&format!("https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{app}/{file}"),root,game,kind).await {
                 Ok(mut result)=>{result.provider="steam".into();return Ok(result);},
@@ -172,7 +174,9 @@ impl Providers {
         root: &Path,
         game: &str,
     ) -> Result<MetadataResult> {
-        let id: u64 = id.parse().context("Choose an IGDB match first")?;
+        let id: u64 = id
+            .parse()
+            .context(t!("common.choose_an_igdb_match_first"))?;
         let rows: Vec<Value> = self
             .igdb_request(
                 client_id,
@@ -188,7 +192,7 @@ impl Providers {
                     && s.len() <= 128
                     && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
             })
-            .context("IGDB has no cover for this game")?;
+            .context(t!("metadata.igdb_has_no_cover_for_this"))?;
         let mut result = self
             .download_asset(
                 &format!("https://images.igdb.com/igdb/image/upload/t_cover_big_2x/{image}.jpg"),
@@ -203,7 +207,7 @@ impl Providers {
     pub async fn check_steam_key(&self, key: &str, steam_id: &str) -> Result<()> {
         ensure!(
             steam_id.len() == 17 && steam_id.bytes().all(|b| b.is_ascii_digit()),
-            "Set a valid SteamID64 before checking the key"
+            t!("metadata.set_a_valid_steamid64_before_checking")
         );
         self.throttle().await;
         let response = self
@@ -218,7 +222,7 @@ impl Providers {
             data["response"]["players"]
                 .as_array()
                 .is_some_and(|rows| rows.iter().any(|r| r["steamid"].as_str() == Some(steam_id))),
-            "Steam did not validate the requested profile"
+            t!("metadata.steam_did_not_validate_the_requested")
         );
         Ok(())
     }
@@ -234,7 +238,7 @@ impl Providers {
         let data: Value = self.receive_json(response).await?;
         ensure!(
             data["user"]["id"].as_u64().is_some_and(|id| id > 0),
-            "itch.io profile validation failed"
+            t!("metadata.itch_io_profile_validation_failed")
         );
         Ok(())
     }
@@ -242,7 +246,7 @@ impl Providers {
     pub async fn search_steam_store(&self, title: &str) -> Result<Vec<ProviderMatch>> {
         ensure!(
             !title.trim().is_empty() && title.len() <= 512,
-            "Enter a game title"
+            t!("common.enter_a_game_title")
         );
         self.throttle().await;
         let response = self
@@ -323,7 +327,7 @@ impl Providers {
                 .any(|t| t.youtube_id.as_deref() == Some(vid.as_str()))
         {
             bundle.trailers.push(GameTrailer {
-                name: "Official Trailer (YouTube)".into(),
+                name: t!("common.official_trailer_youtube").into(),
                 thumbnail_url: format!("https://i.ytimg.com/vi/{vid}/hqdefault.jpg"),
                 video_url: None,
                 web_url: format!("https://www.youtube.com/watch?v={vid}"),
@@ -484,7 +488,7 @@ fn parse_steam_media_bundle(app_id: u32, data: &Value) -> GameMediaBundle {
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .map(str::to_owned)
-                .unwrap_or_else(|| format!("Trailer {}", idx + 1));
+                .unwrap_or_else(|| t!("metadata.trailer_idx", idx = idx + 1));
             let video_url = [
                 movie["mp4"]["max"].as_str(),
                 movie["mp4"]["480"].as_str(),

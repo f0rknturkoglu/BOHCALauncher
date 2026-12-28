@@ -15,8 +15,10 @@ use crate::{
     },
     worker::Command,
 };
+use bohca_core::t;
 use bohca_core::{
     Preset, ThemeMode,
+    i18n::{Language, language, text_in},
     search::{Fit, Search, SearchKey},
 };
 use gpui::{
@@ -53,6 +55,7 @@ enum Action {
     LookForUpdates,
     LibraryView,
     Theme(ThemeMode),
+    Language(Language),
     Activity,
     Quit,
 }
@@ -82,6 +85,16 @@ struct Place {
     name: SearchKey,
     /// Other words people use for it.
     also: SearchKey,
+    /// The same words as written, to add the English ones to.
+    words: &'static str,
+}
+
+impl Place {
+    /// Makes this place answer to its English name and words too.
+    fn also_as(&mut self, english: &Self) {
+        let words = format!("{} {} {}", self.words, english.row.label, english.words);
+        self.also = SearchKey::new(&words);
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -239,8 +252,8 @@ fn arrange(typed: &str, games: &[Candidate], places: &[Place]) -> (Vec<Row>, boo
         group: Group::Library,
         target: Target::Library(typed.to_owned()),
         icon: Icon::Search,
-        label: format!("Search the library for “{typed}”").into(),
-        note: "Titles and tags",
+        label: t!("palette.search_the_library_for", typed = typed).into(),
+        note: t!("palette.titles_and_tags"),
     });
     (rows, close_only)
 }
@@ -363,12 +376,30 @@ impl BohcaApp {
             .collect()
     }
 
+    /// Every page and action. Those who chose another language still find them
+    /// under their English names.
     fn palette_places(&self) -> Vec<Place> {
+        let shown = language();
+        let mut places = self.palette_places_in(shown);
+        if shown != Language::English {
+            for (place, english) in places
+                .iter_mut()
+                .zip(self.palette_places_in(Language::English))
+            {
+                place.also_as(&english);
+            }
+        }
+        places
+    }
+
+    fn palette_places_in(&self, language: Language) -> Vec<Place> {
+        let say = |key| text_in(language, key);
         let mut places = Vec::new();
-        let mut add = |group, target, icon, label: SharedString, note, also: &str| {
+        let mut add = |group, target, icon, label: SharedString, note, also: &'static str| {
             places.push(Place {
                 name: SearchKey::new(&label),
                 also: SearchKey::new(also),
+                words: also,
                 row: Row {
                     group,
                     target,
@@ -387,32 +418,46 @@ impl BohcaApp {
                 .find(|g| Some(&g.id) == self.selected.as_ref())
         {
             let (label, icon) = if game.favorite {
-                ("Remove from favorites", Icon::HeartFilled)
+                (say("palette.remove_from_favorites"), Icon::HeartFilled)
             } else {
-                ("Add to favorites", Icon::Heart)
+                (say("palette.add_to_favorites"), Icon::Heart)
             };
             let here = Group::ThisGame;
             let favorite = Target::Do(Action::Favorite);
-            add(here, favorite, icon, label.into(), "", "favourite like");
+            add(
+                here,
+                favorite,
+                icon,
+                label.into(),
+                "",
+                say("palette.favourite_like"),
+            );
             let edit = Target::Do(Action::EditDetails);
-            let also = "change rename title artwork cover tags";
-            add(here, edit, Icon::Edit, "Edit details".into(), "", also);
+            let also = say("palette.change_rename_title_artwork_cover_tags");
+            add(
+                here,
+                edit,
+                Icon::Edit,
+                say("palette.edit_details").into(),
+                "",
+                also,
+            );
         }
 
-        for &(surface, label) in Surface::nav_items() {
+        for (surface, label) in Surface::nav_items() {
             let also = match surface {
-                Surface::Home => "start",
-                Surface::Library => "all games",
-                Surface::Stats => "statistics playtime hours",
-                Surface::Sources => "stores accounts steam epic gog xbox amazon",
-                Surface::Health => "problems storage repair",
+                Surface::Home => say("palette.home_start"),
+                Surface::Library => say("palette.all_games"),
+                Surface::Stats => say("palette.statistics_playtime_hours"),
+                Surface::Sources => say("palette.stores_accounts_steam_epic_gog_xbox"),
+                Surface::Health => say("palette.problems_storage_repair"),
                 Surface::GameDetails | Surface::Settings => "",
             };
             add(
                 Group::Pages,
                 Target::Page(surface),
                 Self::surface_icon(surface),
-                label.into(),
+                say(label).into(),
                 "",
                 also,
             );
@@ -424,36 +469,50 @@ impl BohcaApp {
             (Preset::Unplayed, Icon::Star),
         ] {
             let also = match preset {
-                Preset::Favorites => "favourites liked",
-                Preset::Unplayed => "backlog never played",
+                Preset::Favorites => say("palette.favourites_liked"),
+                Preset::Unplayed => say("palette.backlog_never_played"),
                 _ => "",
             };
             let target = Target::Collection(preset);
-            let label = preset.label().into();
-            add(Group::Pages, target, icon, label, "Library", also);
+            let label = say(preset.label_key()).into();
+            add(
+                Group::Pages,
+                target,
+                icon,
+                label,
+                say("common.library"),
+                also,
+            );
         }
         add(
             Group::Pages,
             Target::Page(Surface::Settings),
             Icon::Settings,
-            "Settings".into(),
+            say("common.settings").into(),
             "",
-            "preferences options",
+            say("palette.preferences_options"),
         );
         for (tab, &(label, icon)) in SETTINGS_TABS.iter().enumerate() {
             let also = match tab {
-                0 => "settings theme startup tray updates",
-                1 => "settings sign in login",
-                2 => "settings api artwork",
-                3 => "settings folders backup",
-                4 => "settings downloads queue",
-                _ => "settings first run guide",
+                0 => say("palette.settings_theme_startup_tray_updates"),
+                1 => say("palette.settings_sign_in_login"),
+                2 => say("palette.settings_api_artwork"),
+                3 => say("palette.settings_folders_backup"),
+                4 => say("palette.settings_downloads_queue"),
+                _ => say("palette.settings_first_run_guide"),
             };
             let target = Target::SettingsTab(tab);
-            add(Group::Pages, target, icon, label.into(), "Settings", also);
+            add(
+                Group::Pages,
+                target,
+                icon,
+                say(label).into(),
+                say("common.settings"),
+                also,
+            );
         }
 
-        let mut act = |action, icon, label: &'static str, also: &str| {
+        let mut act = |action, icon, label: &'static str, also: &'static str| {
             add(
                 Group::Actions,
                 Target::Do(action),
@@ -466,49 +525,49 @@ impl BohcaApp {
         act(
             Action::AddGame,
             Icon::Plus,
-            "Add a game",
-            "new manual program exe",
+            say("common.add_a_game"),
+            say("palette.new_manual_program_exe"),
         );
         act(
             Action::AddWindowsApps,
             Icon::Plus,
-            "Add installed Windows apps",
-            "xbox microsoft store new",
+            say("palette.add_installed_windows_apps"),
+            say("palette.xbox_microsoft_store_new"),
         );
         act(
             Action::SyncStores,
             Icon::Refresh,
-            "Sync stores",
-            "scan refresh library update games",
+            say("common.sync_stores"),
+            say("palette.scan_refresh_library_update_games"),
         );
         let offline = if self.settings.offline {
-            "Go online"
+            say("palette.go_online")
         } else {
-            "Go offline"
+            say("palette.go_offline")
         };
         act(
             Action::Offline,
             Icon::Connections,
             offline,
-            "internet network mode",
+            say("palette.internet_network_mode"),
         );
         let downloads = if self.settings.jobs_paused {
-            "Resume downloads"
+            say("palette.resume_downloads")
         } else {
-            "Pause downloads"
+            say("palette.pause_downloads")
         };
         act(
             Action::Downloads,
             Icon::Download,
             downloads,
-            "background jobs artwork",
+            say("palette.background_jobs_artwork"),
         );
         if !self.settings.offline {
             act(
                 Action::LookForUpdates,
                 Icon::Info,
-                "Look for a new version",
-                "check for updates bohca upgrade",
+                say("palette.look_for_a_new_version"),
+                say("palette.check_for_updates_bohca_upgrade"),
             );
         }
         act(
@@ -519,30 +578,45 @@ impl BohcaApp {
                 Icon::Grid
             },
             if self.settings.grid {
-                "Show the library as a list"
+                say("palette.show_the_library_as_a_list")
             } else {
-                "Show the library as covers"
+                say("palette.show_the_library_as_covers")
             },
-            "view grid",
+            say("palette.view_grid"),
         );
         for mode in ThemeMode::ALL {
             if mode != self.settings.theme_mode {
                 let label = match mode {
-                    ThemeMode::Dark => "Use the dark theme",
-                    ThemeMode::Light => "Use the light theme",
-                    ThemeMode::System => "Use the Windows theme",
+                    ThemeMode::Dark => say("palette.use_the_dark_theme"),
+                    ThemeMode::Light => say("palette.use_the_light_theme"),
+                    ThemeMode::System => say("palette.use_the_windows_theme"),
                 };
-                let also = "mode colour color appearance system";
+                let also = say("palette.mode_colour_color_appearance_system");
                 act(Action::Theme(mode), Icon::Filter, label, also);
+            }
+        }
+        for other in Language::ALL {
+            if other != bohca_core::i18n::language() {
+                let label = say(match other {
+                    Language::English => "palette.show_bohca_in_english",
+                    Language::Turkish => "palette.show_bohca_in_turkish",
+                });
+                let also = say("palette.language_words");
+                act(Action::Language(other), Icon::Filter, label, also);
             }
         }
         act(
             Action::Activity,
             Icon::Bell,
-            "Show activity",
-            "notifications errors messages",
+            say("palette.show_activity"),
+            say("palette.notifications_errors_messages"),
         );
-        act(Action::Quit, Icon::Close, "Quit BOHCA", "exit close");
+        act(
+            Action::Quit,
+            Icon::Close,
+            say("palette.quit_bohca"),
+            say("palette.exit_close"),
+        );
         places
     }
 
@@ -617,6 +691,7 @@ impl BohcaApp {
                 self.refresh_theme(self.last_appearance, cx);
                 self.send(Command::Settings(self.settings.clone()));
             }
+            Action::Language(language) => self.choose_language(language.into(), cx),
             Action::Activity => self.notifications_open = true,
             Action::Quit => {
                 self.tray = None;
@@ -665,13 +740,13 @@ impl BohcaApp {
         for (at, row) in rows.iter().enumerate() {
             if starts_group(&rows, at, row) {
                 let title = match row.group {
-                    Group::Games if close_only => "Games with a similar name",
-                    Group::Games if typing => "Games",
-                    Group::Games => "Recently played",
-                    Group::ThisGame => "This game",
-                    Group::Pages => "Pages",
-                    Group::Actions => "Actions",
-                    Group::Library => "Library",
+                    Group::Games if close_only => t!("palette.games_with_a_similar_name"),
+                    Group::Games if typing => t!("common.games"),
+                    Group::Games => t!("common.recently_played"),
+                    Group::ThisGame => t!("palette.this_game"),
+                    Group::Pages => t!("palette.pages"),
+                    Group::Actions => t!("palette.actions"),
+                    Group::Library => t!("common.library"),
                 };
                 list = list.child(
                     div()
@@ -716,9 +791,9 @@ impl BohcaApp {
                 .child(label)
         };
         let enter = match (runs_game, opens_game) {
-            (true, _) => "Play",
-            (false, true) => "Game page",
-            _ => "Go",
+            (true, _) => t!("common.play"),
+            (false, true) => t!("palette.game_page"),
+            _ => t!("palette.go"),
         };
         let footer = div()
             .flex()
@@ -740,14 +815,17 @@ impl BohcaApp {
                     .child(icon_svg(Icon::ArrowUp, 12.0, theme.text))
                     .child(icon_svg(Icon::ArrowDown, 12.0, theme.text))
                     .into_any_element(),
-                "Choose",
+                t!("palette.choose"),
             ))
             .child(hint(key("Enter").into_any_element(), enter))
             .when(runs_game, |d| {
-                d.child(hint(key("Shift Enter").into_any_element(), "Game page"))
+                d.child(hint(
+                    key("Shift Enter").into_any_element(),
+                    t!("palette.game_page"),
+                ))
             })
             .child(div().flex_1())
-            .child(hint(key("Esc").into_any_element(), "Close"));
+            .child(hint(key("Esc").into_any_element(), t!("common.close")));
 
         let card = surface_elevated(theme)
             .id("palette")
@@ -891,11 +969,12 @@ fn game_note(meta: &CardMeta) -> String {
     let state = if meta.launchable {
         None
     } else if meta.installed {
-        Some("Installed".to_owned())
+        Some(t!("common.installed").to_owned())
     } else {
-        Some("Not installed".to_owned())
+        Some(t!("common.not_installed").to_owned())
     };
-    let played = format_playtime(meta.playtime_minutes).map(|time| format!("{time} played"));
+    let played =
+        format_playtime(meta.playtime_minutes).map(|time| t!("common.time_played", time = time));
     let when = meta.last_played.map(format_relative_time);
     [state, played, when]
         .into_iter()
@@ -917,10 +996,11 @@ mod tests {
         }
     }
 
-    fn place(group: Group, action: Action, label: &'static str, also: &str) -> Place {
+    fn place(group: Group, action: Action, label: &'static str, also: &'static str) -> Place {
         Place {
             name: SearchKey::new(label),
             also: SearchKey::new(also),
+            words: also,
             row: Row {
                 group,
                 target: Target::Do(action),
@@ -1056,5 +1136,19 @@ mod tests {
         };
         assert!(applies(&[context("BohcaApp")]));
         assert!(!applies(&[context("BohcaApp"), context("TextInput")]));
+    }
+
+    #[test]
+    fn a_translated_place_answers_to_both_languages() {
+        let mut settings = place(Group::Pages, Action::Activity, "Ayarlar", "tercihler");
+        settings.also_as(&places()[0]);
+        for typed in ["ayar", "AYARLAR", "tercih", "settings", "prefer"] {
+            let found = arrange(typed, &[], std::slice::from_ref(&settings)).0;
+            assert_eq!(
+                found.first().map(|row| &*row.label),
+                Some("Ayarlar"),
+                "{typed}"
+            );
+        }
     }
 }

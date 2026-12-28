@@ -1,4 +1,5 @@
 use super::*;
+use bohca_core::t;
 use serde::Deserialize;
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
@@ -29,9 +30,10 @@ impl Amazon {
         let path = self
             .database
             .parent()
-            .context("Amazon database parent missing")?
+            .context(t!("connectors.amazon_database_parent_missing"))?
             .join("Entitlements.sqlite");
-        let replica=open_replica(&path,cancel).context("Cannot read Amazon's local entitlement cache; open the Amazon client, refresh your library and retry")?;
+        let replica = open_replica(&path, cancel)
+            .context(t!("connectors.cannot_read_amazons_local_entitlement"))?;
         let definition: String = replica
             .conn
             .query_row(
@@ -39,13 +41,13 @@ impl Amazon {
                 [],
                 |r| r.get(0),
             )
-            .context("Unsupported cached-entitlement schema")?;
+            .context(t!("connectors.unsupported_cached_entitlement_schema"))?;
         ensure!(
             definition
                 .trim_start()
                 .to_ascii_uppercase()
                 .starts_with("CREATE TABLE"),
-            "Expected ordinary game_entitlements table"
+            t!("connectors.expected_ordinary_game_entitlements")
         );
         let mut columns = replica
             .conn
@@ -57,7 +59,7 @@ impl Amazon {
             ["context", "key", "value"]
                 .iter()
                 .all(|c| names.contains(*c)),
-            "Unsupported cached-entitlement columns"
+            t!("connectors.unsupported_cached_entitlement_columns")
         );
         let mut q = replica
             .conn
@@ -80,16 +82,19 @@ impl Amazon {
                 snapshot.complete = false;
                 snapshot
                     .warnings
-                    .push("Cached entitlement row limit exceeded".into());
+                    .push(t!("connectors.cached_entitlement_row_limit_exceeded").into());
                 break;
             }
             let parsed = (|| -> Result<Entitlement> {
                 let bytes: Vec<u8> = row.get(0)?;
-                ensure!(bytes.len() <= 1024 * 1024, "Cached row exceeds limit");
+                ensure!(
+                    bytes.len() <= 1024 * 1024,
+                    t!("connectors.cached_row_exceeds_limit")
+                );
                 let mut plain = decode(&bytes)?;
                 let parsed = serde_json::from_slice(&plain);
                 plain.fill(0);
-                parsed.context("Unsupported cached entitlement metadata")
+                parsed.context(t!("connectors.unsupported_cached_entitlement"))
             })();
             let result = (|| -> Result<Option<DiscoveredGame>> {
                 let item = parsed?;
@@ -105,13 +110,13 @@ impl Amazon {
                         && id
                             .chars()
                             .all(|c| c.is_ascii_alphanumeric() || "-_.:".contains(c)),
-                    "Invalid cached Amazon product identity"
+                    t!("connectors.invalid_cached_amazon_product_identity")
                 );
                 ensure!(
                     !item.product_title.trim().is_empty()
                         && item.product_title.len() <= 2048
                         && !item.product_title.chars().any(char::is_control),
-                    "Invalid cached Amazon title"
+                    t!("connectors.invalid_cached_amazon_title")
                 );
                 Ok(Some(DiscoveredGame {
                     identities: Default::default(),
@@ -137,13 +142,17 @@ impl Amazon {
                 Err(_) => {
                     snapshot.complete = false;
                     if snapshot.warnings.len() < 20 {
-                        snapshot.warnings.push("A cached entitlement could not be validated for the current Windows user; previous observations retained".into());
+                        snapshot
+                            .warnings
+                            .push(t!("connectors.a_cached_entitlement_could_not_be").into());
                     }
                 }
             }
         }
         if !snapshot.complete {
-            snapshot.warnings.push("Some cached entitlements are duplicate, unsupported or inactive; previous ownership observations retained".into());
+            snapshot
+                .warnings
+                .push(t!("connectors.some_cached_entitlements_are_duplicate").into());
         }
         snapshot
             .games
@@ -151,7 +160,7 @@ impl Amazon {
         snapshot.games.sort_by(|a, b| a.source_id.cmp(&b.source_id));
         ensure!(
             !snapshot.games.is_empty(),
-            "No validated Amazon cached game entitlements; previous ownership observations preserved"
+            t!("connectors.no_validated_amazon_cached_game")
         );
         check_cancel(cancel)?;
         Ok(snapshot)

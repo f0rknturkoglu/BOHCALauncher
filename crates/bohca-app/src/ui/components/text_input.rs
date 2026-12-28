@@ -63,7 +63,8 @@ type SubmitCallback = Box<dyn Fn(&str, &mut Window, &mut Context<TextInput>) + '
 pub struct TextInput {
     focus_handle: FocusHandle,
     content: String,
-    placeholder: SharedString,
+    /// The name of the text shown while nothing is typed.
+    placeholder: &'static str,
     masked: bool,
     borderless: bool,
     multiline: bool,
@@ -80,11 +81,11 @@ pub struct TextInput {
 }
 
 impl TextInput {
-    pub fn new(cx: &mut Context<Self>, placeholder: impl Into<SharedString>) -> Self {
+    pub fn new(cx: &mut Context<Self>, placeholder: &'static str) -> Self {
         Self {
             focus_handle: cx.focus_handle(),
             content: String::new(),
-            placeholder: placeholder.into(),
+            placeholder,
             masked: false,
             borderless: false,
             multiline: false,
@@ -887,7 +888,7 @@ impl Element for TextElement {
         let line_height = window.line_height();
 
         if content_empty {
-            let placeholder = input.placeholder.clone();
+            let placeholder = SharedString::from(bohca_core::i18n::text(input.placeholder));
             let run = TextRun {
                 len: placeholder.len(),
                 font: style.font(),

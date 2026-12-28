@@ -21,6 +21,7 @@ use crate::{
     },
     worker::Command,
 };
+use bohca_core::t;
 use bohca_core::{ArtworkKind, CatalogRecord, Game, LaunchAvailability, LaunchProfile, Source};
 use bohca_metadata::{GameMediaBundle, GameScreenshot, GameTrailer};
 use gpui::{
@@ -64,9 +65,15 @@ pub(super) fn fnv1a_64(text: &str) -> u64 {
 
 pub(super) fn format_compact_count(count: u64) -> String {
     if count >= 1_000_000 {
-        format!("{:.1}M", count as f64 / 1_000_000.0)
+        t!(
+            "details.countm",
+            count = bohca_core::i18n::decimal(count as f64 / 1_000_000.0, 1)
+        )
     } else if count >= 1_000 {
-        format!("{:.1}K", count as f64 / 1_000.0)
+        t!(
+            "details.countk",
+            count = bohca_core::i18n::decimal(count as f64 / 1_000.0, 1)
+        )
     } else {
         count.to_string()
     }
@@ -144,11 +151,11 @@ impl BohcaApp {
                     return state.label().into();
                 }
             } else {
-                return "Checking launch target…".into();
+                return t!("details.checking_launch_target").into();
             }
         }
         if !game.installed() && game.records.iter().any(|r| r.active_owned) {
-            "Not installed".into()
+            t!("common.not_installed").into()
         } else {
             game_state_line(game).into()
         }
@@ -266,7 +273,7 @@ impl BohcaApp {
             items.insert(
                 0,
                 DetailMediaItem::Trailer(GameTrailer {
-                    name: "Official Trailer (YouTube)".into(),
+                    name: t!("common.official_trailer_youtube").into(),
                     thumbnail_url: format!("https://i.ytimg.com/vi/{yt_id}/hqdefault.jpg"),
                     video_url: None,
                     web_url: format!("https://www.youtube.com/watch?v={yt_id}"),
@@ -299,7 +306,7 @@ impl BohcaApp {
                     btn_standard(
                         "details-empty-back",
                         base_theme,
-                        "Back to Library",
+                        t!("details.back_to_library"),
                         Some(Icon::Back),
                         false,
                     )
@@ -556,9 +563,9 @@ impl BohcaApp {
                     .on_click(cx.listener(|this, _, _, cx| this.close_game_details(cx)))
                     .child(icon_svg(Icon::Back, 14.0, light))
                     .child(if self.details_return == Surface::Home {
-                        "Home"
+                        t!("common.home")
                     } else {
-                        "Library"
+                        t!("common.library")
                     }),
             )
             .child(
@@ -574,7 +581,11 @@ impl BohcaApp {
                                 .px(SPACE_2)
                                 .text_size(TEXT_SM)
                                 .text_color(rgba_u8(255, 255, 255, 180))
-                                .child(format!("{} of {}", index + 1, self.filtered.len())),
+                                .child(t!(
+                                    "details.index_of_total",
+                                    index = index + 1,
+                                    total = self.filtered.len()
+                                )),
                         )
                     })
                     .child(step("details-prev", Icon::Back, previous, cx))
@@ -648,12 +659,11 @@ impl BohcaApp {
             )
             .when(ready, |d| {
                 d.child(
-                    btn_primary("sticky-play", theme, "Play", Some(Icon::Play)).on_click(
-                        cx.listener(move |this, _, _, cx| {
+                    btn_primary("sticky-play", theme, t!("common.play"), Some(Icon::Play))
+                        .on_click(cx.listener(move |this, _, _, cx| {
                             this.launch_game(&play_id);
                             cx.notify();
-                        }),
-                    ),
+                        })),
                 )
             })
     }
@@ -662,18 +672,18 @@ impl BohcaApp {
 pub(super) fn game_state_line(game: &Game) -> &'static str {
     if game.installed() {
         if game.has_launch_profile() {
-            "Installed and launchable"
+            t!("common.installed_and_launchable")
         } else {
-            "Installed, launch target needs repair"
+            t!("details.installed_launch_target_needs_repair")
         }
     } else if game.records.iter().any(|r| r.active_owned) {
-        "Owned but not installed"
+        t!("common.owned_but_not_installed")
     } else if game.records.iter().any(|r| r.subscription) {
-        "Subscription access"
+        t!("details.subscription_access")
     } else if game.records.iter().any(|r| r.owned) {
-        "Historical ownership observation only"
+        t!("details.historical_ownership_observation_only")
     } else {
-        "Not installed"
+        t!("common.not_installed")
     }
 }
 
@@ -700,7 +710,7 @@ pub(super) fn open_store_action(record: &CatalogRecord) -> Option<String> {
             | Source::BattleNet
             | Source::Itch
     )
-    .then(|| format!("Open {} store", record.source.name()))
+    .then(|| t!("details.open_store", source = record.source.name()))
 }
 
 pub(super) fn encode_query(value: &str) -> String {
@@ -727,22 +737,22 @@ pub(super) fn provenance(game: &Game, source: Source) -> String {
             .any(|o| matches!(o.origin.as_str(), "native" | "provider"))
     });
     let state = if records.iter().any(|r| r.installed) {
-        "Installed"
+        t!("common.installed")
     } else if cached {
-        "Cached / historical"
+        t!("details.cached_historical")
     } else if records.iter().any(|r| r.active_owned) && records.iter().any(|r| r.subscription) {
-        "Owned + subscription"
+        t!("details.owned_subscription")
     } else if records.iter().any(|r| r.active_owned) {
-        "Owned"
+        t!("details.owned")
     } else if records.iter().any(|r| r.subscription) {
-        "Subscription"
+        t!("details.subscription")
     } else if records
         .iter()
         .any(|r| r.owned || !r.observations.is_empty())
     {
-        "Historical"
+        t!("details.historical")
     } else {
-        "Unknown"
+        t!("details.unknown")
     };
     format!("{} · {state}", source.name())
 }

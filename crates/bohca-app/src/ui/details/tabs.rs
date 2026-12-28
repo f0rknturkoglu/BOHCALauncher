@@ -20,6 +20,7 @@ use crate::{
     },
 };
 use bohca_core::{Game, LaunchAvailability};
+use bohca_core::{i18n::text, t};
 use bohca_metadata::GameMediaBundle;
 use bohca_platform_windows::{FoundBy, format_size};
 use gpui::{Context, FontWeight, SharedString, div, prelude::*, px};
@@ -35,11 +36,12 @@ pub(in crate::ui) enum DetailTab {
 }
 
 impl DetailTab {
+    /// Each tab with the name of its text.
     const ALL: [(Self, &'static str, Icon); 4] = [
-        (Self::Overview, "Overview", Icon::Grid),
-        (Self::Launch, "Install & launch", Icon::Filter),
-        (Self::Saves, "Saves", Icon::Save),
-        (Self::Requirements, "Requirements", Icon::Requirements),
+        (Self::Overview, "tabs.overview", Icon::Grid),
+        (Self::Launch, "tabs.install_launch", Icon::Filter),
+        (Self::Saves, "common.saves", Icon::Save),
+        (Self::Requirements, "tabs.requirements", Icon::Requirements),
     ];
 }
 
@@ -87,6 +89,7 @@ impl BohcaApp {
             .border_1()
             .border_color(theme.border_subtle);
         for (tab, label, icon) in DetailTab::ALL {
+            let label = text(label);
             if tab == DetailTab::Requirements && !has_requirements(media) {
                 continue;
             }
@@ -143,7 +146,7 @@ impl BohcaApp {
         let short_desc = media.and_then(|m| m.short_description.as_ref());
         let mut desc_card = page_card(theme)
             .gap(SPACE_4)
-            .child(section_title(theme, "About this game"));
+            .child(section_title(theme, t!("tabs.about_this_game")));
         if let Some(lead) = short_desc
             && lead.trim() != game.description.trim()
         {
@@ -162,14 +165,14 @@ impl BohcaApp {
                         div()
                             .text_size(px(14.0))
                             .text_color(theme.text_muted)
-                            .child("A description will appear when metadata is available."),
+                            .child(t!("tabs.a_description_will_appear_when")),
                     )
                     .child(
                         div().flex().child(
                             btn_standard(
                                 "details-find-info",
                                 theme,
-                                "Find game information",
+                                t!("tabs.find_game_information"),
                                 Some(Icon::Search),
                                 false,
                             )
@@ -218,9 +221,9 @@ impl BohcaApp {
                             "details-desc-toggle",
                             theme,
                             if expanded {
-                                "Show less"
+                                t!("tabs.show_less")
                             } else {
-                                "Show full description"
+                                t!("tabs.show_full_description")
                             },
                             Some(if expanded {
                                 Icon::ArrowUp
@@ -265,7 +268,7 @@ impl BohcaApp {
                             .text_size(TEXT_SM)
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text)
-                            .child("Minimum"),
+                            .child(t!("tabs.minimum")),
                     )
                     .child(
                         div()
@@ -288,7 +291,7 @@ impl BohcaApp {
                             .text_size(TEXT_SM)
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.accent_text)
-                            .child("Recommended"),
+                            .child(t!("tabs.recommended")),
                     )
                     .child(
                         div()
@@ -301,7 +304,7 @@ impl BohcaApp {
         }
         page_card(theme)
             .gap(SPACE_3)
-            .child(section_title(theme, "System requirements"))
+            .child(section_title(theme, t!("tabs.system_requirements")))
             .child(req_row)
     }
 
@@ -316,7 +319,7 @@ impl BohcaApp {
                 .text_size(TEXT_LG)
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme.text)
-                .child("Store copies"),
+                .child(t!("tabs.store_copies")),
         );
         for record in &game.records {
             let rec_id = record.id.clone();
@@ -395,7 +398,7 @@ impl BohcaApp {
                                                 record.id
                                             )),
                                             theme,
-                                            format!("Install on {}", src.name()),
+                                            t!("tabs.install_on", source = src.name()),
                                             Some(Icon::Download),
                                             false,
                                         )
@@ -445,7 +448,7 @@ impl BohcaApp {
                 .text_size(TEXT_LG)
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme.text)
-                .child("Launch profiles"),
+                .child(t!("tabs.launch_profiles")),
         );
         for profile in &game.profiles {
             let gid_pref = game.id.clone();
@@ -540,7 +543,7 @@ impl BohcaApp {
                     .text_size(TEXT_LG)
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme.text)
-                    .child("Save backups"),
+                    .child(t!("common.save_backups")),
             )
             .child(render_found_saves(view, theme))
             .child(
@@ -550,31 +553,37 @@ impl BohcaApp {
                     .flex_wrap()
                     .gap(SPACE_2)
                     .child(
-                        btn_standard("save-backup-now", theme, "Back up now", None, false)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                let raw = this
-                                    .custom_save_dir_input
-                                    .read(cx)
-                                    .text()
-                                    .trim()
-                                    .to_string();
-                                let folder = (this.custom_save_dir_editing && !raw.is_empty())
-                                    .then(|| PathBuf::from(raw));
-                                this.send(Command::Saves {
-                                    game: target.clone(),
-                                    work: Work::Back { folder },
-                                });
-                                cx.notify();
-                            })),
+                        btn_standard(
+                            "save-backup-now",
+                            theme,
+                            t!("tabs.back_up_now"),
+                            None,
+                            false,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let raw = this
+                                .custom_save_dir_input
+                                .read(cx)
+                                .text()
+                                .trim()
+                                .to_string();
+                            let folder = (this.custom_save_dir_editing && !raw.is_empty())
+                                .then(|| PathBuf::from(raw));
+                            this.send(Command::Saves {
+                                game: target.clone(),
+                                work: Work::Back { folder },
+                            });
+                            cx.notify();
+                        })),
                     )
                     .child(
                         btn_standard(
                             "save-custom-dir-toggle",
                             theme,
                             if self.custom_save_dir_editing {
-                                "Hide custom folder"
+                                t!("tabs.hide_custom_folder")
                             } else {
-                                "Custom folder…"
+                                t!("tabs.custom_folder")
                             },
                             None,
                             self.custom_save_dir_editing,
@@ -594,7 +603,7 @@ impl BohcaApp {
                 div()
                     .text_size(px(12.5))
                     .text_color(theme.text_muted)
-                    .child("No backups yet."),
+                    .child(t!("tabs.no_backups_yet")),
             );
         } else {
             backups_card = backups_card.child(
@@ -602,16 +611,20 @@ impl BohcaApp {
                     .text_size(px(12.5))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme.text)
-                    .child(format!("Backups ({})", snapshots.len())),
+                    .child(t!("tabs.backups", count = snapshots.len())),
             );
             for (idx, snap) in snapshots.into_iter().enumerate() {
                 let (for_restore, for_delete) = (Box::new(game.clone()), Box::new(game.clone()));
                 let snap_restore = Box::new(snap.clone());
                 let snap_delete = Box::new(snap.clone());
                 let armed = self.save_delete_armed.as_ref() == Some(&snap.id);
-                let mut detail = format!("{} files · {}", snap.file_count, snap.formatted_size());
+                let mut detail = t!(
+                    "tabs.files_files_size",
+                    files = snap.file_count,
+                    size = snap.formatted_size()
+                );
                 if snap.before_restore {
-                    detail.push_str(" · made before a restore");
+                    detail.push_str(t!("tabs.made_before_a_restore"));
                 }
 
                 backups_card = backups_card.child(
@@ -652,7 +665,7 @@ impl BohcaApp {
                                     btn_compact(
                                         ("snap-restore", idx),
                                         theme,
-                                        "Restore",
+                                        t!("tabs.restore"),
                                         None,
                                         false,
                                     )
@@ -670,7 +683,11 @@ impl BohcaApp {
                                     btn_danger(
                                         ("snap-delete", idx),
                                         theme,
-                                        if armed { "Delete for good?" } else { "Delete" },
+                                        if armed {
+                                            t!("tabs.delete_for_good")
+                                        } else {
+                                            t!("tabs.delete")
+                                        },
                                     )
                                     .h(px(28.0))
                                     .on_click(cx.listener(
@@ -710,47 +727,45 @@ fn render_found_saves(view: Option<&SavesView>, theme: &ThemeTokens) -> gpui::Di
     };
     let list = div().flex().flex_col().gap(SPACE_1);
     let Some(view) = view else {
-        return list.child(line("Looking for saves…".into()));
+        return list.child(line(t!("tabs.looking_for_saves").into()));
     };
     let found = &view.found;
-    let amount = format!("{} files · {}", found.files, format_size(found.bytes));
+    let amount = t!(
+        "tabs.files_files_bytes",
+        files = found.files,
+        bytes = format_size(found.bytes)
+    );
     let summary = match found.by {
         FoundBy::KnownLocation | FoundBy::FolderName if found.files == 0 => {
-            "The save folder exists, but it is still empty.".into()
+            t!("tabs.the_save_folder_exists_but_it").into()
         }
-        FoundBy::KnownLocation => format!("Found in the known save location: {amount}"),
-        FoundBy::Chosen => format!("From the folder you chose: {amount}"),
+        FoundBy::KnownLocation => t!("tabs.found_in_the_known_save_location", amount = amount),
+        FoundBy::Chosen => t!("tabs.from_the_folder_you_chose", amount = amount),
         FoundBy::FolderName => {
-            format!("Found only by folder name, so check that it is right: {amount}")
+            t!("tabs.found_only_by_folder_name_so", amount = amount)
         }
-        FoundBy::Nothing if found.registry => "No save files found on this PC.".into(),
-        FoundBy::Nothing => {
-            "No saves found on this PC. Play the game once, or choose the folder yourself.".into()
-        }
+        FoundBy::Nothing if found.registry => t!("tabs.no_save_files_found_on_this").into(),
+        FoundBy::Nothing => t!("tabs.no_saves_found_on_this_pc").into(),
     };
     list.child(line(summary).text_color(theme.text))
         .children(found.places.iter().map(|place| {
             line(match place.only.as_slice() {
                 [] => place.folder.display().to_string(),
                 [name] => place.folder.join(name).display().to_string(),
-                names => format!("{} ({} files)", place.folder.display(), names.len()),
+                names => t!(
+                    "tabs.folder_files_files",
+                    folder = place.folder.display(),
+                    files = names.len()
+                ),
             })
         }))
         .when(found.registry, |d| {
-            d.child(line(
-                "This game also keeps saves in the Windows registry. They are not backed up."
-                    .into(),
-            ))
+            d.child(line(t!("tabs.this_game_also_keeps_saves_in").into()))
         })
         .when(!view.has_list, |d| {
-            d.child(line(
-                "The list of known save locations is downloaded once BOHCA is online.".into(),
-            ))
+            d.child(line(t!("tabs.the_list_of_known_save_locations").into()))
         })
         .when(found.by == FoundBy::KnownLocation, |d| {
-            d.child(
-                line("Save locations from PCGamingWiki, through the Ludusavi Manifest.".into())
-                    .text_size(px(11.5)),
-            )
+            d.child(line(t!("tabs.save_locations_from_pcgamingwiki").into()).text_size(px(11.5)))
         })
 }

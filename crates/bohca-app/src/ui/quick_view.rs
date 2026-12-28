@@ -15,6 +15,7 @@ use crate::ui::{
         TEXT_XS, TITLEBAR_HEIGHT, ThemeTokens, rgb_u8, rgba_u8,
     },
 };
+use bohca_core::t;
 use bohca_core::{ArtworkKind, Game, Preset};
 use gpui::{
     AnyElement, Context, FontWeight, MouseButton, MouseDownEvent, ObjectFit, SharedString, div,
@@ -69,7 +70,7 @@ impl BohcaApp {
                         .text_size(TEXT_XS)
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.text_muted)
-                        .child("CONTINUE PLAYING"),
+                        .child(t!("quick_view.continue_playing")),
                 )
                 .child(row)
                 .into_any_element(),
@@ -229,7 +230,7 @@ impl BohcaApp {
                                                 cx.notify();
                                             }))
                                             .child(icon_svg(Icon::Play, 14.0, ink))
-                                            .when(featured, |d| d.child("Play")),
+                                            .when(featured, |d| d.child(t!("common.play"))),
                                     )
                                 }),
                         ),
@@ -281,9 +282,9 @@ impl BohcaApp {
                     false,
                 )
                 .tooltip(tip(if favorite {
-                    "Remove favorite"
+                    t!("common.remove_favorite")
                 } else {
-                    "Favorite"
+                    t!("common.favorite")
                 }))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.toggle_favorite(&fav_id, favorite);
@@ -292,7 +293,7 @@ impl BohcaApp {
             )
             .child(
                 btn_icon("quick-launch", theme, Icon::Filter, 36.0, false)
-                    .tooltip(tip("Install & launch options"))
+                    .tooltip(tip(t!("common.install_launch_options")))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.open_game_details(launch_id.clone(), cx);
                         this.show_detail_tab(DetailTab::Launch, cx);
@@ -300,7 +301,7 @@ impl BohcaApp {
             )
             .child(
                 btn_icon("quick-saves", theme, Icon::Save, 36.0, false)
-                    .tooltip(tip("Save backups"))
+                    .tooltip(tip(t!("common.save_backups")))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.open_game_details(saves_id.clone(), cx);
                         this.show_detail_tab(DetailTab::Saves, cx);
@@ -341,16 +342,20 @@ impl BohcaApp {
             .flex_row()
             .gap(px(6.0))
             .child(tile(
-                "Playtime",
-                format_playtime(game_playtime(&game) / 60).unwrap_or_else(|| "None yet".into()),
+                t!("common.playtime"),
+                format_playtime(game_playtime(&game) / 60)
+                    .unwrap_or_else(|| t!("quick_view.none_yet").into()),
             ))
             .when_some(game.last_played, |d, ts| {
-                d.child(tile("Last played", format_relative_time(ts)))
+                d.child(tile(t!("common.last_played"), format_relative_time(ts)))
             })
             .when(story > 0 && story != i64::MAX, |d| {
                 d.child(tile(
-                    "Main story",
-                    format!("{:.0} h", story as f64 / 3600.0),
+                    t!("quick_view.main_story"),
+                    t!(
+                        "quick_view.story_h",
+                        story = format_args!("{:.0}", story as f64 / 3600.0)
+                    ),
                 ))
             });
 
@@ -426,7 +431,8 @@ impl BohcaApp {
                         )
                     })
                     .when(has_shots, |d| {
-                        d.child(section_title(theme, "Screenshots")).child(shots)
+                        d.child(section_title(theme, t!("quick_view.screenshots")))
+                            .child(shots)
                     }),
             );
 
@@ -453,7 +459,7 @@ impl BohcaApp {
                 btn_standard(
                     "quick-open",
                     theme,
-                    "Open game page",
+                    t!("common.open_game_page"),
                     Some(Icon::Forward),
                     false,
                 )
@@ -592,7 +598,7 @@ impl BohcaApp {
                             .bg(rgba_u8(10, 12, 16, 150))
                             .cursor_pointer()
                             .hover(|s| s.bg(rgba_u8(10, 12, 16, 230)))
-                            .tooltip(tip("Close"))
+                            .tooltip(tip(t!("common.close")))
                             .on_click(cx.listener(|this, _, _, cx| this.close_quick_view(cx)))
                             .child(icon_svg(Icon::Close, 13.0, light)),
                     ),
@@ -637,12 +643,12 @@ impl BohcaApp {
     ) -> gpui::Stateful<gpui::Div> {
         // Next to the side panel there is only room for the names.
         let compact = self.quick_view.is_some() && self.quick_view_fits;
-        const TABS: [(Preset, &str, Icon); 5] = [
-            (Preset::All, "All", Icon::Grid),
-            (Preset::Installed, "Installed", Icon::Installed),
-            (Preset::Favorites, "Favorites", Icon::Heart),
-            (Preset::Recent, "Recent", Icon::Clock),
-            (Preset::Unplayed, "Unplayed", Icon::Play),
+        let mut tabs = vec![
+            (Preset::All, t!("common.all"), Icon::Grid),
+            (Preset::Installed, t!("common.installed"), Icon::Installed),
+            (Preset::Favorites, t!("common.favorites"), Icon::Heart),
+            (Preset::Recent, t!("quick_view.recent"), Icon::Clock),
+            (Preset::Unplayed, t!("common.unplayed"), Icon::Play),
         ];
         let tag_active = !self.filters.tag.is_empty();
         // Narrow windows scroll the tabs sideways, so the covers never move down.
@@ -655,7 +661,6 @@ impl BohcaApp {
             .overflow_x_scroll()
             .items_center()
             .gap(px(4.0));
-        let mut tabs = TABS.to_vec();
         if !tabs.iter().any(|(preset, _, _)| *preset == self.preset) {
             tabs.push((self.preset, self.preset.label(), Icon::Collections));
         }

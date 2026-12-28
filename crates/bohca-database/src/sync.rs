@@ -1,4 +1,5 @@
 use super::*;
+use bohca_core::t;
 
 fn field(
     tx: &Connection,
@@ -20,17 +21,18 @@ fn safe_target(value: Option<&LaunchTarget>) -> Option<String> {
             path,
             args,
             working_dir,
-        } => format!(
-            "EXE {} · {} arguments (values omitted) · working directory {}",
-            path.display(),
-            args.len(),
-            working_dir
-                .as_ref()
-                .map_or_else(|| "default".into(), |p| p.display().to_string())
+        } => t!(
+            "database.exe_arguments_values_omitted_working",
+            path = path.display(),
+            count = args.len(),
+            folder = working_dir.as_ref().map_or_else(
+                || t!("database.default_folder").into(),
+                |p| p.display().to_string()
+            )
         ),
         LaunchTarget::Steam { app_id } => format!("Steam {app_id}"),
         LaunchTarget::Epic { app_name } => format!("Epic {app_name}"),
-        LaunchTarget::WindowsApp { aumid } => format!("Windows app {aumid}"),
+        LaunchTarget::WindowsApp { aumid } => t!("database.windows_app", aumid = aumid),
         LaunchTarget::Ubisoft { game_id } => format!("Ubisoft {game_id}"),
         LaunchTarget::BattleNet { product } => format!("Battle.net {product}"),
         LaunchTarget::Ea { content_id } => format!("EA App {content_id}"),
@@ -59,7 +61,22 @@ impl Database {
                 }
             }
         }
-        let mut findings:Vec<_>=missing.into_iter().map(|(source,(count,paths))|Finding{id:format!("installations:{source}"),game_id:None,source:Some(source),category:"source".into(),severity:"warning".into(),reason:format!("{count} observed installation paths are currently unavailable. No uninstall inferred: {}",paths.join("; ")),repair:"Rescan source".into()}).collect();
+        let mut findings: Vec<_> = missing
+            .into_iter()
+            .map(|(source, (count, paths))| Finding {
+                id: format!("installations:{source}"),
+                game_id: None,
+                source: Some(source),
+                category: "source".into(),
+                severity: "warning".into(),
+                reason: t!(
+                    "database.observed_installation_paths_are",
+                    count = count,
+                    paths = paths.join("; ")
+                ),
+                repair: "database.rescan_source",
+            })
+            .collect();
         findings.sort_by(|a, b| a.id.cmp(&b.id));
         Ok(findings)
     }
@@ -73,7 +90,7 @@ impl Database {
     }
     pub fn fail_sync(&self, id: i64, source: Source, error: &str) -> Result<()> {
         let tx = self.conn.unchecked_transaction()?;
-        ensure!(tx.execute("UPDATE sync_runs SET state='failed',finished_at=?2,error=?3 WHERE id=?1 AND source=?4 AND state='running'",params![id,now(),error,source.key()])?==1,"Sync is no longer running");
+        ensure!(tx.execute("UPDATE sync_runs SET state='failed',finished_at=?2,error=?3 WHERE id=?1 AND source=?4 AND state='running'",params![id,now(),error,source.key()])?==1,t!("database.sync_is_no_longer_running"));
         tx.execute("INSERT INTO connector_state(source,state,error) VALUES(?1,'stale',?2) ON CONFLICT(source) DO UPDATE SET state='stale',error=excluded.error",params![source.key(),error])?;
         tx.commit()?;
         Ok(())
@@ -98,7 +115,7 @@ impl Database {
         ensure!(
             inventory.snapshot.scope == SnapshotScope::ImportedAccount
                 && matches!(inventory.snapshot.source, Source::Epic | Source::Gog),
-            "Unsupported imported inventory"
+            t!("database.unsupported_imported_inventory")
         );
         ensure!(
             !label.is_empty()
@@ -106,17 +123,17 @@ impl Database {
                 && label
                     .chars()
                     .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-')),
-            "Use an account label of 1–64 letters, digits, hyphens or underscores"
+            t!("database.use_an_account_label_of_1")
         );
         ensure!(
             inventory.identities.len() == inventory.snapshot.games.len(),
-            "Incomplete catalog identities"
+            t!("database.incomplete_catalog_identities")
         );
         for record in &inventory.snapshot.games {
             let ids = inventory
                 .identities
                 .get(&record.source_id)
-                .context("Missing catalog identity")?;
+                .context(t!("database.missing_catalog_identity"))?;
             ensure!(
                 record.identities == *ids
                     && record.owned
@@ -124,18 +141,21 @@ impl Database {
                     && record.install_path.is_none()
                     && record.executable.is_none()
                     && record.launch.is_none(),
-                "Imported inventory must contain positive observations only, without installation or launch targets"
+                t!("database.imported_inventory_must_contain")
             );
-            ensure!(ids.contains_key("content_type"), "Missing content type");
+            ensure!(
+                ids.contains_key("content_type"),
+                t!("database.missing_content_type")
+            );
             if inventory.snapshot.source == Source::Epic {
                 ensure!(
                     ids.contains_key("namespace") && ids.contains_key("catalog_id"),
-                    "Epic namespace/catalog identity required"
+                    t!("database.epic_namespace_catalog_identity")
                 );
             } else {
                 ensure!(
                     ids.get("product_id") == Some(&record.source_id),
-                    "GOG product identity mismatch"
+                    t!("database.gog_product_identity_mismatch")
                 );
             }
         }
@@ -156,11 +176,11 @@ impl Database {
     ) -> Result<()> {
         ensure!(
             snapshot.source == Source::Steam && snapshot.scope == SnapshotScope::Account,
-            "Expected Steam account inventory"
+            t!("database.expected_steam_account_inventory")
         );
         ensure!(
             steam_id.len() == 17 && steam_id.bytes().all(|v| v.is_ascii_digit()),
-            "Invalid SteamID64"
+            t!("database.invalid_steamid64")
         );
         self.apply_snapshot_context(run, snapshot, false, None, Some(steam_id), None)
     }
@@ -172,17 +192,17 @@ impl Database {
         let inventory = &result.inventory;
         ensure!(
             inventory.snapshot.scope == SnapshotScope::Account,
-            "Expected authenticated inventory"
+            t!("database.expected_authenticated_inventory")
         );
         ensure!(
             result.complete == inventory.snapshot.complete,
-            "Completeness mismatch"
+            t!("database.completeness_mismatch")
         );
         ensure!(
             !result.label.is_empty()
                 && result.label.len() <= 128
                 && !result.label.chars().any(char::is_control),
-            "Invalid account label"
+            t!("database.invalid_account_label")
         );
         match result.mode {
             ConnectionMode::AmazonNative | ConnectionMode::XboxStore | ConnectionMode::ItchApi => {
@@ -191,7 +211,7 @@ impl Database {
                         && result
                             .mode
                             .valid_inventory_key(inventory.snapshot.source, &result.account_key),
-                    "Invalid native inventory scope"
+                    t!("database.invalid_native_inventory_scope")
                 )
             }
             ConnectionMode::EpicNative => ensure!(
@@ -201,13 +221,13 @@ impl Database {
                         .account_key
                         .strip_prefix("epic:")
                         .is_some_and(|v| v.len() == 32 && v.bytes().all(|b| b.is_ascii_hexdigit())),
-                "Invalid native Epic scope"
+                t!("database.invalid_native_epic_scope")
             ),
             ConnectionMode::Legendary => ensure!(
                 inventory.snapshot.source == Source::Epic
                     && result.account_key == format!("epic-helper:{}", result.label)
                     && result.identity_kind == "helper_display_name",
-                "Invalid Epic scope"
+                t!("database.invalid_epic_scope")
             ),
             ConnectionMode::GogWeb => ensure!(
                 inventory.snapshot.source == Source::Gog
@@ -218,13 +238,13 @@ impl Database {
                         .is_some_and(|v| !v.is_empty()
                             && v.len() <= 32
                             && v.bytes().all(|c| c.is_ascii_digit())),
-                "Invalid GOG scope"
+                t!("database.invalid_gog_scope")
             ),
-            _ => anyhow::bail!("Invalid authenticated connection mode"),
+            _ => anyhow::bail!(t!("database.invalid_authenticated_connection_mode")),
         }
         ensure!(
             inventory.identities.len() == inventory.snapshot.games.len(),
-            "Missing identities"
+            t!("database.missing_identities")
         );
         for record in &inventory.snapshot.games {
             ensure!(
@@ -234,11 +254,11 @@ impl Database {
                     && record.install_path.is_none()
                     && record.executable.is_none()
                     && inventory.identities.get(&record.source_id) == Some(&record.identities),
-                "Invalid authenticated observation"
+                t!("database.invalid_authenticated_observation")
             );
             ensure!(
                 record.identities.contains_key("content_type"),
-                "Missing content type"
+                t!("database.missing_content_type")
             );
             if record.subscription {
                 ensure!(
@@ -248,7 +268,7 @@ impl Database {
                             .get("subscription_valid_until")
                             .and_then(|v| v.parse::<i64>().ok())
                             .is_some_and(|end| end > now() && end <= now() + 86400),
-                    "Invalid subscription validity"
+                    t!("database.invalid_subscription_validity")
                 );
             }
             if matches!(
@@ -258,12 +278,12 @@ impl Database {
                 ensure!(
                     record.identities.contains_key("namespace")
                         && record.identities.contains_key("catalog_id"),
-                    "Missing Epic identity"
+                    t!("database.missing_epic_identity")
                 );
             } else {
                 ensure!(
                     record.identities.get("product_id") == Some(&record.source_id),
-                    "Invalid provider product identity"
+                    t!("database.invalid_provider_product_identity")
                 );
             }
         }
@@ -280,11 +300,11 @@ impl Database {
     ) -> Result<()> {
         ensure!(
             snapshot.scope != SnapshotScope::ImportedAccount || imported.is_some(),
-            "Manual inventory requires explicit account scope"
+            t!("database.manual_inventory_requires_explicit")
         );
         ensure!(
             snapshot.games.len() <= 100_000,
-            "Snapshot exceeds 100,000 records"
+            t!("database.snapshot_exceeds_100_000_records")
         );
         if matches!(
             snapshot.scope,
@@ -293,7 +313,7 @@ impl Database {
             ensure!(
                 !snapshot.games.is_empty()
                     || connected.is_some_and(|c| c.mode == ConnectionMode::XboxStore && c.complete),
-                "Empty account response is not evidence of an empty owned library; previous records preserved"
+                t!("database.empty_account_response_is_not_evidence")
             );
         }
         let mut ids = HashSet::new();
@@ -302,26 +322,26 @@ impl Database {
                 !game.source_id.is_empty()
                     && game.source_id.len() <= 512
                     && !game.source_id.chars().any(char::is_control),
-                "Invalid catalog ID"
+                t!("database.invalid_catalog_id")
             );
             ensure!(
                 !game.title.trim().is_empty()
                     && game.title.len() <= 2048
                     && !game.title.contains('\0'),
-                "Invalid game title"
+                t!("database.invalid_game_title")
             );
             ensure!(
                 ids.insert(&game.source_id),
-                "Duplicate catalog ID in snapshot"
+                t!("database.duplicate_catalog_id_in_snapshot")
             );
             ensure!(
                 game.imported_playtime_seconds.is_none_or(|v| v >= 0),
-                "Invalid imported playtime"
+                t!("database.invalid_imported_playtime")
             );
             for path in [&game.install_path, &game.executable].into_iter().flatten() {
                 ensure!(
                     path.is_absolute() && path.as_os_str().len() <= 32768,
-                    "Invalid installation path"
+                    t!("database.invalid_installation_path")
                 );
             }
             if let Some(target) = &game.launch {
@@ -350,7 +370,7 @@ impl Database {
                 .optional()?;
             ensure!(
                 previous.is_none_or(|(key, state)| key == account_key || state == "NotConnected"),
-                "Different account label: disconnect the previous snapshot before switching. Historical records are preserved."
+                t!("database.different_account_label_disconnect_the")
             );
             tx.execute("INSERT INTO store_accounts(source,account_key,label,state,last_sync,error) VALUES(?1,?2,?3,'Unsupported',?4,NULL) ON CONFLICT(source) DO UPDATE SET account_key=excluded.account_key,label=excluded.label,state='Unsupported',last_sync=excluded.last_sync,error=NULL",params![snapshot.source.key(),account_key,label,now()])?;
         }
@@ -372,7 +392,7 @@ impl Database {
             tx.execute("UPDATE store_accounts SET connection_mode='manual',identity_kind='self_declared',verified_at=NULL,complete=0 WHERE source=?1",[snapshot.source.key()])?;
         }
         let matches:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM sync_runs WHERE id=?1 AND source=?2 AND scope=?3 AND state='running')",params![run,snapshot.source.key(),format!("{:?}",snapshot.scope)],|r|r.get(0))?;
-        ensure!(matches, "Snapshot does not match an active synchronization");
+        ensure!(matches, t!("database.snapshot_does_not_match_an_active"));
         let mut summaries: HashMap<String, (&str, bool)> = HashMap::new();
         let mut seen = HashSet::new();
         for record in &snapshot.games {
@@ -395,7 +415,7 @@ impl Database {
                 inventory
                     .identities
                     .get(&record.source_id)
-                    .context("Missing catalog identity")?
+                    .context(t!("database.missing_catalog_identity"))?
             } else {
                 &record.identities
             };
@@ -416,7 +436,7 @@ impl Database {
                         ) && !value.is_empty()
                             && value.len() <= 256
                             && !value.chars().any(char::is_control),
-                        "Invalid catalog identity"
+                        t!("database.invalid_catalog_identity")
                     );
                     let old: Option<String> = tx
                         .query_row(
@@ -431,7 +451,7 @@ impl Database {
                             || (imported.is_none() && connected.is_none())
                             || !matches!(key.as_str(), "namespace" | "catalog_id")
                             || old.is_some(),
-                        "Existing Epic copy has no confirmed local namespace/catalog ID. Rescan local manifests before importing; no AppName-only association applied."
+                        t!("database.existing_epic_copy_has_no_confirmed")
                     );
                     // Content classification is provider metadata. Native Epic
                     // may correct a legacy helper fallback after matching the
@@ -448,7 +468,7 @@ impl Database {
                         );
                     ensure!(
                         old.as_ref().is_none_or(|v| v == value) || classification,
-                        "Catalog identity conflict in {key}; no inventory changes committed. Review source mapping."
+                        t!("database.catalog_identity_conflict_in_no", key = key)
                     );
                     changed |= field(
                         &tx,
@@ -648,9 +668,10 @@ impl Database {
             if !allow_large_removals
                 && (entire_source || (proposals >= 10 && proposals * 2 >= existing.len()))
             {
-                removal_warning = Some(format!(
-                    "Large removal proposal: {proposals} of {} installation copies missing. No removals applied. Verify drives and source state, then explicitly confirm a new local scan in Sources.",
-                    existing.len()
+                removal_warning = Some(t!(
+                    "database.large_removal_proposal_of_installation",
+                    proposals = proposals,
+                    existing = existing.len()
                 ));
             }
             for (install, catalog, path) in existing {

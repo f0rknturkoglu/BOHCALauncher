@@ -1,4 +1,5 @@
 use super::*;
+use bohca_core::t;
 
 pub(super) enum Output {
     Metadata(MetadataResult),
@@ -229,7 +230,7 @@ pub(super) fn queue(
 ) -> Result<usize> {
     ensure!(
         games.len() <= 100_000 && kinds.len() <= 4,
-        "Metadata request is too large"
+        t!("worker.metadata_request_is_too_large")
     );
     let selected: HashSet<_> = games.iter().collect();
     let library = db.library()?;
@@ -322,15 +323,12 @@ pub(super) async fn process(
             })
             .collect();
         let id = best_match(&game.title, &ids).ok_or_else(|| {
-            MissingMetadata(
-                "No suitable HowLongToBeat match; select a result from the game's completion section"
-                    .into(),
-            )
+            MissingMetadata(t!("worker.no_suitable_howlongtobeat_match_select").into())
         })?;
         let times = rows
             .into_iter()
             .find(|r| r.id == id)
-            .context("HLTB result changed")?
+            .context(t!("worker.hltb_result_changed"))?
             .times;
         return Ok(Output::Completion(times));
     }
@@ -408,17 +406,23 @@ pub(super) async fn process(
                         }
                     }
                 }
-                Err(error) => errors.push(format!("Steam search: {error:#}")),
+                Err(error) => errors.push(t!(
+                    "worker.steam_search",
+                    error = format_args!("{:#}", error)
+                )),
             }
         }
         if results.is_empty() {
             if errors.is_empty() {
-                return Err(MissingMetadata("No matching provider supplied new game information. You can choose another match in Edit game.".into()).into());
+                return Err(MissingMetadata(
+                    t!("worker.no_matching_provider_supplied_new_game").into(),
+                )
+                .into());
             }
-            anyhow::bail!(
-                "Game information could not be downloaded: {}",
-                errors.join(" · ")
-            );
+            anyhow::bail!(t!(
+                "worker.game_information_could_not_be",
+                details = errors.join(" · ")
+            ));
         }
         return Ok(Output::MetadataBatch(results));
     }
@@ -454,7 +458,8 @@ pub(super) async fn process(
                                 data.external_id = sgdb_id.clone();
                                 return Ok(Output::Metadata(data));
                             }
-                            Err(e) => errors.push(format!("SteamGridDB image: {e:#}")),
+                            Err(e) => errors
+                                .push(t!("worker.steamgriddb_image", e = format_args!("{:#}", e))),
                         }
                     }
                 }
@@ -513,25 +518,31 @@ pub(super) async fn process(
                         .await
                     {
                         Ok(data) => return Ok(Output::Metadata(data)),
-                        Err(error) => errors.push(format!("Steam image: {error:#}")),
+                        Err(error) => errors.push(t!(
+                            "worker.steam_image",
+                            error = format_args!("{:#}", error)
+                        )),
                     }
                 }
             }
-            Err(error) => errors.push(format!("Steam search: {error:#}")),
+            Err(error) => errors.push(t!(
+                "worker.steam_search",
+                error = format_args!("{:#}", error)
+            )),
         }
     }
     if errors.is_empty() {
-        return Err(MissingMetadata(format!(
-            "No {} found across available sources. Choose another match in Edit game.",
-            job.asset_kind.key()
+        return Err(MissingMetadata(t!(
+            "worker.no_found_across_available_sources",
+            key = job.asset_kind.label()
         ))
         .into());
     }
-    anyhow::bail!(
-        "No {} found across available sources. Verify keys or choose another match in Edit game. {}",
-        job.asset_kind.key(),
-        errors.join(" · ")
-    )
+    anyhow::bail!(t!(
+        "worker.no_found_across_available_sources_2",
+        key = job.asset_kind.label(),
+        details = errors.join(" · ")
+    ))
 }
 
 #[cfg(test)]

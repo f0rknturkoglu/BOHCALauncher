@@ -1,6 +1,7 @@
 //! Isolated in-app WebView2 theater player for game trailers.
 use crate::gog_webview::{Apartment, Controller, Environment};
 use anyhow::{Result, ensure};
+use bohca_core::t;
 use std::{
     cell::{Cell, RefCell},
     path::PathBuf,
@@ -35,11 +36,11 @@ pub fn validate_video_url(raw: &str) -> Result<String> {
             && url.username().is_empty()
             && url.password().is_none()
             && url.port().is_none_or(|p| p == 443),
-        "Trailer video must use an ordinary HTTPS URL"
+        t!("windows.trailer_video_must_use_an_ordinary")
     );
     ensure!(
         url.host_str().is_some_and(allowed_video_host),
-        "Unsupported trailer video host"
+        t!("windows.unsupported_trailer_video_host")
     );
     Ok(url.into())
 }
@@ -63,7 +64,7 @@ fn validate_youtube_id(raw: &str) -> Result<String> {
             && id
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'),
-        "Invalid YouTube video ID"
+        t!("windows.invalid_youtube_video_id")
     );
     Ok(id.to_owned())
 }
@@ -94,7 +95,7 @@ pub fn open_trailer_player(
     let validated_yt = youtube_id.as_deref().map(validate_youtube_id).transpose()?;
     ensure!(
         validated_video.is_some() || validated_yt.is_some(),
-        "No supported trailer source available"
+        t!("windows.no_supported_trailer_source_available")
     );
     let validated_poster = poster_url.as_deref().and_then(validate_poster_url);
 
@@ -136,7 +137,7 @@ iframe{{width:100%;height:100%;border:0}}
 fn run_player_window(profile_dir: PathBuf, title: String, html: String) -> Result<()> {
     ensure!(
         profile_dir.is_absolute(),
-        "Trailer WebView profile path must be absolute"
+        t!("windows.trailer_webview_profile_path_must_be")
     );
     std::fs::create_dir_all(&profile_dir)?;
     let _apartment = Apartment::new()?;

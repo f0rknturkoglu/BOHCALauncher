@@ -1,3 +1,4 @@
+use crate::ui::names::decision_name;
 use crate::{
     ui::{
         BohcaApp,
@@ -15,6 +16,7 @@ use crate::{
     worker::Command,
 };
 use bohca_core::Source;
+use bohca_core::{i18n::text, t};
 use gpui::{ClipboardItem, Context, FontWeight, SharedString, div, prelude::*, px};
 use std::collections::BTreeMap;
 
@@ -29,7 +31,7 @@ impl BohcaApp {
             accordion_header(
                 SharedString::from(format!("{id_prefix}-storage-acc")),
                 theme,
-                "Active library & storage",
+                t!("health.active_library_storage"),
                 self.health_storage_open,
             )
             .on_click(cx.listener(|this, _, _, cx| {
@@ -50,7 +52,7 @@ impl BohcaApp {
                 div()
                     .text_size(px(12.5))
                     .text_color(theme.text)
-                    .child(format!("Database: {db_display}")),
+                    .child(t!("health.database", path = db_display)),
             )
             .child(
                 div()
@@ -62,7 +64,7 @@ impl BohcaApp {
                         btn_compact(
                             SharedString::from(format!("{id_prefix}-copy-db")),
                             theme,
-                            "Copy active database path",
+                            t!("health.copy_active_database_path"),
                             None,
                             false,
                         )
@@ -77,7 +79,7 @@ impl BohcaApp {
                                 btn_compact(
                                     SharedString::from(format!("{id_prefix}-open-desktop-lib")),
                                     theme,
-                                    "Open normal desktop library",
+                                    t!("health.open_normal_desktop_library"),
                                     Some(Icon::External),
                                     false,
                                 )
@@ -102,9 +104,7 @@ impl BohcaApp {
                     .bg(theme.error_bg)
                     .text_size(px(12.0))
                     .text_color(theme.error_text)
-                    .child(
-                        "Windows packaged app virtualization detected. This storage may be isolated from your standard desktop library.",
-                    ),
+                    .child(t!("health.windows_packaged_app_virtualization")),
             );
         }
 
@@ -118,8 +118,8 @@ impl BohcaApp {
     ) -> impl IntoElement {
         let header = page_header(
             theme,
-            "Health",
-            "Missing information, broken launch targets and possible duplicates.",
+            t!("common.health"),
+            t!("health.missing_information_broken_launch"),
         )
         .child(
             div()
@@ -131,7 +131,7 @@ impl BohcaApp {
                     btn_standard(
                         "health-recheck",
                         theme,
-                        "Recheck",
+                        t!("health.recheck"),
                         Some(Icon::Refresh),
                         false,
                     )
@@ -148,7 +148,7 @@ impl BohcaApp {
                     btn_primary(
                         "health-fill-missing",
                         theme,
-                        "Fill in what's missing",
+                        t!("common.fill_in_whats_missing"),
                         Some(Icon::Download),
                     )
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -161,7 +161,7 @@ impl BohcaApp {
                     btn_standard(
                         "health-retry-failed",
                         theme,
-                        "Retry failed downloads",
+                        t!("health.retry_failed_downloads"),
                         None,
                         false,
                     )
@@ -187,7 +187,7 @@ impl BohcaApp {
                         accordion_header(
                             "health-conn-acc",
                             theme,
-                            "Connections",
+                            t!("common.connections"),
                             self.health_conn_open,
                         )
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -222,17 +222,18 @@ impl BohcaApp {
                         .text_size(px(14.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.text)
-                        .child(format!(
-                            "{} findings · based on your actual library",
-                            self.data.findings.len()
+                        .child(t!(
+                            "health.findings_based_on_your_actual_library",
+                            count = self.data.findings.len()
                         )),
                 )
                 .child(
                     btn_standard(
                         "health-identity-toggle",
                         theme,
-                        format!(
-                            "Review cross-store identity suggestions ({unreviewed_candidates})"
+                        t!(
+                            "health.review_cross_store_identity",
+                            count = unreviewed_candidates
                         ),
                         None,
                         self.identity_open,
@@ -263,7 +264,7 @@ impl BohcaApp {
                     div()
                         .text_size(px(13.5))
                         .text_color(theme.text_muted)
-                        .child("No current findings."),
+                        .child(t!("health.no_current_findings")),
                 ),
             );
         } else {
@@ -272,11 +273,11 @@ impl BohcaApp {
                 let title = format!(
                     "{} · {}",
                     match category.as_str() {
-                        "artwork" => "Missing artwork",
-                        "metadata" => "Missing information",
-                        "source" => "Store connections",
-                        "launch" | "launch_path" => "Broken launch targets",
-                        "identity" => "Possible duplicates",
+                        "artwork" => t!("common.missing_artwork"),
+                        "metadata" => t!("health.missing_information"),
+                        "source" => t!("health.store_connections"),
+                        "launch" | "launch_path" => t!("health.broken_launch_targets"),
+                        "identity" => t!("health.possible_duplicates"),
                         other => other,
                     },
                     indices.len()
@@ -318,9 +319,9 @@ impl BohcaApp {
                             .map(|g| g.title.clone());
                         let repair_label =
                             if matches!(finding.category.as_str(), "artwork" | "metadata") {
-                                "Retry / Fill missing".to_string()
+                                t!("common.retry_fill_missing").to_string()
                             } else {
-                                finding.repair.clone()
+                                text(finding.repair).to_string()
                             };
                         let f_for_repair = finding.clone();
                         let gid_open = finding.game_id.clone();
@@ -350,19 +351,18 @@ impl BohcaApp {
                                                 .flex_row()
                                                 .items_center()
                                                 .gap(SPACE_2)
-                                                .child(pill(
-                                                    finding.category.clone(),
-                                                    theme.accent,
-                                                    theme.selection_bg,
-                                                ))
                                                 .child({
-                                                    let severity_label =
-                                                        match finding.severity.as_str() {
-                                                            "error" => "Error".to_owned(),
-                                                            "warning" => "Warning".to_owned(),
-                                                            "info" => "Info".to_owned(),
-                                                            other => other.to_owned(),
-                                                        };
+                                                    let severity_label = match finding
+                                                        .severity
+                                                        .as_str()
+                                                    {
+                                                        "error" => t!("health.error").to_owned(),
+                                                        "warning" => {
+                                                            t!("health.warning").to_owned()
+                                                        }
+                                                        "info" => t!("health.info").to_owned(),
+                                                        other => other.to_owned(),
+                                                    };
                                                     let (sev_fg, sev_bg) =
                                                         match finding.severity.as_str() {
                                                             "error" => {
@@ -413,7 +413,7 @@ impl BohcaApp {
                                                                 "f-hist-{category}-{pos_i}"
                                                             )),
                                                             theme,
-                                                            "Inspect last changes",
+                                                            t!("health.inspect_last_changes"),
                                                             None,
                                                             false,
                                                         )
@@ -470,7 +470,10 @@ impl BohcaApp {
                                 .text_color(theme.text_muted)
                                 .px(SPACE_2)
                                 .py(SPACE_1)
-                                .child(format!("Showing first 200 of {} findings.", indices.len())),
+                                .child(t!(
+                                    "health.showing_first_200_of_findings",
+                                    count = indices.len()
+                                )),
                         );
                     }
                     cat_card = cat_card.child(rows_col);
@@ -522,14 +525,16 @@ impl BohcaApp {
         } else if let Some(source) = &finding.source
             && let Ok(source) = Source::parse(source)
         {
-            match (source, finding.repair.as_str()) {
-                (_, "Import updated snapshot") => {
+            match (source, finding.repair) {
+                (_, "common.import_updated_snapshot") => {
                     self.surface = Surface::Sources;
                     self.source_details = Some(source);
                 }
-                (Source::Steam, "Retry account sync") => self.send(Command::SteamOwned),
-                (Source::Amazon, "Retry cached library import") => self.send(Command::AmazonCached),
-                (Source::Itch, "Retry account sync") => self.send(Command::ConnectAccount {
+                (Source::Steam, "common.retry_account_sync") => self.send(Command::SteamOwned),
+                (Source::Amazon, "common.retry_cached_library_import") => {
+                    self.send(Command::AmazonCached)
+                }
+                (Source::Itch, "common.retry_account_sync") => self.send(Command::ConnectAccount {
                     source: Source::Itch,
                     interactive: false,
                 }),
@@ -560,19 +565,19 @@ impl BohcaApp {
                     .text_size(px(18.0))
                     .font_weight(FontWeight::BOLD)
                     .text_color(theme.text)
-                    .child("Cross-store identity review"),
+                    .child(t!("health.cross_store_identity_review")),
             )
             .child(
                 div()
                     .text_size(px(13.0))
                     .text_color(theme.text_muted)
-                    .child("Suggestions never merge games automatically. Source titles are compared independently of your display-title overrides."),
+                    .child(t!("health.suggestions_never_merge_games")),
             )
             .child(
                 checkbox(
                     "identity-inc-rejected",
                     theme,
-                    "Include rejected relationships (allow reconsideration)",
+                    t!("health.include_rejected_relationships_allow"),
                     self.identity_rejected,
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -585,17 +590,17 @@ impl BohcaApp {
                     div()
                         .text_size(px(12.5))
                         .text_color(theme.warning_text)
-                        .child("Candidate limits reached. Only a bounded subset is shown; insufficient evidence is never treated as a match."),
+                        .child(t!("health.candidate_limits_reached_only_a")),
                 )
             })
             .child(
                 div()
                     .text_size(px(12.0))
                     .text_color(theme.text_muted)
-                    .child(format!(
-                        "{} candidates · {} indexed comparisons",
-                        candidates.len(),
-                        self.data.identity.comparisons
+                    .child(t!(
+                        "health.candidates_indexed_comparisons",
+                        candidates = candidates.len(),
+                        comparisons = self.data.identity.comparisons
                     )),
             );
 
@@ -619,7 +624,7 @@ impl BohcaApp {
                         c.left.title,
                         c.right.title,
                         c.confidence.label(),
-                        c.decision.as_deref().unwrap_or("unreviewed")
+                        decision_name(c.decision.as_deref())
                     ),
                     None,
                     selected,
@@ -662,25 +667,23 @@ impl BohcaApp {
                 .border_color(theme.border);
 
             for r in [&selected.left, &selected.right] {
-                detail = detail.child(div().text_size(px(12.5)).text_color(theme.text).child(
-                    format!(
-                        "{} · {} ID {} · Installed: {} · Owned: {} · Subscription: {}",
-                        r.title,
-                        r.source.name(),
-                        r.source_id,
-                        r.installed,
-                        if r.owned {
-                            "observed positive"
-                        } else {
-                            "unknown"
-                        },
-                        if r.subscription {
-                            "observed access"
-                        } else {
-                            "unknown"
-                        }
-                    ),
-                ));
+                detail = detail.child(div().text_size(px(12.5)).text_color(theme.text).child(t!(
+                    "health.id_installed_owned_subscription",
+                    title = r.title,
+                    source = r.source.name(),
+                    source_id = r.source_id,
+                    installed = r.installed,
+                    owned = if r.owned {
+                        t!("health.observed_positive")
+                    } else {
+                        "unknown"
+                    },
+                    subscription = if r.subscription {
+                        t!("health.observed_access")
+                    } else {
+                        "unknown"
+                    }
+                )));
             }
             detail = detail.child(
                 div()
@@ -716,7 +719,7 @@ impl BohcaApp {
                         btn_compact(
                             "id-keep-left",
                             theme,
-                            "Keep first canonical record",
+                            t!("health.keep_first_canonical_record"),
                             None,
                             self.identity_keep_left,
                         )
@@ -729,7 +732,7 @@ impl BohcaApp {
                         btn_compact(
                             "id-keep-right",
                             theme,
-                            "Keep second canonical record",
+                            t!("health.keep_second_canonical_record"),
                             None,
                             !self.identity_keep_left,
                         )
@@ -741,14 +744,12 @@ impl BohcaApp {
             );
 
             if let (Some(a), Some(b)) = (kept, moved) {
-                detail = detail.child(div().text_size(px(12.5)).text_color(theme.text).child(
-                    format!(
-                        "Proposed result: {} · {} source copies · {} launch profiles",
-                        a.title,
-                        a.records.len() + b.records.len(),
-                        a.profiles.len() + b.profiles.len()
-                    ),
-                ));
+                detail = detail.child(div().text_size(px(12.5)).text_color(theme.text).child(t!(
+                    "health.proposed_result_source_copies_launch",
+                    title = a.title,
+                    records = a.records.len() + b.records.len(),
+                    profiles = a.profiles.len() + b.profiles.len()
+                )));
             }
 
             let into_id = into.clone();
@@ -765,7 +766,7 @@ impl BohcaApp {
                     checkbox(
                         "id-confirm-merge",
                         theme,
-                        "I verified these are the same game and edition",
+                        t!("health.i_verified_these_are_the_same"),
                         self.identity_confirm,
                     )
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -784,7 +785,7 @@ impl BohcaApp {
                                 btn_primary(
                                     "id-merge-btn",
                                     theme,
-                                    "Confirm same game / Merge",
+                                    t!("health.confirm_same_game_merge"),
                                     None,
                                 )
                                 .h(px(32.0))
@@ -801,8 +802,15 @@ impl BohcaApp {
                             )
                         })
                         .child(
-                            btn_standard("id-reject-btn", theme, "Not the same game", None, false)
-                                .on_click(cx.listener(move |this, _, _, cx| {
+                            btn_standard(
+                                "id-reject-btn",
+                                theme,
+                                t!("health.not_the_same_game"),
+                                None,
+                                false,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
                                     this.send(Command::IdentityDecision {
                                         left: left_cat.clone(),
                                         right: right_cat.clone(),
@@ -810,11 +818,19 @@ impl BohcaApp {
                                     });
                                     this.identity_confirm = false;
                                     cx.notify();
-                                })),
+                                },
+                            )),
                         )
                         .child(
-                            btn_standard("id-later-btn", theme, "Review later", None, false)
-                                .on_click(cx.listener(move |this, _, _, cx| {
+                            btn_standard(
+                                "id-later-btn",
+                                theme,
+                                t!("health.review_later"),
+                                None,
+                                false,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
                                     this.send(Command::IdentityDecision {
                                         left: left_cat_later.clone(),
                                         right: right_cat_later.clone(),
@@ -822,14 +838,15 @@ impl BohcaApp {
                                     });
                                     this.identity_confirm = false;
                                     cx.notify();
-                                })),
+                                },
+                            )),
                         )
                         .when(selected.decision.is_some(), |d| {
                             d.child(
                                 btn_compact(
                                     "id-clear-btn",
                                     theme,
-                                    "Reconsider / clear decision",
+                                    t!("health.reconsider_clear_decision"),
                                     None,
                                     false,
                                 )

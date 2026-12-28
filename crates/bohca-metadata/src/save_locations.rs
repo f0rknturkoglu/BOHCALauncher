@@ -6,6 +6,7 @@
 use crate::{Providers, bounded_response};
 use anyhow::{Context, Result, bail, ensure};
 use bohca_core::saves::{GameSaves, SaveRule, title_key};
+use bohca_core::t;
 use reqwest::header::{ETAG, IF_NONE_MATCH};
 use saphyr_parser::{Event, Parser};
 use serde::{Deserialize, Serialize};
@@ -38,7 +39,10 @@ impl Providers {
         if let Some(etag) = &known {
             request = request.header(IF_NONE_MATCH, etag);
         }
-        let response = request.send().await.context("Fetch save locations")?;
+        let response = request
+            .send()
+            .await
+            .context(t!("metadata.fetch_save_locations"))?;
         let index = path.to_path_buf();
         if response.status() == reqwest::StatusCode::NOT_MODIFIED {
             // Only its age changes, which is what decides about the next look.
@@ -47,14 +51,16 @@ impl Providers {
                     .append(true)
                     .open(&index)?
                     .set_modified(std::time::SystemTime::now())
-                    .context("Mark save locations as current")
+                    .context(t!("metadata.mark_save_locations_as_current"))
             })
             .await?;
         }
         ensure!(
             response.status().is_success(),
-            "Save locations are not available: {}",
-            response.status()
+            t!(
+                "metadata.save_locations_are_not_available",
+                status = response.status()
+            )
         );
         let etag = response
             .headers()
@@ -63,10 +69,14 @@ impl Providers {
             .map(str::to_owned);
         let bytes = bounded_response(response, MAX_BYTES).await?;
         tokio::task::spawn_blocking(move || {
-            let text = std::str::from_utf8(&bytes).context("Save locations are not text")?;
+            let text =
+                std::str::from_utf8(&bytes).context(t!("metadata.save_locations_are_not_text"))?;
             let games = parse(text)?;
             // The real list has tens of thousands; far fewer means it was cut or replaced.
-            ensure!(games.len() > 1_000, "Save locations are incomplete");
+            ensure!(
+                games.len() > 1_000,
+                t!("metadata.save_locations_are_incomplete")
+            );
             write_index(&index, &games, etag)
         })
         .await?
@@ -98,7 +108,8 @@ pub fn find(path: &Path, steam: &[u64], gog: &[u64], titles: &[&str]) -> Result<
     let titles: Vec<String> = titles.iter().map(|title| title_key(title)).collect();
     let mut by_title = None;
     for line in BufReader::new(std::fs::File::open(path)?).lines().skip(1) {
-        let game: GameSaves = serde_json::from_str(&line?).context("Read save locations")?;
+        let game: GameSaves =
+            serde_json::from_str(&line?).context(t!("metadata.read_save_locations"))?;
         let shares = |a: &[u64], b: &[u64]| a.iter().any(|id| b.contains(id));
         if shares(&game.steam, steam) || shares(&game.gog, gog) {
             return Ok(Some(game));
@@ -120,7 +131,9 @@ pub fn find(path: &Path, steam: &[u64], gog: &[u64], titles: &[&str]) -> Result<
 }
 
 fn write_index(path: &Path, games: &[GameSaves], etag: Option<String>) -> Result<()> {
-    let folder = path.parent().context("Save locations need a folder")?;
+    let folder = path
+        .parent()
+        .context(t!("metadata.save_locations_need_a_folder"))?;
     let file = tempfile::NamedTempFile::new_in(folder)?;
     let mut out = BufWriter::new(file);
     let header = Header {
@@ -134,7 +147,8 @@ fn write_index(path: &Path, games: &[GameSaves], etag: Option<String>) -> Result
         serde_json::to_writer(&mut out, game)?;
     }
     let file = out.into_inner().map_err(|error| error.into_error())?;
-    file.persist(path).context("Store save locations")?;
+    file.persist(path)
+        .context(t!("metadata.store_save_locations"))?;
     Ok(())
 }
 
@@ -180,12 +194,18 @@ struct Reader<'a>(Parser<'a, saphyr_parser::StrInput<'a>>);
 
 impl<'a> Reader<'a> {
     fn next(&mut self) -> Result<Event<'a>> {
-        let (event, _) = self.0.next().context("Save locations end too early")??;
+        let (event, _) = self
+            .0
+            .next()
+            .context(t!("metadata.save_locations_end_too_early"))??;
         Ok(event)
     }
 
     fn node(&mut self, first: Event<'a>, depth: usize) -> Result<Node> {
-        ensure!(depth < 16, "Save locations are nested too deeply");
+        ensure!(
+            depth < 16,
+            t!("metadata.save_locations_are_nested_too_deeply")
+        );
         Ok(match first {
             Event::Scalar(text, ..) => Node::Text(text.into_owned()),
             Event::SequenceStart(..) => {
@@ -204,7 +224,10 @@ impl<'a> Reader<'a> {
                 }
                 Node::Map(entries)
             }
-            other => bail!("Unexpected content in save locations: {other:?}"),
+            other => bail!(t!(
+                "metadata.unexpected_content_in_save_locations",
+                other = format_args!("{:?}", other)
+            )),
         })
     }
 
@@ -213,7 +236,10 @@ impl<'a> Reader<'a> {
         let key = match self.next()? {
             Event::MappingEnd => return Ok(None),
             Event::Scalar(text, ..) => text.into_owned(),
-            other => bail!("Unexpected key in save locations: {other:?}"),
+            other => bail!(t!(
+                "metadata.unexpected_key_in_save_locations",
+                other = format_args!("{:?}", other)
+            )),
         };
         let value = self.next()?;
         Ok(Some((key, self.node(value, depth + 1)?)))

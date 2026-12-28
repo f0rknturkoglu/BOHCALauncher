@@ -10,6 +10,7 @@ use crate::ui::{
         ThemeTokens,
     },
 };
+use bohca_core::t;
 use gpui::{Context, FontWeight, Hsla, Window, div, prelude::*, px, relative};
 
 impl BohcaApp {
@@ -27,9 +28,7 @@ impl BohcaApp {
             div()
                 .text_size(px(15.0))
                 .text_color(theme.text_muted)
-                .child(
-                    "Add some games first. Playtime, store and backlog numbers will build up here.",
-                )
+                .child(t!("stats.add_some_games_first_playtime_store"))
         } else {
             let columns = div()
                 .flex()
@@ -65,7 +64,7 @@ impl BohcaApp {
                     .px(px(GUTTER))
                     .pb(px(64.0))
                     .gap(px(40.0))
-                    .child(page_header(theme, "Stats", ""))
+                    .child(page_header(theme, t!("common.stats"), ""))
                     .child(body),
             )
     }
@@ -82,10 +81,10 @@ impl BohcaApp {
             .all(|&have| have >= total);
         let mut row = div().flex().flex_row().flex_wrap().w_full().gap(px(36.0));
         for (label, have) in [
-            ("Covers", stats.grids),
-            ("Backdrops", stats.heroes),
-            ("Logos", stats.logos),
-            ("Descriptions", stats.descriptions),
+            (t!("common.covers"), stats.grids),
+            (t!("stats.backdrops"), stats.heroes),
+            (t!("stats.logos"), stats.logos),
+            (t!("common.descriptions"), stats.descriptions),
         ] {
             row = row.child(
                 div()
@@ -94,7 +93,11 @@ impl BohcaApp {
                     .flex_1()
                     .min_w(px(170.0))
                     .gap(px(10.0))
-                    .child(label_value(theme, label, format!("{have} of {total}")))
+                    .child(label_value(
+                        theme,
+                        label,
+                        t!("stats.have_of_total", have = have, total = total),
+                    ))
                     .child(progress_bar(theme, have as f32 / total as f32, 6.0)),
             );
         }
@@ -111,13 +114,13 @@ impl BohcaApp {
                     .items_center()
                     .justify_between()
                     .gap(SPACE_3)
-                    .child(section_title(theme, "Artwork and descriptions"))
+                    .child(section_title(theme, t!("stats.artwork_and_descriptions")))
                     .when(!complete && !self.settings.offline, |d| {
                         d.child(
                             btn_primary(
                                 "stats-fill-missing",
                                 theme,
-                                "Fill in what's missing",
+                                t!("common.fill_in_whats_missing"),
                                 Some(Icon::Download),
                             )
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -165,7 +168,7 @@ fn hours(seconds: i64) -> String {
         }
         out.push(digit);
     }
-    out + " h"
+    t!("stats.hours_total", hours = out)
 }
 
 /// Four numbers set large, straight on the canvas.
@@ -174,28 +177,31 @@ fn headline(theme: &ThemeTokens, stats: &StatsSnapshot) -> gpui::Div {
         (stats.installed_games as f32 / stats.total_games.max(1) as f32 * 100.0).round() as u32;
     let figures: [(&'static str, String, String); 4] = [
         (
-            "Games",
+            t!("common.games"),
             stats.total_games.to_string(),
-            format!("across {} stores", stats.store_counts.len()),
+            t!("stats.across_stores", stores = stats.store_counts.len()),
         ),
         (
-            "Installed",
+            t!("common.installed"),
             stats.installed_games.to_string(),
-            format!("{installed_pct}% of your library"),
+            t!("stats.of_your_library", percent = installed_pct),
         ),
         (
-            "Played",
+            t!("stats.played"),
             hours(stats.total_playtime_secs),
             match stats.total_playtime_secs / 86_400 {
-                0 => "less than a full day".into(),
-                1 => "one full day".into(),
-                days => format!("{days} full days"),
+                0 => t!("stats.less_than_a_full_day").into(),
+                1 => t!("stats.one_full_day").into(),
+                days => t!("stats.full_days", days = days),
             },
         ),
         (
-            "Backlog",
+            t!("stats.backlog"),
             hours(stats.backlog_main_secs),
-            format!("main stories, {} games timed", stats.games_with_hltb),
+            t!(
+                "stats.main_stories_games_timed",
+                games = stats.games_with_hltb
+            ),
         ),
     ];
     let mut row = div()
@@ -260,7 +266,7 @@ fn store_section(theme: &ThemeTokens, stats: &StatsSnapshot) -> gpui::Div {
         .flex()
         .flex_col()
         .gap(px(20.0))
-        .child(section_title(theme, "Where your games live"));
+        .child(section_title(theme, t!("stats.where_your_games_live")));
     for &(source, total, installed) in &stats.store_counts {
         section = section.child(
             div()
@@ -296,7 +302,7 @@ fn store_section(theme: &ThemeTokens, stats: &StatsSnapshot) -> gpui::Div {
                             div()
                                 .text_size(TEXT_BASE)
                                 .text_color(theme.text_muted)
-                                .child(format!("{installed} installed")),
+                                .child(t!("common.installed_2", installed = installed)),
                         )
                         .child(
                             div()
@@ -313,26 +319,24 @@ fn store_section(theme: &ThemeTokens, stats: &StatsSnapshot) -> gpui::Div {
 
 fn backlog_section(theme: &ThemeTokens, stats: &StatsSnapshot) -> gpui::Div {
     let buckets = [
-        ("Under 5 h", stats.quick_bites),
-        ("5 to 15 h", stats.short_games),
-        ("15 to 40 h", stats.medium_games),
-        ("40 to 100 h", stats.long_games),
-        ("Over 100 h", stats.epic_games),
+        (t!("stats.under_5_h"), stats.quick_bites),
+        (t!("stats.5_to_15_h"), stats.short_games),
+        (t!("stats.15_to_40_h"), stats.medium_games),
+        (t!("stats.40_to_100_h"), stats.long_games),
+        (t!("stats.over_100_h"), stats.epic_games),
     ];
     let section = div()
         .flex()
         .flex_col()
         .gap(px(20.0))
-        .child(section_title(theme, "How long they take"));
+        .child(section_title(theme, t!("stats.how_long_they_take")));
     if stats.games_with_hltb == 0 {
         return section.child(
             div()
                 .text_size(TEXT_MD)
                 .line_height(px(22.0))
                 .text_color(theme.text_muted)
-                .child(
-                    "No completion times yet. They come in with the rest of the game information.",
-                ),
+                .child(t!("stats.no_completion_times_yet_they_come")),
         );
     }
     let largest = buckets.iter().map(|(_, n)| *n).max().unwrap_or(1).max(1);
@@ -371,10 +375,10 @@ fn backlog_section(theme: &ThemeTokens, stats: &StatsSnapshot) -> gpui::Div {
             .pt(px(4.0))
             .text_size(TEXT_BASE)
             .text_color(theme.text_muted)
-            .child(format!(
-                "{} with extras, {} to finish everything",
-                hours(stats.backlog_extra_secs),
-                hours(stats.backlog_comp_secs)
+            .child(t!(
+                "stats.with_extras_to_finish_everything",
+                extras = hours(stats.backlog_extra_secs),
+                everything = hours(stats.backlog_comp_secs)
             )),
     )
 }

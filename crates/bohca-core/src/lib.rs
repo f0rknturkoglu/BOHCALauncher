@@ -8,6 +8,7 @@ use std::{
 };
 pub use uuid::Uuid;
 pub mod display;
+pub mod i18n;
 pub mod identity;
 pub mod playnite;
 pub mod saves;
@@ -65,7 +66,7 @@ impl Source {
     }
     pub fn name(self) -> &'static str {
         match self {
-            Self::Manual => "Manual",
+            Self::Manual => t!("core.manual"),
             Self::Steam => "Steam",
             Self::Epic => "Epic Games",
             Self::Gog => "GOG",
@@ -90,7 +91,7 @@ impl Source {
         Self::ALL
             .into_iter()
             .find(|s| s.key() == value)
-            .ok_or_else(|| anyhow::anyhow!("Unknown source: {value}"))
+            .ok_or_else(|| anyhow::anyhow!(t!("core.unknown_source", value = value)))
     }
 }
 
@@ -189,29 +190,32 @@ impl LaunchTarget {
                 args,
                 working_dir,
             } => {
-                ensure!(path.is_absolute(), "Executable path must be absolute");
+                ensure!(
+                    path.is_absolute(),
+                    t!("core.executable_path_must_be_absolute")
+                );
                 ensure!(
                     path.extension()
                         .is_some_and(|e| e.eq_ignore_ascii_case("exe")),
-                    "Choose a Windows .exe file"
+                    t!("core.choose_a_windows_exe_file")
                 );
                 ensure!(
                     args.len() <= 128 && args.iter().all(|a| a.len() <= 8192 && !a.contains('\0')),
-                    "Invalid launch arguments"
+                    t!("core.invalid_launch_arguments")
                 );
                 ensure!(
                     working_dir.as_ref().is_none_or(|p| p.is_absolute()),
-                    "Working directory must be absolute"
+                    t!("core.working_directory_must_be_absolute")
                 );
             }
-            Self::Steam { app_id } => ensure!(*app_id > 0, "Invalid Steam App ID"),
+            Self::Steam { app_id } => ensure!(*app_id > 0, t!("common.invalid_steam_app_id")),
             Self::Epic { app_name } => ensure!(
                 !app_name.is_empty()
                     && app_name.len() <= 256
                     && app_name
                         .chars()
                         .all(|c| c.is_ascii_alphanumeric() || "-_:.".contains(c)),
-                "Invalid Epic application ID"
+                t!("core.invalid_epic_application_id")
             ),
             Self::WindowsApp { aumid } => ensure!(
                 aumid.len() <= 512
@@ -219,16 +223,16 @@ impl LaunchTarget {
                     && aumid
                         .chars()
                         .all(|c| c.is_ascii_alphanumeric() || "!._-".contains(c)),
-                "Invalid Windows AppUserModelID"
+                t!("core.invalid_windows_appusermodelid")
             ),
-            Self::Ubisoft { game_id } => ensure!(*game_id > 0, "Invalid Ubisoft game ID"),
+            Self::Ubisoft { game_id } => ensure!(*game_id > 0, t!("core.invalid_ubisoft_game_id")),
             Self::BattleNet { product } => ensure!(
                 !product.is_empty()
                     && product.len() <= 32
                     && product
                         .bytes()
                         .all(|b| b.is_ascii_alphanumeric() || b == b'_'),
-                "Invalid Battle.net product code"
+                t!("core.invalid_battle_net_product_code")
             ),
             Self::Ea { content_id } => ensure!(
                 !content_id.is_empty()
@@ -236,7 +240,7 @@ impl LaunchTarget {
                     && content_id
                         .chars()
                         .all(|c| c.is_ascii_alphanumeric() || "-_:.".contains(c)),
-                "Invalid EA content ID"
+                t!("core.invalid_ea_content_id")
             ),
             Self::Rockstar { title_id } => ensure!(
                 !title_id.is_empty()
@@ -244,7 +248,7 @@ impl LaunchTarget {
                     && title_id
                         .chars()
                         .all(|c| c.is_ascii_alphanumeric() || "-_ :.".contains(c)),
-                "Invalid Rockstar title ID"
+                t!("core.invalid_rockstar_title_id")
             ),
         }
         Ok(())
@@ -265,13 +269,13 @@ pub enum LaunchAvailability {
 impl LaunchAvailability {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Ready => "Installed and launchable",
-            Self::NotInstalled => "Selected store copy is not installed",
-            Self::MissingInstallation => "Installation folder missing — repair launch target",
-            Self::MissingExecutable => "Manual path missing — repair executable",
-            Self::MissingWorkingDirectory => "Working directory missing — repair launch target",
-            Self::ClientUnavailable => "Provider/client unavailable",
-            Self::Invalid => "Launch target needs repair",
+            Self::Ready => t!("common.installed_and_launchable"),
+            Self::NotInstalled => t!("core.selected_store_copy_is_not_installed"),
+            Self::MissingInstallation => t!("core.installation_folder_missing_repair"),
+            Self::MissingExecutable => t!("core.manual_path_missing_repair_executable"),
+            Self::MissingWorkingDirectory => t!("core.working_directory_missing_repair"),
+            Self::ClientUnavailable => t!("core.provider_client_unavailable"),
+            Self::Invalid => t!("core.launch_target_needs_repair"),
         }
     }
 }
@@ -315,12 +319,12 @@ pub struct EntitlementObservation {
 impl EntitlementObservation {
     pub fn label(&self) -> &'static str {
         match self.origin.as_str() {
-            "native" => "Authenticated BOHCA provider observation; last verified sync",
-            "helper" => "Authenticated external helper observation; completeness limited",
-            "provider" => "Provider observation (not account login)",
-            "cached" => "Cached positive; unverified, may be stale",
-            "manual" => "Imported snapshot; unverified, may be stale",
-            _ => "Historical observation; origin unverified",
+            "native" => t!("core.authenticated_bohca_provider"),
+            "helper" => t!("core.authenticated_external_helper"),
+            "provider" => t!("core.provider_observation_not_account_login"),
+            "cached" => t!("core.cached_positive_unverified_may_be"),
+            "manual" => t!("core.imported_snapshot_unverified_may_be"),
+            _ => t!("core.historical_observation_origin"),
         }
     }
 }
@@ -372,6 +376,15 @@ impl ArtworkKind {
             Self::Icon => "icon",
         }
     }
+    /// The word for it inside a sentence.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Grid => t!("core.kind_cover"),
+            Self::Hero => t!("core.kind_background"),
+            Self::Logo => t!("core.kind_logo"),
+            Self::Icon => t!("core.kind_icon"),
+        }
+    }
     pub fn endpoint(self) -> &'static str {
         match self {
             Self::Grid => "grids",
@@ -392,7 +405,7 @@ impl ArtworkKind {
         Self::ALL
             .into_iter()
             .find(|k| k.key() == value)
-            .ok_or_else(|| anyhow::anyhow!("Unknown artwork kind"))
+            .ok_or_else(|| anyhow::anyhow!(t!("core.unknown_artwork_kind")))
     }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -431,17 +444,17 @@ impl CompletionStyle {
     }
     pub fn label(self) -> &'static str {
         match self {
-            Self::MainStory => "Main Story",
-            Self::MainExtra => "Main + Extras",
-            Self::Completionist => "Completionist",
-            Self::AllStyles => "All Styles",
+            Self::MainStory => t!("core.main_story"),
+            Self::MainExtra => t!("core.main_extras"),
+            Self::Completionist => t!("core.completionist"),
+            Self::AllStyles => t!("core.all_styles"),
         }
     }
     pub fn parse(value: &str) -> Result<Self> {
         Self::ALL
             .into_iter()
             .find(|s| s.key() == value)
-            .ok_or_else(|| anyhow::anyhow!("Unknown completion style"))
+            .ok_or_else(|| anyhow::anyhow!(t!("core.unknown_completion_style")))
     }
 }
 
@@ -465,10 +478,10 @@ impl CompletionTime {
     }
     pub fn origin_label(&self) -> &'static str {
         match self.source.as_str() {
-            "hltb" if self.confidence == "confirmed" => "HowLongToBeat · selected match",
-            "hltb" => "HowLongToBeat · suggested match",
-            "import" => "Imported estimate",
-            _ => "Your manual estimate",
+            "hltb" if self.confidence == "confirmed" => t!("core.howlongtobeat_selected_match"),
+            "hltb" => t!("core.howlongtobeat_suggested_match"),
+            "import" => t!("core.imported_estimate"),
+            _ => t!("core.your_manual_estimate"),
         }
     }
 }
@@ -495,7 +508,7 @@ impl FrameRate {
         Self::ALL
             .into_iter()
             .find(|v| v.fps().to_string() == value)
-            .ok_or_else(|| anyhow::anyhow!("Choose 60, 120, 144 or 240 FPS"))
+            .ok_or_else(|| anyhow::anyhow!(t!("core.choose_60_120_144_or_240")))
     }
     pub fn interval(self) -> std::time::Duration {
         std::time::Duration::from_secs_f64(1.0 / self.fps() as f64)
@@ -717,14 +730,14 @@ pub enum AccountFailure {
 impl std::fmt::Display for AccountFailure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            Self::Cancelled => "Account operation cancelled; previous library retained",
-            Self::Expired => "Account session is not verified or has expired; connect again",
-            Self::Unavailable => "Account service unavailable or timed out; retry later",
+            Self::Cancelled => t!("core.account_operation_cancelled_previous"),
+            Self::Expired => t!("core.account_session_is_not_verified_or"),
+            Self::Unavailable => t!("core.account_service_unavailable_or_timed"),
             Self::InvalidData => {
-                "Account inventory schema/completeness validation failed; previous library retained"
+                t!("core.account_inventory_schema_completeness")
             }
             Self::LibraryUnavailable => {
-                "Authenticated, but library access unavailable. Previous library retained"
+                t!("core.authenticated_but_library_access")
             }
         })
     }
@@ -819,32 +832,36 @@ impl Preset {
         Self::EpicJourneys,
     ];
     pub fn label(self) -> &'static str {
+        i18n::text(self.label_key())
+    }
+    /// The name of its text; a store's own name stands for itself.
+    pub fn label_key(self) -> &'static str {
         match self {
-            Self::All => "All games",
-            Self::Installed => "Installed",
-            Self::NotInstalled => "Not installed",
-            Self::Unplayed => "Unplayed",
-            Self::Recent => "Recently played",
-            Self::Favorites => "Favorites",
-            Self::Duplicates => "Multiple copies",
-            Self::MissingArtwork => "Missing artwork",
-            Self::SteamOwned => "Steam library",
-            Self::EpicOwned => "Epic library",
-            Self::GogOwned => "GOG library",
-            Self::AmazonOwned => "Amazon library",
-            Self::XboxOwned => "Xbox owned games",
+            Self::All => "core.all_games",
+            Self::Installed => "common.installed",
+            Self::NotInstalled => "common.not_installed",
+            Self::Unplayed => "common.unplayed",
+            Self::Recent => "common.recently_played",
+            Self::Favorites => "common.favorites",
+            Self::Duplicates => "core.multiple_copies",
+            Self::MissingArtwork => "common.missing_artwork",
+            Self::SteamOwned => "core.steam_library",
+            Self::EpicOwned => "core.epic_library",
+            Self::GogOwned => "core.gog_library",
+            Self::AmazonOwned => "core.amazon_library",
+            Self::XboxOwned => "core.xbox_owned_games",
             Self::UbisoftLibrary => "Ubisoft Connect",
             Self::BattleNetLibrary => "Battle.net",
-            Self::ItchOwned => "itch.io library",
+            Self::ItchOwned => "core.itch_io_library",
             Self::EaLibrary => "EA App",
             Self::RockstarLibrary => "Rockstar Games",
-            Self::AmazonCached => "Amazon cached games",
-            Self::OwnedUninstalled => "Owned but not installed",
-            Self::Subscription => "Game Pass access",
-            Self::DuplicateCandidates => "Duplicate candidates",
-            Self::ReadyToPlay => "Ready to play (installed backlog)",
-            Self::QuickBites => "Quick bites (< 5 hours)",
-            Self::EpicJourneys => "Epic journeys (> 30 hours)",
+            Self::AmazonCached => "core.amazon_cached_games",
+            Self::OwnedUninstalled => "common.owned_but_not_installed",
+            Self::Subscription => "core.game_pass_access",
+            Self::DuplicateCandidates => "core.duplicate_candidates",
+            Self::ReadyToPlay => "core.ready_to_play_installed_backlog",
+            Self::QuickBites => "core.quick_bites_5_hours",
+            Self::EpicJourneys => "core.epic_journeys_30_hours",
         }
     }
     pub fn accepts(self, g: &Game) -> bool {
@@ -935,9 +952,9 @@ impl ThemeMode {
     pub const ALL: [Self; 3] = [Self::Dark, Self::Light, Self::System];
     pub fn label(self) -> &'static str {
         match self {
-            Self::Dark => "Dark",
-            Self::Light => "Light",
-            Self::System => "System",
+            Self::Dark => t!("core.dark"),
+            Self::Light => t!("core.light"),
+            Self::System => t!("core.system"),
         }
     }
 }
@@ -969,15 +986,15 @@ impl ThemePalette {
     ];
     pub fn label(self) -> &'static str {
         match self {
-            Self::Default => "Midnight Slate (Default)",
-            Self::OledBlack => "OLED Pure Black",
-            Self::Emerald => "Cyberpunk Emerald",
-            Self::Crimson => "Ruby Crimson",
-            Self::Amethyst => "Amethyst Violet",
-            Self::NordicFrost => "Nordic Frost",
-            Self::CleanPorcelain => "Clean Porcelain",
-            Self::WarmSepia => "Warm Parchment",
-            Self::SystemAdaptive => "System Harmonized",
+            Self::Default => t!("core.midnight_slate_default"),
+            Self::OledBlack => t!("core.oled_pure_black"),
+            Self::Emerald => t!("core.cyberpunk_emerald"),
+            Self::Crimson => t!("core.ruby_crimson"),
+            Self::Amethyst => t!("core.amethyst_violet"),
+            Self::NordicFrost => t!("core.nordic_frost"),
+            Self::CleanPorcelain => t!("core.clean_porcelain"),
+            Self::WarmSepia => t!("core.warm_parchment"),
+            Self::SystemAdaptive => t!("core.system_harmonized"),
         }
     }
 }
@@ -993,9 +1010,9 @@ impl GameAmbienceMode {
     pub const ALL: [Self; 3] = [Self::Off, Self::Subtle, Self::Vibrant];
     pub fn label(self) -> &'static str {
         match self {
-            Self::Off => "Off",
-            Self::Subtle => "Subtle",
-            Self::Vibrant => "Vibrant",
+            Self::Off => t!("core.off"),
+            Self::Subtle => t!("core.subtle"),
+            Self::Vibrant => t!("core.vibrant"),
         }
     }
     pub fn intensity(self) -> f32 {
@@ -1018,9 +1035,9 @@ impl TrailerAutoplayMode {
     pub const ALL: [Self; 3] = [Self::Off, Self::Hover, Self::MutedAutoplay];
     pub fn label(self) -> &'static str {
         match self {
-            Self::Off => "Off",
-            Self::Hover => "On hover",
-            Self::MutedAutoplay => "Muted autoplay",
+            Self::Off => t!("core.off"),
+            Self::Hover => t!("core.on_hover"),
+            Self::MutedAutoplay => t!("core.muted_autoplay"),
         }
     }
 }
@@ -1032,6 +1049,7 @@ pub struct Settings {
     pub setup_step: usize,
     pub setup_complete: bool,
     pub store_market: String,
+    pub language: i18n::LanguageChoice,
     pub dark_mode: bool,
     pub theme_mode: ThemeMode,
     pub theme_palette: ThemePalette,
@@ -1065,6 +1083,7 @@ impl Default for Settings {
             setup_step: 0,
             setup_complete: false,
             store_market: "US".into(),
+            language: i18n::LanguageChoice::System,
             dark_mode: true,
             theme_mode: ThemeMode::Dark,
             theme_palette: ThemePalette::Default,
@@ -1091,7 +1110,7 @@ impl Default for Settings {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug)]
 pub struct Finding {
     pub id: String,
     pub game_id: Option<String>,
@@ -1099,7 +1118,8 @@ pub struct Finding {
     pub category: String,
     pub severity: String,
     pub reason: String,
-    pub repair: String,
+    /// The name of the text that says how to repair it.
+    pub repair: &'static str,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

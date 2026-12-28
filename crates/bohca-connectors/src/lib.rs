@@ -15,6 +15,7 @@ pub mod vdf;
 pub use amazon::Amazon;
 use anyhow::{Context, Result, bail, ensure};
 pub use battlenet::BattleNet;
+use bohca_core::t;
 use bohca_core::*;
 pub use ea::Ea;
 pub use itch::Itch;
@@ -87,60 +88,59 @@ pub fn account_capabilities(source: Source) -> AccountCapabilities {
         ),
         limitation: match source {
             Source::Epic => {
-                "BOHCA sign-in window; session protected by Windows Credential Manager. Native account ID and paginated game inventory; unofficial service compatibility may change."
+                t!("connectors.bohca_sign_in_window_session_protected")
             }
             Source::Gog => {
-                "BOHCA-owned GOG WebView2 session; official login, verified account ID and paginated owned-product query."
+                t!("connectors.bohca_owned_gog_webview2_session")
             }
             Source::Amazon => {
-                "Native Amazon sign-in and paginated live game library. Cached import remains a separate historical observation."
+                t!("connectors.native_amazon_sign_in_and_paginated")
             }
             Source::Steam => {
-                "Native Steam OpenID sign-in verifies SteamID; library sync uses the user's Steam Web API key separately."
+                t!("connectors.native_steam_openid_sign_in_verifies")
             }
             Source::Xbox => {
-                "Native Microsoft Store license collection. Direct perpetual Full licenses and verified PC Game Pass / Ultimate catalog access are separate; access expires locally after 24 hours without refresh."
+                t!("connectors.native_microsoft_store_license")
             }
             Source::Itch => {
-                "Official itch.io HTTP API sync via OAuth 2.0 Authorization Code + PKCE S256 (with a configured Client ID) or personal API key (protected in Windows Credential Manager), plus local butler.db cave discovery."
+                t!("connectors.official_itch_io_http_api_sync")
             }
             Source::Ubisoft => {
-                "Local installation discovery via Ubisoft Connect registry keys and read-only configuration cache enrichment. Uninstalled account ownership requires private Ubisoft services and is not claimed."
+                t!("connectors.local_installation_discovery_via")
             }
             Source::BattleNet => {
-                "Local installation discovery via Battle.net Agent product.db (Protobuf) and Windows registry Uninstall entries. Uninstalled Battle.net account inventory is not exposed publicly."
+                t!("connectors.local_installation_discovery_via_2")
             }
             Source::Ea => {
-                "Local installation discovery via EA App / Origin registry keys. Uninstalled EA account inventory requires private EA services and is not claimed."
+                t!("connectors.local_installation_discovery_via_ea")
             }
             Source::Rockstar => {
-                "Local installation discovery via Rockstar Games Launcher registry keys. Uninstalled Rockstar account inventory is not exposed publicly."
+                t!("connectors.local_installation_discovery_via_3")
             }
-            _ => "Account ownership/subscription service unavailable.",
+            _ => t!("connectors.account_ownership_subscription_service"),
         },
     }
 }
 fn check_cancel(cancel: &AtomicBool) -> Result<()> {
     ensure!(
         !cancel.load(Ordering::Relaxed),
-        "Scan cancelled; previous library preserved"
+        t!("connectors.scan_cancelled_previous_library")
     );
     Ok(())
 }
 fn read_bounded(path: &Path) -> Result<String> {
     ensure!(
         std::fs::metadata(path)?.len() <= 4 * 1024 * 1024,
-        "Manifest exceeds 4 MiB: {}",
-        path.display()
+        t!("connectors.manifest_exceeds_4_mib", path = path.display())
     );
     let mut text = String::new();
     std::fs::File::open(path)?
         .take(4 * 1024 * 1024 + 1)
         .read_to_string(&mut text)
-        .with_context(|| format!("Read manifest {}", path.display()))?;
+        .with_context(|| t!("connectors.read_manifest", path = path.display()))?;
     ensure!(
         text.len() <= 4 * 1024 * 1024,
-        "Manifest grew beyond the 4 MiB limit"
+        t!("connectors.manifest_grew_beyond_the_4_mib")
     );
     Ok(text)
 }
@@ -148,7 +148,7 @@ fn child_path(root: &Path, relative: &str) -> Result<PathBuf> {
     let path = Path::new(relative);
     ensure!(
         !path.is_absolute() && path.components().all(|c| matches!(c, Component::Normal(_))),
-        "Manifest contains an unsafe relative path"
+        t!("connectors.manifest_contains_an_unsafe_relative")
     );
     Ok(root.join(path))
 }
@@ -170,7 +170,7 @@ impl Connector for Steam {
         }
         ensure!(
             !roots.is_empty(),
-            "Steam installation not detected; choose a Steam root in Settings"
+            t!("connectors.steam_installation_not_detected_choose")
         );
         let mut snapshot = Snapshot {
             source: Source::Steam,
@@ -184,9 +184,10 @@ impl Connector for Steam {
             check_cancel(cancel)?;
             if !root.join("steamapps").is_dir() {
                 snapshot.complete = false;
-                snapshot
-                    .warnings
-                    .push(format!("Steam library unavailable: {}", root.display()));
+                snapshot.warnings.push(t!(
+                    "connectors.steam_library_unavailable",
+                    root = root.display()
+                ));
                 continue;
             }
             libraries.insert(root.clone());
@@ -222,9 +223,11 @@ impl Connector for Steam {
                 Ok(e) => e,
                 Err(e) => {
                     snapshot.complete = false;
-                    snapshot
-                        .warnings
-                        .push(format!("Cannot scan {}: {e}", steamapps.display()));
+                    snapshot.warnings.push(t!(
+                        "connectors.cannot_scan",
+                        steamapps = steamapps.display(),
+                        e = e
+                    ));
                     continue;
                 }
             };
@@ -258,22 +261,28 @@ impl Connector for Steam {
 }
 fn steam_manifest(path: &Path, steamapps: &Path) -> Result<DiscoveredGame> {
     let vdf = vdf::parse(&read_bounded(path)?)?;
-    let state = vdf.get("AppState").context("Missing AppState")?;
+    let state = vdf
+        .get("AppState")
+        .context(t!("connectors.missing_appstate"))?;
     let get = |key: &str| {
         state
             .get(key)
             .and_then(vdf::Value::text)
-            .with_context(|| format!("Missing {key}"))
+            .with_context(|| t!("connectors.missing_key", key = key))
     };
-    let app_id: u32 = get("appid")?.parse().context("Invalid Steam App ID")?;
-    ensure!(app_id > 0, "Invalid Steam App ID");
+    let app_id: u32 = get("appid")?
+        .parse()
+        .context(t!("common.invalid_steam_app_id"))?;
+    ensure!(app_id > 0, t!("common.invalid_steam_app_id"));
     let title = get("name")?.to_owned();
     let dir = child_path(&steamapps.join("common"), get("installdir")?)?;
     let flags: u64 = get("StateFlags")?.parse()?;
     ensure!(
         flags & 4 == 0 || dir.is_dir(),
-        "Steam reports an installed game but its directory is unavailable: {}",
-        dir.display()
+        t!(
+            "connectors.steam_reports_an_installed_game_but",
+            dir = dir.display()
+        )
     );
     let installed = flags & 4 != 0 && dir.is_dir();
     Ok(DiscoveredGame {
@@ -329,8 +338,10 @@ impl Connector for Epic {
     fn discover(&self, cancel: &AtomicBool) -> Result<Snapshot> {
         ensure!(
             self.manifests.is_dir(),
-            "Epic manifests not found at {}",
-            self.manifests.display()
+            t!(
+                "connectors.epic_manifests_not_found_at",
+                manifests = self.manifests.display()
+            )
         );
         let mut snapshot = Snapshot {
             source: Source::Epic,
@@ -389,9 +400,9 @@ impl Connector for Epic {
                 Ok(Some(game)) => {
                     if game.install_path.is_none() {
                         snapshot.complete = false;
-                        snapshot.warnings.push(format!(
-                            "Epic installation unavailable or incomplete: {}",
-                            game.source_id
+                        snapshot.warnings.push(t!(
+                            "connectors.epic_installation_unavailable_or",
+                            source_id = game.source_id
                         ));
                     }
                     snapshot.games.push(game);
@@ -444,9 +455,9 @@ impl Connector for Gog {
             let available = game.path.is_dir();
             if !available {
                 snapshot.complete = false;
-                snapshot.warnings.push(format!(
-                    "GOG installation directory unavailable: {}",
-                    game.path.display()
+                snapshot.warnings.push(t!(
+                    "connectors.gog_installation_directory_unavailable",
+                    path = game.path.display()
                 ));
             }
             snapshot.games.push(DiscoveredGame {
@@ -473,9 +484,7 @@ pub fn scan(source: Source, settings: &Settings, cancel: &AtomicBool) -> Result<
         .discover(cancel),
         Source::Epic => Epic::installed().discover(cancel),
         Source::Gog => Gog.discover(cancel),
-        Source::Xbox => bail!(
-            "Use the Windows application picker; packages are not automatically classified as owned games"
-        ),
+        Source::Xbox => bail!(t!("connectors.use_the_windows_application_picker")),
         Source::Amazon => Amazon {
             database: bohca_platform_windows::amazon_database_path()?,
         }
@@ -485,7 +494,7 @@ pub fn scan(source: Source, settings: &Settings, cancel: &AtomicBool) -> Result<
         Source::Itch => Itch::system().discover(cancel),
         Source::Ea => Ea::system().discover(cancel),
         Source::Rockstar => Rockstar::system().discover(cancel),
-        Source::Manual => bail!("Use Add game to choose a manual executable"),
+        Source::Manual => bail!(t!("connectors.use_add_game_to_choose_a")),
     }
 }
 

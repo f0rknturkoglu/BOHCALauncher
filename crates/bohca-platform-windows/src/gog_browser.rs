@@ -1,6 +1,7 @@
 //! Dedicated GOG-only browser transport. No cookie/token extraction or host objects.
 use crate::gog_webview::{Apartment, Controller, Environment};
 use anyhow::{Context, Result, ensure};
+use bohca_core::t;
 use bohca_core::{AccountFailure, AccountProgress, AccountState, Source};
 use std::{
     cell::{Cell, RefCell},
@@ -111,7 +112,7 @@ where
             )
         })?
         .join()
-        .map_err(|_| anyhow::anyhow!("GOG authentication thread stopped"))?
+        .map_err(|_| anyhow::anyhow!(t!("windows.gog_authentication_thread_stopped")))?
 }
 fn session<F>(
     profile: PathBuf,
@@ -127,20 +128,21 @@ where
 {
     ensure!(
         profile.is_absolute(),
-        "GOG session directory must be absolute"
+        t!("windows.gog_session_directory_must_be_absolute")
     );
     std::fs::create_dir_all(&profile)?;
     ensure!(!cancel.load(Ordering::Relaxed), AccountFailure::Cancelled);
     let _apartment = Apartment::new()?;
-    let environment=Environment::create(&profile.to_string_lossy(),&cancel).context("Create isolated GOG browser; check Microsoft Edge WebView2 Evergreen Runtime if unavailable")?;
+    let environment = Environment::create(&profile.to_string_lossy(), &cancel)
+        .context(t!("windows.create_isolated_gog_browser_check"))?;
     let closed = Rc::new(Cell::new(false));
     let close = closed.clone();
     let resize = Rc::new(RefCell::new(None::<Rc<Controller>>));
     let on_resize = resize.clone();
     let window = Window::new(if interactive {
-        "BOHCA — GOG sign-in (automatic session verification)"
+        t!("windows.bohca_gog_sign_in_automatic_session")
     } else {
-        "BOHCA — verifying GOG library"
+        t!("windows.bohca_verifying_gog_library")
     })
     .size(1000, 760)
     .on_message(move |_, msg, _, _| {
@@ -188,14 +190,21 @@ where
         browser.on_navigation_starting(move |args| {
             if !navigation_policy.borrow_mut().allow(&args.uri()) {
                 let _ = args.set_cancel(true);
-                *nav_failure.borrow_mut()=Some(anyhow::anyhow!("GOG sign-in redirect blocked. Use GOG email sign-in or the supported Google flow; this destination/provider is not verified."));
+                *nav_failure.borrow_mut() = Some(anyhow::anyhow!(t!(
+                    "windows.gog_sign_in_redirect_blocked_use"
+                )));
             }
         })?,
         browser.on_new_window_requested(move |args| {
             let _ = args.set_handled(true);
-            let uri=args.uri();
-            if popup_policy.borrow().clone().allow(&uri){let _=popup_browser.navigate(&uri);}
-            else{*popup_failure.borrow_mut()=Some(anyhow::anyhow!("GOG sign-in popup blocked: unsupported destination. Use the regular GOG email sign-in."));}
+            let uri = args.uri();
+            if popup_policy.borrow().clone().allow(&uri) {
+                let _ = popup_browser.navigate(&uri);
+            } else {
+                *popup_failure.borrow_mut() = Some(anyhow::anyhow!(t!(
+                    "windows.gog_sign_in_popup_blocked_unsupported"
+                )));
+            }
         })?,
         browser.block_downloads()?,
         browser.on_permission_requested(|args| {
@@ -313,7 +322,11 @@ where
         })?);
         if interactive {
             browser.navigate("https://www.gog.com/account/")?;
-            progress(AccountProgress{source:Source::Gog,state:AccountState::NeedsUserAction,message:"Sign in on GOG. BOHCA checks the session automatically without interrupting login. The sign-in window closes once your account is verified.".into()});
+            progress(AccountProgress {
+                source: Source::Gog,
+                state: AccountState::NeedsUserAction,
+                message: t!("windows.sign_in_on_gog_bohca_checks").into(),
+            });
         } else {
             verify.store(true, Ordering::Relaxed);
         }
@@ -373,7 +386,11 @@ where
                 {
                     retries += 1;
                     retry = Some((current, Instant::now() + Duration::from_secs(60)));
-                    progress(AccountProgress{source:Source::Gog,state:AccountState::TemporarilyUnavailable,message:"GOG requested a delayed retry; waiting 60 seconds. Cancel remains available.".into()});
+                    progress(AccountProgress {
+                        source: Source::Gog,
+                        state: AccountState::TemporarilyUnavailable,
+                        message: t!("windows.gog_requested_a_delayed_retry_waiting").into(),
+                    });
                 } else if login.waiting
                     && current == Request::Account
                     && matches!(status.status, 401 | 403)

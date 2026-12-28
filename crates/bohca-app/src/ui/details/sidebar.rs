@@ -11,6 +11,7 @@ use crate::{
     },
     worker::Command,
 };
+use bohca_core::t;
 use bohca_core::{Game, LaunchTarget};
 use bohca_metadata::GameMediaBundle;
 use gpui::{AnyElement, ClipboardItem, Context, FontWeight, SharedString, div, prelude::*, px};
@@ -44,14 +45,18 @@ impl BohcaApp {
 
         page_card(theme)
             .gap(px(4.0))
-            .child(section_title(theme, "Installation & setup").pb(px(6.0)))
-            .child(fact_row(theme, "Status", text(self.usability(game))))
+            .child(section_title(theme, t!("sidebar.installation_setup")).pb(px(6.0)))
+            .child(fact_row(
+                theme,
+                t!("common.status"),
+                text(self.usability(game)),
+            ))
             .when_some(location, |d, path| {
                 let full = path.display().to_string();
                 let copied = full.clone();
                 d.child(fact_row(
                     theme,
-                    "Location",
+                    t!("sidebar.location"),
                     div()
                         .id("setup-location")
                         .flex()
@@ -60,7 +65,7 @@ impl BohcaApp {
                         .gap(px(6.0))
                         .min_w_0()
                         .cursor_pointer()
-                        .tooltip(tip(format!("{full}, click to copy")))
+                        .tooltip(tip(t!("sidebar.click_to_copy", full = full)))
                         .on_click(cx.listener(move |_, _, _, cx| {
                             cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
                         }))
@@ -69,18 +74,22 @@ impl BohcaApp {
                         .into_any_element(),
                 ))
             })
-            .child(fact_row(theme, "Library", text(stores.join(", "))))
+            .child(fact_row(
+                theme,
+                t!("common.library"),
+                text(stores.join(", ")),
+            ))
             .when_some(profile, |d, profile| {
                 d.child(fact_row(
                     theme,
-                    "Launches with",
+                    t!("sidebar.launches_with"),
                     text(profile.label.clone()),
                 ))
             })
             .when(saves > 0, |d| {
                 d.child(fact_row(
                     theme,
-                    "Saves",
+                    t!("common.saves"),
                     text(format!(
                         "{saves} {}",
                         if saves == 1 { "backup" } else { "backups" }
@@ -98,7 +107,7 @@ impl BohcaApp {
                         btn_compact(
                             "setup-options",
                             theme,
-                            "All options",
+                            t!("sidebar.all_options"),
                             Some(Icon::Filter),
                             false,
                         )
@@ -110,11 +119,17 @@ impl BohcaApp {
                         ),
                     )
                     .child(
-                        btn_compact("setup-saves", theme, "Saves", Some(Icon::Save), false)
-                            .h(px(32.0))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.show_detail_tab(DetailTab::Saves, cx);
-                            })),
+                        btn_compact(
+                            "setup-saves",
+                            theme,
+                            t!("common.saves"),
+                            Some(Icon::Save),
+                            false,
+                        )
+                        .h(px(32.0))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.show_detail_tab(DetailTab::Saves, cx);
+                        })),
                     ),
             )
     }
@@ -133,23 +148,27 @@ impl BohcaApp {
         let facts: [(&str, &str, Option<String>); 5] = [
             (
                 "release_date",
-                "Released",
+                t!("sidebar.released"),
                 media.and_then(|m| m.release_date.clone()),
             ),
             (
                 "developers",
-                "Developer",
+                t!("sidebar.developer"),
                 joined(media.map(|m| &m.developers)),
             ),
             (
                 "publishers",
-                "Publisher",
+                t!("common.publisher"),
                 joined(media.map(|m| &m.publishers)),
             ),
-            ("genres", "Genres", joined(media.map(|m| &m.genres))),
+            (
+                "genres",
+                t!("sidebar.genres"),
+                joined(media.map(|m| &m.genres)),
+            ),
             (
                 "platforms",
-                "Platforms",
+                t!("sidebar.platforms"),
                 joined(media.map(|m| &m.platforms)),
             ),
         ];
@@ -161,10 +180,10 @@ impl BohcaApp {
                 .items_center()
                 .justify_between()
                 .pb(px(6.0))
-                .child(section_title(theme, "Details"))
+                .child(section_title(theme, t!("common.details")))
                 .child(
                     btn_icon("facts-edit", theme, Icon::Edit, 28.0, false)
-                        .tooltip(tip("Edit information"))
+                        .tooltip(tip(t!("sidebar.edit_information")))
                         .on_click(cx.listener(|this, _, _, cx| this.open_edit_game(cx))),
                 ),
         );
@@ -190,7 +209,11 @@ impl BohcaApp {
                     .gap(px(4.0))
                     .child(value)
                     .when(locked, |d| {
-                        d.child(pill("Edited by you", theme.accent_text, theme.selection_bg))
+                        d.child(pill(
+                            t!("sidebar.edited_by_you"),
+                            theme.accent_text,
+                            theme.selection_bg,
+                        ))
                     })
                     .into_any_element(),
             ));
@@ -199,7 +222,7 @@ impl BohcaApp {
             any = true;
             card = card.child(fact_row(
                 theme,
-                "Features",
+                t!("sidebar.features"),
                 chips(theme, features.iter().take(8).map(String::as_str)),
             ));
         }
@@ -226,7 +249,11 @@ impl BohcaApp {
                     })),
                 );
             }
-            card = card.child(fact_row(theme, "Collections", row.into_any_element()));
+            card = card.child(fact_row(
+                theme,
+                t!("sidebar.collections"),
+                row.into_any_element(),
+            ));
         }
 
         let info_id = game.id.clone();
@@ -241,14 +268,14 @@ impl BohcaApp {
                         div()
                             .text_size(TEXT_BASE)
                             .text_color(theme.text_muted)
-                            .child("Nothing is known about this game yet."),
+                            .child(t!("sidebar.nothing_is_known_about_this_game")),
                     )
                     .when(!self.settings.offline, |d| {
                         d.child(
                             btn_compact(
                                 "facts-find",
                                 theme,
-                                "Find information",
+                                t!("sidebar.find_information"),
                                 Some(Icon::Search),
                                 false,
                             )
@@ -274,7 +301,7 @@ impl BohcaApp {
                     btn_compact(
                         "details-official-site",
                         theme,
-                        "Official website",
+                        t!("sidebar.official_website"),
                         Some(Icon::External),
                         false,
                     )

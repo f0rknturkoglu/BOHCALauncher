@@ -2,6 +2,7 @@
 //! and `waveOut` audio, emitting BGRA frames directly into GPUI with zero airspace artifacts.
 use crate::media_player::validate_video_url;
 use anyhow::{Context, Result, bail, ensure};
+use bohca_core::t;
 use std::{
     collections::VecDeque,
     ffi::c_void,
@@ -131,7 +132,7 @@ impl InlineVideoPlayer {
                     wakeup();
                 }
             })
-            .context("Spawn inline video decoder thread")?;
+            .context(t!("windows.spawn_inline_video_decoder_thread"))?;
 
         Ok(Self {
             url: validated,
@@ -159,7 +160,7 @@ impl InlineVideoPlayer {
                 width: 0,
                 height: 0,
                 frame_seq: 0,
-                error: Some("Video state unavailable".into()),
+                error: Some(t!("windows.video_state_unavailable").into()),
             })
     }
 
@@ -352,7 +353,7 @@ fn parse_video_geometry(media_type: &IMFMediaType) -> Result<(usize, usize, i32)
     let h = (packed & 0xFFFF_FFFF) as usize;
     ensure!(
         w > 0 && h > 0 && w <= 8192 && h <= 8192,
-        "Invalid video frame size"
+        t!("windows.invalid_video_frame_size")
     );
     let stride = unsafe {
         match media_type.GetUINT32(&MF_MT_DEFAULT_STRIDE) {
@@ -437,7 +438,7 @@ fn run_decoder(
 
     let mut attrs = None;
     unsafe { MFCreateAttributes(&mut attrs, 2)? };
-    let attrs = attrs.context("Create MF attributes")?;
+    let attrs = attrs.context(t!("windows.create_mf_attributes"))?;
     unsafe {
         attrs.SetUINT32(&MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1)?;
         attrs.SetUINT32(&MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, 1)?;
@@ -667,7 +668,7 @@ fn run_decoder(
         }
 
         if (flags & MF_SOURCE_READERF_ERROR.0 as u32) != 0 {
-            bail!("Media Foundation encountered a stream read error");
+            bail!(t!("windows.media_foundation_encountered_a_stream"));
         }
         if (flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED.0 as u32) != 0
             && let Ok(updated) =

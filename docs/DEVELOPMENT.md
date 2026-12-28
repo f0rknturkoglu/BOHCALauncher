@@ -191,6 +191,30 @@ kapakları olan bir kitaplığın kopyasını içeren klasör verilir:
 .\scripts\measure-windows.ps1 -Counts 1000 -FixtureRoot <klasör> -Scroll -MaxWorkingSetMiB 200
 ```
 
+## Arayüz yazıları ve diller
+
+Kullanıcının gördüğü her yazı `crates/bohca-core/locales/` altındaki `en.json` ve `tr.json`
+dosyalarındadır; kodda yalnızca anahtarı durur:
+
+```rust
+t!("common.play")                      // &'static str
+t!("hero.rate_score_10", score = 7)    // String; {score} yerine 7 yazılır
+```
+
+- Yeni yazı iki dosyaya da aynı anahtarla (`bölüm.kısa_ad`) eklenir. Değerlerin adları aynı
+  olmalıdır, cümledeki yerleri değişebilir. Tekili farklı olan diller için `anahtar#one` eklenir.
+- `const` listelerde ve veride yazı değil anahtar tutulur, gösterirken `text(anahtar)` çağrılır.
+  Kayıtlı kodlar (`failed`, `account` gibi) çevrilmez; adlarını `ui/names.rs` verir.
+- Bir yazıya bakarak karar verilmez. Günlük kayıtları ve konsol çıktısı İngilizcedir.
+- Yeni dil: `locales/` altına dosya, `i18n.rs` içindeki `Language` ve `LanguageChoice` türlerine
+  birer satır.
+
+Eksik, kullanılmayan ya da değerleri uyuşmayan yazıları testler bulur:
+
+```powershell
+cargo test --locked -p bohca-core i18n
+```
+
 ## Sürüm hazırlama ve imza anahtarı
 
 `scripts\package-windows.ps1` kurulum dosyasını, taşınabilir ZIP'i ve `SHA256SUMS.txt`

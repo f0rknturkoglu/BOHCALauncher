@@ -55,6 +55,8 @@ pub fn open_desktop_library() -> anyhow::Result<()> {
     }
     #[cfg(not(windows))]
     {
-        anyhow::bail!("Desktop shell launch is available on Windows")
+        anyhow::bail!(bohca_core::t!(
+            "windows.desktop_shell_launch_is_available_on"
+        ))
     }
 }

@@ -70,8 +70,8 @@ listed for completeness and are not targets.
 | **Product** | | | | | | | | | | |
 | Public download | — | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Updates itself | — | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — |
-| Interface languages | 1 | 19 | 9 | 12 | — | 5 | — | — | — | 6 |
-| Turkish interface | — | ✅ | ✅ | ✅ | — | — | — | — | — | — |
+| Interface languages | 2 | 19 | 9 | 12 | — | 5 | — | — | — | 6 |
+| Turkish interface | ✅ | ✅ | ✅ | ✅ | — | — | — | — | — | — |
 | Permissive licence | ✅ | — | — | — | — | — | — | ✅ | — | ✅ |
 
 ### Where BOHCA is ahead
@@ -90,8 +90,7 @@ listed for completeness and are not targets.
    All nine launchers above have a download.
 2. **Playtime is incomplete.** Games are followed wherever they were started and across
    a BOHCA restart (steps 1.1 to 1.4), but this is not confirmed with real store games yet.
-3. **No achievements, fullscreen mode or second language**, which most of the field
-   treats as basic.
+3. **No achievements or fullscreen mode**, which most of the field treats as basic.
 4. **No store installs, emulators or mods.** Irori and Heronite lead here by a
    wide margin.
 
@@ -186,7 +185,7 @@ for one game each from Steam, Epic, GOG and Xbox, started inside and outside BOH
 | --- | --- | :-: | --- |
 | 2.1 | ✅ Ctrl+K command palette | M | Games, pages, settings and actions in one list. Enter plays an installed game or opens the page of any other; Shift+Enter always opens the page. Accents, punctuation and Turkish letters do not matter, and first letters work ("gta"). Also fixed: Space could not be typed in any text field, and no shortcut worked until the first click |
 | 2.2 | ✅ Typo-tolerant search | S | The palette and the library use the same search in `bohca-core`. When nothing fits, names with the fewest typing mistakes are shown and marked as similar: one mistake in words of four to seven letters, two in longer ones. Shorter words and numbers have to be right. On the PC above, the slowest case (every name resembles the typed text) takes 31 ms with 10,000 games; a search that fits takes 3 ms |
-| 2.3 | Turkish and English interface | L | Move all text to message files; more languages later |
+| 2.3 | ✅ Turkish and English interface | L | About 1,600 texts moved to one file per language. BOHCA follows Windows, or the choice in Settings → General and the palette, and changes at once. Messages kept from earlier are shown in the chosen language too. Tests fail when a text is missing in a language, unused, or fills in other values. Names, descriptions and genres stay as the stores supply them; the console options and log files stay English. More languages later |
 | 2.4 | Smart collections | M | Today there are fixed presets and tags. Add saved rules: store, tag, playtime, installed, status, time to beat |
 | 2.5 | Status, notes and bulk edit with undo | M | Playing, Backlog, Completed, Dropped |
 | 2.6 | "What should I play?" | S | From own library, by free time and HowLongToBeat |

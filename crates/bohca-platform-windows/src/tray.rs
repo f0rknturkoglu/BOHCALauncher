@@ -30,6 +30,7 @@ impl TrayIcon {
 mod native {
     use super::TrayEvent;
     use anyhow::{Context, Result};
+    use bohca_core::t;
     use std::{
         cell::RefCell,
         sync::{
@@ -57,7 +58,7 @@ mod native {
                 },
             },
         },
-        core::{PCWSTR, w},
+        core::{HSTRING, PCWSTR, w},
     };
 
     pub(crate) const WINDOW_CLASS: PCWSTR = w!("BohcaTrayIcon");
@@ -106,7 +107,7 @@ mod native {
                         tracing::warn!(error = %error, "The tray icon is not available");
                     }
                 })
-                .context("Start the tray icon thread")?;
+                .context(t!("windows.start_the_tray_icon_thread"))?;
             Ok(Self {
                 shared,
                 thread: Some(thread),
@@ -178,7 +179,7 @@ mod native {
                 Some(instance),
                 None,
             )
-            .context("Create the tray icon window")?;
+            .context(t!("windows.create_the_tray_icon_window"))?;
 
             let mut icon = NOTIFYICONDATAW {
                 cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
@@ -298,8 +299,10 @@ mod native {
         // SAFETY: the menu is created, used and destroyed here, on the window's own thread.
         unsafe {
             let menu = CreatePopupMenu().ok()?;
-            let ready = AppendMenuW(menu, MF_STRING, MENU_OPEN, w!("Open BOHCA"))
-                .and_then(|()| AppendMenuW(menu, MF_STRING, MENU_QUIT, w!("Quit")));
+            let open = HSTRING::from(t!("windows.open_bohca"));
+            let quit = HSTRING::from(t!("windows.quit"));
+            let ready = AppendMenuW(menu, MF_STRING, MENU_OPEN, &open)
+                .and_then(|()| AppendMenuW(menu, MF_STRING, MENU_QUIT, &quit));
             let mut at = POINT::default();
             let mut chosen = 0;
             if ready.is_ok() && GetCursorPos(&mut at).is_ok() {

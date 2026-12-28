@@ -5,6 +5,7 @@
 //! 2. Read-only local installation discovery from `%APPDATA%\itch\db\butler.db`
 //!    and validated `.itch.toml` manifests without requiring `butlerd`.
 use super::*;
+use bohca_core::t;
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -93,11 +94,11 @@ pub fn build_oauth_authorize_url(
             && client_id
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || "-_".contains(c)),
-        "Invalid itch.io OAuth Client ID"
+        t!("connectors.invalid_itch_io_oauth_client_id")
     );
     ensure!(
         !state.is_empty() && !code_challenge.is_empty(),
-        "Missing OAuth state or PKCE challenge"
+        t!("connectors.missing_oauth_state_or_pkce_challenge")
     );
     let mut auth_url = url::Url::parse("https://itch.io/user/oauth")?;
     auth_url
@@ -159,10 +160,10 @@ pub fn validate_oauth_callback_request(
     if let Some(err) = params.get("error") {
         if err == "access_denied" {
             return Err(anyhow::Error::new(AccountFailure::Cancelled)
-                .context("itch.io authorization was denied or cancelled in the browser"));
+                .context(t!("connectors.itch_io_authorization_was_denied_or")));
         }
         return Err(anyhow::Error::new(AccountFailure::Unavailable)
-            .context("itch.io authorization returned an OAuth error"));
+            .context(t!("connectors.itch_io_authorization_returned_an")));
     }
     for key in params.keys() {
         ensure!(
@@ -285,6 +286,13 @@ pub async fn exchange_oauth_code(
     validate_oauth_token_response(&body)
 }
 
+/// What the browser shows once itch.io has sent the person back.
+fn callback_page(status: &str, message: &str) -> String {
+    format!(
+        "HTTP/1.1 {status}\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{message}"
+    )
+}
+
 /// Run the official OAuth 2.0 Authorization Code + PKCE S256 loopback flow
 /// in the user's system browser and exchange the resulting code for a token.
 pub async fn oauth_pkce_login(
@@ -293,8 +301,8 @@ pub async fn oauth_pkce_login(
     cancel: &std::sync::Arc<AtomicBool>,
 ) -> Result<String> {
     let client_id = client_id.trim().to_owned();
-    let listener =
-        TcpListener::bind("127.0.0.1:0").context("Could not bind local loopback OAuth port")?;
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .context(t!("connectors.could_not_bind_local_loopback_oauth"))?;
     listener.set_nonblocking(true)?;
     let port = listener.local_addr()?.port();
     let redirect = format!("http://127.0.0.1:{port}/callback");
@@ -324,12 +332,15 @@ pub async fn oauth_pkce_login(
                         continue;
                     }
                     Ok(Some(code)) => {
-                        let resp = "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\n\r\nitch.io authorization code received. Return to BOHCA Launcher while verification completes.";
+                        let resp = callback_page("200 OK", t!("connectors.itch_code_received"));
                         let _ = stream.write_all(resp.as_bytes());
                         return Ok(code);
                     }
                     Err(err) => {
-                        let resp = "HTTP/1.1 400 Bad Request\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\n\r\nitch.io sign-in was not completed. You may close this window and return to BOHCA Launcher.";
+                        let resp = callback_page(
+                            "400 Bad Request",
+                            t!("connectors.itch_sign_in_not_completed"),
+                        );
                         let _ = stream.write_all(resp.as_bytes());
                         return Err(err);
                     }
@@ -338,7 +349,7 @@ pub async fn oauth_pkce_login(
             std::thread::sleep(Duration::from_millis(50));
         }
         Err(anyhow::Error::new(AccountFailure::Unavailable)
-            .context("Timed out waiting for itch.io browser authorization"))
+            .context(t!("connectors.timed_out_waiting_for_itch_io")))
     })
     .await
     .map_err(|_| AccountFailure::Unavailable)?;
@@ -372,7 +383,7 @@ pub async fn fetch_owned_inventory(
         !token.is_empty()
             && token.len() <= 512
             && !token.chars().any(|c| c.is_control() || c.is_whitespace()),
-        "itch.io API credential is missing or invalid; configure your personal API key or OAuth Client ID in Settings"
+        t!("connectors.itch_io_api_credential_is_missing")
     );
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
@@ -385,7 +396,7 @@ pub async fn fetch_owned_inventory(
         cb(AccountProgress {
             source: Source::Itch,
             state: AccountState::Connecting,
-            message: "Verifying itch.io account profile...".into(),
+            message: t!("connectors.verifying_itch_io_account_profile").into(),
         });
     }
 
@@ -399,7 +410,7 @@ pub async fn fetch_owned_inventory(
             cb(AccountProgress {
                 source: Source::Itch,
                 state: AccountState::Refreshing,
-                message: format!("Fetching itch.io owned keys (page {page})..."),
+                message: t!("connectors.fetching_itch_io_owned_keys_page", page = page),
             });
         }
         let resp = client
@@ -772,14 +783,14 @@ impl Connector for Itch {
             snapshot.complete = false;
             snapshot
                 .warnings
-                .push("APPDATA directory is unavailable for itch.io scan".into());
+                .push(t!("connectors.appdata_directory_is_unavailable_for").into());
             return Ok(snapshot);
         };
         if !root.is_dir() {
             snapshot.complete = false;
-            snapshot.warnings.push(format!(
-                "itch.io app directory not found at {}; previous installations retained",
-                root.display()
+            snapshot.warnings.push(t!(
+                "connectors.itch_io_app_directory_not_found",
+                root = root.display()
             ));
             return Ok(snapshot);
         }
@@ -807,17 +818,18 @@ impl Connector for Itch {
                 }
                 Err(e) => {
                     snapshot.complete = false;
-                    snapshot.warnings.push(format!(
-                        "Could not read itch butler.db ({}): {e}",
-                        db_path.display()
+                    snapshot.warnings.push(t!(
+                        "connectors.could_not_read_itch_butler_db",
+                        db_path = db_path.display(),
+                        e = e
                     ));
                 }
             }
         } else {
             snapshot.complete = false;
-            snapshot.warnings.push(format!(
-                "itch.io butler.db not found at {}; previous database-backed installations retained",
-                db_path.display()
+            snapshot.warnings.push(t!(
+                "connectors.itch_io_butler_db_not_found",
+                db_path = db_path.display()
             ));
         }
 
@@ -921,7 +933,7 @@ fn discover_from_butler_db(
         count += 1;
         if count > MAX_CAVE_ROWS {
             complete = false;
-            warnings.push("itch.io cave row limit exceeded; scan is partial".into());
+            warnings.push(t!("connectors.itch_io_cave_row_limit_exceeded").into());
             break;
         }
         let game_id: i64 = row.get(0).unwrap_or(0);
@@ -958,25 +970,28 @@ fn discover_from_butler_db(
 
         let Some(install_dir) = install_dir.filter(|p| p.is_absolute()) else {
             complete = false;
-            warnings.push(format!(
-                "itch.io cave for game {game_id} has no valid install path"
+            warnings.push(t!(
+                "connectors.itch_io_cave_for_game_has",
+                game_id = game_id
             ));
             continue;
         };
         if !install_dir.is_dir() {
             complete = false;
-            warnings.push(format!(
-                "itch.io installation directory unavailable for game {game_id}: {}",
-                install_dir.display()
+            warnings.push(t!(
+                "connectors.itch_io_installation_directory",
+                game_id = game_id,
+                install_dir = install_dir.display()
             ));
             continue;
         }
 
         let Some((exe_path, args)) = resolve_itch_executable(&install_dir, verdict.as_ref()) else {
             complete = false;
-            warnings.push(format!(
-                "itch.io installation for game {game_id} has no verified executable in {}",
-                install_dir.display()
+            warnings.push(t!(
+                "connectors.itch_io_installation_for_game_has",
+                game_id = game_id,
+                install_dir = install_dir.display()
             ));
             continue;
         };
@@ -997,7 +1012,7 @@ fn discover_from_butler_db(
             install_dir
                 .file_name()
                 .and_then(|n| n.to_str())
-                .unwrap_or("itch.io Game")
+                .unwrap_or(t!("connectors.itch_io_game"))
                 .to_owned()
         };
 
@@ -1167,7 +1182,7 @@ fn read_file_bounded(path: &Path, cancel: &AtomicBool) -> Result<Vec<u8>> {
     let meta = fs::symlink_metadata(path)?;
     ensure!(
         meta.is_file() && !meta.file_type().is_symlink() && meta.len() <= MAX_DB_BYTES,
-        "itch butler.db/sidecar is not a regular bounded file"
+        t!("connectors.itch_butler_db_sidecar_is_not")
     );
     Ok(fs::read(path)?)
 }
@@ -1196,7 +1211,7 @@ fn open_butler_replica(database: &Path, cancel: &AtomicBool) -> Result<ButlerRep
     let jrn = read_optional_sidecar(&journal, cancel)?;
     ensure!(
         jrn.is_none_or(|b| b.is_empty()),
-        "itch butler.db has an active rollback journal; retry when itch is idle"
+        t!("connectors.itch_butler_db_has_an_active")
     );
     fs::write(&replica, main)?;
     if let Some(log) = log {
@@ -1210,7 +1225,10 @@ fn open_butler_replica(database: &Path, cancel: &AtomicBool) -> Result<ButlerRep
             .query_row("PRAGMA quick_check(1)", [], |r| r.get(0))
             .optional()?
             .unwrap_or_default();
-        ensure!(check == "ok", "itch butler.db integrity check failed");
+        ensure!(
+            check == "ok",
+            t!("connectors.itch_butler_db_integrity_check_failed")
+        );
     }
     let conn = Connection::open_with_flags(
         &replica,

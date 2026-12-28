@@ -14,6 +14,7 @@ use crate::{
     },
     worker::Command,
 };
+use bohca_core::t;
 use bohca_core::{ArtworkKind, Game, Preset, ThemePalette};
 use gpui::{
     Animation, AnimationExt, AnyElement, Context, FontWeight, ListState, ObjectFit, RenderImage,
@@ -286,10 +287,10 @@ impl BohcaApp {
 
         let mut facts: Vec<String> = Vec::new();
         if let Some(time) = format_playtime(game_playtime(game) / 60) {
-            facts.push(format!("{time} played"));
+            facts.push(t!("common.time_played", time = time));
         }
         if let Some(ts) = game.last_played {
-            facts.push(format!("Last played {}", format_relative_time(ts)));
+            facts.push(t!("home.last_played", when = format_relative_time(ts)));
         }
         for key in ["release_date", "genres"] {
             if let Some(value) = game.metadata.get(key).filter(|v| !v.trim().is_empty()) {
@@ -328,9 +329,11 @@ impl BohcaApp {
             .pt(px(6.0))
             .child(self.primary_cta("stage-cta", game, 50.0, theme, cx))
             .child(
-                btn_on_art("stage-details", "Details", Icon::Info, light).on_click(cx.listener(
-                    move |this, _, _, cx| this.open_game_details(details_id.clone(), cx),
-                )),
+                btn_on_art("stage-details", t!("common.details"), Icon::Info, light).on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        this.open_game_details(details_id.clone(), cx)
+                    }),
+                ),
             )
             .child(
                 btn_on_art(
@@ -510,12 +513,12 @@ impl BohcaApp {
                     .flex_row()
                     .items_baseline()
                     .gap(SPACE_3)
-                    .child(section_title(theme, "Your library"))
+                    .child(section_title(theme, t!("home.your_library")))
                     .child(
                         div()
                             .text_size(TEXT_BASE)
                             .text_color(theme.text_muted)
-                            .child(format!("{} games", self.home.all.len())),
+                            .child(t!("home.all_games", all = self.home.all.len())),
                     ),
             )
             .child(
@@ -528,7 +531,7 @@ impl BohcaApp {
                             btn_standard(
                                 "home-setup",
                                 theme,
-                                "Continue setup",
+                                t!("common.continue_setup"),
                                 Some(Icon::Settings),
                                 false,
                             )
@@ -536,17 +539,23 @@ impl BohcaApp {
                         )
                     })
                     .child(
-                        btn_standard("home-add", theme, "Add game", Some(Icon::Plus), false)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.send(Command::PickExecutable(None));
-                                cx.notify();
-                            })),
+                        btn_standard(
+                            "home-add",
+                            theme,
+                            t!("home.add_game"),
+                            Some(Icon::Plus),
+                            false,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.send(Command::PickExecutable(None));
+                            cx.notify();
+                        })),
                     )
                     .child(
                         btn_standard(
                             "home-sort",
                             theme,
-                            "Sort & filter",
+                            t!("home.sort_filter"),
                             Some(Icon::Filter),
                             false,
                         )

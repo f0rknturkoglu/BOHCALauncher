@@ -1,5 +1,6 @@
 //! Handing over to BOHCA's own installer.
 use anyhow::{Context, Result};
+use bohca_core::t;
 use std::{
     path::Path,
     process::{Child, Command},
@@ -17,7 +18,9 @@ pub fn is_installed_by_setup() -> bool {
 /// this BOHCA to quit and starts the new one, with the same library.
 pub fn start_setup(installer: &Path, custom_library: Option<&Path>) -> Result<Child> {
     let program = std::env::current_exe()?;
-    let folder = program.parent().context("BOHCA's folder is unknown")?;
+    let folder = program
+        .parent()
+        .context(t!("windows.bohcas_folder_is_unknown"))?;
     let mut command = Command::new(installer);
     command
         .args(["/SILENT", "/NORESTART", "/STARTBOHCA=1"])
@@ -25,5 +28,5 @@ pub fn start_setup(installer: &Path, custom_library: Option<&Path>) -> Result<Ch
     if let Some(library) = custom_library {
         command.arg(format!("/LIBRARY={}", library.display()));
     }
-    command.spawn().context("Start the installer")
+    command.spawn().context(t!("windows.start_the_installer"))
 }

@@ -15,6 +15,7 @@ use crate::{
     },
     worker::Command,
 };
+use bohca_core::t;
 use gpui::{
     AnyElement, Context, FontWeight, Hsla, MouseButton, ObjectFit, SharedString, Window,
     WindowControlArea, div, img, linear_color_stop, linear_gradient, prelude::*, px,
@@ -167,8 +168,8 @@ impl BohcaApp {
             .flex_col()
             .gap(px(4.0))
             .when(!open, |d| d.items_center());
-        for &(target, label) in Surface::nav_items() {
-            nav = nav.child(self.rail_item(theme, target, label, cx));
+        for (target, label) in Surface::nav_items() {
+            nav = nav.child(self.rail_item(theme, target, bohca_core::i18n::text(label), cx));
         }
 
         let pinned = (window_h >= PINNED_MIN_HEIGHT)
@@ -182,7 +183,7 @@ impl BohcaApp {
             .flex_col()
             .gap(px(4.0))
             .when(!open, |d| d.items_center())
-            .child(self.rail_item(theme, Surface::Settings, "Settings", cx))
+            .child(self.rail_item(theme, Surface::Settings, t!("common.settings"), cx))
             .child(
                 div()
                     .id("rail-toggle")
@@ -198,7 +199,9 @@ impl BohcaApp {
                         if open {
                             d.w_full().px(px(12.0))
                         } else {
-                            d.w(px(44.0)).justify_center().tooltip(tip("Expand"))
+                            d.w(px(44.0))
+                                .justify_center()
+                                .tooltip(tip(t!("shell.expand")))
                         }
                     })
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -216,7 +219,7 @@ impl BohcaApp {
                             div()
                                 .text_size(TEXT_BASE)
                                 .text_color(theme.text_muted)
-                                .child("Collapse"),
+                                .child(t!("shell.collapse")),
                         )
                     }),
             );
@@ -290,7 +293,7 @@ impl BohcaApp {
                         .text_size(TEXT_XS)
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.text_muted)
-                        .child("FAVORITES & RECENT"),
+                        .child(t!("shell.favorites_recent")),
                 )
             });
         for (slot, index) in order.into_iter().enumerate() {
@@ -431,7 +434,7 @@ impl BohcaApp {
                     38.0,
                     self.notifications_open,
                 )
-                .tooltip(tip("Activity"))
+                .tooltip(tip(t!("common.activity")))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.notifications_open = !this.notifications_open;
                     if this.notifications_open {
@@ -516,9 +519,9 @@ impl BohcaApp {
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme.warning_text)
                                 .child(if self.settings.offline {
-                                    "Offline"
+                                    t!("common.offline")
                                 } else {
-                                    "Downloads paused"
+                                    t!("shell.downloads_paused")
                                 }),
                         )
                     })
@@ -600,12 +603,11 @@ impl BohcaApp {
                                 .child(self.status.clone()),
                         )
                         .child(
-                            btn_compact("dock-cancel", theme, "Cancel", None, false).on_click(
-                                cx.listener(|this, _, _, cx| {
+                            btn_compact("dock-cancel", theme, t!("common.cancel"), None, false)
+                                .on_click(cx.listener(|this, _, _, cx| {
                                     this.send(Command::Cancel);
                                     cx.notify();
-                                }),
-                            ),
+                                })),
                         ),
                 )
                 .into_any_element(),
@@ -644,7 +646,7 @@ impl BohcaApp {
                                 .text_size(TEXT_BASE)
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme.text)
-                                .child("That didn't work"),
+                                .child(t!("shell.that_didnt_work")),
                         )
                         .child(
                             div()

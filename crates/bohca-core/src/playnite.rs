@@ -2,6 +2,7 @@
 //! transactional database importer. No credential or authentication data is
 //! represented here.
 use crate::Source;
+use crate::t;
 use std::path::PathBuf;
 
 #[derive(Clone, Debug, Default)]
@@ -57,9 +58,9 @@ pub enum PlayniteMapping {
 impl PlayniteMapping {
     pub fn label(self) -> &'static str {
         match self {
-            Self::LinkExisting => "Link to existing store copy",
-            Self::AlreadyImported => "Update previous import",
-            Self::New => "New library entry",
+            Self::LinkExisting => t!("core.link_to_existing_store_copy"),
+            Self::AlreadyImported => t!("core.update_previous_import"),
+            Self::New => t!("core.new_library_entry"),
         }
     }
 }

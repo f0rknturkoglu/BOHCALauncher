@@ -1,5 +1,6 @@
 //! Small WinCred FFI boundary. Generic credentials belong to the current user.
 use anyhow::{Context, Result, ensure};
+use bohca_core::t;
 use windows::{
     Win32::Security::Credentials::{
         CRED_MAX_CREDENTIAL_BLOB_SIZE, CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC, CREDENTIALW,
@@ -24,7 +25,7 @@ fn target(name: &str) -> Result<Vec<u16>> {
             || name
                 .strip_prefix("native_refresh_")
                 .is_some_and(|v| v.len() == 64 && v.bytes().all(|b| b.is_ascii_hexdigit())),
-        "Unknown credential slot"
+        t!("windows.unknown_credential_slot")
     );
     Ok(format!("BOHCA Launcher/{name}")
         .encode_utf16()
@@ -37,7 +38,7 @@ pub fn save(name: &str, value: &str) -> Result<()> {
     let mut secret = value.trim().as_bytes().to_vec();
     ensure!(
         !secret.is_empty() && secret.len() <= CRED_MAX_CREDENTIAL_BLOB_SIZE as usize,
-        "Enter a credential between 1 and 2560 bytes"
+        t!("windows.enter_a_credential_between_1_and")
     );
     let credential = CREDENTIALW {
         Type: CRED_TYPE_GENERIC,
@@ -51,7 +52,7 @@ pub fn save(name: &str, value: &str) -> Result<()> {
     // correctly sized for the synchronous call. WinCred copies the buffers.
     let result = unsafe { CredWriteW(&credential, 0) };
     secret.fill(0);
-    result.context("Save credential to Windows Credential Manager")
+    result.context(t!("windows.save_credential_to_windows_credential"))
 }
 
 struct OwnedCredential(*mut CREDENTIALW);
@@ -76,11 +77,11 @@ pub fn read(name: &str) -> Result<Option<String>> {
     } {
         Ok(()) => {}
         Err(error) if error.code().0 as u32 == 0x80070490 => return Ok(None),
-        Err(error) => return Err(error).context("Read Windows Credential Manager"),
+        Err(error) => return Err(error).context(t!("windows.read_windows_credential_manager")),
     }
     ensure!(
         !pointer.is_null(),
-        "Credential Manager returned no credential"
+        t!("windows.credential_manager_returned_no")
     );
     let owned = OwnedCredential(pointer);
     // SAFETY: WinCred returned this allocation and the guard retains it.
@@ -89,7 +90,7 @@ pub fn read(name: &str) -> Result<Option<String>> {
         credential.CredentialBlobSize > 0
             && credential.CredentialBlobSize <= CRED_MAX_CREDENTIAL_BLOB_SIZE
             && !credential.CredentialBlob.is_null(),
-        "Stored credential has an invalid size"
+        t!("windows.stored_credential_has_an_invalid_size")
     );
     // SAFETY: CredReadW owns the blob and supplies its byte length. The size
     // and non-null pointer were checked; the allocation outlives this slice.
@@ -101,7 +102,7 @@ pub fn read(name: &str) -> Result<Option<String>> {
     };
     Ok(Some(
         std::str::from_utf8(bytes)
-            .context("Stored credential encoding")?
+            .context(t!("windows.stored_credential_encoding"))?
             .to_owned(),
     ))
 }
@@ -112,6 +113,6 @@ pub fn remove(name: &str) -> Result<()> {
     match unsafe { CredDeleteW(PCWSTR(target.as_ptr()), CRED_TYPE_GENERIC, None) } {
         Ok(()) => Ok(()),
         Err(error) if error.code().0 as u32 == 0x80070490 => Ok(()),
-        Err(error) => Err(error).context("Remove Windows Credential Manager entry"),
+        Err(error) => Err(error).context(t!("windows.remove_windows_credential_manager")),
     }
 }

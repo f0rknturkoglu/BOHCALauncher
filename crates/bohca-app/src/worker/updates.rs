@@ -1,6 +1,7 @@
 //! Looks for a newer BOHCA now and then, and installs it when the user asks for it.
 use super::{Duration, Instant, JoinSet, Path, PathBuf, Result, Task, platform};
 use anyhow::bail;
+use bohca_core::t;
 use bohca_metadata::updates::{Update, Updates};
 
 /// The start is busy enough; the first look can wait.
@@ -106,7 +107,10 @@ impl Watch {
                 // steps keeps it from holding up the way out.
                 loop {
                     if let Some(status) = setup.try_wait()? {
-                        bail!("Setup ended without updating BOHCA ({status})");
+                        bail!(t!(
+                            "worker.setup_ended_without_updating_bohca",
+                            status = status
+                        ));
                     }
                     tokio::time::sleep(Duration::from_millis(500)).await;
                 }

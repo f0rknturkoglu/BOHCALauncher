@@ -8,6 +8,7 @@
 //!   or direct executable launch.
 //! - Live EA account ownership is not claimed; discovery is local installation only.
 use super::*;
+use bohca_core::t;
 use bohca_platform_windows::EaInstall;
 use std::collections::BTreeMap;
 
@@ -54,13 +55,14 @@ impl Connector for Ea {
             let title = item
                 .title
                 .filter(|t| !t.trim().is_empty())
-                .unwrap_or_else(|| format!("EA App Game ({id})"));
+                .unwrap_or_else(|| t!("connectors.ea_app_game", id = id));
 
             if !item.path.is_dir() {
                 snapshot.complete = false;
-                snapshot.warnings.push(format!(
-                    "EA install folder missing for {id}: {}",
-                    item.path.display()
+                snapshot.warnings.push(t!(
+                    "connectors.ea_install_folder_missing_for",
+                    id = id,
+                    path = item.path.display()
                 ));
                 continue;
             }

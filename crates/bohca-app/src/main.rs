@@ -3,6 +3,7 @@ mod ui;
 mod worker;
 
 use anyhow::{Context, Result};
+use bohca_core::t;
 use bohca_platform_windows::DataPaths;
 use gpui::{AppContext, Bounds, TaskExt, TitlebarOptions, WindowBounds, WindowOptions, px, size};
 use std::{path::PathBuf, sync::Arc, time::Duration};
@@ -10,11 +11,15 @@ use tokio::sync::Notify;
 use tracing_subscriber::EnvFilter;
 
 fn main() {
+    bohca_core::i18n::start_in(bohca_platform_windows::system_language());
     if let Err(error) = start() {
-        eprintln!("BOHCA could not start: {error:#}");
+        eprintln!("{}: {error:#}", t!("start.bohca_could_not_start"));
         // Started with a double click, nobody would see the line above.
         if std::env::args().len() == 1 {
-            bohca_platform_windows::show_error("BOHCA could not start", &format!("{error:#}"));
+            bohca_platform_windows::show_error(
+                t!("start.bohca_could_not_start"),
+                &format!("{error:#}"),
+            );
         }
         std::process::exit(1);
     }
@@ -48,7 +53,8 @@ fn start() -> Result<()> {
         match arg.as_str() {
             "--data-dir" => {
                 data_dir = Some(PathBuf::from(
-                    args.next().context("--data-dir needs an absolute path")?,
+                    args.next()
+                        .context(t!("start.data_dir_needs_an_absolute_path"))?,
                 ))
             }
             "--smoke-ui" => smoke = true,
@@ -56,12 +62,12 @@ fn start() -> Result<()> {
                 smoke = true;
                 smoke_seconds = args
                     .next()
-                    .context("--smoke-seconds needs a number of seconds")?
+                    .context(t!("start.smoke_seconds_needs_a_number_of"))?
                     .parse()
-                    .context("Invalid smoke duration")?;
+                    .context(t!("start.invalid_smoke_duration"))?;
                 anyhow::ensure!(
                     (1..=600).contains(&smoke_seconds),
-                    "Smoke duration must be 1-600 seconds"
+                    t!("start.smoke_duration_must_be_1_600")
                 );
             }
             "--smoke-review" => {
@@ -79,29 +85,32 @@ fn start() -> Result<()> {
             "--quit" => {
                 anyhow::ensure!(
                     bohca_platform_windows::quit_running_copies(Duration::from_secs(15))?,
-                    "BOHCA is still running"
+                    t!("common.bohca_is_still_running")
                 );
                 return Ok(());
             }
             "--fps" => {
                 fps_override = Some(bohca_core::FrameRate::parse(
-                    &args.next().context("--fps needs 60, 120, 144 or 240")?,
+                    &args.next().context(t!("start.fps_needs_60_120_144_or"))?,
                 )?)
             }
             "--frame-latency" => {
                 let value: u32 = args
                     .next()
-                    .context("--frame-latency needs 1, 2 or 3")?
+                    .context(t!("start.frame_latency_needs_1_2_or"))?
                     .parse()
-                    .context("Invalid frame latency")?;
-                anyhow::ensure!((1..=3).contains(&value), "Frame latency must be 1–3");
+                    .context(t!("start.invalid_frame_latency"))?;
+                anyhow::ensure!(
+                    (1..=3).contains(&value),
+                    t!("start.frame_latency_must_be_1_3")
+                );
                 _frame_latency = Some(value);
             }
             "--present-mode" => {
                 _present_mode = Some(match args.next().as_deref() {
                     Some("vsync") => "vsync",
                     Some("immediate") => "immediate",
-                    _ => anyhow::bail!("--present-mode needs vsync or immediate"),
+                    _ => anyhow::bail!(t!("start.present_mode_needs_vsync_or_immediate")),
                 });
             }
             "--help" | "-h" => {
@@ -110,7 +119,7 @@ fn start() -> Result<()> {
                 );
                 return Ok(());
             }
-            _ => anyhow::bail!("Unknown argument: {arg}"),
+            _ => anyhow::bail!(t!("start.unknown_argument", arg = arg)),
         }
     }
 

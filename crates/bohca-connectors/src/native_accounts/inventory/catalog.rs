@@ -1,4 +1,5 @@
 use super::*;
+use bohca_core::t;
 
 pub(super) struct Product {
     pub id: String,
@@ -12,19 +13,20 @@ pub(super) struct Catalog {
 }
 impl Catalog {
     pub fn accept(&mut self, requested: &[String], response: &Value) -> Result<()> {
-        let products = response.get("Products").and_then(Value::as_array).context(
-            "Xbox Store product catalog response has no Products array; previous library retained",
-        )?;
+        let products = response
+            .get("Products")
+            .and_then(Value::as_array)
+            .context(t!("connectors.xbox_store_product_catalog_response"))?;
         let mut seen = HashSet::new();
         for product in products {
             let id = field(product, "/ProductId")
-                .context("Xbox Store product catalog entry has no ProductId")?;
+                .context(t!("connectors.xbox_store_product_catalog_entry_has"))?;
             ensure!(
                 requested.contains(&id) && seen.insert(id.clone()),
-                "Xbox Store product catalog returned an unexpected or duplicate ProductId; previous library retained"
+                t!("connectors.xbox_store_product_catalog_returned_an")
             );
             let kind = field(product, "/ProductType")
-                .context("Xbox Store product catalog entry has no ProductType")?;
+                .context(t!("connectors.xbox_store_product_catalog_entry_has_2"))?;
             if !matches!(kind.as_str(), "Game" | "Durable") {
                 self.excluded.insert(id);
                 continue;
@@ -38,7 +40,7 @@ impl Catalog {
             if let Some(title) = title {
                 ensure!(
                     title.len() <= 2048 && !title.chars().any(char::is_control),
-                    "Xbox Store catalog title failed validation"
+                    t!("connectors.xbox_store_catalog_title_failed")
                 );
                 self.products.insert(
                     id.clone(),
@@ -66,7 +68,7 @@ impl Catalog {
 pub(super) async fn fetch(client: &Client, market: &str, ids: &[String]) -> Result<Value> {
     ensure!(
         !ids.is_empty() && ids.len() <= 20,
-        "Invalid Store catalog batch size"
+        t!("connectors.invalid_store_catalog_batch_size")
     );
     client
         .json(
@@ -81,7 +83,7 @@ pub(super) async fn fetch(client: &Client, market: &str, ids: &[String]) -> Resu
                 ]),
         )
         .await
-        .context("Xbox Store product catalog request failed")
+        .context(t!("connectors.xbox_store_product_catalog_request"))
 }
 
 #[cfg(test)]

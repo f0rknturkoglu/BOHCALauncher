@@ -14,6 +14,7 @@ use crate::ui::{
     },
 };
 use bohca_core::Preset;
+use bohca_core::t;
 use gpui::{
     Context, Focusable, FontWeight, ObjectFit, SharedString, div, img, prelude::*, px, uniform_list,
 };
@@ -65,7 +66,7 @@ impl BohcaApp {
                 .pt(px(22.0))
                 .pb(px(6.0))
                 .pl(SPACE_3)
-                .child(panel_heading(theme, "My collections"))
+                .child(panel_heading(theme, t!("collections.my_collections")))
                 .child(
                     btn_icon(
                         "collections-new",
@@ -104,11 +105,10 @@ impl BohcaApp {
                             .child(self.new_collection_input.clone()),
                     )
                     .child(
-                        btn_compact("collections-add", theme, "Add", None, false).on_click(
-                            cx.listener(|this, _, window, cx| {
+                        btn_compact("collections-add", theme, t!("common.add"), None, false)
+                            .on_click(cx.listener(|this, _, window, cx| {
                                 this.commit_new_collection(window, cx);
-                            }),
-                        ),
+                            })),
                     ),
             );
         } else if self.known_tags.is_empty() {
@@ -118,7 +118,7 @@ impl BohcaApp {
                     .text_size(TEXT_SM)
                     .line_height(px(18.0))
                     .text_color(theme.text_muted)
-                    .child("Group games your way: create a collection, then tag games into it."),
+                    .child(t!("collections.group_games_your_way_create_a")),
             );
         }
 
@@ -132,7 +132,7 @@ impl BohcaApp {
             accordion_header(
                 "collections-more",
                 theme,
-                "More",
+                t!("common.more"),
                 self.more_collections_open,
             )
             .px(px(12.0))
@@ -155,7 +155,7 @@ impl BohcaApp {
                 accordion_header(
                     "collections-saved",
                     theme,
-                    "Saved views",
+                    t!("collections.saved_views"),
                     self.saved_views_open,
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -196,7 +196,7 @@ impl BohcaApp {
                     btn_standard(
                         "collections-setup",
                         theme,
-                        "Continue setup",
+                        t!("common.continue_setup"),
                         Some(Icon::Settings),
                         false,
                     )
@@ -291,9 +291,9 @@ impl BohcaApp {
         let count = self.filtered.len();
         let mut quick = segmented(theme);
         for (preset, label) in [
-            (Preset::All, "All"),
-            (Preset::Installed, "Installed"),
-            (Preset::Favorites, "Favorites"),
+            (Preset::All, t!("common.all")),
+            (Preset::Installed, t!("common.installed")),
+            (Preset::Favorites, t!("common.favorites")),
         ] {
             quick = quick.child(
                 segment(
@@ -333,7 +333,7 @@ impl BohcaApp {
                             .text_size(TEXT_LG)
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text)
-                            .child(format!("{count} games")),
+                            .child(t!("collections.count_games", count = count)),
                     )
                     .child(
                         div()
@@ -343,12 +343,20 @@ impl BohcaApp {
                             .gap(SPACE_1)
                             .when(self.filters.is_active(), |d| {
                                 d.child(
-                                    btn_compact("dock-reset", theme, "Reset filters", None, false)
-                                        .on_click(cx.listener(|this, _, _, cx| {
+                                    btn_compact(
+                                        "dock-reset",
+                                        theme,
+                                        t!("collections.reset_filters"),
+                                        None,
+                                        false,
+                                    )
+                                    .on_click(cx.listener(
+                                        |this, _, _, cx| {
                                             this.filters.reset();
                                             this.refilter();
                                             cx.notify();
-                                        })),
+                                        },
+                                    )),
                                 )
                             })
                             .child(

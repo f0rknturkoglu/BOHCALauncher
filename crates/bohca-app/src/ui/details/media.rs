@@ -11,6 +11,7 @@ use crate::{
     },
     worker::Command,
 };
+use bohca_core::t;
 use bohca_core::{Game, TrailerAutoplayMode};
 use bohca_metadata::GameTrailer;
 use bohca_platform_windows::InlineVideoState;
@@ -41,7 +42,7 @@ impl BohcaApp {
     ) -> gpui::Div {
         let fallback_search = format!(
             "https://www.youtube.com/results?search_query={}",
-            encode_query(&format!("{} official trailer", game.title))
+            encode_query(&t!("media.official_trailer", title = game.title))
         );
         let youtube_search = btn_compact(
             "details-yt-search",
@@ -50,7 +51,7 @@ impl BohcaApp {
             Some(Icon::External),
             false,
         )
-        .tooltip(tip("Search YouTube for a trailer"))
+        .tooltip(tip(t!("media.search_youtube_for_a_trailer")))
         .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&fallback_search)));
 
         let inner_w = (width - 2.0 * MEDIA_PADDING - 2.0).max(240.0);
@@ -64,11 +65,11 @@ impl BohcaApp {
         if media_items.is_empty() {
             let gid_art = game.id.clone();
             let message = if self.settings.offline {
-                "Offline mode is enabled. Disable offline mode in Settings to stream trailers and store screenshots."
+                t!("media.offline_mode_is_enabled_disable")
             } else if media_loading {
-                "Loading trailers and screenshots from storefront…"
+                t!("media.loading_trailers_and_screenshots_from")
             } else {
-                "No storefront trailers or screenshots found for this title."
+                t!("media.no_storefront_trailers_or_screenshots")
             };
             card = card.child(
                 div()
@@ -93,7 +94,7 @@ impl BohcaApp {
                                     btn_compact(
                                         "details-fetch-missing-art",
                                         theme,
-                                        "Fetch metadata & artwork",
+                                        t!("media.fetch_metadata_artwork"),
                                         Some(Icon::Download),
                                         false,
                                     )
@@ -260,19 +261,19 @@ impl BohcaApp {
                             }))
                             .when(!is_playing, |d| {
                                 let label = if is_loading {
-                                    "Buffering trailer…"
+                                    t!("media.buffering_trailer")
                                 } else if is_paused {
-                                    "Paused — click to resume"
+                                    t!("media.paused_click_to_resume")
                                 } else if is_ended {
-                                    "Replay trailer"
+                                    t!("media.replay_trailer")
                                 } else if has_error {
-                                    "Inline codec unavailable — open theater window"
+                                    t!("media.inline_codec_unavailable_open_theater")
                                 } else if video_url.is_some() {
-                                    "Play trailer inline"
+                                    t!("media.play_trailer_inline")
                                 } else if has_youtube {
-                                    "Play YouTube trailer in theater window"
+                                    t!("media.play_youtube_trailer_in_theater_window")
                                 } else {
-                                    "Open trailer in browser"
+                                    t!("media.open_trailer_in_browser")
                                 };
                                 d.child(
                                     div()
@@ -436,7 +437,11 @@ impl BohcaApp {
                                                         }
                                                         cx.notify();
                                                     }))
-                                                    .child(if muted { "Unmute" } else { "Mute" }),
+                                                    .child(if muted {
+                                                        t!("media.unmute")
+                                                    } else {
+                                                        t!("media.mute")
+                                                    }),
                                             )
                                             .child(
                                                 div()
@@ -489,7 +494,7 @@ impl BohcaApp {
                                                         });
                                                         cx.notify();
                                                     }))
-                                                    .child("Theater"),
+                                                    .child(t!("media.theater")),
                                             )
                                             .child(
                                                 div()
@@ -515,7 +520,7 @@ impl BohcaApp {
                                                         11.0,
                                                         theme.cinema_text,
                                                     ))
-                                                    .child("Browser"),
+                                                    .child(t!("media.browser")),
                                             ),
                                     ),
                             )
@@ -577,7 +582,7 @@ impl BohcaApp {
                                                         });
                                                         cx.notify();
                                                     }))
-                                                    .child("Pop-out theater"),
+                                                    .child(t!("media.pop_out_theater")),
                                             )
                                         },
                                     )
@@ -608,7 +613,7 @@ impl BohcaApp {
                                                 12.0,
                                                 theme.cinema_text,
                                             ))
-                                            .child("Open in browser"),
+                                            .child(t!("media.open_in_browser")),
                                     ),
                             )
                             .into_any_element()
@@ -669,7 +674,7 @@ impl BohcaApp {
                             .justify_center()
                             .text_size(TEXT_SM)
                             .text_color(theme.cinema_muted)
-                            .child("Loading screenshot…")
+                            .child(t!("media.loading_screenshot"))
                             .into_any_element()
                     })
                     .child(
@@ -691,7 +696,7 @@ impl BohcaApp {
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(theme.cinema_text)
                             .child(icon_svg(Icon::External, 12.0, theme.cinema_text))
-                            .child("Click to expand (←/→)"),
+                            .child(t!("media.click_to_expand")),
                     )
             }
         };
@@ -703,7 +708,7 @@ impl BohcaApp {
                     .iter()
                     .filter(|i| matches!(i, DetailMediaItem::Screenshot { .. }))
                     .count();
-                format!("Screenshot {} of {shots}", ss_index + 1)
+                t!("media.screenshot_of", index = ss_index + 1, total = shots)
             }
         };
         let step = |id: &'static str, icon: Icon, target: Option<usize>, cx: &mut Context<Self>| {
@@ -841,7 +846,7 @@ impl BohcaApp {
                 .position(|(index, _)| *index == active_idx)
                 .unwrap_or(0);
             let first = active.saturating_sub(plan.trailers.saturating_sub(1));
-            rail = rail.child(heading("TRAILERS").child(trailers.len().to_string()));
+            rail = rail.child(heading(t!("media.trailers")).child(trailers.len().to_string()));
             for (index, trailer) in trailers.iter().skip(first).take(plan.trailers) {
                 let (index, selected) = (*index, *index == active_idx);
                 let thumb = self.remote_media_image("thumb", &trailer.thumbnail_url, 320, 180);
@@ -898,7 +903,7 @@ impl BohcaApp {
             let hidden = total - plan.shots;
             let hover_fg = theme.text;
             rail = rail.child(
-                heading("SCREENSHOTS").child(
+                heading(t!("media.screenshots")).child(
                     div()
                         .id("media-all-shots")
                         .cursor_pointer()
@@ -908,7 +913,7 @@ impl BohcaApp {
                             this.detail_lightbox_index = Some(0);
                             cx.notify();
                         }))
-                        .child(format!("All {total}")),
+                        .child(t!("media.all_total", total = total)),
                 ),
             );
             let mut grid = div().flex().flex_row().flex_wrap().gap(px(THUMB_GAP));

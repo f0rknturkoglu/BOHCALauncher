@@ -1,5 +1,6 @@
 //! Opt-in metadata HTTP clients. Tokens never appear in errors, logs or persisted jobs.
 use anyhow::{Context, Result, bail, ensure};
+use bohca_core::t;
 use bohca_core::*;
 use reqwest::{Client, Response, Url};
 use serde::{Deserialize, de::DeserializeOwned};
@@ -61,7 +62,7 @@ pub struct GameMediaBundle {
 pub struct AuthorizationError;
 impl std::fmt::Display for AuthorizationError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Provider authorization failed; reconnect credentials")
+        f.write_str(t!("metadata.provider_authorization_failed"))
     }
 }
 impl std::error::Error for AuthorizationError {}
@@ -106,14 +107,14 @@ impl Providers {
     }
     async fn receive_json<T: DeserializeOwned>(&self, response: Response) -> Result<T> {
         let bytes = self.receive_bytes(response, 8 * 1024 * 1024).await?;
-        serde_json::from_slice(&bytes).context("Provider returned an invalid response")
+        serde_json::from_slice(&bytes).context(t!("metadata.provider_returned_an_invalid_response"))
     }
     pub async fn search_sgdb(&self, key: &str, title: &str) -> Result<Vec<ProviderMatch>> {
-        ensure!(title.len() <= 512, "Search title is too long");
+        ensure!(title.len() <= 512, t!("metadata.search_title_is_too_long"));
         self.throttle().await;
         let mut url = Url::parse("https://www.steamgriddb.com/api/v2/search/autocomplete/")?;
         url.path_segments_mut()
-            .map_err(|_| anyhow::anyhow!("Invalid metadata URL"))?
+            .map_err(|_| anyhow::anyhow!(t!("metadata.invalid_metadata_url")))?
             .pop_if_empty()
             .push(title);
         let data: Envelope<Vec<SgGame>> = self
@@ -126,7 +127,7 @@ impl Providers {
                     .map_err(safe_http)?,
             )
             .await?;
-        ensure!(data.success, "SteamGridDB rejected the search");
+        ensure!(data.success, t!("metadata.steamgriddb_rejected_the_search"));
         Ok(data
             .data
             .into_iter()
@@ -151,7 +152,10 @@ impl Providers {
         steam: bool,
         asset: ArtworkKind,
     ) -> Result<Vec<ArtworkCandidate>> {
-        ensure!(id.parse::<u64>().is_ok(), "Invalid provider game ID");
+        ensure!(
+            id.parse::<u64>().is_ok(),
+            t!("metadata.invalid_provider_game_id")
+        );
         self.throttle().await;
         let kind = if steam { "steam" } else { "game" };
         let mut request = self.client.get(format!(
@@ -165,7 +169,10 @@ impl Providers {
         }
         let response = request.bearer_auth(key).send().await.map_err(safe_http)?;
         let data: Envelope<Vec<Grid>> = self.receive_json(response).await?;
-        ensure!(data.success, "SteamGridDB could not resolve this game");
+        ensure!(
+            data.success,
+            t!("metadata.steamgriddb_could_not_resolve_this")
+        );
         Ok(data
             .data
             .into_iter()
@@ -186,7 +193,7 @@ impl Providers {
         token: &str,
         title: &str,
     ) -> Result<Vec<ProviderMatch>> {
-        ensure!(title.len() <= 512, "Search title is too long");
+        ensure!(title.len() <= 512, t!("metadata.search_title_is_too_long"));
         // JSON string escaping prevents quotes/control characters from changing the query.
         let query = format!(
             "search {}; fields name; limit 20;",
@@ -207,7 +214,9 @@ impl Providers {
         token: &str,
         id: &str,
     ) -> Result<MetadataResult> {
-        let id: u64 = id.parse().context("Choose an IGDB identity first")?;
+        let id: u64 = id
+            .parse()
+            .context(t!("metadata.choose_an_igdb_identity_first"))?;
         let rows: Vec<IgGame> = self
             .igdb_request(
                 client_id,
@@ -218,7 +227,7 @@ impl Providers {
         let game = rows
             .into_iter()
             .next()
-            .context("IGDB no longer has this game")?;
+            .context(t!("metadata.igdb_no_longer_has_this_game"))?;
         let mut fields = std::collections::BTreeMap::new();
         for (field, values) in [
             (
@@ -314,7 +323,7 @@ impl Providers {
         game_id: &str,
         kind: ArtworkKind,
     ) -> Result<MetadataResult> {
-        Uuid::parse_str(game_id).context("Invalid canonical game ID")?;
+        Uuid::parse_str(game_id).context(t!("metadata.invalid_canonical_game_id"))?;
         let url = asset_url(url)?;
         let bytes = self
             .receive_bytes(
@@ -331,7 +340,7 @@ impl Providers {
         let (path, thumb) =
             tokio::task::spawn_blocking(move || store_asset(&bytes, &root, &game, kind))
                 .await
-                .context("Artwork decoder stopped")??;
+                .context(t!("metadata.artwork_decoder_stopped"))??;
         Ok(MetadataResult {
             provider: "steamgriddb".into(),
             title: None,
@@ -369,12 +378,12 @@ impl Providers {
             ))
         })
         .await
-        .context("Artwork preview decoder stopped")?
+        .context(t!("metadata.artwork_preview_decoder_stopped"))?
     }
     pub async fn steam_owned(&self, key: &str, steam_id: &str) -> Result<Snapshot> {
         ensure!(
             steam_id.len() == 17 && steam_id.chars().all(|c| c.is_ascii_digit()),
-            "Enter your 17-digit SteamID64"
+            t!("metadata.enter_your_17_digit_steamid64")
         );
         self.throttle().await;
         let input = serde_json::json!({"steamid":steam_id,"include_appinfo":true,"include_played_free_games":true});
@@ -388,15 +397,15 @@ impl Providers {
                     .map_err(safe_http)?,
             )
             .await?;
-        let count=data.response.game_count.context("Steam did not return a visible library. Check API key and game-details privacy; previous records were preserved")?;
+        let count = data
+            .response
+            .game_count
+            .context(t!("metadata.steam_did_not_return_a_visible"))?;
         let games = data.response.games.unwrap_or_default();
-        ensure!(
-            count > 0,
-            "Steam returned an empty account response; ownership remains unknown and previous records are preserved"
-        );
+        ensure!(count > 0, t!("metadata.steam_returned_an_empty_account"));
         ensure!(
             count == games.len() as u64,
-            "Steam returned an incomplete owned-library response"
+            t!("metadata.steam_returned_an_incomplete_owned")
         );
         Ok(Snapshot {
             source: Source::Steam,
@@ -422,41 +431,47 @@ impl Providers {
 }
 fn safe_http(error: reqwest::Error) -> anyhow::Error {
     // Reqwest URLs may carry a Steam Web API key. Never return the original URL.
-    anyhow::anyhow!("Provider request failed: {}", error.without_url())
+    anyhow::anyhow!(t!(
+        "metadata.provider_request_failed",
+        error = error.without_url()
+    ))
 }
 async fn bounded_response(mut response: Response, limit: usize) -> Result<Vec<u8>> {
     let status = response.status();
     if !status.is_success() {
         match status.as_u16() {
             401 | 403 => return Err(AuthorizationError.into()),
-            429 => bail!("Provider rate limit reached; retry is delayed"),
-            _ => bail!("Provider returned HTTP {}", status.as_u16()),
+            429 => bail!(t!("metadata.provider_rate_limit_reached_retry_is")),
+            _ => bail!(t!(
+                "metadata.provider_returned_http",
+                status = status.as_u16()
+            )),
         }
     }
     ensure!(
         response
             .content_length()
             .is_none_or(|len| len <= limit as u64),
-        "Provider response exceeds download limit"
+        t!("metadata.provider_response_exceeds_download")
     );
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(safe_http)? {
         ensure!(
             bytes.len() + chunk.len() <= limit,
-            "Provider response exceeds download limit"
+            t!("metadata.provider_response_exceeds_download")
         );
         bytes.extend_from_slice(&chunk);
     }
     Ok(bytes)
 }
 pub fn asset_url(input: &str) -> Result<Url> {
-    let url = Url::parse(input).context("Invalid artwork URL")?;
+    let url = Url::parse(input).context(t!("metadata.invalid_artwork_url"))?;
     ensure!(
         url.scheme() == "https"
             && url.username().is_empty()
             && url.password().is_none()
             && url.port().is_none_or(|p| p == 443),
-        "Artwork must use an ordinary HTTPS URL"
+        t!("metadata.artwork_must_use_an_ordinary_https")
     );
     ensure!(
         matches!(
@@ -479,7 +494,7 @@ pub fn asset_url(input: &str) -> Result<Url> {
                     | "i.ytimg.com"
             )
         ),
-        "Artwork host is not an approved artwork CDN"
+        t!("metadata.artwork_host_is_not_an_approved")
     );
     Ok(url)
 }
@@ -503,12 +518,12 @@ pub fn decode_thumbnail(path: &Path) -> Result<(usize, usize, Vec<u8>)> {
     }
     let mut bytes = Vec::with_capacity(256 * 1024);
     std::fs::File::open(path)
-        .context("Read cached thumbnail")?
+        .context(t!("metadata.read_cached_thumbnail"))?
         .take(4 * 1024 * 1024 + 1)
         .read_to_end(&mut bytes)?;
     ensure!(
         bytes.len() <= 4 * 1024 * 1024,
-        "Thumbnail exceeds disk limit"
+        t!("metadata.thumbnail_exceeds_disk_limit")
     );
     let decoded = decode(&bytes)?;
     let image = if decoded.width() <= 960 && decoded.height() <= 480 {
@@ -534,12 +549,12 @@ pub fn decode_thumbnail_bounded(
     }
     let mut bytes = Vec::with_capacity(128 * 1024);
     std::fs::File::open(path)
-        .context("Read cached thumbnail")?
+        .context(t!("metadata.read_cached_thumbnail"))?
         .take(4 * 1024 * 1024 + 1)
         .read_to_end(&mut bytes)?;
     ensure!(
         bytes.len() <= 4 * 1024 * 1024,
-        "Thumbnail exceeds disk limit"
+        t!("metadata.thumbnail_exceeds_disk_limit")
     );
     decode_capped(&bytes, max_w, max_h)
 }
@@ -553,7 +568,7 @@ pub fn decode_detail_artwork(path: &Path) -> Result<(usize, usize, Vec<u8>)> {
         .read_to_end(&mut bytes)?;
     ensure!(
         bytes.len() <= 20 * 1024 * 1024,
-        "Artwork exceeds disk limit"
+        t!("metadata.artwork_exceeds_disk_limit")
     );
     let name = path
         .file_name()
@@ -577,7 +592,7 @@ pub fn decode_detail_bounded(path: &Path) -> Result<(usize, usize, Vec<u8>)> {
         .read_to_end(&mut bytes)?;
     ensure!(
         bytes.len() <= 20 * 1024 * 1024,
-        "Artwork exceeds disk limit"
+        t!("metadata.artwork_exceeds_disk_limit")
     );
     let name = path
         .file_name()
@@ -600,12 +615,12 @@ pub fn repair_thumbnail(path: &Path) -> Result<()> {
     let stem = path
         .file_stem()
         .and_then(|v| v.to_str())
-        .context("Invalid thumbnail path")?;
+        .context(t!("metadata.invalid_thumbnail_path"))?;
     ensure!(
         path.extension().is_some_and(|e| e == "png")
             && stem.len() >= 36
             && stem.get(..36).is_some_and(|id| Uuid::parse_str(id).is_ok()),
-        "Not a managed thumbnail"
+        t!("metadata.not_a_managed_thumbnail")
     );
     let (max_w, max_h) = stem
         .get(37..)
@@ -618,10 +633,12 @@ pub fn repair_thumbnail(path: &Path) -> Result<()> {
         .read_to_end(&mut bytes)?;
     ensure!(
         bytes.len() <= 20 * 1024 * 1024,
-        "Original artwork exceeds disk limit"
+        t!("metadata.original_artwork_exceeds_disk_limit")
     );
     let image = decode(&bytes)?;
-    let parent = path.parent().context("Missing artwork directory")?;
+    let parent = path
+        .parent()
+        .context(t!("metadata.missing_artwork_directory"))?;
     let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
     image
         .thumbnail(max_w, max_h)
@@ -629,7 +646,7 @@ pub fn repair_thumbnail(path: &Path) -> Result<()> {
     match temporary.persist_noclobber(path) {
         Ok(_) => Ok(()),
         Err(_) if path.is_file() => Ok(()),
-        Err(e) => Err(e).context("Commit repaired thumbnail"),
+        Err(e) => Err(e).context(t!("metadata.commit_repaired_thumbnail")),
     }
 }
 fn decode(bytes: &[u8]) -> Result<image::DynamicImage> {
@@ -644,7 +661,7 @@ fn decode(bytes: &[u8]) -> Result<image::DynamicImage> {
                     | image::ImageFormat::Ico
             )
         ),
-        "Unsupported artwork format; use PNG/JPEG/WebP/ICO"
+        t!("metadata.unsupported_artwork_format_use_png")
     );
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(8192);
@@ -653,7 +670,7 @@ fn decode(bytes: &[u8]) -> Result<image::DynamicImage> {
     reader.limits(limits);
     reader
         .decode()
-        .context("Artwork is not a supported, safely sized PNG/JPEG/WebP/ICO")
+        .context(t!("metadata.artwork_is_not_a_supported_safely"))
 }
 /// Store an already-obtained local image (for example a user-selected Playnite
 /// artwork file) using the same bounded decode and atomic write path as provider
@@ -690,10 +707,10 @@ fn store_asset(
         .write_to(&mut thumbnail, image::ImageFormat::Png)?;
     original
         .persist_noclobber(&path)
-        .context("Commit original artwork")?;
+        .context(t!("metadata.commit_original_artwork"))?;
     thumbnail
         .persist_noclobber(&thumb)
-        .context("Commit artwork thumbnail")?;
+        .context(t!("metadata.commit_artwork_thumbnail"))?;
     Ok((path, thumb))
 }
 #[derive(Deserialize)]

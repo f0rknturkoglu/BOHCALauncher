@@ -13,6 +13,7 @@
 //! selecting that folder is the supported path.
 use anyhow::{Context, Result, ensure};
 use bohca_core::Source;
+use bohca_core::t;
 use serde::Deserialize;
 use serde_json::Value;
 use std::{
@@ -333,7 +334,7 @@ fn push_games(
             if library.games.len() >= MAX_GAMES {
                 library
                     .warnings
-                    .push("Playnite import stopped at the 100,000 game limit".into());
+                    .push(t!("connectors.playnite_import_stopped_at_the_100").into());
                 return;
             }
             library.games.push(game);
@@ -344,11 +345,13 @@ fn read_value(path: &Path) -> Result<Option<Value>> {
     let metadata = std::fs::metadata(path)?;
     ensure!(
         metadata.len() <= MAX_FILE_BYTES,
-        "{} exceeds the 8 MiB Playnite file limit",
-        path.display()
+        t!(
+            "connectors.exceeds_the_8_mib_playnite_file",
+            path = path.display()
+        )
     );
     let text = std::fs::read_to_string(path)
-        .with_context(|| format!("Read Playnite file {}", path.display()))?;
+        .with_context(|| t!("connectors.read_playnite_file", path = path.display()))?;
     Ok(serde_json::from_str(&text).ok())
 }
 fn walk(
@@ -362,14 +365,17 @@ fn walk(
     while let Some(dir) = stack.pop() {
         ensure!(
             !cancel.load(Ordering::Relaxed),
-            "Playnite import cancelled; your library is unchanged"
+            t!("connectors.playnite_import_cancelled_your_library")
         );
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
         };
         for entry in entries {
             *visited += 1;
-            ensure!(*visited <= MAX_FILES, "Playnite folder has too many files");
+            ensure!(
+                *visited <= MAX_FILES,
+                t!("connectors.playnite_folder_has_too_many_files")
+            );
             let path = entry?.path();
             if path.is_dir() {
                 stack.push(path);
@@ -403,12 +409,16 @@ fn walk(
 
 /// Read a Playnite game JSON file, a wrapper export or a library folder.
 pub fn read(path: &Path, cancel: &AtomicBool) -> Result<PlayniteLibrary> {
-    ensure!(path.exists(), "Choose an existing Playnite file or folder");
+    ensure!(
+        path.exists(),
+        t!("connectors.choose_an_existing_playnite_file_or")
+    );
     let mut library = PlayniteLibrary::default();
     if path.is_file() {
         let base = path.parent().unwrap_or(path);
         let lookups = load_lookups(base);
-        let value = read_value(path)?.context("Playnite JSON file is not readable JSON")?;
+        let value =
+            read_value(path)?.context(t!("connectors.playnite_json_file_is_not_readable"))?;
         push_games(value, base, &lookups, &mut library);
     } else {
         let lookups = load_lookups(path);
@@ -429,9 +439,9 @@ pub fn read(path: &Path, cancel: &AtomicBool) -> Result<PlayniteLibrary> {
         .games
         .dedup_by(|a, b| a.playnite_id == b.playnite_id);
     if library.games.is_empty() {
-        library.warnings.push(
-            "No readable Playnite game JSON documents were found. If your Playnite build stores its library in an internal database, export it to JSON and select that folder.".into(),
-        );
+        library
+            .warnings
+            .push(t!("connectors.no_readable_playnite_game_json").into());
     }
     Ok(library)
 }

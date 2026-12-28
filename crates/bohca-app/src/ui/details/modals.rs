@@ -10,6 +10,7 @@ use crate::ui::{
         rgba_u8,
     },
 };
+use bohca_core::t;
 use gpui::{Context, FontWeight, MouseButton, ObjectFit, Window, div, img, prelude::*, px};
 
 impl BohcaApp {
@@ -80,7 +81,11 @@ impl BohcaApp {
                                         .text_size(TEXT_LG)
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(theme.text)
-                                        .child(format!("Screenshot {} of {total}", clamped + 1)),
+                                        .child(t!(
+                                            "modals.screenshot_of",
+                                            index = clamped + 1,
+                                            total = total
+                                        )),
                                 )
                                 .child(
                                     div()
@@ -92,7 +97,7 @@ impl BohcaApp {
                                             btn_compact(
                                                 "lb-open-orig",
                                                 theme,
-                                                "Open full image",
+                                                t!("modals.open_full_image"),
                                                 Some(Icon::External),
                                                 false,
                                             )
@@ -106,7 +111,7 @@ impl BohcaApp {
                                             btn_compact(
                                                 "lb-prev",
                                                 theme,
-                                                "Prev",
+                                                t!("modals.prev"),
                                                 Some(Icon::Back),
                                                 false,
                                             )
@@ -122,7 +127,7 @@ impl BohcaApp {
                                             btn_compact(
                                                 "lb-next",
                                                 theme,
-                                                "Next",
+                                                t!("modals.next"),
                                                 Some(Icon::Forward),
                                                 false,
                                             )
@@ -135,11 +140,18 @@ impl BohcaApp {
                                             }),
                                         )
                                         .child(
-                                            btn_primary_md("lb-close", theme, "Close", None)
-                                                .on_click(cx.listener(|this, _, _, cx| {
+                                            btn_primary_md(
+                                                "lb-close",
+                                                theme,
+                                                t!("common.close"),
+                                                None,
+                                            )
+                                            .on_click(
+                                                cx.listener(|this, _, _, cx| {
                                                     this.detail_lightbox_index = None;
                                                     cx.notify();
-                                                })),
+                                                }),
+                                            ),
                                         ),
                                 ),
                         )
@@ -163,7 +175,7 @@ impl BohcaApp {
                                         .justify_center()
                                         .text_size(TEXT_BASE)
                                         .text_color(theme.cinema_muted)
-                                        .child("Loading high-resolution screenshot…")
+                                        .child(t!("modals.loading_high_resolution_screenshot"))
                                         .into_any_element()
                                 }),
                         ),
@@ -201,7 +213,7 @@ impl BohcaApp {
                 div()
                     .text_size(px(12.5))
                     .text_color(theme.text_muted)
-                    .child(format!("Source ID: {}", record.source_id)),
+                    .child(t!("modals.source_id", source_id = record.source_id)),
             );
 
         for (key, value) in &record.identities {
@@ -238,10 +250,10 @@ impl BohcaApp {
                 div()
                     .text_size(px(12.0))
                     .text_color(theme.text_muted)
-                    .child(format!(
-                        "Store-reported: {} h {} min",
-                        secs / 3600,
-                        (secs % 3600) / 60
+                    .child(t!(
+                        "modals.store_reported_h_min",
+                        hours = secs / 3600,
+                        minutes = (secs % 3600) / 60
                     )),
             );
         }
@@ -273,21 +285,30 @@ impl BohcaApp {
                                         .text_size(px(17.0))
                                         .font_weight(FontWeight::BOLD)
                                         .text_color(theme.text)
-                                        .child(format!(
-                                            "{} · Copy information",
-                                            record.source.name()
+                                        .child(t!(
+                                            "modals.copy_information",
+                                            source = record.source.name()
                                         )),
                                 ),
                         )
                         .child(body)
-                        .child(div().flex().justify_end().child(
-                            btn_standard("copy-info-close", theme, "Close", None, false).on_click(
-                                cx.listener(|this, _, _, cx| {
-                                    this.copy_info = None;
-                                    cx.notify();
-                                }),
+                        .child(
+                            div().flex().justify_end().child(
+                                btn_standard(
+                                    "copy-info-close",
+                                    theme,
+                                    t!("common.close"),
+                                    None,
+                                    false,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.copy_info = None;
+                                        cx.notify();
+                                    },
+                                )),
                             ),
-                        )),
+                        ),
                 ),
         )
     }

@@ -13,6 +13,7 @@ use crate::{
     },
     worker::Command,
 };
+use bohca_core::t;
 use gpui::{Context, FontWeight, MouseButton, div, prelude::*, px};
 
 impl BohcaApp {
@@ -61,15 +62,21 @@ impl BohcaApp {
                             .text_size(TEXT_BASE)
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text)
-                            .child("Right now"),
+                            .child(t!("notifications.right_now")),
                     )
                     .when(self.error.is_some(), |d| {
                         d.child(
-                            btn_compact("notif-dismiss-err", theme, "Dismiss error", None, false)
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.error = None;
-                                    cx.notify();
-                                })),
+                            btn_compact(
+                                "notif-dismiss-err",
+                                theme,
+                                t!("notifications.dismiss_error"),
+                                None,
+                                false,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.error = None;
+                                cx.notify();
+                            })),
                         )
                     }),
             )
@@ -111,14 +118,18 @@ impl BohcaApp {
                                 .text_size(TEXT_BASE)
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme.text)
-                                .child("Library care"),
+                                .child(t!("notifications.library_care")),
                         )
-                        .child(div().text_size(TEXT_SM).text_color(theme.text_muted).child(
-                            format!(
-                                "{} missing art · {} missing info",
-                                self.missing_artwork_count, self.need_information_count
-                            ),
-                        )),
+                        .child(
+                            div()
+                                .text_size(TEXT_SM)
+                                .text_color(theme.text_muted)
+                                .child(t!(
+                                    "notifications.missing_art_missing_info",
+                                    artwork = self.missing_artwork_count,
+                                    information = self.need_information_count
+                                )),
+                        ),
                 )
                 .child(
                     div()
@@ -130,7 +141,7 @@ impl BohcaApp {
                             btn_primary_md(
                                 "notif-fill-missing",
                                 theme,
-                                format!("Fill missing ({})", filtered_ids.len()),
+                                t!("notifications.fill_missing", count = filtered_ids.len()),
                                 Some(Icon::Download),
                             )
                             .when(!can_fill, |b| b.opacity(0.45))
@@ -145,16 +156,22 @@ impl BohcaApp {
                             )),
                         )
                         .child(
-                            btn_standard("notif-auto-meta", theme, "Exact match", None, false)
-                                .when(self.settings.offline || self.metadata_busy, |b| {
-                                    b.opacity(0.45)
-                                })
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    if !this.settings.offline && !this.metadata_busy {
-                                        this.send(Command::AutoMetadata);
-                                        cx.notify();
-                                    }
-                                })),
+                            btn_standard(
+                                "notif-auto-meta",
+                                theme,
+                                t!("notifications.exact_match"),
+                                None,
+                                false,
+                            )
+                            .when(self.settings.offline || self.metadata_busy, |b| {
+                                b.opacity(0.45)
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if !this.settings.offline && !this.metadata_busy {
+                                    this.send(Command::AutoMetadata);
+                                    cx.notify();
+                                }
+                            })),
                         ),
                 )
                 .child(
@@ -164,19 +181,25 @@ impl BohcaApp {
                         .flex_wrap()
                         .gap(SPACE_2)
                         .child(
-                            btn_compact("notif-open-keys", theme, "Keys & metadata", None, false)
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.surface = Surface::Settings;
-                                    this.settings_section = 2;
-                                    this.notifications_open = false;
-                                    cx.notify();
-                                })),
+                            btn_compact(
+                                "notif-open-keys",
+                                theme,
+                                t!("notifications.keys_metadata"),
+                                None,
+                                false,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.surface = Surface::Settings;
+                                this.settings_section = 2;
+                                this.notifications_open = false;
+                                cx.notify();
+                            })),
                         )
                         .child(
                             btn_compact(
                                 "notif-open-jobs",
                                 theme,
-                                "All background jobs",
+                                t!("notifications.all_background_jobs"),
                                 None,
                                 false,
                             )
@@ -200,7 +223,7 @@ impl BohcaApp {
                     accordion_header(
                         "notif-conn-acc",
                         theme,
-                        "Connection alerts",
+                        t!("notifications.connection_alerts"),
                         self.notifications_conn_open,
                     )
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -254,7 +277,7 @@ impl BohcaApp {
                             .text_size(TEXT_LG)
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text)
-                            .child("Activity"),
+                            .child(t!("common.activity")),
                     )
                     .child(
                         btn_icon("notif-close", theme, Icon::Close, 32.0, false).on_click(

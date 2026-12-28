@@ -1,6 +1,7 @@
 //! Copies of a game's saves, and putting them back.
 use crate::save_places::{SavePlace, visit};
 use anyhow::{Context, Result, bail, ensure};
+use bohca_core::{i18n::decimal, t};
 use serde::{Deserialize, Serialize};
 use std::{
     path::{Path, PathBuf},
@@ -59,11 +60,11 @@ pub fn format_size(bytes: u64) -> String {
     if size < KIB {
         format!("{bytes} B")
     } else if size < KIB * KIB {
-        format!("{:.1} KB", size / KIB)
+        format!("{} KB", decimal(size / KIB, 1))
     } else if size < KIB * KIB * KIB {
-        format!("{:.1} MB", size / (KIB * KIB))
+        format!("{} MB", decimal(size / (KIB * KIB), 1))
     } else {
-        format!("{:.2} GB", size / (KIB * KIB * KIB))
+        format!("{} GB", decimal(size / (KIB * KIB * KIB), 2))
     }
 }
 
@@ -94,22 +95,28 @@ fn make_backup(
     backups_root: &Path,
     why: Why,
 ) -> Result<SaveSnapshot> {
-    let first = places.first().context("There are no saves to back up")?;
+    let first = places
+        .first()
+        .context(t!("windows.there_are_no_saves_to_back"))?;
     for place in places {
         ensure!(
             place.folder.is_dir(),
-            "Save folder does not exist: {}",
-            place.folder.display()
+            t!(
+                "windows.save_folder_does_not_exist",
+                folder = place.folder.display()
+            )
         );
         ensure!(
             !is_inside(backups_root, &place.folder),
-            "The save folder contains BOHCA's own backups: {}",
-            place.folder.display()
+            t!(
+                "windows.the_save_folder_contains_bohcas_own",
+                folder = place.folder.display()
+            )
         );
     }
     let game_root = game_folder(backups_root, game_id)?;
     std::fs::create_dir_all(&game_root)
-        .with_context(|| format!("Create {}", game_root.display()))?;
+        .with_context(|| t!("windows.create_game_root", game_root = game_root.display()))?;
     let timestamp = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap_or_default()
@@ -120,7 +127,7 @@ fn make_backup(
             n => format!("snap_{timestamp}_{n}"),
         })
         .find(|id| !game_root.join(id).exists())
-        .context("Too many backups were made at once")?;
+        .context(t!("windows.too_many_backups_were_made_at"))?;
     let mut snapshot = SaveSnapshot {
         backup_dir: game_root.join(&id),
         game_id: game_id.into(),
@@ -136,7 +143,8 @@ fn make_backup(
     };
     let unfinished = game_root.join(format!("{UNFINISHED}{}", snapshot.id));
     let result = fill(&unfinished, places, &mut snapshot).and_then(|()| {
-        std::fs::rename(&unfinished, &snapshot.backup_dir).context("Finish the save backup")
+        std::fs::rename(&unfinished, &snapshot.backup_dir)
+            .context(t!("windows.finish_the_save_backup"))
     });
     if let Err(error) = result {
         // Only what this call wrote; the saves themselves were just read.
@@ -149,24 +157,36 @@ fn make_backup(
 fn fill(target: &Path, places: &[SavePlace], snapshot: &mut SaveSnapshot) -> Result<()> {
     for (index, place) in places.iter().enumerate() {
         let part = target.join("files").join(index.to_string());
-        std::fs::create_dir_all(&part).with_context(|| format!("Create {}", part.display()))?;
+        std::fs::create_dir_all(&part)
+            .with_context(|| t!("windows.create_part", part = part.display()))?;
         visit(place, &mut |inside, _| {
             snapshot.total_bytes += copy(&place.folder.join(inside), &part.join(inside))?;
             snapshot.file_count += 1;
             Ok(true)
         })
-        .with_context(|| format!("Back up {}", place.folder.display()))?;
+        .with_context(|| t!("windows.back_up_folder", folder = place.folder.display()))?;
     }
-    ensure!(snapshot.file_count > 0, "The save folder is empty");
+    ensure!(
+        snapshot.file_count > 0,
+        t!("windows.the_save_folder_is_empty")
+    );
     let description = serde_json::to_vec_pretty(snapshot)?;
-    std::fs::write(target.join(DESCRIPTION), description).context("Describe the save backup")
+    std::fs::write(target.join(DESCRIPTION), description)
+        .context(t!("windows.describe_the_save_backup"))
 }
 
 fn copy(from: &Path, to: &Path) -> Result<u64> {
     if let Some(folder) = to.parent() {
-        std::fs::create_dir_all(folder).with_context(|| format!("Create {}", folder.display()))?;
+        std::fs::create_dir_all(folder)
+            .with_context(|| t!("windows.create_folder", folder = folder.display()))?;
     }
-    std::fs::copy(from, to).with_context(|| format!("Copy {} to {}", from.display(), to.display()))
+    std::fs::copy(from, to).with_context(|| {
+        t!(
+            "windows.copy_from_to_to",
+            from = from.display(),
+            to = to.display()
+        )
+    })
 }
 
 /// Backups of a game, newest first.
@@ -177,7 +197,7 @@ pub fn list_backups(game_id: &str, backups_root: &Path) -> Result<Vec<SaveSnapsh
     }
     let mut snapshots = Vec::new();
     for entry in std::fs::read_dir(&game_root)
-        .with_context(|| format!("Read {}", game_root.display()))?
+        .with_context(|| t!("windows.read_game_root", game_root = game_root.display()))?
         .flatten()
     {
         if entry.file_name().to_string_lossy().starts_with(UNFINISHED) {
@@ -205,12 +225,11 @@ pub fn restore_backup(
     for (part, folder) in &parts {
         ensure!(
             part.is_dir(),
-            "The backup is incomplete: {}",
-            part.display()
+            t!("windows.the_backup_is_incomplete", part = part.display())
         );
         ensure!(
             folder.is_absolute(),
-            "The backup does not say where its files belong"
+            t!("windows.the_backup_does_not_say_where")
         );
     }
     let mut current = Vec::new();
@@ -243,7 +262,7 @@ pub fn restore_backup(
             backups_root,
             why,
         );
-        Some(copy.context("Nothing was restored, because the current saves could not be kept")?)
+        Some(copy.context(t!("windows.nothing_was_restored_because_the"))?)
     };
     for (part, folder) in &parts {
         visit(&whole(part), &mut |inside, _| {
@@ -267,17 +286,23 @@ pub fn delete_backup(snapshot: &SaveSnapshot, backups_root: &Path) -> Result<()>
     ensure!(
         snapshot.backup_dir.parent() == Some(folder.as_path())
             && snapshot.backup_dir.join(DESCRIPTION).is_file(),
-        "This is not a save backup: {}",
-        snapshot.backup_dir.display()
+        t!(
+            "windows.this_is_not_a_save_backup",
+            backup_dir = snapshot.backup_dir.display()
+        )
     );
-    std::fs::remove_dir_all(&snapshot.backup_dir)
-        .with_context(|| format!("Delete {}", snapshot.backup_dir.display()))
+    std::fs::remove_dir_all(&snapshot.backup_dir).with_context(|| {
+        t!(
+            "windows.delete_backup_dir",
+            backup_dir = snapshot.backup_dir.display()
+        )
+    })
 }
 
 fn game_folder(backups_root: &Path, game_id: &str) -> Result<PathBuf> {
     let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
     if game_id.is_empty() || !game_id.chars().all(plain) {
-        bail!("Invalid game id");
+        bail!(t!("windows.invalid_game_id"));
     }
     Ok(backups_root.join(game_id))
 }

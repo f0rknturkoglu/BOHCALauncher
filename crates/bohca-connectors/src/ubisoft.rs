@@ -11,6 +11,7 @@
 //!   not offer an official public third-party library API or stable public OAuth
 //!   flow without extracting private client secrets or reverse-engineered tickets.
 use super::*;
+use bohca_core::t;
 use bohca_platform_windows::UbisoftInstall;
 use std::collections::HashMap;
 
@@ -65,9 +66,10 @@ impl Connector for Ubisoft {
             .and_then(|path| match parse_configurations_file(path, cancel) {
                 Ok(map) => Some(map),
                 Err(e) => {
-                    snapshot.warnings.push(format!(
-                        "Ubisoft configuration cache skipped ({}): {e}",
-                        path.display()
+                    snapshot.warnings.push(t!(
+                        "connectors.ubisoft_configuration_cache_skipped",
+                        path = path.display(),
+                        e = e
                     ));
                     None
                 }
@@ -80,9 +82,10 @@ impl Connector for Ubisoft {
             let id_trimmed = item.id.trim();
             let Ok(game_id) = id_trimmed.parse::<u32>() else {
                 snapshot.complete = false;
-                snapshot
-                    .warnings
-                    .push(format!("Ubisoft install has non-numeric ID: {}", item.id));
+                snapshot.warnings.push(t!(
+                    "connectors.ubisoft_install_has_non_numeric_id",
+                    id = item.id
+                ));
                 continue;
             };
             if game_id == 0 || seen.contains(&game_id) {
@@ -95,13 +98,14 @@ impl Connector for Ubisoft {
                 .filter(|t| !t.trim().is_empty())
                 .or_else(|| hint.and_then(|h| h.title.clone()))
                 .or_else(|| folder_title(&item.path))
-                .unwrap_or_else(|| format!("Ubisoft Connect Game {game_id}"));
+                .unwrap_or_else(|| t!("connectors.ubisoft_connect_game", game_id = game_id));
 
             if !item.path.is_dir() {
                 snapshot.complete = false;
-                snapshot.warnings.push(format!(
-                    "Ubisoft installation directory unavailable for {game_id}: {}",
-                    item.path.display()
+                snapshot.warnings.push(t!(
+                    "connectors.ubisoft_installation_directory",
+                    game_id = game_id,
+                    path = item.path.display()
                 ));
                 continue;
             }
@@ -118,9 +122,10 @@ impl Connector for Ubisoft {
 
             if executable.is_none() {
                 snapshot.complete = false;
-                snapshot.warnings.push(format!(
-                    "Ubisoft installation directory has no verified executable for {game_id}: {}",
-                    item.path.display()
+                snapshot.warnings.push(t!(
+                    "connectors.ubisoft_installation_directory_has_no",
+                    game_id = game_id,
+                    path = item.path.display()
                 ));
                 continue;
             }
@@ -224,7 +229,7 @@ pub fn parse_configurations_file(
     let meta = std::fs::symlink_metadata(path)?;
     ensure!(
         meta.is_file() && !meta.file_type().is_symlink() && meta.len() <= MAX_CONFIG_BYTES,
-        "Ubisoft configurations file exceeds 16 MiB or is not a regular file"
+        t!("connectors.ubisoft_configurations_file_exceeds_16")
     );
     let bytes = std::fs::read(path)?;
     Ok(parse_configurations_bytes(&bytes))

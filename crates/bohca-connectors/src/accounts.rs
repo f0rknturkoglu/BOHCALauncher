@@ -1,6 +1,7 @@
 //! Explicit inventory operations and opt-in quiet startup identity checks.
 //! Only BOHCA-owned sessions are used; unrelated credential profiles are never read.
 use super::*;
+use bohca_core::t;
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
@@ -130,10 +131,14 @@ impl GogCollector {
         );
         let account = response
             .data
-            .context("GOG account response is missing required fields")?;
+            .context(t!("connectors.gog_account_response_is_missing"))?;
         ensure!(account.is_logged_in, AccountFailure::Expired);
-        let id = account.user_id.context("GOG account ID missing")?;
-        let name = account.username.context("GOG username missing")?;
+        let id = account
+            .user_id
+            .context(t!("connectors.gog_account_id_missing"))?;
+        let name = account
+            .username
+            .context(t!("connectors.gog_username_missing"))?;
         ensure!(
             !id.is_empty()
                 && id.len() <= 32
@@ -146,7 +151,7 @@ impl GogCollector {
         if let Some((previous, _)) = &self.identity {
             ensure!(
                 previous == &id,
-                "GOG account changed during inventory retrieval; previous library preserved"
+                t!("connectors.gog_account_changed_during_inventory")
             );
             return Ok(());
         }
@@ -200,7 +205,7 @@ impl GogCollector {
             );
             ensure!(
                 self.seen.insert(id.clone()),
-                "Duplicate GOG product ID across inventory pages; previous library preserved"
+                t!("connectors.duplicate_gog_product_id_across")
             );
             ensure!(
                 product.is_game.is_some() && product.is_movie.is_some(),
@@ -377,11 +382,30 @@ impl GogCoverageCollector {
             result.inventory.snapshot.games.len() <= 100_000,
             AccountFailure::InvalidData
         );
-        result.inventory.snapshot.warnings.push(format!(
-            "GOG coverage: visible products {visible}; hidden products {}; hidden-only additions {added}; main game products {}; declared DLC {declared_dlc}; unclassified game products {unclassified}; excluded non-game products {excluded}. Completed query: visible mediaType=1{}. This is not a provider-wide entitlement total; nested DLC, soundtrack and bundle coverage is not verified.",
-            hidden_total.map_or_else(||"unavailable".into(),|n|n.to_string()),
-            result.inventory.snapshot.games.iter().filter(|g|g.identities.get("content_type").is_some_and(|v|v=="game")).count().saturating_sub(unclassified),
-            if self.hidden_failed {"; optional hidden query failed, visible inventory retained"}else{" plus hiddenFlag=1"}
+        result.inventory.snapshot.warnings.push(t!(
+            "connectors.gog_coverage_visible_products_hidden",
+            visible = visible,
+            hidden = hidden_total.map_or_else(|| "unavailable".into(), |n| n.to_string()),
+            added = added,
+            main_games = result
+                .inventory
+                .snapshot
+                .games
+                .iter()
+                .filter(|g| g
+                    .identities
+                    .get("content_type")
+                    .is_some_and(|v| v == "game"))
+                .count()
+                .saturating_sub(unclassified),
+            declared_dlc = declared_dlc,
+            unclassified = unclassified,
+            excluded = excluded,
+            hidden_failed = if self.hidden_failed {
+                t!("connectors.optional_hidden_query_failed_visible")
+            } else {
+                " plus hiddenFlag=1"
+            }
         ));
         Ok(result)
     }
@@ -420,7 +444,7 @@ pub fn gog(
                             &notices,
                             Source::Gog,
                             AccountState::Refreshing,
-                            "GOG account verified; loading owned products page 1",
+                            t!("connectors.gog_account_verified_loading_owned"),
                         );
                         Ok(Some(Request::Products(1)))
                     }
@@ -430,9 +454,10 @@ pub fn gog(
                             &notices,
                             Source::Gog,
                             AccountState::Refreshing,
-                            &format!(
-                                "Validated visible GOG inventory page {page}/{}",
-                                state.primary.pages
+                            &t!(
+                                "connectors.validated_visible_gog_inventory_page",
+                                page = page,
+                                pages = state.primary.pages
                             ),
                         );
                         Ok(Some(
@@ -446,9 +471,9 @@ pub fn gog(
                             Source::Gog,
                             AccountState::Refreshing,
                             if state.hidden_failed {
-                                "Optional hidden query unavailable; visible inventory retained. Rechecking account identity."
+                                t!("connectors.optional_hidden_query_unavailable")
                             } else {
-                                "Validated hidden GOG products; finishing pages and rechecking identity"
+                                t!("connectors.validated_hidden_gog_products")
                             },
                         );
                         Ok(Some(next.map_or(Request::Account, Request::HiddenProducts)))

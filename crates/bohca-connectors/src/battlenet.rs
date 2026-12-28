@@ -8,6 +8,7 @@
 //! and combines it with Windows registry Uninstall entries (`Battle.net` /
 //! `Blizzard Entertainment`) without modifying any Battle.net state.
 use super::*;
+use bohca_core::t;
 use bohca_platform_windows::BattleNetUninstallEntry;
 use std::collections::{BTreeMap, HashMap};
 
@@ -339,13 +340,13 @@ impl Connector for BattleNet {
                         || meta.len() > MAX_PRODUCT_DB_BYTES
                     {
                         snapshot.complete = false;
-                        snapshot.warnings.push(format!(
-                            "Battle.net product.db is not a regular bounded file: {}",
-                            db_path.display()
+                        snapshot.warnings.push(t!(
+                            "connectors.battle_net_product_db_is_not",
+                            db_path = db_path.display()
                         ));
                     } else {
                         match std::fs::read(db_path)
-                            .context("Read Battle.net product.db")
+                            .context(t!("connectors.read_battle_net_product_db"))
                             .and_then(|bytes| parse_product_db(&bytes))
                         {
                             Ok(records) => {
@@ -391,9 +392,10 @@ impl Connector for BattleNet {
 
                                     if !install_dir.is_dir() {
                                         snapshot.complete = false;
-                                        snapshot.warnings.push(format!(
-                                            "Battle.net installation directory unavailable for {source_id}: {}",
-                                            install_dir.display()
+                                        snapshot.warnings.push(t!(
+                                            "connectors.battle_net_installation_directory",
+                                            source_id = source_id,
+                                            install_dir = install_dir.display()
                                         ));
                                         continue;
                                     }
@@ -414,9 +416,10 @@ impl Connector for BattleNet {
 
                                     if executable.is_none() && matched_uninstall.is_none() {
                                         snapshot.complete = false;
-                                        snapshot.warnings.push(format!(
-                                            "Battle.net installation for {source_id} has no verified executable or uninstall entry in {}",
-                                            install_dir.display()
+                                        snapshot.warnings.push(t!(
+                                            "connectors.battle_net_installation_for_has_no",
+                                            source_id = source_id,
+                                            install_dir = install_dir.display()
                                         ));
                                         continue;
                                     }
@@ -484,9 +487,10 @@ impl Connector for BattleNet {
                             }
                             Err(e) => {
                                 snapshot.complete = false;
-                                snapshot
-                                    .warnings
-                                    .push(format!("Failed to parse Battle.net product.db: {e}"));
+                                snapshot.warnings.push(t!(
+                                    "connectors.failed_to_parse_battle_net_product",
+                                    e = e
+                                ));
                             }
                         }
                     }
@@ -496,7 +500,7 @@ impl Connector for BattleNet {
                     snapshot.complete = false;
                     snapshot
                         .warnings
-                        .push(format!("Cannot inspect Battle.net product.db: {e}"));
+                        .push(t!("connectors.cannot_inspect_battle_net_product_db", e = e));
                 }
             }
         }
@@ -529,9 +533,9 @@ impl Connector for BattleNet {
             }
             if !install_path.is_dir() {
                 snapshot.complete = false;
-                snapshot.warnings.push(format!(
-                    "Battle.net uninstall directory missing: {}",
-                    install_path.display()
+                snapshot.warnings.push(t!(
+                    "connectors.battle_net_uninstall_directory_missing",
+                    install_path = install_path.display()
                 ));
                 continue;
             }
@@ -545,9 +549,10 @@ impl Connector for BattleNet {
             });
             if executable.is_none() {
                 snapshot.complete = false;
-                snapshot.warnings.push(format!(
-                    "Battle.net uninstall entry for {source_id} has no verified executable in {}",
-                    install_path.display()
+                snapshot.warnings.push(t!(
+                    "connectors.battle_net_uninstall_entry_for_has",
+                    source_id = source_id,
+                    install_path = install_path.display()
                 ));
                 continue;
             }
@@ -641,7 +646,7 @@ pub fn parse_product_db(bytes: &[u8]) -> Result<Vec<ProductInstallRecord>> {
         }
         ensure!(
             records.len() <= 2_000,
-            "Battle.net product.db record limit exceeded"
+            t!("connectors.battle_net_product_db_record_limit")
         );
     }
     Ok(records)
@@ -770,7 +775,7 @@ fn read_varint(bytes: &[u8], mut pos: usize) -> Result<(u64, usize)> {
     loop {
         ensure!(
             pos < bytes.len(),
-            "Unexpected EOF in Battle.net protobuf varint"
+            t!("connectors.unexpected_eof_in_battle_net_protobuf")
         );
         let byte = bytes[pos];
         pos += 1;
@@ -779,19 +784,19 @@ fn read_varint(bytes: &[u8], mut pos: usize) -> Result<(u64, usize)> {
             return Ok((result, pos));
         }
         shift += 7;
-        ensure!(shift < 64, "Malformed varint in Battle.net protobuf");
+        ensure!(shift < 64, t!("connectors.malformed_varint_in_battle_net"));
     }
 }
 
 fn read_len_delimited(bytes: &[u8], pos: usize) -> Result<(&[u8], usize)> {
     let (len, start) = read_varint(bytes, pos)?;
-    let len = usize::try_from(len).context("Protobuf length overflow")?;
+    let len = usize::try_from(len).context(t!("connectors.protobuf_length_overflow"))?;
     let end = start
         .checked_add(len)
-        .context("Protobuf slice end overflow")?;
+        .context(t!("connectors.protobuf_slice_end_overflow"))?;
     ensure!(
         end <= bytes.len(),
-        "Battle.net protobuf length-delimited field exceeds buffer"
+        t!("connectors.battle_net_protobuf_length_delimited")
     );
     Ok((&bytes[start..end], end))
 }
@@ -803,8 +808,13 @@ fn skip_field(bytes: &[u8], pos: usize, wire_type: u8) -> Result<usize> {
             Ok(next)
         }
         1 => {
-            let end = pos.checked_add(8).context("Protobuf fixed64 overflow")?;
-            ensure!(end <= bytes.len(), "Battle.net protobuf fixed64 EOF");
+            let end = pos
+                .checked_add(8)
+                .context(t!("connectors.protobuf_fixed64_overflow"))?;
+            ensure!(
+                end <= bytes.len(),
+                t!("connectors.battle_net_protobuf_fixed64_eof")
+            );
             Ok(end)
         }
         2 => {
@@ -812,11 +822,19 @@ fn skip_field(bytes: &[u8], pos: usize, wire_type: u8) -> Result<usize> {
             Ok(next)
         }
         5 => {
-            let end = pos.checked_add(4).context("Protobuf fixed32 overflow")?;
-            ensure!(end <= bytes.len(), "Battle.net protobuf fixed32 EOF");
+            let end = pos
+                .checked_add(4)
+                .context(t!("connectors.protobuf_fixed32_overflow"))?;
+            ensure!(
+                end <= bytes.len(),
+                t!("connectors.battle_net_protobuf_fixed32_eof")
+            );
             Ok(end)
         }
-        other => bail!("Unsupported Battle.net protobuf wire type {other}"),
+        other => bail!(t!(
+            "connectors.unsupported_battle_net_protobuf_wire",
+            other = other
+        )),
     }
 }
 

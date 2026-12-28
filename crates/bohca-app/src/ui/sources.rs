@@ -1,3 +1,4 @@
+use crate::ui::names::{field_name, provider_name, scope_name, state_name};
 use crate::{
     ui::{
         BohcaApp,
@@ -15,6 +16,7 @@ use crate::{
     },
     worker::Command,
 };
+use bohca_core::t;
 use bohca_core::{ConnectionStatus, Source, SyncRun, now};
 use gpui::{Context, FontWeight, MouseButton, SharedString, Window, div, prelude::*, px};
 
@@ -41,9 +43,9 @@ fn freshness(id: &str) -> i64 {
 fn checked_ago(time: i64) -> String {
     let age = (now() - time).max(0);
     match age {
-        0..60 => "Checked just now".into(),
-        60..3600 => format!("Checked {} min ago", age / 60),
-        _ => format!("Checked {} h ago", age / 3600),
+        0..60 => t!("sources.checked_just_now").into(),
+        60..3600 => t!("sources.checked_min_ago", minutes = age / 60),
+        _ => t!("sources.checked_h_ago", hours = age / 3600),
     }
 }
 
@@ -160,18 +162,26 @@ impl BohcaApp {
                         .text_size(px(13.0))
                         .text_color(theme.text_muted)
                         .child(if self.settings.offline {
-                            "Offline mode is active; remote connection checks are paused.".into()
+                            t!("sources.offline_mode_is_active_remote").into()
                         } else if self.connection_health.is_empty() {
-                            "No configured providers have been checked yet.".into()
+                            t!("sources.no_configured_providers_have_been").into()
                         } else {
-                            format!("{active_n} active · {issues_n} needing attention")
+                            t!(
+                                "sources.active_needing_attention",
+                                active = active_n,
+                                issues = issues_n
+                            )
                         }),
                 )
                 .child(
                     btn_compact(
                         SharedString::from(format!("{id_prefix}-check-now")),
                         theme,
-                        if checking { "Checking…" } else { "Check now" },
+                        if checking {
+                            t!("common.checking")
+                        } else {
+                            t!("common.check_now")
+                        },
                         Some(Icon::Refresh),
                         false,
                     )
@@ -251,9 +261,9 @@ impl BohcaApp {
                                     hid.as_str(),
                                     "steamgriddb" | "igdb" | "steam_key" | "itch_key"
                                 ) {
-                                    "Update key"
+                                    t!("sources.update_key")
                                 } else {
-                                    "Reconnect"
+                                    t!("sources.reconnect")
                                 };
                                 d.child(
                                     btn_compact(
@@ -276,7 +286,7 @@ impl BohcaApp {
                                     btn_compact(
                                         SharedString::from(format!("{id_prefix}-retry-{idx}")),
                                         theme,
-                                        "Retry check",
+                                        t!("sources.retry_check"),
                                         None,
                                         false,
                                     )
@@ -321,15 +331,17 @@ impl BohcaApp {
                 _ => theme.text_muted,
             };
             let state_label = match account.state {
-                bohca_core::AccountState::NotConnected => "Not connected",
-                bohca_core::AccountState::Connecting => "Connecting",
-                bohca_core::AccountState::Connected => "Connected",
-                bohca_core::AccountState::Refreshing => "Refreshing",
-                bohca_core::AccountState::Expired => "Expired",
-                bohca_core::AccountState::NeedsUserAction => "Needs action",
-                bohca_core::AccountState::TemporarilyUnavailable => "Temporarily unavailable",
-                bohca_core::AccountState::AuthenticatedLimited => "Limited",
-                bohca_core::AccountState::Unsupported => "Unsupported",
+                bohca_core::AccountState::NotConnected => t!("sources.not_connected"),
+                bohca_core::AccountState::Connecting => t!("sources.connecting"),
+                bohca_core::AccountState::Connected => t!("common.connected"),
+                bohca_core::AccountState::Refreshing => t!("sources.refreshing"),
+                bohca_core::AccountState::Expired => t!("sources.expired"),
+                bohca_core::AccountState::NeedsUserAction => t!("sources.needs_action"),
+                bohca_core::AccountState::TemporarilyUnavailable => {
+                    t!("sources.temporarily_unavailable")
+                }
+                bohca_core::AccountState::AuthenticatedLimited => t!("sources.limited"),
+                bohca_core::AccountState::Unsupported => t!("sources.unsupported"),
             };
             block = block.child(
                 div()
@@ -347,11 +359,12 @@ impl BohcaApp {
                         div()
                             .text_size(px(12.0))
                             .text_color(theme.text_muted)
-                            .child(format!(
-                                "Last synced: {}",
-                                account
-                                    .last_sync
-                                    .map_or_else(|| "Never".into(), format_relative_time)
+                            .child(t!(
+                                "sources.last_synced",
+                                when = account.last_sync.map_or_else(
+                                    || t!("sources.never").into(),
+                                    format_relative_time
+                                )
                             )),
                     ),
             );
@@ -377,9 +390,9 @@ impl BohcaApp {
                         SharedString::from(format!("{id_prefix}-itch-sync")),
                         theme,
                         if has_key {
-                            "Sync itch.io library"
+                            t!("sources.sync_itch_io_library")
                         } else {
-                            "Sign in with itch.io (OAuth)"
+                            t!("sources.sign_in_with_itch_io_oauth")
                         },
                         None,
                         false,
@@ -399,7 +412,7 @@ impl BohcaApp {
                     btn_standard(
                         SharedString::from(format!("{id_prefix}-itch-key")),
                         theme,
-                        "Add itch.io API key",
+                        t!("sources.add_itch_io_api_key"),
                         None,
                         false,
                     )
@@ -416,7 +429,7 @@ impl BohcaApp {
                     btn_compact(
                         SharedString::from(format!("{id_prefix}-itch-open-keys")),
                         theme,
-                        "Open itch.io API keys page",
+                        t!("sources.open_itch_io_api_keys_page"),
                         Some(Icon::External),
                         false,
                     )
@@ -430,7 +443,7 @@ impl BohcaApp {
                         btn_compact(
                             SharedString::from(format!("{id_prefix}-itch-cancel")),
                             theme,
-                            "Cancel",
+                            t!("common.cancel"),
                             None,
                             false,
                         )
@@ -445,7 +458,7 @@ impl BohcaApp {
                         btn_compact(
                             SharedString::from(format!("{id_prefix}-itch-disconnect")),
                             theme,
-                            "Disconnect",
+                            t!("sources.disconnect"),
                             None,
                             false,
                         )
@@ -461,9 +474,9 @@ impl BohcaApp {
                     .text_size(px(12.0))
                     .text_color(theme.text_muted)
                     .child(if has_key {
-                        "itch.io token or personal API key is saved in Windows Credential Manager (slot: itch_key). Sync verifies your profile and fetches all owned download keys."
+                        t!("sources.itch_io_token_or_personal_api")
                     } else {
-                        "Configure your itch.io OAuth Client ID (OAuth 2.0 Authorization Code + PKCE S256) in Settings → General, or save a personal API key under Settings → Metadata & keys → itch.io API key."
+                        t!("sources.configure_your_itch_io_oauth_client")
                     }),
             );
         }
@@ -474,7 +487,11 @@ impl BohcaApp {
                 btn_standard(
                     SharedString::from(format!("{id_prefix}-signin-{}", source.key())),
                     theme,
-                    if native { "Sign in" } else { "Sign in & sync" },
+                    if native {
+                        t!("sources.sign_in")
+                    } else {
+                        t!("sources.sign_in_sync")
+                    },
                     None,
                     false,
                 )
@@ -500,9 +517,9 @@ impl BohcaApp {
                     SharedString::from(format!("{id_prefix}-verify-{}", source.key())),
                     theme,
                     if native {
-                        "Verify saved session"
+                        t!("sources.verify_saved_session")
                     } else {
-                        "Sync library"
+                        t!("sources.sync_library")
                     },
                     None,
                     false,
@@ -529,7 +546,7 @@ impl BohcaApp {
                     btn_primary(
                         SharedString::from(format!("{id_prefix}-gog-verify")),
                         theme,
-                        "Signed in — verify",
+                        t!("sources.signed_in_verify"),
                         None,
                     )
                     .h(px(33.0))
@@ -544,7 +561,7 @@ impl BohcaApp {
                     btn_compact(
                         SharedString::from(format!("{id_prefix}-cancel-{}", source.key())),
                         theme,
-                        "Cancel",
+                        t!("common.cancel"),
                         None,
                         false,
                     )
@@ -559,7 +576,7 @@ impl BohcaApp {
                     btn_compact(
                         SharedString::from(format!("{id_prefix}-disconnect-{}", source.key())),
                         theme,
-                        "Disconnect",
+                        t!("sources.disconnect"),
                         None,
                         false,
                     )
@@ -580,15 +597,9 @@ impl BohcaApp {
         block = block.child(row);
 
         let note = match source {
-            Source::Steam => Some(
-                "OpenID verifies your SteamID. Owned-library sync still uses your Steam API key and privacy settings.",
-            ),
-            Source::Amazon => Some(
-                "Live Amazon game library. A first-time connection may require signing in again to register BOHCA's device session.",
-            ),
-            Source::Xbox => Some(
-                "Microsoft Store licenses and PC Game Pass / Ultimate access are synchronized separately. Subscription access expires locally after 24 hours without a new verification.",
-            ),
+            Source::Steam => Some(t!("sources.openid_verifies_your_steamid_owned")),
+            Source::Amazon => Some(t!("sources.live_amazon_game_library_a_first")),
+            Source::Xbox => Some(t!("sources.microsoft_store_licenses_and_pc_game")),
             _ => None,
         };
         if let Some(note) = note {
@@ -622,14 +633,14 @@ impl BohcaApp {
             .child(
                 page_header(
                     theme,
-                    "Connections",
-                    "Sign in to your stores and choose what BOHCA keeps in sync.",
+                    t!("common.connections"),
+                    t!("sources.sign_in_to_your_stores_and"),
                 )
                 .child(
                     btn_standard(
                         "sources-check-all",
                         theme,
-                        "Check all connections",
+                        t!("sources.check_all_connections"),
                         Some(Icon::Refresh),
                         false,
                     )
@@ -657,7 +668,7 @@ impl BohcaApp {
                     accordion_header(
                         "sources-conn-acc",
                         theme,
-                        "Connection health",
+                        t!("common.connection_health"),
                         self.sources_conn_open,
                     )
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -724,15 +735,15 @@ impl BohcaApp {
                 .any(|s| s.source == source.key() && s.state == "running");
 
         let capability_blurb = match source {
-            Source::Manual => "Add a Windows executable and manage launch profiles.",
-            Source::Steam => "Owned-library API, installed games and Steam launch.",
-            Source::Epic => "Epic account library and installed-game discovery.",
-            Source::Gog => "GOG account library, local games and executable launch.",
-            Source::Xbox => "Microsoft Store licenses and PC Game Pass access.",
-            Source::Amazon => "Amazon game library and installed game launch.",
-            Source::Itch => "itch.io API/OAuth and installed butler games.",
+            Source::Manual => t!("sources.add_a_windows_executable_and_manage"),
+            Source::Steam => t!("sources.owned_library_api_installed_games_and"),
+            Source::Epic => t!("sources.epic_account_library_and_installed"),
+            Source::Gog => t!("sources.gog_account_library_local_games_and"),
+            Source::Xbox => t!("sources.microsoft_store_licenses_and_pc_game_2"),
+            Source::Amazon => t!("sources.amazon_game_library_and_installed_game"),
+            Source::Itch => t!("sources.itch_io_api_oauth_and_installed"),
             Source::Ubisoft | Source::BattleNet | Source::Ea | Source::Rockstar => {
-                "Local installations and client launch."
+                t!("sources.local_installations_and_client_launch")
             }
         };
 
@@ -740,9 +751,19 @@ impl BohcaApp {
             self.render_connection_badge(theme, source_health_id(source))
                 .into_any_element()
         } else if source == Source::Manual {
-            pill("Local manual", theme.text_muted, theme.extreme_bg).into_any_element()
+            pill(
+                t!("sources.local_manual"),
+                theme.text_muted,
+                theme.extreme_bg,
+            )
+            .into_any_element()
         } else {
-            pill("Local client", theme.text_muted, theme.extreme_bg).into_any_element()
+            pill(
+                t!("sources.local_client"),
+                theme.text_muted,
+                theme.extreme_bg,
+            )
+            .into_any_element()
         };
 
         let mut footer = div()
@@ -761,7 +782,11 @@ impl BohcaApp {
                         btn_compact(
                             SharedString::from(format!("src-sync-{}", source.key())),
                             theme,
-                            if busy { "Busy…" } else { "Sync" },
+                            if busy {
+                                t!("sources.busy")
+                            } else {
+                                t!("sources.sync")
+                            },
                             None,
                             false,
                         )
@@ -783,7 +808,7 @@ impl BohcaApp {
                         btn_compact(
                             SharedString::from(format!("src-reconn-{}", source.key())),
                             theme,
-                            "Reconnect",
+                            t!("sources.reconnect"),
                             None,
                             false,
                         )
@@ -812,7 +837,7 @@ impl BohcaApp {
                     btn_compact(
                         SharedString::from(format!("src-signin-{}", source.key())),
                         theme,
-                        "Sign in",
+                        t!("sources.sign_in"),
                         None,
                         true,
                     )
@@ -856,7 +881,7 @@ impl BohcaApp {
             );
         } else if source == Source::Manual {
             left_actions = left_actions.child(
-                btn_compact("src-add-manual", theme, "+ Add game", None, true).on_click(
+                btn_compact("src-add-manual", theme, t!("sources.add_game"), None, true).on_click(
                     cx.listener(|this, _, _, cx| {
                         this.send(Command::PickExecutable(None));
                         cx.notify();
@@ -868,7 +893,11 @@ impl BohcaApp {
                 btn_compact(
                     SharedString::from(format!("src-scan-{}", source.key())),
                     theme,
-                    if busy { "Scanning…" } else { "Scan" },
+                    if busy {
+                        t!("sources.scanning")
+                    } else {
+                        t!("sources.scan")
+                    },
                     Some(Icon::Refresh),
                     false,
                 )
@@ -885,7 +914,7 @@ impl BohcaApp {
             btn_compact(
                 SharedString::from(format!("src-details-{}", source.key())),
                 theme,
-                "Details",
+                t!("common.details"),
                 None,
                 false,
             )
@@ -932,12 +961,12 @@ impl BohcaApp {
                     .flex_row()
                     .gap(SPACE_2)
                     .child(pill(
-                        format!("{owned} in library"),
+                        t!("sources.in_library", owned = owned),
                         theme.text_muted,
                         theme.extreme_bg,
                     ))
                     .child(pill(
-                        format!("{installed} installed"),
+                        t!("common.installed_2", installed = installed),
                         if installed > 0 {
                             theme.installed_green
                         } else {
@@ -964,7 +993,7 @@ impl BohcaApp {
             accordion_header(
                 "sources-sync-history-acc",
                 theme,
-                "Recent synchronization history",
+                t!("sources.recent_synchronization_history"),
                 self.sync_history_open,
             )
             .on_click(cx.listener(|this, _, _, cx| {
@@ -981,7 +1010,7 @@ impl BohcaApp {
             div()
                 .text_size(px(12.0))
                 .text_color(theme.text_muted)
-                .child("Newest 100 operations. Counts describe records; unavailable counts records that lost their last observed installation."),
+                .child(t!("sources.newest_100_operations_counts_describe")),
         );
 
         for run in self.data.history.clone() {
@@ -1000,7 +1029,13 @@ impl BohcaApp {
                     btn_compact(
                         ("sync-run", run_id as usize),
                         theme,
-                        format!("#{} {} / {} · {}", run.id, run.source, run.scope, run.state),
+                        format!(
+                            "#{} {} / {} · {}",
+                            run.id,
+                            provider_name(&run.source),
+                            scope_name(&run.scope),
+                            state_name(&run.state)
+                        ),
                         None,
                         selected,
                     )
@@ -1023,11 +1058,13 @@ impl BohcaApp {
                         div()
                             .text_size(px(11.5))
                             .text_color(theme.text_muted)
-                            .child(format!(
-                                "Started: {} · Finished: {}",
-                                format_relative_time(run.started),
-                                run.finished
-                                    .map_or_else(|| "In progress".into(), format_relative_time)
+                            .child(t!(
+                                "sources.started_finished",
+                                started = format_relative_time(run.started),
+                                finished = run.finished.map_or_else(
+                                    || t!("sources.in_progress").into(),
+                                    format_relative_time
+                                )
                             )),
                     )
                     .when_some(run.error.clone(), |d, err| {
@@ -1044,14 +1081,14 @@ impl BohcaApp {
                         div()
                             .text_size(px(12.0))
                             .text_color(theme.text_muted)
-                            .child("Legacy v0.2 history: field-level details were not recorded."),
+                            .child(t!("sources.legacy_v0_2_history_field_level")),
                     );
                 } else if self.history_fields.is_empty() {
                     row = row.child(
                         div()
                             .text_size(px(12.0))
                             .text_color(theme.text_muted)
-                            .child("No field changes on this page."),
+                            .child(t!("sources.no_field_changes_on_this_page")),
                     );
                 } else {
                     for (idx, (_, change)) in self.history_fields.iter().take(40).enumerate() {
@@ -1069,18 +1106,26 @@ impl BohcaApp {
                                         .text_color(theme.text)
                                         .child(format!(
                                             "{} · {} · {}",
-                                            change.title, change.source_id, change.field
+                                            change.title,
+                                            change.source_id,
+                                            field_name(&change.field)
                                         )),
                                 )
                                 .child(
                                     div()
                                         .text_size(px(11.5))
                                         .text_color(theme.text_muted)
-                                        .child(format!(
-                                            "{} -> {} (cat #{})",
-                                            change.previous.as_deref().unwrap_or("absent"),
-                                            change.current.as_deref().unwrap_or("absent"),
-                                            idx + 1
+                                        .child(t!(
+                                            "sources.field_change",
+                                            previous = change
+                                                .previous
+                                                .as_deref()
+                                                .unwrap_or(t!("sources.absent")),
+                                            current = change
+                                                .current
+                                                .as_deref()
+                                                .unwrap_or(t!("sources.absent")),
+                                            number = idx + 1
                                         )),
                                 ),
                         );
@@ -1095,7 +1140,7 @@ impl BohcaApp {
                                     btn_compact(
                                         "sync-first-page",
                                         theme,
-                                        "First page",
+                                        t!("sources.first_page"),
                                         None,
                                         false,
                                     )
@@ -1113,7 +1158,7 @@ impl BohcaApp {
                                     btn_compact(
                                         "sync-next-page",
                                         theme,
-                                        "Next 100 field changes",
+                                        t!("sources.next_100_field_changes"),
                                         None,
                                         false,
                                     )
@@ -1180,18 +1225,18 @@ impl BohcaApp {
                 .flex_wrap()
                 .gap(SPACE_2)
                 .child(pill(
-                    format!("{owned} in library"),
+                    t!("sources.in_library", owned = owned),
                     theme.text,
                     theme.extreme_bg,
                 ))
                 .child(pill(
-                    format!("{installed} installed"),
+                    t!("common.installed_2", installed = installed),
                     theme.installed_green,
                     theme.extreme_bg,
                 ))
                 .when_some(state, |d, st| {
                     d.child(pill(
-                        format!("State: {}", st.state),
+                        t!("sources.state_state", state = state_name(&st.state)),
                         theme.text_muted,
                         theme.extreme_bg,
                     ))
@@ -1207,7 +1252,7 @@ impl BohcaApp {
                             .text_size(px(15.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text)
-                            .child("Account access"),
+                            .child(t!("sources.account_access")),
                     )
                     .child(self.render_account_access(theme, source, "src-modal", cx)),
             );
@@ -1217,19 +1262,19 @@ impl BohcaApp {
         let mut actions = div().flex().flex_row().flex_wrap().gap(SPACE_2);
         if source == Source::Manual {
             actions = actions.child(
-                btn_primary("src-mod-add", theme, "+ Add game", None).on_click(cx.listener(
-                    |this, _, _, cx| {
+                btn_primary("src-mod-add", theme, t!("sources.add_game"), None).on_click(
+                    cx.listener(|this, _, _, cx| {
                         this.send(Command::PickExecutable(None));
                         cx.notify();
-                    },
-                )),
+                    }),
+                ),
             );
         } else {
             actions = actions.child(
                 btn_standard(
                     "src-mod-scan",
                     theme,
-                    "Scan local installations",
+                    t!("sources.scan_local_installations"),
                     Some(Icon::Refresh),
                     false,
                 )
@@ -1244,7 +1289,7 @@ impl BohcaApp {
                 btn_standard(
                     "src-mod-steam-owned",
                     theme,
-                    "Sync Steam account library",
+                    t!("sources.sync_steam_account_library"),
                     None,
                     false,
                 )
@@ -1259,7 +1304,7 @@ impl BohcaApp {
                 btn_standard(
                     "src-mod-xbox-pkgs",
                     theme,
-                    "Choose installed Windows apps",
+                    t!("common.choose_installed_windows_apps"),
                     None,
                     false,
                 )
@@ -1274,7 +1319,7 @@ impl BohcaApp {
                 btn_standard(
                     "src-mod-amazon-cached",
                     theme,
-                    "Import Amazon cached account library",
+                    t!("sources.import_amazon_cached_account_library"),
                     None,
                     false,
                 )
@@ -1290,7 +1335,7 @@ impl BohcaApp {
                 btn_compact(
                     "src-mod-inspect-last",
                     theme,
-                    "Inspect last operation",
+                    t!("sources.inspect_last_operation"),
                     None,
                     false,
                 )
@@ -1317,7 +1362,7 @@ impl BohcaApp {
                         checkbox(
                             "src-mod-allow-removal",
                             theme,
-                            "Allow large removals on next rescan",
+                            t!("sources.allow_large_removals_on_next_rescan"),
                             allow_removal,
                         )
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -1330,7 +1375,7 @@ impl BohcaApp {
                             btn_danger(
                                 "src-mod-scan-confirmed",
                                 theme,
-                                "Rescan and allow large removals",
+                                t!("sources.rescan_and_allow_large_removals"),
                             )
                             .on_click(cx.listener(
                                 move |this, _, _, cx| {
@@ -1353,7 +1398,7 @@ impl BohcaApp {
                         accordion_header(
                             "src-mod-import-acc",
                             theme,
-                            "Advanced: import an existing JSON snapshot (unverified)",
+                            t!("sources.advanced_import_an_existing_json"),
                             self.source_import_open,
                         )
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -1373,7 +1418,7 @@ impl BohcaApp {
                                     btn_standard(
                                         "src-mod-import-json",
                                         theme,
-                                        "Choose JSON snapshot…",
+                                        t!("sources.choose_json_snapshot"),
                                         None,
                                         false,
                                     )
@@ -1386,7 +1431,10 @@ impl BohcaApp {
                                                 .trim()
                                                 .to_string();
                                             let final_label = if label.is_empty() {
-                                                format!("{} Snapshot", source.name())
+                                                t!(
+                                                    "sources.source_snapshot",
+                                                    source = source.name()
+                                                )
                                             } else {
                                                 label
                                             };
@@ -1440,11 +1488,19 @@ impl BohcaApp {
                                         ),
                                 )
                                 .child(
-                                    btn_standard("src-mod-close", theme, "Close", None, false)
-                                        .on_click(cx.listener(|this, _, _, cx| {
+                                    btn_standard(
+                                        "src-mod-close",
+                                        theme,
+                                        t!("common.close"),
+                                        None,
+                                        false,
+                                    )
+                                    .on_click(cx.listener(
+                                        |this, _, _, cx| {
                                             this.source_details = None;
                                             cx.notify();
-                                        })),
+                                        },
+                                    )),
                                 ),
                         )
                         .child(body),
@@ -1454,8 +1510,11 @@ impl BohcaApp {
 }
 
 fn sync_summary(run: &SyncRun) -> String {
-    format!(
-        "Added {} · Updated {} · Unchanged {} · Unavailable {}",
-        run.added, run.changed, run.unchanged, run.unavailable
+    t!(
+        "sources.added_updated_unchanged_unavailable",
+        added = run.added,
+        changed = run.changed,
+        unchanged = run.unchanged,
+        unavailable = run.unavailable
     )
 }

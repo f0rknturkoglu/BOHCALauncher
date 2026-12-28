@@ -1,5 +1,6 @@
 //! Bounded upstream inventory parser shared by file imports and the verified helper.
 use super::*;
+use bohca_core::t;
 use std::collections::BTreeMap;
 
 #[derive(Deserialize)]
@@ -37,7 +38,7 @@ fn identifier(value: &str) -> Result<()> {
             && value
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.')),
-        "Invalid inventory product identifier"
+        t!("connectors.invalid_inventory_product_identifier")
     );
     Ok(())
 }
@@ -51,23 +52,23 @@ fn append(
     check_cancel(cancel)?;
     ensure!(
         result.snapshot.games.len() < 100_000,
-        "Inventory exceeds 100,000 records"
+        t!("connectors.inventory_exceeds_100_000_records")
     );
     identifier(&id)?;
     // Real provider titles may contain tabs/line breaks. Normalize display whitespace,
     // while rejecting non-whitespace control characters instead of persisting them.
     ensure!(
         !title.chars().any(|c| c.is_control() && !c.is_whitespace()),
-        "Invalid inventory title"
+        t!("connectors.invalid_inventory_title")
     );
     let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
     ensure!(
         !title.trim().is_empty() && title.len() <= 2048 && !title.chars().any(char::is_control),
-        "Invalid inventory title"
+        t!("connectors.invalid_inventory_title")
     );
     ensure!(
         !result.identities.contains_key(&id),
-        "Duplicate inventory product identifier; no records imported"
+        t!("connectors.duplicate_inventory_product_identifier")
     );
     result.identities.insert(id.clone(), identity.clone());
     result.snapshot.games.push(DiscoveredGame {
@@ -90,7 +91,7 @@ fn epic(
     depth: usize,
     cancel: &AtomicBool,
 ) -> Result<()> {
-    ensure!(depth <= 4, "Inventory nesting exceeds limit");
+    ensure!(depth <= 4, t!("connectors.inventory_nesting_exceeds_limit"));
     identifier(&item.metadata.id)?;
     identifier(&item.metadata.namespace)?;
     let content = if dlc || item.metadata.main_game.is_some() {
@@ -135,12 +136,12 @@ fn gog(
     depth: usize,
     cancel: &AtomicBool,
 ) -> Result<()> {
-    ensure!(depth <= 4, "Inventory nesting exceeds limit");
+    ensure!(depth <= 4, t!("connectors.inventory_nesting_exceeds_limit"));
     let id: u64 = item
         .product_id
         .parse()
-        .context("Invalid GOG numeric product ID")?;
-    ensure!(id > 0, "Invalid GOG numeric product ID");
+        .context(t!("connectors.invalid_gog_numeric_product_id"))?;
+    ensure!(id > 0, t!("connectors.invalid_gog_numeric_product_id"));
     append(
         result,
         id.to_string(),
@@ -162,45 +163,63 @@ fn gog(
 pub fn read(source: Source, path: &Path, cancel: &AtomicBool) -> Result<ManualAccountInventory> {
     ensure!(
         matches!(source, Source::Epic | Source::Gog),
-        "Unsupported inventory format"
+        t!("connectors.unsupported_inventory_format")
     );
     check_cancel(cancel)?;
     let mut bytes = Vec::new();
     std::fs::File::open(path)
-        .context("Open selected inventory export")?
+        .context(t!("connectors.open_selected_inventory_export"))?
         .take(32 * 1024 * 1024 + 1)
         .read_to_end(&mut bytes)
-        .context("Read selected inventory export")?;
-    ensure!(bytes.len() <= 32 * 1024 * 1024, "Inventory exceeds 32 MiB");
+        .context(t!("connectors.read_selected_inventory_export"))?;
+    ensure!(
+        bytes.len() <= 32 * 1024 * 1024,
+        t!("connectors.inventory_exceeds_32_mib")
+    );
     parse(source, &bytes, cancel)
 }
 pub fn parse(source: Source, bytes: &[u8], cancel: &AtomicBool) -> Result<ManualAccountInventory> {
     ensure!(
         matches!(source, Source::Epic | Source::Gog) && bytes.len() <= 32 * 1024 * 1024,
-        "Unsupported inventory format or size"
+        t!("connectors.unsupported_inventory_format_or_size")
     );
     check_cancel(cancel)?;
     let bytes = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes);
-    let mut result=ManualAccountInventory{snapshot:Snapshot{source,scope:SnapshotScope::ImportedAccount,complete:false,warnings:vec!["User-selected snapshot: completeness, account identity and current ownership unverified; no revocations or installation inference.".into()],games:vec![]},identities:BTreeMap::new()};
+    let mut result = ManualAccountInventory {
+        snapshot: Snapshot {
+            source,
+            scope: SnapshotScope::ImportedAccount,
+            complete: false,
+            warnings: vec![t!("connectors.user_selected_snapshot_completeness").into()],
+            games: vec![],
+        },
+        identities: BTreeMap::new(),
+    };
     // Unknown export fields (serials, download URLs, paths, etc.) are ignored, never persisted.
     if source == Source::Epic {
         let items: Vec<EpicItem> = serde_json::from_slice(bytes)
-            .map_err(|_| anyhow::anyhow!("Invalid Legendary list --json inventory format"))?;
-        ensure!(items.len() <= 100_000, "Inventory exceeds record limit");
+            .map_err(|_| anyhow::anyhow!(t!("connectors.invalid_legendary_list_json_inventory")))?;
+        ensure!(
+            items.len() <= 100_000,
+            t!("connectors.inventory_exceeds_record_limit")
+        );
         for item in items {
             epic(&mut result, item, false, 0, cancel)?;
         }
     } else {
         let items: Vec<GogItem> = serde_json::from_slice(bytes)
-            .map_err(|_| anyhow::anyhow!("Invalid LGOGDownloader --list=json inventory format"))?;
-        ensure!(items.len() <= 100_000, "Inventory exceeds record limit");
+            .map_err(|_| anyhow::anyhow!(t!("connectors.invalid_lgogdownloader_list_json")))?;
+        ensure!(
+            items.len() <= 100_000,
+            t!("connectors.inventory_exceeds_record_limit")
+        );
         for item in items {
             gog(&mut result, item, false, 0, cancel)?;
         }
     }
     ensure!(
         !result.snapshot.games.is_empty(),
-        "Empty inventory is not evidence of revoked ownership; library preserved"
+        t!("connectors.empty_inventory_is_not_evidence_of")
     );
     Ok(result)
 }

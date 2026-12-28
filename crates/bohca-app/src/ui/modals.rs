@@ -1,3 +1,4 @@
+use crate::ui::names::{field_name, job_message, provider_name, state_name};
 use crate::{
     ui::{
         BohcaApp,
@@ -11,6 +12,7 @@ use crate::{
     },
     worker::Command,
 };
+use bohca_core::t;
 use bohca_core::{ArtworkCandidate, ArtworkKind, CompletionStyle, Game, LaunchTarget};
 use gpui::{
     ClipboardItem, Context, FontWeight, MouseButton, ObjectFit, RenderImage, SharedString, div,
@@ -25,12 +27,12 @@ fn format_launch_target(target: &LaunchTarget) -> String {
             working_dir,
             args,
         } => {
-            let mut parts = vec![format!("Executable · {}", path.display())];
+            let mut parts = vec![t!("modals.executable", path = path.display())];
             if let Some(dir) = working_dir {
-                parts.push(format!("dir: {}", dir.display()));
+                parts.push(t!("modals.launch_folder", folder = dir.display()));
             }
             if !args.is_empty() {
-                parts.push(format!("args: {}", args.join(" ")));
+                parts.push(t!("modals.launch_arguments", arguments = args.join(" ")));
             }
             parts.join(" · ")
         }
@@ -94,9 +96,14 @@ impl BohcaApp {
             .pb(SPACE_2)
             .border_b_1()
             .border_color(theme.border_subtle);
-        for (idx, label) in ["General", "Artwork & Meta", "Launch", "Copies & Merge"]
-            .into_iter()
-            .enumerate()
+        for (idx, label) in [
+            t!("common.general"),
+            t!("modals.artwork_meta"),
+            t!("modals.launch"),
+            t!("modals.copies_merge"),
+        ]
+        .into_iter()
+        .enumerate()
         {
             tabs_row = tabs_row.child(
                 btn_compact(
@@ -149,15 +156,14 @@ impl BohcaApp {
                             .text_size(px(17.0))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.text)
-                            .child(format!("Edit · {}", game.title)),
+                            .child(t!("modals.edit_title", title = game.title)),
                     )
                     .child(
-                        btn_compact("edit-game-close", theme, "Close", None, false).on_click(
-                            cx.listener(|this, _, _, cx| {
+                        btn_compact("edit-game-close", theme, t!("common.close"), None, false)
+                            .on_click(cx.listener(|this, _, _, cx| {
                                 this.details_edit_open = false;
                                 cx.notify();
-                            }),
-                        ),
+                            })),
                     ),
             )
             .child(tabs_row)
@@ -215,15 +221,15 @@ impl BohcaApp {
         if current_rating > 0 {
             let gid = game.id.clone();
             rating_row = rating_row.child(
-                btn_compact("edit-rate-clear", theme, "Clear", None, false).on_click(cx.listener(
-                    move |this, _, _, cx| {
+                btn_compact("edit-rate-clear", theme, t!("modals.clear"), None, false).on_click(
+                    cx.listener(move |this, _, _, cx| {
                         this.send(Command::Rate {
                             game: gid.clone(),
                             score: None,
                         });
                         cx.notify();
-                    },
-                )),
+                    }),
+                ),
             );
         }
 
@@ -250,13 +256,13 @@ impl BohcaApp {
                             .text_size(px(14.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text)
-                            .child("Identity & details"),
+                            .child(t!("modals.identity_details")),
                     )
                     .child(
                         div()
                             .text_size(px(12.0))
                             .text_color(theme.text_muted)
-                            .child("Title override"),
+                            .child(t!("modals.title_override")),
                     )
                     .child(
                         div()
@@ -270,7 +276,7 @@ impl BohcaApp {
                                     btn_compact(
                                         "edit-unlock-title",
                                         theme,
-                                        "Unlock title",
+                                        t!("modals.unlock_title"),
                                         None,
                                         false,
                                     )
@@ -289,7 +295,7 @@ impl BohcaApp {
                         div()
                             .text_size(px(12.0))
                             .text_color(theme.text_muted)
-                            .child("Tags (comma separated)"),
+                            .child(t!("common.tags_comma_separated")),
                     )
                     .child(
                         div()
@@ -299,8 +305,15 @@ impl BohcaApp {
                             .gap(SPACE_2)
                             .child(div().flex_1().child(self.edit_tags_input.clone()))
                             .child(
-                                btn_compact("edit-save-tags", theme, "Save tags only", None, false)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                btn_compact(
+                                    "edit-save-tags",
+                                    theme,
+                                    t!("modals.save_tags_only"),
+                                    None,
+                                    false,
+                                )
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| {
                                         let tags = this
                                             .edit_tags_input
                                             .read(cx)
@@ -315,20 +328,27 @@ impl BohcaApp {
                                             tags,
                                         });
                                         cx.notify();
-                                    })),
+                                    },
+                                )),
                             ),
                     )
                     .child(
                         div()
                             .text_size(px(12.0))
                             .text_color(theme.text_muted)
-                            .child("Description override"),
+                            .child(t!("modals.description_override")),
                     )
                     .child(self.edit_description_input.clone())
                     .child(
                         div().flex().flex_row().pt(SPACE_1).child(
-                            btn_primary_md("edit-save-all", theme, "Save & lock fields", None)
-                                .on_click(cx.listener(move |this, _, _, cx| {
+                            btn_primary_md(
+                                "edit-save-all",
+                                theme,
+                                t!("modals.save_lock_fields"),
+                                None,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
                                     let title = this.edit_title_input.read(cx).text().to_owned();
                                     let description =
                                         this.edit_description_input.read(cx).text().to_owned();
@@ -348,7 +368,8 @@ impl BohcaApp {
                                         tags,
                                     });
                                     cx.notify();
-                                })),
+                                },
+                            )),
                         ),
                     ),
             )
@@ -367,7 +388,7 @@ impl BohcaApp {
                             .text_size(px(14.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text)
-                            .child("Personal rating"),
+                            .child(t!("modals.personal_rating")),
                     )
                     .child(rating_row),
             )
@@ -400,7 +421,7 @@ impl BohcaApp {
                 btn_compact(
                     SharedString::from(format!("edit-art-kind-{}", kind.key())),
                     theme,
-                    kind.key(),
+                    kind.label(),
                     None,
                     self.asset_kind == kind,
                 )
@@ -418,10 +439,10 @@ impl BohcaApp {
             .items_center()
             .gap(SPACE_1);
         for (idx, (kind, label)) in [
-            (ArtworkKind::Grid, "Cover"),
-            (ArtworkKind::Hero, "Background"),
-            (ArtworkKind::Logo, "Logo"),
-            (ArtworkKind::Icon, "Icon"),
+            (ArtworkKind::Grid, t!("modals.cover")),
+            (ArtworkKind::Hero, t!("modals.background")),
+            (ArtworkKind::Logo, t!("modals.logo")),
+            (ArtworkKind::Icon, t!("modals.icon")),
         ]
         .into_iter()
         .enumerate()
@@ -431,7 +452,7 @@ impl BohcaApp {
                 btn_compact(
                     SharedString::from(format!("edit-upload-quick-{idx}")),
                     theme,
-                    format!("Upload {label}…"),
+                    t!("modals.upload_label", label = label),
                     None,
                     false,
                 )
@@ -473,7 +494,7 @@ impl BohcaApp {
                     .text_size(px(14.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme.text)
-                    .child("Metadata & artwork"),
+                    .child(t!("modals.metadata_artwork")),
             )
             .child(
                 div()
@@ -486,7 +507,7 @@ impl BohcaApp {
                         div()
                             .text_size(px(12.5))
                             .text_color(theme.text_muted)
-                            .child("Artwork kind:"),
+                            .child(t!("modals.artwork_kind")),
                     )
                     .child(kind_row),
             )
@@ -502,7 +523,7 @@ impl BohcaApp {
                         .items_center()
                         .gap(SPACE_2)
                         .child(pill(
-                            "User-selected artwork (locked)",
+                            t!("modals.user_selected_artwork_locked"),
                             theme.accent,
                             theme.selection_bg,
                         ))
@@ -510,7 +531,7 @@ impl BohcaApp {
                             btn_compact(
                                 "edit-unlock-art",
                                 theme,
-                                "Allow automatic artwork updates",
+                                t!("modals.allow_automatic_artwork_updates"),
                                 None,
                                 false,
                             )
@@ -542,7 +563,10 @@ impl BohcaApp {
                 div()
                     .text_size(px(12.0))
                     .text_color(theme.text_muted)
-                    .child(format!("No {} artwork cached yet.", self.asset_kind.key())),
+                    .child(t!(
+                        "modals.no_artwork_cached_yet",
+                        key = self.asset_kind.label()
+                    )),
             );
         }
 
@@ -554,42 +578,60 @@ impl BohcaApp {
                     .flex_wrap()
                     .gap(SPACE_2)
                     .child(
-                        btn_compact("edit-art-upload", theme, "Upload local image…", None, false)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.send(Command::UploadArtwork {
-                                    game: gid_upload.clone(),
-                                    kind: current_kind,
-                                });
-                                cx.notify();
-                            })),
+                        btn_compact(
+                            "edit-art-upload",
+                            theme,
+                            t!("modals.upload_local_image"),
+                            None,
+                            false,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.send(Command::UploadArtwork {
+                                game: gid_upload.clone(),
+                                kind: current_kind,
+                            });
+                            cx.notify();
+                        })),
                     )
                     .child(
-                        btn_compact("edit-art-choose", theme, "Choose artwork", None, false)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.send(Command::Search {
-                                    game: gid_choose.clone(),
-                                    provider: "steamgriddb".into(),
-                                    kind: current_kind,
-                                });
-                                cx.notify();
-                            })),
+                        btn_compact(
+                            "edit-art-choose",
+                            theme,
+                            t!("modals.choose_artwork"),
+                            None,
+                            false,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.send(Command::Search {
+                                game: gid_choose.clone(),
+                                provider: "steamgriddb".into(),
+                                kind: current_kind,
+                            });
+                            cx.notify();
+                        })),
                     )
                     .child(
-                        btn_compact("edit-art-queue", theme, "Queue artwork", None, false)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.send(Command::Enqueue {
-                                    game: gid_queue.clone(),
-                                    provider: "steamgriddb".into(),
-                                    kind: current_kind,
-                                });
-                                cx.notify();
-                            })),
+                        btn_compact(
+                            "edit-art-queue",
+                            theme,
+                            t!("modals.queue_artwork"),
+                            None,
+                            false,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.send(Command::Enqueue {
+                                game: gid_queue.clone(),
+                                provider: "steamgriddb".into(),
+                                kind: current_kind,
+                            });
+                            cx.notify();
+                        })),
                     )
                     .child(
                         btn_compact(
                             "edit-art-restore",
                             theme,
-                            "Restore provider artwork",
+                            t!("modals.restore_provider_artwork"),
                             None,
                             false,
                         )
@@ -607,16 +649,21 @@ impl BohcaApp {
                         })),
                     )
                     .child(
-                        btn_compact("edit-match-igdb", theme, "Match IGDB", None, false).on_click(
-                            cx.listener(move |this, _, _, cx| {
-                                this.send(Command::Search {
-                                    game: gid_igdb.clone(),
-                                    provider: "igdb".into(),
-                                    kind: ArtworkKind::Grid,
-                                });
-                                cx.notify();
-                            }),
-                        ),
+                        btn_compact(
+                            "edit-match-igdb",
+                            theme,
+                            t!("modals.match_igdb"),
+                            None,
+                            false,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.send(Command::Search {
+                                game: gid_igdb.clone(),
+                                provider: "igdb".into(),
+                                kind: ArtworkKind::Grid,
+                            });
+                            cx.notify();
+                        })),
                     ),
             )
             .child(
@@ -629,7 +676,7 @@ impl BohcaApp {
                         btn_compact(
                             "edit-structured-meta",
                             theme,
-                            "Edit structured metadata",
+                            t!("modals.edit_structured_metadata"),
                             None,
                             false,
                         )
@@ -642,7 +689,7 @@ impl BohcaApp {
                             btn_compact(
                                 "edit-meta-provider",
                                 theme,
-                                "Use provider fields",
+                                t!("modals.use_provider_fields"),
                                 None,
                                 false,
                             )
@@ -661,7 +708,7 @@ impl BohcaApp {
                         btn_compact(
                             "edit-cancel-jobs",
                             theme,
-                            "Cancel this game's tasks",
+                            t!("modals.cancel_this_games_tasks"),
                             None,
                             false,
                         )
@@ -674,7 +721,7 @@ impl BohcaApp {
                         btn_compact(
                             "edit-resume-jobs",
                             theme,
-                            "Resume cancelled tasks",
+                            t!("modals.resume_cancelled_tasks"),
                             None,
                             false,
                         )
@@ -717,7 +764,12 @@ impl BohcaApp {
                                 theme.text_muted
                             })
                             .child(match maybe_time {
-                                Some(t) => format!("{:.1} h", t.hours()),
+                                Some(t) => {
+                                    t!(
+                                        "common.hours_h",
+                                        hours = bohca_core::i18n::decimal(t.hours(), 1)
+                                    )
+                                }
                                 None => "—".to_owned(),
                             }),
                     )
@@ -731,7 +783,7 @@ impl BohcaApp {
                                 btn_compact(
                                     SharedString::from(format!("edit-hltb-set-{}", style.label())),
                                     theme,
-                                    "Set",
+                                    t!("modals.set"),
                                     None,
                                     false,
                                 )
@@ -749,7 +801,7 @@ impl BohcaApp {
                                             style.label()
                                         )),
                                         theme,
-                                        "Clear",
+                                        t!("modals.clear"),
                                         None,
                                         false,
                                     )
@@ -784,7 +836,7 @@ impl BohcaApp {
                     .text_size(px(14.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme.text)
-                    .child("HowLongToBeat & completion estimates"),
+                    .child(t!("modals.howlongtobeat_completion_estimates")),
             )
             .child(hltb_tiles)
             .child(
@@ -794,32 +846,44 @@ impl BohcaApp {
                     .flex_wrap()
                     .gap(SPACE_2)
                     .child(
-                        btn_compact("edit-hltb-check", theme, "Check now", None, false)
-                            .when(self.settings.offline, |b| b.opacity(0.5))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if !this.settings.offline {
-                                    this.send(Command::QueueMissing {
-                                        games: vec![gid_hltb_now.clone()],
-                                        kinds: vec![],
-                                        information: false,
-                                        hltb: true,
-                                    });
-                                    cx.notify();
-                                }
-                            })),
+                        btn_compact(
+                            "edit-hltb-check",
+                            theme,
+                            t!("common.check_now"),
+                            None,
+                            false,
+                        )
+                        .when(self.settings.offline, |b| b.opacity(0.5))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if !this.settings.offline {
+                                this.send(Command::QueueMissing {
+                                    games: vec![gid_hltb_now.clone()],
+                                    kinds: vec![],
+                                    information: false,
+                                    hltb: true,
+                                });
+                                cx.notify();
+                            }
+                        })),
                     )
                     .child(
-                        btn_compact("edit-hltb-match", theme, "Change match", None, false)
-                            .when(self.settings.offline, |b| b.opacity(0.5))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if !this.settings.offline {
-                                    this.open_hltb_dialog(
-                                        gid_hltb_search.clone(),
-                                        gtitle_hltb.clone(),
-                                        cx,
-                                    );
-                                }
-                            })),
+                        btn_compact(
+                            "edit-hltb-match",
+                            theme,
+                            t!("modals.change_match"),
+                            None,
+                            false,
+                        )
+                        .when(self.settings.offline, |b| b.opacity(0.5))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if !this.settings.offline {
+                                this.open_hltb_dialog(
+                                    gid_hltb_search.clone(),
+                                    gtitle_hltb.clone(),
+                                    cx,
+                                );
+                            }
+                        })),
                     ),
             );
 
@@ -851,16 +915,16 @@ impl BohcaApp {
                     .text_size(px(14.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme.text)
-                    .child("Launch options"),
+                    .child(t!("modals.launch_options")),
             )
             .child(
                 div()
                     .text_size(px(12.0))
                     .text_color(theme.text_muted)
-                    .child(format!(
-                        "Counted by BOHCA: {}",
-                        format_playtime(game.observed_seconds / 60)
-                            .unwrap_or_else(|| "nothing yet".into())
+                    .child(t!(
+                        "modals.counted_by_bohca",
+                        time = format_playtime(game.observed_seconds / 60)
+                            .unwrap_or_else(|| t!("modals.nothing_yet").into())
                     )),
             );
 
@@ -869,7 +933,7 @@ impl BohcaApp {
                 div()
                     .text_size(px(12.0))
                     .text_color(theme.text_muted)
-                    .child("No launch profiles registered yet for this entry."),
+                    .child(t!("modals.no_launch_profiles_registered_yet_for")),
             );
         } else {
             for (idx, profile) in game.profiles.iter().enumerate() {
@@ -921,7 +985,7 @@ impl BohcaApp {
                                         btn_compact(
                                             SharedString::from(format!("edit-prof-run-{idx}")),
                                             theme,
-                                            "Launch",
+                                            t!("modals.launch"),
                                             Some(Icon::Play),
                                             false,
                                         )
@@ -952,7 +1016,7 @@ impl BohcaApp {
                 btn_standard(
                     "edit-pick-exe",
                     theme,
-                    "Add / repair executable profile",
+                    t!("modals.add_repair_executable_profile"),
                     None,
                     false,
                 )
@@ -1016,7 +1080,7 @@ impl BohcaApp {
                             btn_compact(
                                 SharedString::from(format!("edit-split-{idx}")),
                                 theme,
-                                "Split this copy",
+                                t!("modals.split_this_copy"),
                                 None,
                                 false,
                             )
@@ -1045,7 +1109,7 @@ impl BohcaApp {
                     .text_size(px(14.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme.text)
-                    .child("Linked copies & identity"),
+                    .child(t!("modals.linked_copies_identity")),
             )
             .child(copy_list);
 
@@ -1067,7 +1131,7 @@ impl BohcaApp {
             .games
             .iter()
             .find(|g| g.id == self.merge_target)
-            .map_or("Choose a game", |g| g.title.as_str())
+            .map_or(t!("modals.choose_a_game"), |g| g.title.as_str())
             .to_owned();
 
         let mut merge_list = div()
@@ -1085,7 +1149,7 @@ impl BohcaApp {
                 div()
                     .text_size(px(12.0))
                     .text_color(theme.text_muted)
-                    .child("No matching games found."),
+                    .child(t!("modals.no_matching_games_found")),
             );
         } else {
             for (idx, (other_id, other_title)) in other_games.iter().enumerate() {
@@ -1126,21 +1190,21 @@ impl BohcaApp {
                     .text_size(px(14.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme.text)
-                    .child("Merge another canonical game"),
+                    .child(t!("modals.merge_another_canonical_game")),
             )
             .child(self.edit_merge_query_input.clone())
             .child(
                 div()
                     .text_size(px(12.0))
                     .text_color(theme.text_muted)
-                    .child(format!("Selected target: {selected_label}")),
+                    .child(t!("modals.selected_target", label = selected_label)),
             )
             .child(merge_list)
             .child(
                 checkbox(
                     "edit-merge-confirm",
                     theme,
-                    "I verified these are the same game / edition",
+                    t!("modals.i_verified_these_are_the_same"),
                     self.merge_confirm,
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -1155,7 +1219,7 @@ impl BohcaApp {
                     .flex_wrap()
                     .gap(SPACE_2)
                     .child(
-                        btn_danger("edit-merge-apply", theme, "Merge into this game")
+                        btn_danger("edit-merge-apply", theme, t!("modals.merge_into_this_game"))
                             .when(!can_merge, |b| b.opacity(0.5))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if this.merge_confirm && !this.merge_target.is_empty() {
@@ -1173,7 +1237,7 @@ impl BohcaApp {
                         btn_danger(
                             "edit-hide-game",
                             theme,
-                            "Hide from library (keep files & history)",
+                            t!("modals.hide_from_library_keep_files_history"),
                         )
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.send(Command::Hide(gid_hide.clone()));
@@ -1216,7 +1280,7 @@ impl BohcaApp {
                 div()
                     .text_size(px(13.0))
                     .text_color(theme.text_muted)
-                    .child("Searching HowLongToBeat…"),
+                    .child(t!("modals.searching_howlongtobeat")),
             );
         }
         if let Some(error) = &dialog.error {
@@ -1234,7 +1298,13 @@ impl BohcaApp {
             let times_line = row
                 .times
                 .iter()
-                .map(|t| format!("{} {:.1} h", t.style.label(), t.hours()))
+                .map(|t| {
+                    t!(
+                        "modals.style_hours_h",
+                        style = t.style.label(),
+                        hours = bohca_core::i18n::decimal(t.hours(), 1)
+                    )
+                })
                 .collect::<Vec<_>>()
                 .join(" · ");
             let apply_gid = dialog.game.clone();
@@ -1262,7 +1332,7 @@ impl BohcaApp {
                             .text_size(px(12.0))
                             .text_color(theme.text_muted)
                             .child(if times_line.is_empty() {
-                                "No timing breakdown available".to_owned()
+                                t!("modals.no_timing_breakdown_available").to_owned()
                             } else {
                                 times_line
                             }),
@@ -1278,7 +1348,7 @@ impl BohcaApp {
                                 btn_compact(
                                     SharedString::from(format!("hltb-apply-{idx}")),
                                     theme,
-                                    "Use these estimates",
+                                    t!("modals.use_these_estimates"),
                                     None,
                                     false,
                                 )
@@ -1310,7 +1380,7 @@ impl BohcaApp {
                 div()
                     .text_size(px(12.5))
                     .text_color(theme.text_muted)
-                    .child("No matching game found. Try another title."),
+                    .child(t!("modals.no_matching_game_found_try_another")),
             );
         }
 
@@ -1330,10 +1400,10 @@ impl BohcaApp {
                             .text_size(px(16.0))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.text)
-                            .child("HowLongToBeat · Choose a game"),
+                            .child(t!("modals.howlongtobeat_choose_a_game")),
                     )
                     .child(
-                        btn_compact("hltb-close", theme, "Close", None, false).on_click(
+                        btn_compact("hltb-close", theme, t!("common.close"), None, false).on_click(
                             cx.listener(|this, _, _, cx| {
                                 this.hltb_dialog = None;
                                 cx.notify();
@@ -1345,7 +1415,7 @@ impl BohcaApp {
                 div()
                     .text_size(px(12.0))
                     .text_color(theme.text_muted)
-                    .child("Community completion estimates, separate from your playtime. Manual/imported estimates are preserved."),
+                    .child(t!("modals.community_completion_estimates")),
             )
             .child(
                 div()
@@ -1355,24 +1425,29 @@ impl BohcaApp {
                     .gap(SPACE_2)
                     .child(div().flex_1().child(self.hltb_query_input.clone()))
                     .child(
-                        btn_primary_md("hltb-search", theme, "Search", Some(Icon::Search))
-                            .when(!can_search, |b| b.opacity(0.5))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                let query = this.hltb_query_input.read(cx).text().to_owned();
-                                if let Some(d) = this.hltb_dialog.as_mut()
-                                    && !d.loading
-                                    && !this.settings.offline
-                                {
-                                    d.query = query.clone();
-                                    d.loading = true;
-                                    d.error = None;
-                                    this.send(Command::SearchHltb {
-                                        game: gid_search.clone(),
-                                        title: query,
-                                    });
-                                    cx.notify();
-                                }
-                            })),
+                        btn_primary_md(
+                            "hltb-search",
+                            theme,
+                            t!("modals.search"),
+                            Some(Icon::Search),
+                        )
+                        .when(!can_search, |b| b.opacity(0.5))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let query = this.hltb_query_input.read(cx).text().to_owned();
+                            if let Some(d) = this.hltb_dialog.as_mut()
+                                && !d.loading
+                                && !this.settings.offline
+                            {
+                                d.query = query.clone();
+                                d.loading = true;
+                                d.error = None;
+                                this.send(Command::SearchHltb {
+                                    game: gid_search.clone(),
+                                    title: query,
+                                });
+                                cx.notify();
+                            }
+                        })),
                     ),
             )
             .child(list);
@@ -1415,56 +1490,55 @@ impl BohcaApp {
                             .text_size(px(16.0))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.text)
-                            .child(format!("{} estimate", style.label())),
+                            .child(t!("modals.style_estimate", style = style.label())),
                     )
                     .child(
-                        btn_compact("comp-edit-close", theme, "Cancel", None, false).on_click(
-                            cx.listener(|this, _, _, cx| {
+                        btn_compact("comp-edit-close", theme, t!("common.cancel"), None, false)
+                            .on_click(cx.listener(|this, _, _, cx| {
                                 this.completion_edit = None;
                                 cx.notify();
-                            }),
-                        ),
+                            })),
                     ),
             )
             .child(
                 div()
                     .text_size(px(12.5))
                     .text_color(theme.text_muted)
-                    .child("Enter hours. This estimate is stored separately from BOHCA-tracked playtime and is never presented as own play data."),
+                    .child(t!("modals.enter_hours_this_estimate_is_stored")),
             )
             .child(self.completion_hours_input.clone())
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .justify_end()
-                    .child(
-                        btn_primary_md("comp-edit-save", theme, "Save estimate", None)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                let raw = this.completion_hours_input.read(cx).text().trim().to_owned();
-                                match raw.parse::<f64>() {
-                                    Ok(value)
-                                        if value.is_finite()
-                                            && (0.0..=100_000.0).contains(&value) =>
-                                    {
-                                        this.send(Command::SetCompletion {
-                                            game: gid.clone(),
-                                            style,
-                                            seconds: (value * 3600.0).round() as i64,
-                                            source: "manual".into(),
-                                            url: None,
-                                            confidence: "manual".into(),
-                                        });
-                                        this.completion_edit = None;
-                                    }
-                                    _ => {
-                                        this.error = Some("Enter a valid number of hours".into());
-                                    }
-                                }
-                                cx.notify();
-                            })),
-                    ),
-            );
+            .child(div().flex().flex_row().justify_end().child(
+                btn_primary_md("comp-edit-save", theme, t!("modals.save_estimate"), None).on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        let raw = this
+                            .completion_hours_input
+                            .read(cx)
+                            .text()
+                            .trim()
+                            .to_owned();
+                        match raw.parse::<f64>() {
+                            Ok(value)
+                                if value.is_finite() && (0.0..=100_000.0).contains(&value) =>
+                            {
+                                this.send(Command::SetCompletion {
+                                    game: gid.clone(),
+                                    style,
+                                    seconds: (value * 3600.0).round() as i64,
+                                    source: "manual".into(),
+                                    url: None,
+                                    confidence: "manual".into(),
+                                });
+                                this.completion_edit = None;
+                            }
+                            _ => {
+                                this.error =
+                                    Some(t!("modals.enter_a_valid_number_of_hours").into());
+                            }
+                        }
+                        cx.notify();
+                    }),
+                ),
+            ));
 
         Some(
             modal_backdrop("completion-edit-modal")
@@ -1507,7 +1581,7 @@ impl BohcaApp {
                         div()
                             .text_size(px(12.0))
                             .text_color(theme.text_muted)
-                            .child(key.replace('_', " ")),
+                            .child(field_name(key).to_owned()),
                     )
                     .child(input.clone()),
             );
@@ -1529,41 +1603,41 @@ impl BohcaApp {
                             .text_size(px(16.0))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.text)
-                            .child("Structured metadata overrides"),
+                            .child(t!("modals.structured_metadata_overrides")),
                     )
                     .child(
-                        btn_compact("meta-edit-close", theme, "Cancel", None, false).on_click(
-                            cx.listener(|this, _, _, cx| {
+                        btn_compact("meta-edit-close", theme, t!("common.cancel"), None, false)
+                            .on_click(cx.listener(|this, _, _, cx| {
                                 this.metadata_editor = None;
                                 cx.notify();
-                            }),
-                        ),
+                            })),
                     ),
             )
             .child(
                 div()
                     .text_size(px(12.0))
                     .text_color(theme.text_muted)
-                    .child("Saving locks these fields against automatic provider updates."),
+                    .child(t!("modals.saving_locks_these_fields_against")),
             )
             .child(list)
-            .child(div().flex().flex_row().justify_end().child(
-                btn_primary_md("meta-edit-save", theme, "Save & lock fields", None).on_click(
-                    cx.listener(move |this, _, _, cx| {
-                        let values: BTreeMap<String, String> = this
-                            .metadata_field_inputs
-                            .iter()
-                            .map(|(k, input)| (k.clone(), input.read(cx).text().to_owned()))
-                            .collect();
-                        this.send(Command::MetadataOverrides {
-                            game: gid.clone(),
-                            values: Some(values),
-                        });
-                        this.metadata_editor = None;
-                        cx.notify();
-                    }),
+            .child(
+                div().flex().flex_row().justify_end().child(
+                    btn_primary_md("meta-edit-save", theme, t!("modals.save_lock_fields"), None)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let values: BTreeMap<String, String> = this
+                                .metadata_field_inputs
+                                .iter()
+                                .map(|(k, input)| (k.clone(), input.read(cx).text().to_owned()))
+                                .collect();
+                            this.send(Command::MetadataOverrides {
+                                game: gid.clone(),
+                                values: Some(values),
+                            });
+                            this.metadata_editor = None;
+                            cx.notify();
+                        })),
                 ),
-            ));
+            );
 
         Some(
             modal_backdrop("metadata-editor-modal")
@@ -1585,9 +1659,9 @@ impl BohcaApp {
     ) -> Option<gpui::Stateful<gpui::Div>> {
         let form = self.manual.as_ref()?;
         let heading = if form.editing.is_some() {
-            "Custom launch profile"
+            t!("modals.custom_launch_profile")
         } else {
-            "Add a game"
+            t!("common.add_a_game")
         };
         let editing_id = form.editing.clone();
 
@@ -1610,12 +1684,11 @@ impl BohcaApp {
                             .child(heading),
                     )
                     .child(
-                        btn_compact("manual-close", theme, "Cancel", None, false).on_click(
-                            cx.listener(|this, _, _, cx| {
+                        btn_compact("manual-close", theme, t!("common.cancel"), None, false)
+                            .on_click(cx.listener(|this, _, _, cx| {
                                 this.manual = None;
                                 cx.notify();
-                            }),
-                        ),
+                            })),
                     ),
             )
             .child(
@@ -1627,34 +1700,34 @@ impl BohcaApp {
                         div()
                             .text_size(px(12.0))
                             .text_color(theme.text_muted)
-                            .child("Title"),
+                            .child(t!("common.title")),
                     )
                     .child(self.manual_title_input.clone())
                     .child(
                         div()
                             .text_size(px(12.0))
                             .text_color(theme.text_muted)
-                            .child("Executable"),
+                            .child(t!("modals.executable_2")),
                     )
                     .child(self.manual_path_input.clone())
                     .child(
                         div()
                             .text_size(px(12.0))
                             .text_color(theme.text_muted)
-                            .child("Working directory"),
+                            .child(t!("modals.working_directory")),
                     )
                     .child(self.manual_workdir_input.clone())
                     .child(
                         div()
                             .text_size(px(12.0))
                             .text_color(theme.text_muted)
-                            .child("Arguments: one argument per line (no shell expansion)"),
+                            .child(t!("modals.arguments_one_argument_per_line_no")),
                     )
                     .child(self.manual_args_input.clone()),
             )
             .child(div().flex().flex_row().justify_end().child(
-                btn_primary_md("manual-save", theme, "Save", None).on_click(cx.listener(
-                    move |this, _, _, cx| {
+                btn_primary_md("manual-save", theme, t!("modals.save"), None).on_click(
+                    cx.listener(move |this, _, _, cx| {
                         let title = this.manual_title_input.read(cx).text().to_owned();
                         let path = this.manual_path_input.read(cx).text().to_owned();
                         let working_dir =
@@ -1679,8 +1752,8 @@ impl BohcaApp {
                         }
                         this.manual = None;
                         cx.notify();
-                    },
-                )),
+                    }),
+                ),
             ));
 
         Some(
@@ -1719,7 +1792,7 @@ impl BohcaApp {
                 div()
                     .text_size(px(13.0))
                     .text_color(theme.text_muted)
-                    .child("No matches returned."),
+                    .child(t!("modals.no_matches_returned")),
             );
         } else {
             for (idx, candidate) in state.matches.iter().enumerate() {
@@ -1766,22 +1839,24 @@ impl BohcaApp {
                             .text_size(px(16.0))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.text)
-                            .child(format!("Confirm {provider} identity")),
+                            .child(t!(
+                                "modals.confirm_identity",
+                                provider = provider_name(&provider)
+                            )),
                     )
                     .child(
-                        btn_compact("matches-close", theme, "Close", None, false).on_click(
-                            cx.listener(|this, _, _, cx| {
+                        btn_compact("matches-close", theme, t!("common.close"), None, false)
+                            .on_click(cx.listener(|this, _, _, cx| {
                                 this.matches = None;
                                 cx.notify();
-                            }),
-                        ),
+                            })),
                     ),
             )
             .child(
                 div()
                     .text_size(px(12.5))
                     .text_color(theme.text_muted)
-                    .child("Verify the exact game and edition. A name match is never accepted silently."),
+                    .child(t!("modals.verify_the_exact_game_and_edition")),
             )
             .child(list);
 
@@ -1820,7 +1895,7 @@ impl BohcaApp {
                 div()
                     .text_size(px(13.0))
                     .text_color(theme.text_muted)
-                    .child("No static portrait grids available."),
+                    .child(t!("modals.no_static_portrait_grids_available")),
             );
         } else {
             for (row_idx, chunk) in state.choices.chunks(3).enumerate() {
@@ -1879,7 +1954,7 @@ impl BohcaApp {
                                             .justify_center()
                                             .text_size(px(11.5))
                                             .text_color(theme.text_muted)
-                                            .child("Loading preview…")
+                                            .child(t!("modals.loading_preview"))
                                             .into_any_element()
                                     }),
                             )
@@ -1914,23 +1989,22 @@ impl BohcaApp {
                             .text_size(px(16.0))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.text)
-                            .child("Choose SteamGridDB artwork"),
+                            .child(t!("modals.choose_steamgriddb_artwork")),
                     )
                     .child(
-                        btn_compact("artwork-close", theme, "Close", None, false).on_click(
-                            cx.listener(|this, _, window, cx| {
+                        btn_compact("artwork-close", theme, t!("common.close"), None, false)
+                            .on_click(cx.listener(|this, _, window, cx| {
                                 this.images.drop_prefix("sgdb-preview-", Some(window));
                                 this.artwork = None;
                                 cx.notify();
-                            }),
-                        ),
+                            })),
                     ),
             )
             .child(
                 div()
                     .text_size(px(12.5))
                     .text_color(theme.text_muted)
-                    .child("Choose the artwork for your library."),
+                    .child(t!("modals.choose_the_artwork_for_your_library")),
             )
             .child(grid);
 
@@ -2004,22 +2078,21 @@ impl BohcaApp {
                             .text_size(px(16.0))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.text)
-                            .child("Installed Windows applications"),
+                            .child(t!("modals.installed_windows_applications")),
                     )
                     .child(
-                        btn_compact("packages-close", theme, "Close", None, false).on_click(
-                            cx.listener(|this, _, _, cx| {
+                        btn_compact("packages-close", theme, t!("common.close"), None, false)
+                            .on_click(cx.listener(|this, _, _, cx| {
                                 this.packages = None;
                                 cx.notify();
-                            }),
-                        ),
+                            })),
                     ),
             )
             .child(
                 div()
                     .text_size(px(12.5))
                     .text_color(theme.text_muted)
-                    .child("Choose applications that are games. This list does not establish purchase or Game Pass ownership."),
+                    .child(t!("modals.choose_applications_that_are_games")),
             )
             .child(self.package_query_input.clone())
             .child(list);
@@ -2064,16 +2137,15 @@ impl BohcaApp {
                             .text_size(px(16.0))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.text)
-                            .child("Playnite library import"),
+                            .child(t!("modals.playnite_library_import")),
                     )
                     .child(
-                        btn_compact("playnite-close", theme, "Cancel", None, false).on_click(
-                            cx.listener(|this, _, _, cx| {
+                        btn_compact("playnite-close", theme, t!("common.cancel"), None, false)
+                            .on_click(cx.listener(|this, _, _, cx| {
                                 this.playnite_open = false;
                                 this.playnite_preview = None;
                                 cx.notify();
-                            }),
-                        ),
+                            })),
                     ),
             )
             .child(
@@ -2083,17 +2155,21 @@ impl BohcaApp {
                     .gap(px(4.0))
                     .text_size(px(13.0))
                     .text_color(theme.text)
-                    .child(format!(
-                        "{} records found in the selected Playnite input.",
-                        preview.total
+                    .child(t!(
+                        "modals.records_found_in_the_selected_playnite",
+                        total = preview.total
                     ))
-                    .child(format!(
-                        "{} new · {} linked to an existing store copy · {} already imported",
-                        preview.new_games, preview.linked, preview.already_imported
+                    .child(t!(
+                        "modals.new_linked_to_an_existing_store",
+                        new_games = preview.new_games,
+                        linked = preview.linked,
+                        already_imported = preview.already_imported
                     ))
-                    .child(format!(
-                        "{} with playtime · {} with artwork · {} with custom executables",
-                        preview.with_playtime, preview.with_artwork, preview.custom_executables
+                    .child(t!(
+                        "modals.with_playtime_with_artwork_with_custom",
+                        with_playtime = preview.with_playtime,
+                        with_artwork = preview.with_artwork,
+                        custom_executables = preview.custom_executables
                     )),
             );
 
@@ -2107,94 +2183,107 @@ impl BohcaApp {
         }
 
         let opts = self.playnite_options;
-        let checks =
-            div()
-                .flex()
-                .flex_col()
-                .gap(SPACE_1)
-                .child(
-                    checkbox(
-                        "playnite-opt-fav",
-                        theme,
-                        "Favorites (never removes existing)",
-                        opts.favorites,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.playnite_options.favorites = !this.playnite_options.favorites;
-                        cx.notify();
-                    })),
+        let checks = div()
+            .flex()
+            .flex_col()
+            .gap(SPACE_1)
+            .child(
+                checkbox(
+                    "playnite-opt-fav",
+                    theme,
+                    t!("modals.favorites_never_removes_existing"),
+                    opts.favorites,
                 )
-                .child(
-                    checkbox(
-                        "playnite-opt-play",
-                        theme,
-                        "Imported playtime (only when empty)",
-                        opts.playtime,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.playnite_options.playtime = !this.playnite_options.playtime;
-                        cx.notify();
-                    })),
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.playnite_options.favorites = !this.playnite_options.favorites;
+                    cx.notify();
+                })),
+            )
+            .child(
+                checkbox(
+                    "playnite-opt-play",
+                    theme,
+                    t!("modals.imported_playtime_only_when_empty"),
+                    opts.playtime,
                 )
-                .child(
-                    checkbox(
-                        "playnite-opt-last",
-                        theme,
-                        "Last played (stored as untracked history)",
-                        opts.last_played,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.playnite_options.last_played = !this.playnite_options.last_played;
-                        cx.notify();
-                    })),
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.playnite_options.playtime = !this.playnite_options.playtime;
+                    cx.notify();
+                })),
+            )
+            .child(
+                checkbox(
+                    "playnite-opt-last",
+                    theme,
+                    t!("modals.last_played_stored_as_untracked"),
+                    opts.last_played,
                 )
-                .child(
-                    checkbox(
-                        "playnite-opt-art",
-                        theme,
-                        "Copy cover, background and icon artwork",
-                        opts.artwork,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.playnite_options.artwork = !this.playnite_options.artwork;
-                        cx.notify();
-                    })),
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.playnite_options.last_played = !this.playnite_options.last_played;
+                    cx.notify();
+                })),
+            )
+            .child(
+                checkbox(
+                    "playnite-opt-art",
+                    theme,
+                    t!("modals.copy_cover_background_and_icon_artwork"),
+                    opts.artwork,
                 )
-                .child(
-                    checkbox("playnite-opt-desc", theme, "Descriptions", opts.description)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.playnite_options.description = !this.playnite_options.description;
-                            cx.notify();
-                        })),
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.playnite_options.artwork = !this.playnite_options.artwork;
+                    cx.notify();
+                })),
+            )
+            .child(
+                checkbox(
+                    "playnite-opt-desc",
+                    theme,
+                    t!("common.descriptions"),
+                    opts.description,
                 )
-                .child(
-                    checkbox("playnite-opt-tags", theme, "Tags and categories", opts.tags)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.playnite_options.tags = !this.playnite_options.tags;
-                            cx.notify();
-                        })),
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.playnite_options.description = !this.playnite_options.description;
+                    cx.notify();
+                })),
+            )
+            .child(
+                checkbox(
+                    "playnite-opt-tags",
+                    theme,
+                    t!("modals.tags_and_categories"),
+                    opts.tags,
                 )
-                .child(
-                    checkbox(
-                        "playnite-opt-exe",
-                        theme,
-                        "Custom executables when none exist",
-                        opts.custom_executables,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.playnite_options.custom_executables =
-                            !this.playnite_options.custom_executables;
-                        cx.notify();
-                    })),
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.playnite_options.tags = !this.playnite_options.tags;
+                    cx.notify();
+                })),
+            )
+            .child(
+                checkbox(
+                    "playnite-opt-exe",
+                    theme,
+                    t!("modals.custom_executables_when_none_exist"),
+                    opts.custom_executables,
                 )
-                .child(
-                    checkbox("playnite-opt-hidden", theme, "Hidden status", opts.hidden).on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.playnite_options.hidden = !this.playnite_options.hidden;
-                            cx.notify();
-                        }),
-                    ),
-                );
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.playnite_options.custom_executables =
+                        !this.playnite_options.custom_executables;
+                    cx.notify();
+                })),
+            )
+            .child(
+                checkbox(
+                    "playnite-opt-hidden",
+                    theme,
+                    t!("modals.hidden_status"),
+                    opts.hidden,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.playnite_options.hidden = !this.playnite_options.hidden;
+                    cx.notify();
+                })),
+            );
 
         card = card
             .child(div().h(px(1.0)).w_full().bg(theme.border))
@@ -2203,33 +2292,29 @@ impl BohcaApp {
                     .text_size(px(13.5))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme.text)
-                    .child("Import options"),
+                    .child(t!("modals.import_options")),
             )
             .child(checks)
             .child(
                 div()
                     .text_size(px(11.5))
                     .text_color(theme.text_muted)
-                    .child("A recovery backup is created before applying. Existing canonical games, locks and history are never deleted."),
+                    .child(t!("modals.a_recovery_backup_is_created_before")),
             )
             .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .justify_end()
-                    .child(
-                        btn_primary_md("playnite-apply", theme, "Apply import", None)
-                            .when(!can_apply, |b| b.opacity(0.5))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if can_apply {
-                                    let options = this.playnite_options;
-                                    this.send(Command::ApplyPlaynite(options));
-                                    this.playnite_open = false;
-                                    this.playnite_preview = None;
-                                    cx.notify();
-                                }
-                            })),
-                    ),
+                div().flex().flex_row().justify_end().child(
+                    btn_primary_md("playnite-apply", theme, t!("modals.apply_import"), None)
+                        .when(!can_apply, |b| b.opacity(0.5))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if can_apply {
+                                let options = this.playnite_options;
+                                this.send(Command::ApplyPlaynite(options));
+                                this.playnite_open = false;
+                                this.playnite_preview = None;
+                                cx.notify();
+                            }
+                        })),
+                ),
             );
 
         Some(
@@ -2260,16 +2345,18 @@ impl BohcaApp {
             .iter()
             .find(|g| g.id == job.game_id)
             .map_or_else(|| job.game_id.clone(), |g| g.title.clone());
-        let details = format!(
-            "Job #{}\nGame: {} ({})\nProvider: {}\nKind: {}\nState: {}\nAttempts: {}\nMessage: {}",
-            job.id,
-            title,
-            job.game_id,
-            job.provider,
-            job.asset_kind.key(),
-            job.state,
-            job.attempts,
-            job.error.as_deref().unwrap_or("No details")
+        let details = t!(
+            "modals.job_game_provider_kind_state_attempts",
+            id = job.id,
+            title = title,
+            game_id = job.game_id,
+            provider = provider_name(&job.provider),
+            key = job.asset_kind.label(),
+            state = state_name(&job.state),
+            attempts = job.attempts,
+            error = job_message(job)
+                .as_deref()
+                .unwrap_or(t!("modals.no_details"))
         );
         let details_copy = details.clone();
 
@@ -2289,15 +2376,14 @@ impl BohcaApp {
                             .text_size(px(16.0))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.text)
-                            .child("Download task details"),
+                            .child(t!("modals.download_task_details")),
                     )
                     .child(
-                        btn_compact("job-details-close", theme, "Close", None, false).on_click(
-                            cx.listener(|this, _, _, cx| {
+                        btn_compact("job-details-close", theme, t!("common.close"), None, false)
+                            .on_click(cx.listener(|this, _, _, cx| {
                                 this.job_details = None;
                                 cx.notify();
-                            }),
-                        ),
+                            })),
                     ),
             )
             .child(
@@ -2312,13 +2398,20 @@ impl BohcaApp {
                     .text_color(theme.text)
                     .child(details),
             )
-            .child(div().flex().flex_row().justify_end().gap(SPACE_2).child(
-                btn_compact("job-details-copy", theme, "Copy details", None, false).on_click(
-                    cx.listener(move |_this, _, _, cx| {
+            .child(
+                div().flex().flex_row().justify_end().gap(SPACE_2).child(
+                    btn_compact(
+                        "job-details-copy",
+                        theme,
+                        t!("modals.copy_details"),
+                        None,
+                        false,
+                    )
+                    .on_click(cx.listener(move |_this, _, _, cx| {
                         cx.write_to_clipboard(ClipboardItem::new_string(details_copy.clone()));
-                    }),
+                    })),
                 ),
-            ));
+            );
 
         Some(
             modal_backdrop("job-details-modal")

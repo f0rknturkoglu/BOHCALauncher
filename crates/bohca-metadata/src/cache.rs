@@ -1,5 +1,6 @@
 //! Only unreferenced, old BOHCA-managed files in the flat cache may be evicted.
 use anyhow::{Context, Result};
+use bohca_core::t;
 use bohca_core::{ArtworkKind, Uuid};
 use std::{
     collections::HashSet,
@@ -54,7 +55,9 @@ pub fn clean(
     if !root.exists() {
         return Ok(CacheReport::default());
     }
-    let root = root.canonicalize().context("Resolve owned artwork cache")?;
+    let root = root
+        .canonicalize()
+        .context(t!("metadata.resolve_owned_artwork_cache"))?;
     let references: HashSet<_> = references
         .iter()
         .filter_map(|p| p.canonicalize().ok())
@@ -87,7 +90,7 @@ pub fn clean(
             break;
         }
         // Non-recursive deletion of a validated BOHCA filename directly in the owned root.
-        std::fs::remove_file(&path).context("Remove unused cached artwork")?;
+        std::fs::remove_file(&path).context(t!("metadata.remove_unused_cached_artwork"))?;
         report.bytes = report.bytes.saturating_sub(size);
         report.removed += 1;
         report.removed_bytes = report.removed_bytes.saturating_add(size);

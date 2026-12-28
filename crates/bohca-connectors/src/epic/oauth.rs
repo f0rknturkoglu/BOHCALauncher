@@ -2,6 +2,7 @@
 //! API descriptions. The user explicitly authorized its shared compatibility
 //! OAuth client. This is unofficial interoperability, not a BOHCA-issued client.
 use super::*;
+use bohca_core::t;
 use serde::de::DeserializeOwned;
 use std::{collections::HashMap, sync::atomic::Ordering, time::Duration};
 const ACCOUNT: &str = "https://account-public-service-prod03.ol.epicgames.com/account/api";
@@ -110,7 +111,10 @@ impl Client {
         );
         ensure!(
             response.status().is_success(),
-            "Epic service returned HTTP {status}; previous library retained"
+            t!(
+                "connectors.epic_service_returned_http_previous",
+                status = status
+            )
         );
         ensure!(
             response
@@ -137,13 +141,14 @@ impl Client {
                     .filter(|s| {
                         s.len() < 64 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
                     })
-                    .unwrap_or("required field")
+                    .unwrap_or(t!("connectors.required_field"))
             } else {
-                "field type/schema"
+                t!("connectors.field_type_schema")
             };
-            anyhow::Error::from(AccountFailure::InvalidData).context(format!(
-                "Epic {} response is missing/invalid: {missing}",
-                std::any::type_name::<T>()
+            anyhow::Error::from(AccountFailure::InvalidData).context(t!(
+                "connectors.epic_response_is_missing_invalid",
+                type_name = std::any::type_name::<T>(),
+                missing = missing
             ))
         })
     }
@@ -175,7 +180,7 @@ pub(super) fn connect(
         ensure!(!cancel.load(Ordering::Relaxed), AccountFailure::Cancelled);
         ensure!(
             profile.is_absolute(),
-            "Absolute BOHCA Epic profile required"
+            t!("common.absolute_bohca_epic_profile_required")
         );
         let grant = if interactive {
             (
@@ -223,7 +228,11 @@ async fn sync(
             .build()?,
         cancel,
     };
-    progress(AccountProgress{source:Source::Epic,state:AccountState::Connecting,message:"Exchanging Epic authorization inside BOHCA; credentials are not written to the library or logs".into()});
+    progress(AccountProgress {
+        source: Source::Epic,
+        state: AccountState::Connecting,
+        message: t!("connectors.exchanging_epic_authorization_inside").into(),
+    });
     let field = if grant.0 == "authorization_code" {
         "code"
     } else {
@@ -243,7 +252,7 @@ async fn sync(
             false,
         )
         .await
-        .context("Epic OAuth token response was not usable")?;
+        .context(t!("connectors.epic_oauth_token_response_was_not"))?;
     ensure!(
         tokens.client_id == CLIENT_ID
             && tokens.account_id.len() == 32
@@ -252,11 +261,13 @@ async fn sync(
             && tokens.access_token.len() <= 16384
             && !tokens.refresh_token.is_empty()
             && tokens.refresh_token.len() <= 2560,
-        "Epic token identity/size validation failed (matching client: {}; valid ID: {}; access bytes: {}; refresh bytes: {})",
-        tokens.client_id == CLIENT_ID,
-        tokens.account_id.len() == 32,
-        tokens.access_token.len(),
-        tokens.refresh_token.len()
+        t!(
+            "connectors.epic_token_identity_size_validation",
+            client_id = tokens.client_id == CLIENT_ID,
+            account_id = tokens.account_id.len() == 32,
+            access_token = tokens.access_token.len(),
+            refresh_token = tokens.refresh_token.len()
+        )
     );
     // Save a rotated refresh token immediately; a later catalog/network failure
     // must not lose the valid replacement. Access tokens live only in memory.
@@ -264,11 +275,11 @@ async fn sync(
     let before = client
         .verify(&tokens.access_token)
         .await
-        .context("Epic OAuth session verification failed")?;
+        .context(t!("connectors.epic_oauth_session_verification_failed"))?;
     progress(AccountProgress {
         source: Source::Epic,
         state: AccountState::Refreshing,
-        message: "Epic OAuth account verified; requesting the owned library".into(),
+        message: t!("connectors.epic_oauth_account_verified_requesting").into(),
     });
     ensure!(
         before.account_id.eq_ignore_ascii_case(&tokens.account_id),
@@ -342,18 +353,19 @@ async fn sync(
             }
             while let Some(result) = requests.join_next().await {
                 let (namespace, items) = result
-                    .context("Epic catalog task stopped")?
-                    .context("Epic catalog enrichment failed; previous library retained")?;
+                    .context(t!("connectors.epic_catalog_task_stopped"))?
+                    .context(t!("connectors.epic_catalog_enrichment_failed"))?;
                 catalog.entry(namespace).or_default().extend(items);
                 fetched += 1;
                 if fetched % 25 == 0 || fetched == unique.len() {
                     progress(AccountProgress {
                         source: Source::Epic,
                         state: AccountState::Refreshing,
-                        message: format!(
-                            "Epic library page {}: catalog metadata {fetched}/{}",
-                            collector.pages + 1,
-                            unique.len()
+                        message: t!(
+                            "connectors.epic_library_page_catalog_metadata",
+                            pages = collector.pages + 1,
+                            fetched = fetched,
+                            unique = unique.len()
                         ),
                     });
                 }
@@ -372,10 +384,10 @@ async fn sync(
         progress(AccountProgress {
             source: Source::Epic,
             state: AccountState::Refreshing,
-            message: format!(
-                "Validated Epic library page {} · {} owned game records staged",
-                collector.pages,
-                collector.games.len()
+            message: t!(
+                "connectors.validated_epic_library_page_owned_game",
+                pages = collector.pages,
+                games = collector.games.len()
             ),
         });
         if cursor.is_none() {

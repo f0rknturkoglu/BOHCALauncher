@@ -2,6 +2,7 @@
 //! Upstream compatibility authorized by the user on 2026-10-17. No launcher
 //! credential files, device identifiers, passwords or unrelated profiles are read.
 use anyhow::{Context, Result, ensure};
+use bohca_core::t;
 use bohca_core::{AccountFailure, NativeAccountIdentity as Identity, Source, Uuid};
 use bohca_platform_windows::{self as platform, native_auth};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -62,7 +63,7 @@ fn check_status(status: u16) -> Result<()> {
     } else {
         AccountFailure::Unavailable
     };
-    Err(anyhow::Error::new(failure).context(format!("Provider HTTP {status}")))
+    Err(anyhow::Error::new(failure).context(t!("connectors.provider_http", status = status)))
 }
 fn challenge(verifier: &str) -> String {
     const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
@@ -139,7 +140,7 @@ impl Client {
                 AccountFailure::Cancelled
             );
             tokio::select! { result = &mut future => return result.map_err(|error| {
-                let category=if error.is_timeout(){"Provider request timed out"}else if error.is_connect(){"Provider connection failed"}else{"Provider transport failed"};
+                let category=if error.is_timeout(){t!("connectors.provider_request_timed_out")}else if error.is_connect(){t!("connectors.provider_connection_failed")}else{t!("connectors.provider_transport_failed")};
                 anyhow::Error::new(AccountFailure::Unavailable).context(category)
             }), _ = tokio::time::sleep(Duration::from_millis(100)) => {} }
         }
@@ -195,7 +196,7 @@ pub fn connect(
 ) -> Result<Identity> {
     ensure!(
         matches!(source, Source::Xbox | Source::Amazon | Source::Steam) && profile.is_absolute(),
-        "Unsupported native account"
+        t!("common.unsupported_native_account")
     );
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -238,7 +239,7 @@ pub fn connect(
             if let Some(saved) = saved {
                 ensure!(
                     saved.id == identity.id,
-                    "Provider identity changed; reconnect explicitly. Previous library retained"
+                    t!("connectors.provider_identity_changed_reconnect")
                 );
             }
             ensure!(!cancel.load(Ordering::Relaxed), AccountFailure::Cancelled);
@@ -259,7 +260,10 @@ pub fn connect(
     })
 }
 fn slot(source: Source, profile: &std::path::Path) -> Result<String> {
-    ensure!(profile.is_absolute(), "Absolute session directory required");
+    ensure!(
+        profile.is_absolute(),
+        t!("connectors.absolute_session_directory_required")
+    );
     Ok(format!(
         "native_refresh_{:x}",
         Sha256::digest(
@@ -275,7 +279,7 @@ fn slot(source: Source, profile: &std::path::Path) -> Result<String> {
 pub fn disconnect(source: Source, profile: PathBuf, cancel: Arc<AtomicBool>) -> Result<()> {
     ensure!(
         matches!(source, Source::Xbox | Source::Amazon | Source::Steam),
-        "Unsupported native account"
+        t!("common.unsupported_native_account")
     );
     platform::remove_secret(&slot(source, &profile)?)?;
     native_auth::run(source, profile, None, cancel)?;
@@ -388,7 +392,7 @@ async fn xbox(
 
 async fn amazon(client: &Client, profile: PathBuf, saved: Option<&Saved>) -> Result<AmazonSession> {
     let (tokens, expected_id, serial) = if let Some(saved) = saved {
-        (client.amazon_post("https://api.amazon.com/auth/token",json!({"app_name":"AGSLauncher","app_version":"3.0.9495.3","source_token":saved.refresh,"requested_token_type":"access_token","source_token_type":"refresh_token"})).await.context("Amazon saved-session refresh failed")?,Some(saved.id.clone()),saved.serial.clone())
+        (client.amazon_post("https://api.amazon.com/auth/token",json!({"app_name":"AGSLauncher","app_version":"3.0.9495.3","source_token":saved.refresh,"requested_token_type":"access_token","source_token_type":"refresh_token"})).await.context(t!("connectors.amazon_saved_session_refresh_failed"))?,Some(saved.id.clone()),saved.serial.clone())
     } else {
         let state = nonce();
         let verifier = nonce();
@@ -427,7 +431,7 @@ async fn amazon(client: &Client, profile: PathBuf, saved: Option<&Saved>) -> Res
             Some(start.into()),
             client.cancel.clone(),
         )
-        .context("Amazon sign-in window failed")?;
+        .context(t!("connectors.amazon_sign_in_window_failed"))?;
         ensure!(
             native_auth::is_callback(Source::Amazon, &uri),
             AccountFailure::InvalidData
@@ -440,11 +444,11 @@ async fn amazon(client: &Client, profile: PathBuf, saved: Option<&Saved>) -> Res
         let code = q
             .get("openid.oa2.authorization_code")
             .ok_or(AccountFailure::Cancelled)?;
-        let response=client.amazon_post("https://api.amazon.com/auth/register",json!({"auth_data":{"use_global_authentication":false,"authorization_code":code,"code_verifier":verifier,"code_algorithm":"SHA-256","client_id":device_client,"client_domain":"DeviceLegacy"},"registration_data":{"app_name":"AGSLauncher for Windows","app_version":"1.0.0","device_model":"Windows","device_serial":serial,"device_type":AMAZON_DEVICE,"domain":"Device","os_version":"10.0.19044.0"},"requested_extensions":["customer_info","device_info"],"requested_token_type":["bearer"]})).await.context("Amazon device registration failed")?;
+        let response=client.amazon_post("https://api.amazon.com/auth/register",json!({"auth_data":{"use_global_authentication":false,"authorization_code":code,"code_verifier":verifier,"code_algorithm":"SHA-256","client_id":device_client,"client_domain":"DeviceLegacy"},"registration_data":{"app_name":"AGSLauncher for Windows","app_version":"1.0.0","device_model":"Windows","device_serial":serial,"device_type":AMAZON_DEVICE,"domain":"Device","os_version":"10.0.19044.0"},"requested_extensions":["customer_info","device_info"],"requested_token_type":["bearer"]})).await.context(t!("connectors.amazon_device_registration_failed"))?;
         (
             response
                 .pointer("/response/success/tokens/bearer")
-                .context("Amazon device registration did not return bearer credentials")?
+                .context(t!("connectors.amazon_device_registration_did_not"))?
                 .clone(),
             None,
             serial,
@@ -459,7 +463,7 @@ async fn amazon(client: &Client, profile: PathBuf, saved: Option<&Saved>) -> Res
                 .bearer_auth(&access),
         )
         .await
-        .context("Amazon account profile verification failed")?;
+        .context(t!("connectors.amazon_account_profile_verification"))?;
     let id = field(&profile, "/user_id")?;
     if let Some(expected) = expected_id {
         ensure!(expected == id, AccountFailure::InvalidData);

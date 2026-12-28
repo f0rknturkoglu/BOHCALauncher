@@ -19,6 +19,7 @@ use crate::{
     },
     worker::Command,
 };
+use bohca_core::t;
 use bohca_core::{ArtworkKind, Preset, Source};
 use gpui::{
     AnyElement, Context, FontWeight, MouseButton, MouseDownEvent, ObjectFit, ScrollStrategy,
@@ -163,10 +164,10 @@ impl BohcaApp {
         let narrowed = filtering || !self.query.is_empty();
         let found = narrowed.then(|| {
             let count = match self.filtered.len() {
-                1 if self.close_matches => "1 similar name".to_owned(),
-                n if self.close_matches && n > 0 => format!("{n} similar names"),
-                1 => "1 game".to_owned(),
-                n => format!("{n} games"),
+                1 if self.close_matches => t!("library.1_similar_name").to_owned(),
+                n if self.close_matches && n > 0 => t!("library.similar_names", n = n),
+                1 => t!("library.1_game").to_owned(),
+                n => t!("library.n_games", n = n),
             };
             div()
                 .flex_shrink_0()
@@ -185,7 +186,7 @@ impl BohcaApp {
             .when(filtering, |d| {
                 d.child(
                     btn_icon("lib-reset", theme, Icon::Close, 36.0, false)
-                        .tooltip(tip("Clear filters"))
+                        .tooltip(tip(t!("library.clear_filters")))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.filters.reset();
                             this.refilter();
@@ -201,7 +202,7 @@ impl BohcaApp {
                     36.0,
                     self.collections_open,
                 )
-                .tooltip(tip("All collections"))
+                .tooltip(tip(t!("library.all_collections")))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.collections_open = !this.collections_open;
                     cx.notify();
@@ -215,7 +216,7 @@ impl BohcaApp {
                     36.0,
                     self.library_filter_open || filtering,
                 )
-                .tooltip(tip("Filter by store, state, rating and tag"))
+                .tooltip(tip(t!("library.filter_by_store_state_rating_and")))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.library_filter_open = !this.library_filter_open;
                     cx.notify();
@@ -224,16 +225,22 @@ impl BohcaApp {
             .child(self.render_view_menu(theme, cx))
             .child(
                 btn_icon("lib-sync", theme, Icon::Refresh, 36.0, false)
-                    .tooltip(tip("Sync stores"))
+                    .tooltip(tip(t!("common.sync_stores")))
                     .on_click(cx.listener(|this, _, _, cx| this.sync_all_stores(cx))),
             )
             .child(
-                btn_standard("lib-add-game", theme, "Add", Some(Icon::Plus), false)
-                    .tooltip(tip("Add a game yourself"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.send(Command::PickExecutable(None));
-                        cx.notify();
-                    })),
+                btn_standard(
+                    "lib-add-game",
+                    theme,
+                    t!("common.add"),
+                    Some(Icon::Plus),
+                    false,
+                )
+                .tooltip(tip(t!("library.add_a_game_yourself")))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.send(Command::PickExecutable(None));
+                    cx.notify();
+                })),
             )
     }
 
@@ -244,14 +251,26 @@ impl BohcaApp {
         let menu = self.sort_menu_open.then(|| {
             let layout = segmented(theme)
                 .child(
-                    segment("lib-view-grid", theme, "Covers", Some(Icon::Grid), grid)
-                        .flex_1()
-                        .on_click(cx.listener(|this, _, _, cx| this.set_library_view(true, cx))),
+                    segment(
+                        "lib-view-grid",
+                        theme,
+                        t!("common.covers"),
+                        Some(Icon::Grid),
+                        grid,
+                    )
+                    .flex_1()
+                    .on_click(cx.listener(|this, _, _, cx| this.set_library_view(true, cx))),
                 )
                 .child(
-                    segment("lib-view-list", theme, "List", Some(Icon::List), !grid)
-                        .flex_1()
-                        .on_click(cx.listener(|this, _, _, cx| this.set_library_view(false, cx))),
+                    segment(
+                        "lib-view-list",
+                        theme,
+                        t!("library.list"),
+                        Some(Icon::List),
+                        !grid,
+                    )
+                    .flex_1()
+                    .on_click(cx.listener(|this, _, _, cx| this.set_library_view(false, cx))),
                 );
             let mut density = segmented(theme);
             for option in [
@@ -315,7 +334,7 @@ impl BohcaApp {
                         .text_size(TEXT_XS)
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.text_muted)
-                        .child("SORT BY"),
+                        .child(t!("library.sort_by")),
                 );
             for (index, option) in SortBy::ALL.into_iter().enumerate() {
                 let direction = (self.sort_by == option).then_some(if self.sort_ascending {
@@ -350,7 +369,7 @@ impl BohcaApp {
                 btn_standard(
                     "lib-view",
                     theme,
-                    "View",
+                    t!("library.view"),
                     Some(if grid { Icon::Grid } else { Icon::List }),
                     self.sort_menu_open,
                 )
@@ -379,7 +398,7 @@ impl BohcaApp {
                     div()
                         .text_size(TEXT_MD)
                         .text_color(theme.text_muted)
-                        .child("Opening your library…"),
+                        .child(t!("library.opening_your_library")),
                 )
                 .into_any_element();
         }
@@ -397,7 +416,7 @@ impl BohcaApp {
             .child(crate::ui::components::display_text(
                 32.0,
                 theme.text,
-                "Bring your games together",
+                t!("library.bring_your_games_together"),
             ))
             .child(
                 div()
@@ -405,7 +424,7 @@ impl BohcaApp {
                     .text_size(px(15.0))
                     .line_height(px(23.0))
                     .text_color(theme.text_muted)
-                    .child("Connect a store or add a game yourself. Everything you own shows up here, in one place."),
+                    .child(t!("library.connect_a_store_or_add_a")),
             )
             .child(
                 div()
@@ -414,14 +433,19 @@ impl BohcaApp {
                     .gap(SPACE_2)
                     .pt(SPACE_2)
                     .child(
-                        btn_primary("empty-setup", theme, "Connect your stores", None)
-                            .on_click(cx.listener(|this, _, _, cx| this.open_setup(cx))),
+                        btn_primary(
+                            "empty-setup",
+                            theme,
+                            t!("library.connect_your_stores"),
+                            None,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.open_setup(cx))),
                     )
                     .child(
                         btn_standard(
                             "empty-scan",
                             theme,
-                            "Find Steam games",
+                            t!("library.find_steam_games"),
                             Some(Icon::Refresh),
                             false,
                         )
@@ -431,11 +455,17 @@ impl BohcaApp {
                         })),
                     )
                     .child(
-                        btn_standard("empty-add", theme, "Add a game", Some(Icon::Plus), false)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.send(Command::PickExecutable(None));
-                                cx.notify();
-                            })),
+                        btn_standard(
+                            "empty-add",
+                            theme,
+                            t!("common.add_a_game"),
+                            Some(Icon::Plus),
+                            false,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.send(Command::PickExecutable(None));
+                            cx.notify();
+                        })),
                     ),
             )
             .into_any_element()
@@ -453,11 +483,17 @@ impl BohcaApp {
                     .text_size(TEXT_LG)
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme.text)
-                    .child("No games match"),
+                    .child(t!("library.no_games_match")),
             )
             .child(
-                btn_standard("empty-reset", theme, "Show all games", None, false)
-                    .on_click(cx.listener(|this, _, _, cx| this.reset_library_view(cx))),
+                btn_standard(
+                    "empty-reset",
+                    theme,
+                    t!("library.show_all_games"),
+                    None,
+                    false,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.reset_library_view(cx))),
             )
             .into_any_element()
     }
@@ -476,12 +512,12 @@ impl BohcaApp {
             .flex_wrap()
             .items_center()
             .gap(SPACE_1)
-            .child(filter_label(theme, "Store"))
+            .child(filter_label(theme, t!("library.store")))
             .child(
                 btn_compact(
                     "flt-src-all",
                     theme,
-                    "All",
+                    t!("common.all"),
                     None,
                     self.filters.source.is_none(),
                 )
@@ -534,7 +570,7 @@ impl BohcaApp {
             .flex_wrap()
             .items_center()
             .gap(SPACE_1)
-            .child(filter_label(theme, "State"));
+            .child(filter_label(theme, t!("library.state")));
 
         for install_opt in [
             InstallFilter::Any,
@@ -563,7 +599,7 @@ impl BohcaApp {
                 checkbox(
                     "flt-fav-only",
                     theme,
-                    "Favorites only",
+                    t!("library.favorites_only"),
                     self.filters.favorite,
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -582,7 +618,7 @@ impl BohcaApp {
                         div()
                             .text_size(px(12.5))
                             .text_color(theme.text_muted)
-                            .child("My rating ≥"),
+                            .child(t!("library.my_rating")),
                     )
                     .child(
                         btn_compact("flt-rate-dec", theme, "−", None, false).on_click(cx.listener(
@@ -616,13 +652,12 @@ impl BohcaApp {
             )
             .when(self.filters.is_active(), |d| {
                 d.child(
-                    btn_compact("flt-reset-all", theme, "Reset all", None, false).on_click(
-                        cx.listener(|this, _, _, cx| {
+                    btn_compact("flt-reset-all", theme, t!("library.reset_all"), None, false)
+                        .on_click(cx.listener(|this, _, _, cx| {
                             this.filters.reset();
                             this.refilter();
                             cx.notify();
-                        }),
-                    ),
+                        })),
                 )
             });
         panel = panel.child(controls_row);
@@ -635,12 +670,12 @@ impl BohcaApp {
                 .flex_wrap()
                 .items_center()
                 .gap(SPACE_1)
-                .child(filter_label(theme, "Tag"))
+                .child(filter_label(theme, t!("library.tag")))
                 .child(
                     btn_compact(
                         "flt-tag-all",
                         theme,
-                        "All tags",
+                        t!("library.all_tags"),
                         None,
                         self.filters.tag.is_empty(),
                     )
@@ -680,7 +715,7 @@ impl BohcaApp {
             accordion_header(
                 "flt-tags-accordion",
                 theme,
-                "Manage tags",
+                t!("library.manage_tags"),
                 self.tags_accordion_open,
             )
             .on_click(cx.listener(|this, _, _, cx| {
@@ -705,9 +740,9 @@ impl BohcaApp {
                             "flt-tag-select-mode",
                             theme,
                             if self.tag_selection_mode {
-                                "Finish selecting"
+                                t!("library.finish_selecting")
                             } else {
-                                "Select games"
+                                t!("library.select_games")
                             },
                             None,
                             self.tag_selection_mode,
@@ -725,7 +760,7 @@ impl BohcaApp {
                         btn_standard(
                             "flt-apply-bulk-tag",
                             theme,
-                            format!("Apply to {sel_count} selected games"),
+                            t!("library.apply_to_selected_games", count = sel_count),
                             None,
                             false,
                         )
@@ -750,7 +785,7 @@ impl BohcaApp {
                     accordion_header(
                         "flt-tag-rename-acc",
                         theme,
-                        "Rename or remove a library tag",
+                        t!("library.rename_or_remove_a_library_tag"),
                         self.tag_rename_open,
                     )
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -798,7 +833,7 @@ impl BohcaApp {
                                 btn_standard(
                                     "flt-tag-rename-btn",
                                     theme,
-                                    "Rename / merge",
+                                    t!("library.rename_merge"),
                                     None,
                                     false,
                                 )
@@ -823,7 +858,7 @@ impl BohcaApp {
                                 checkbox(
                                     "flt-tag-confirm-rm",
                                     theme,
-                                    "Confirm removal",
+                                    t!("library.confirm_removal"),
                                     self.tag_confirm,
                                 )
                                 .on_click(cx.listener(
@@ -838,7 +873,7 @@ impl BohcaApp {
                                     btn_danger(
                                         "flt-tag-remove-btn",
                                         theme,
-                                        "Remove from all games",
+                                        t!("library.remove_from_all_games"),
                                     )
                                     .on_click(cx.listener(
                                         |this, _, _, cx| {
@@ -1086,9 +1121,9 @@ impl BohcaApp {
                                 .child(
                                     div().text_size(TEXT_SM).text_color(theme.text_muted).child(
                                         if installed {
-                                            "Installed"
+                                            t!("common.installed")
                                         } else {
-                                            "Not installed"
+                                            t!("common.not_installed")
                                         },
                                     ),
                                 ),
@@ -1105,12 +1140,18 @@ impl BohcaApp {
                 })
                 .when(launchable, |d| {
                     d.child(
-                        btn_standard(("list-play", row), theme, "Play", Some(Icon::Play), false)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.launch_game(&play_id);
-                                cx.notify();
-                            })),
+                        btn_standard(
+                            ("list-play", row),
+                            theme,
+                            t!("common.play"),
+                            Some(Icon::Play),
+                            false,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.launch_game(&play_id);
+                            cx.notify();
+                        })),
                     )
                 })
                 .child(
@@ -1151,7 +1192,7 @@ impl BohcaApp {
         let vh: f32 = vp.height.into();
         let px_x: f32 = pos.x.into();
         let px_y: f32 = pos.y.into();
-        let clamped_x = px_x.clamp(8.0, (vw - 224.0).max(8.0));
+        let clamped_x = px_x.clamp(8.0, (vw - 246.0).max(8.0));
         let clamped_y = px_y.clamp(8.0, (vh - 180.0).max(8.0));
 
         let item = |id: &'static str, label: &'static str, icon: Icon| {
@@ -1203,34 +1244,41 @@ impl BohcaApp {
                         .absolute()
                         .left(px(clamped_x))
                         .top(px(clamped_y))
-                        .w(px(214.0))
+                        .w(px(236.0))
                         .p(px(6.0))
                         .gap(px(2.0))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .child(item("ctx-open", "Open game page", Icon::Info).on_click(
-                            cx.listener(move |this, _, _, cx| {
-                                this.context_menu = None;
-                                this.open_game_details(gid_open.clone(), cx);
-                            }),
-                        ))
+                        .child(
+                            item("ctx-open", t!("common.open_game_page"), Icon::Info).on_click(
+                                cx.listener(move |this, _, _, cx| {
+                                    this.context_menu = None;
+                                    this.open_game_details(gid_open.clone(), cx);
+                                }),
+                            ),
+                        )
                         .when(can_launch, |d| {
                             d.child(
-                                item("ctx-launch", "Launch preferred copy", Icon::Play).on_click(
-                                    cx.listener(move |this, _, _, cx| {
+                                item(
+                                    "ctx-launch",
+                                    t!("library.launch_preferred_copy"),
+                                    Icon::Play,
+                                )
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| {
                                         this.context_menu = None;
                                         this.launch_game(&gid_launch);
                                         cx.notify();
-                                    }),
-                                ),
+                                    },
+                                )),
                             )
                         })
                         .child(
                             item(
                                 "ctx-fav",
                                 if is_fav {
-                                    "Remove favorite"
+                                    t!("common.remove_favorite")
                                 } else {
-                                    "Favorite"
+                                    t!("common.favorite")
                                 },
                                 if is_fav {
                                     Icon::HeartFilled
@@ -1247,8 +1295,8 @@ impl BohcaApp {
                             )),
                         )
                         .child(
-                            item("ctx-artwork", "Search artwork", Icon::Search).on_click(
-                                cx.listener(move |this, _, _, cx| {
+                            item("ctx-artwork", t!("common.search_artwork"), Icon::Search)
+                                .on_click(cx.listener(move |this, _, _, cx| {
                                     this.context_menu = None;
                                     this.send(Command::Search {
                                         game: gid_art.clone(),
@@ -1256,8 +1304,7 @@ impl BohcaApp {
                                         kind: ArtworkKind::Grid,
                                     });
                                     cx.notify();
-                                }),
-                            ),
+                                })),
                         ),
                 ),
         )

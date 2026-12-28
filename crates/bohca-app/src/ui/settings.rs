@@ -1,3 +1,4 @@
+use crate::ui::names::{job_line, job_message, provider_name, state_name};
 use crate::{
     ui::{
         BohcaApp,
@@ -19,61 +20,55 @@ use crate::{
 use bohca_core::{
     GameAmbienceMode, SavedFilter, Source, ThemeMode, ThemePalette, TrailerAutoplayMode,
 };
+use bohca_core::{
+    i18n::{LanguageChoice, text},
+    t,
+};
 use gpui::{
     ClipboardItem, Context, FontWeight, SharedString, Window, WindowAppearance, div, img,
     prelude::*, px,
 };
 use std::{collections::HashMap, path::PathBuf};
 
+/// Each page with the name of its text.
 pub(super) const SETTINGS_TABS: [(&str, Icon); 6] = [
-    ("General", Icon::Filter),
-    ("Accounts", Icon::Connections),
-    ("Metadata & keys", Icon::Collections),
-    ("Library & storage", Icon::Library),
-    ("Background jobs", Icon::Download),
-    ("Setup", Icon::Repair),
+    ("common.general", Icon::Filter),
+    ("settings.accounts", Icon::Connections),
+    ("settings.metadata_keys", Icon::Collections),
+    ("settings.library_storage", Icon::Library),
+    ("settings.background_jobs", Icon::Download),
+    ("settings.setup", Icon::Repair),
 ];
 
 const CREDENTIAL_SLOTS: [(&str, &str, &str); 5] = [
     (
         "steamgriddb",
-        "SteamGridDB API key",
+        "settings.steamgriddb_api_key",
         "https://www.steamgriddb.com/profile/preferences/api",
     ),
     (
         "igdb_client_id",
-        "IGDB / Twitch Client ID",
+        "settings.igdb_twitch_client_id",
         "https://dev.twitch.tv/console/apps",
     ),
     (
         "igdb_token",
-        "IGDB / Twitch access token",
+        "settings.igdb_twitch_access_token",
         "https://dev.twitch.tv/docs/authentication/getting-tokens-oauth/#client-credentials-grant-flow",
     ),
     (
         "steam_key",
-        "Steam Web API key",
+        "settings.steam_web_api_key",
         "https://steamcommunity.com/dev/apikey",
     ),
     (
         "itch_key",
-        "itch.io personal API key",
+        "settings.itch_io_personal_api_key",
         "https://itch.io/user/settings/api-keys",
     ),
 ];
 
-const MARKET_PRESETS: [(&str, &str); 10] = [
-    ("US", "United States"),
-    ("GB", "United Kingdom"),
-    ("DE", "Germany"),
-    ("FR", "France"),
-    ("TR", "Turkey"),
-    ("CA", "Canada"),
-    ("AU", "Australia"),
-    ("JP", "Japan"),
-    ("BR", "Brazil"),
-    ("PL", "Poland"),
-];
+const MARKET_PRESETS: [&str; 10] = ["US", "GB", "DE", "FR", "TR", "CA", "AU", "JP", "BR", "PL"];
 
 struct SetupKeySpec {
     slot: &'static str,
@@ -102,6 +97,7 @@ impl BohcaApp {
             .gap(px(2.0));
 
         for (idx, &(label, icon)) in SETTINGS_TABS.iter().enumerate() {
+            let label = text(label);
             let active = self.settings_section == idx;
             let hover_bg = theme.glass;
             let mut item = div()
@@ -147,7 +143,7 @@ impl BohcaApp {
 
         let section_title = SETTINGS_TABS
             .get(self.settings_section)
-            .map_or("General", |&(label, _)| label);
+            .map_or(t!("common.general"), |&(label, _)| text(label));
 
         let header = page_header(theme, section_title, "");
 
@@ -210,7 +206,8 @@ impl BohcaApp {
         let progress = (step + 1) as f32 / SETUP_STEPS.len() as f32;
 
         let mut step_pills = div().flex().flex_row().flex_wrap().gap(SPACE_1);
-        for (i, title) in SETUP_STEPS.iter().enumerate() {
+        for (i, &title) in SETUP_STEPS.iter().enumerate() {
+            let title = text(title);
             step_pills = step_pills.child(
                 btn_compact(
                     ("setup-jump", i),
@@ -246,15 +243,13 @@ impl BohcaApp {
                             .text_size(px(11.0))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.warning_text)
-                            .child("SETUP WIZARD"),
+                            .child(t!("settings.setup_wizard")),
                     )
                     .child(
                         div()
                             .text_size(px(13.0))
                             .text_color(theme.text_muted)
-                            .child(
-                                "Configure accounts, metadata providers, and game scanning at your own pace.",
-                            ),
+                            .child(t!("settings.configure_accounts_metadata_providers")),
                     ),
             )
             .child(
@@ -262,11 +257,11 @@ impl BohcaApp {
                     .text_size(px(20.0))
                     .font_weight(FontWeight::BOLD)
                     .text_color(theme.text)
-                    .child(format!(
-                        "Step {} of {}: {}",
-                        step + 1,
-                        SETUP_STEPS.len(),
-                        SETUP_STEPS[step]
+                    .child(t!(
+                        "settings.step_of",
+                        step = step + 1,
+                        steps = SETUP_STEPS.len(),
+                        name = text(SETUP_STEPS[step])
                     )),
             )
             .child(progress_bar(theme, progress, 6.0))
@@ -275,55 +270,55 @@ impl BohcaApp {
         let body: gpui::Div = match step {
             0 => section_group(
                 theme,
-                "Welcome to BOHCA Launcher",
-                "All your games. One bundle. Local-first, offline-safe, and non-destructive.",
+                t!("settings.welcome_to_bohca_launcher"),
+                t!("settings.all_your_games_one_bundle_local"),
             )
             .child(
                 div()
                     .text_size(px(13.5))
                     .text_color(theme.text)
                     .child(
-                        "BOHCA keeps your library in a single local SQLite database on this PC. You can connect storefronts, add artwork/metadata keys, or skip straight to your library at any time.",
+                        t!("settings.bohca_keeps_your_library_in_a"),
                     ),
             ),
             1 => self.setup_account_step(
                 theme,
                 Source::Steam,
-                "Verify your Steam identity via OpenID or scan local Steam library folders.",
+                t!("settings.verify_your_steam_identity_via_openid"),
                 cx,
             ),
             2 => self.setup_account_step(
                 theme,
                 Source::Epic,
-                "Sign in to Epic Games inside an isolated BOHCA WebView2 session.",
+                t!("settings.sign_in_to_epic_games_inside"),
                 cx,
             ),
             3 => self.setup_account_step(
                 theme,
                 Source::Gog,
-                "Sign in to GOG Galaxy to synchronize your GOG library.",
+                t!("settings.sign_in_to_gog_galaxy_to"),
                 cx,
             ),
             4 => self
                 .setup_account_step(
                     theme,
                     Source::Xbox,
-                    "Sign in with Microsoft/Xbox to sync store licenses and Game Pass.",
+                    t!("settings.sign_in_with_microsoft_xbox_to"),
                     cx,
                 )
                 .child(self.render_market_selector(theme, "setup", cx)),
             5 => self.setup_account_step(
                 theme,
                 Source::Amazon,
-                "Sign in to Amazon Games or import your cached Amazon launcher library.",
+                t!("settings.sign_in_to_amazon_games_or"),
                 cx,
             ),
             6 => self.setup_key_step(
                 theme,
                 &SetupKeySpec {
                     slot: "steamgriddb",
-                    title: "Cover artwork (SteamGridDB)",
-                    subtitle: "SteamGridDB provides crisp covers, heroes, logos, and icons.",
+                    title: t!("settings.cover_artwork_steamgriddb"),
+                    subtitle: t!("settings.steamgriddb_provides_crisp_covers"),
                     url: "https://www.steamgriddb.com/profile/preferences/api",
                     logo_asset: Some("providers/steamgriddb.svg"),
                 },
@@ -337,8 +332,8 @@ impl BohcaApp {
                     theme,
                     &SetupKeySpec {
                         slot: "igdb_client_id",
-                        title: "Game information · Client ID (IGDB / Twitch)",
-                        subtitle: "IGDB uses your own Twitch application. Register an application, then save its Client ID.",
+                        title: t!("settings.game_information_client_id_igdb_twitch"),
+                        subtitle: t!("settings.igdb_uses_your_own_twitch_application"),
                         url: "https://dev.twitch.tv/console/apps",
                         logo_asset: Some("providers/twitch.svg"),
                     },
@@ -348,8 +343,8 @@ impl BohcaApp {
                     theme,
                     &SetupKeySpec {
                         slot: "igdb_token",
-                        title: "Game information · Access token",
-                        subtitle: "Save your Twitch app access token. Keep your Client Secret out of BOHCA.",
+                        title: t!("settings.game_information_access_token"),
+                        subtitle: t!("settings.save_your_twitch_app_access_token"),
                         url: "https://dev.twitch.tv/docs/authentication/getting-tokens-oauth/#client-credentials-grant-flow",
                         logo_asset: None,
                     },
@@ -360,8 +355,8 @@ impl BohcaApp {
                     theme,
                     &SetupKeySpec {
                         slot: "steam_key",
-                        title: "Steam account inventory",
-                        subtitle: "Steam OpenID identifies your account. Listing owned games also needs your Steam Web API key and SteamID64.",
+                        title: t!("settings.steam_account_inventory"),
+                        subtitle: t!("settings.steam_openid_identifies_your_account"),
                         url: "https://steamcommunity.com/dev/apikey",
                         logo_asset: Some("providers/steam.svg"),
                     },
@@ -385,7 +380,7 @@ impl BohcaApp {
                                 .gap(SPACE_2)
                                 .child(div().w(px(300.0)).child(self.steam_id_input.clone()))
                                 .child(
-                                    btn_standard("setup-save-steam-id", theme, "Save Steam ID", None, false)
+                                    btn_standard("setup-save-steam-id", theme, t!("settings.save_steam_id"), None, false)
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.settings.steam_id =
                                                 this.steam_id_input.read(cx).text().trim().to_string();
@@ -398,8 +393,8 @@ impl BohcaApp {
             9 => {
                 let mut discover = section_group(
                     theme,
-                    "Discover local games",
-                    "Scan local storefront folders or import installed Windows apps.",
+                    t!("settings.discover_local_games"),
+                    t!("settings.scan_local_storefront_folders_or"),
                 )
                 .child(
                     div()
@@ -408,14 +403,14 @@ impl BohcaApp {
                         .flex_wrap()
                         .gap(SPACE_2)
                         .children([
-                            (Source::Steam, "Scan Steam"),
-                            (Source::Epic, "Scan Epic"),
-                            (Source::Gog, "Scan GOG"),
-                            (Source::Amazon, "Scan Amazon"),
-                            (Source::Ubisoft, "Scan Ubisoft"),
-                            (Source::BattleNet, "Scan Battle.net"),
-                            (Source::Ea, "Scan EA App"),
-                            (Source::Rockstar, "Scan Rockstar"),
+                            (Source::Steam, t!("settings.scan_steam")),
+                            (Source::Epic, t!("settings.scan_epic")),
+                            (Source::Gog, t!("settings.scan_gog")),
+                            (Source::Amazon, t!("settings.scan_amazon")),
+                            (Source::Ubisoft, t!("settings.scan_ubisoft")),
+                            (Source::BattleNet, t!("settings.scan_battle_net")),
+                            (Source::Ea, t!("settings.scan_ea_app")),
+                            (Source::Rockstar, t!("settings.scan_rockstar")),
                         ]
                         .into_iter()
                         .map(|(src, label)| {
@@ -435,7 +430,7 @@ impl BohcaApp {
                             btn_standard(
                                 "setup-xbox-pkgs",
                                 theme,
-                                "Choose installed Windows apps",
+                                t!("common.choose_installed_windows_apps"),
                                 None,
                                 false,
                             )
@@ -449,7 +444,7 @@ impl BohcaApp {
                     checkbox(
                         "setup-sync-on-start",
                         theme,
-                        "Discover Steam installations when BOHCA starts",
+                        t!("settings.discover_steam_installations_when"),
                         self.settings.sync_on_start,
                     )
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -463,7 +458,7 @@ impl BohcaApp {
                     accordion_header(
                         "setup-itch-acc",
                         theme,
-                        "Optional: itch.io library & OAuth",
+                        t!("settings.optional_itch_io_library_oauth"),
                         self.setup_itch_open,
                     )
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -483,22 +478,18 @@ impl BohcaApp {
             }
             _ => section_group(
                 theme,
-                "Setup complete",
-                "You're ready to explore your unified game library.",
+                t!("settings.setup_complete"),
+                t!("settings.youre_ready_to_explore_your_unified"),
             )
             .child(
                 div()
                     .text_size(px(13.5))
                     .text_color(theme.text)
-                    .child(format!(
-                        "Currently tracked: {} games across {} sources.",
-                        self.data.games.len(),
-                        self.data.sources.len()
-                    )),
+                    .child(t!("settings.currently_tracked_games_across_sources", games = self.data.games.len(), sources = self.data.sources.len())),
             )
             .child(
                 div().flex().child(
-                    btn_primary("setup-open-library", theme, "Open My Library", Some(Icon::Library))
+                    btn_primary("setup-open-library", theme, t!("settings.open_my_library"), Some(Icon::Library))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.settings.setup_complete = true;
                             this.settings_section = 0;
@@ -510,7 +501,7 @@ impl BohcaApp {
             ),
         };
 
-        let next_title = SETUP_STEPS.get(step + 1).copied();
+        let next_title = SETUP_STEPS.get(step + 1).map(|title| text(title));
         let footer = div()
             .flex()
             .flex_row()
@@ -524,15 +515,19 @@ impl BohcaApp {
             .border_1()
             .border_color(theme.border)
             .child(
-                btn_standard("setup-prev", theme, "Back", Some(Icon::Back), false).when(
-                    step > 0,
-                    |b| {
-                        b.on_click(cx.listener(move |this, _, _, cx| {
-                            this.advance_setup(step.saturating_sub(1));
-                            cx.notify();
-                        }))
-                    },
-                ),
+                btn_standard(
+                    "setup-prev",
+                    theme,
+                    t!("settings.back"),
+                    Some(Icon::Back),
+                    false,
+                )
+                .when(step > 0, |b| {
+                    b.on_click(cx.listener(move |this, _, _, cx| {
+                        this.advance_setup(step.saturating_sub(1));
+                        cx.notify();
+                    }))
+                }),
             )
             .child(
                 div()
@@ -540,26 +535,31 @@ impl BohcaApp {
                     .flex_row()
                     .gap(SPACE_2)
                     .child(
-                        btn_standard("setup-skip", theme, "Skip this step", None, false).on_click(
-                            cx.listener(move |this, _, _, cx| {
-                                if step + 1 < SETUP_STEPS.len() {
-                                    this.advance_setup(step + 1);
-                                } else {
-                                    this.settings.setup_complete = true;
-                                    this.send(Command::Settings(this.settings.clone()));
-                                    this.surface = Surface::Library;
-                                }
-                                cx.notify();
-                            }),
-                        ),
+                        btn_standard(
+                            "setup-skip",
+                            theme,
+                            t!("settings.skip_this_step"),
+                            None,
+                            false,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if step + 1 < SETUP_STEPS.len() {
+                                this.advance_setup(step + 1);
+                            } else {
+                                this.settings.setup_complete = true;
+                                this.send(Command::Settings(this.settings.clone()));
+                                this.surface = Surface::Library;
+                            }
+                            cx.notify();
+                        })),
                     )
                     .child(
                         btn_primary_md(
                             "setup-next",
                             theme,
                             match next_title {
-                                Some(next) => format!("Continue to {next}"),
-                                None => "Finish Setup".into(),
+                                Some(next) => t!("settings.continue_to", next = next),
+                                None => t!("settings.finish_setup").into(),
                             },
                             Some(Icon::Forward),
                         )
@@ -687,9 +687,9 @@ impl BohcaApp {
                     .gap(SPACE_2)
                     .child(pill(
                         if saved {
-                            "Saved in Windows Credential Manager"
+                            t!("settings.saved_in_windows_credential_manager")
                         } else {
-                            "Not configured"
+                            t!("settings.not_configured")
                         },
                         if saved {
                             theme.installed_green
@@ -702,7 +702,7 @@ impl BohcaApp {
                         btn_compact(
                             SharedString::from(format!("setup-open-{slot}")),
                             theme,
-                            "Open key page",
+                            t!("settings.open_key_page"),
                             Some(Icon::External),
                             false,
                         )
@@ -714,7 +714,7 @@ impl BohcaApp {
                         btn_compact(
                             SharedString::from(format!("setup-copy-{slot}")),
                             theme,
-                            "Copy link",
+                            t!("settings.copy_link"),
                             None,
                             false,
                         )
@@ -739,7 +739,7 @@ impl BohcaApp {
                         btn_primary(
                             SharedString::from(format!("setup-save-{slot}")),
                             theme,
-                            "Save securely",
+                            t!("settings.save_securely"),
                             None,
                         )
                         .h(px(33.0))
@@ -764,7 +764,7 @@ impl BohcaApp {
                             btn_danger(
                                 SharedString::from(format!("setup-rm-{slot}")),
                                 theme,
-                                "Remove",
+                                t!("settings.remove"),
                             )
                             .on_click(cx.listener(
                                 move |this, _, _, cx| {
@@ -781,8 +781,8 @@ impl BohcaApp {
         let mut col = div().flex().flex_col().w_full().gap(SPACE_4).child(
             section_group(
                 theme,
-                "Connection health",
-                "Live verification status for accounts and metadata providers",
+                t!("common.connection_health"),
+                t!("settings.live_verification_status_for_accounts"),
             )
             .child(self.render_connection_overview(theme, true, "set-acct", cx)),
         );
@@ -823,7 +823,7 @@ impl BohcaApp {
                                 btn_compact(
                                     SharedString::from(format!("acct-src-det-{}", source.key())),
                                     theme,
-                                    "Source details",
+                                    t!("settings.source_details"),
                                     None,
                                     false,
                                 )
@@ -842,8 +842,8 @@ impl BohcaApp {
         col = col.child(
             section_group(
                 theme,
-                "Local launcher clients",
-                "Scan local installations for clients without API sign-in",
+                t!("settings.local_launcher_clients"),
+                t!("settings.scan_local_installations_for_clients"),
             )
             .child(
                 div()
@@ -863,7 +863,7 @@ impl BohcaApp {
                             btn_standard(
                                 SharedString::from(format!("acct-scan-{}", src.key())),
                                 theme,
-                                format!("Scan {}", src.name()),
+                                t!("settings.scan_source", source = src.name()),
                                 Some(Icon::Refresh),
                                 false,
                             )
@@ -879,7 +879,7 @@ impl BohcaApp {
                         btn_primary_md(
                             "acct-open-sources",
                             theme,
-                            "Open Sources & library synchronization",
+                            t!("settings.open_sources_library_synchronization"),
                             None,
                         )
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -1042,17 +1042,33 @@ impl BohcaApp {
             );
         }
 
+        let mut languages = div().flex().flex_row().flex_wrap().gap(SPACE_2);
+        for choice in LanguageChoice::ALL {
+            languages = languages.child(
+                btn_standard(
+                    ("language", choice as usize),
+                    theme,
+                    choice.label(),
+                    None,
+                    self.settings.language == choice,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| this.choose_language(choice, cx))),
+            );
+        }
+        let language = section_group(theme, t!("settings.language"), t!("settings.language_note"))
+            .child(languages);
+
         let appearance = section_group(
             theme,
-            "Appearance",
-            "Theme mode, color palette, game page ambience, and trailer behavior",
+            t!("settings.appearance"),
+            t!("settings.theme_mode_color_palette_game_page"),
         )
         .child(
             div()
                 .text_size(px(13.0))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme.text)
-                .child("Theme mode"),
+                .child(t!("settings.theme_mode")),
         )
         .child(mode_row)
         .child(
@@ -1060,7 +1076,7 @@ impl BohcaApp {
                 .text_size(px(13.0))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme.text)
-                .child("Color palette"),
+                .child(t!("settings.color_palette")),
         )
         .child(palette_grid)
         .child(
@@ -1076,13 +1092,13 @@ impl BohcaApp {
                         .text_size(px(12.5))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.text)
-                        .child("Game page ambience"),
+                        .child(t!("settings.game_page_ambience")),
                 )
                 .child(
                     div()
                         .text_size(px(11.5))
                         .text_color(theme.text_muted)
-                        .child("Tint each game page using dominant and accent colors extracted from its hero, cover, or logo"),
+                        .child(t!("settings.tint_each_game_page_using_dominant")),
                 )
                 .child(ambience_row),
         )
@@ -1099,13 +1115,13 @@ impl BohcaApp {
                         .text_size(px(12.5))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.text)
-                        .child("Embedded trailer autoplay"),
+                        .child(t!("settings.embedded_trailer_autoplay")),
                 )
                 .child(
                     div()
                         .text_size(px(11.5))
                         .text_color(theme.text_muted)
-                        .child("Control whether storefront trailers play inline automatically (always starts muted)"),
+                        .child(t!("settings.control_whether_storefront_trailers")),
                 )
                 .child(autoplay_row),
         )
@@ -1122,20 +1138,20 @@ impl BohcaApp {
                     div()
                         .text_size(px(12.5))
                         .text_color(theme.text)
-                        .child("Display refresh"),
+                        .child(t!("settings.display_refresh")),
                 )
                 .child(
                     div()
                         .text_size(px(12.0))
                         .text_color(theme.text_muted)
-                        .child("Native display vsync (GPUI)"),
+                        .child(t!("settings.native_display_vsync_gpui")),
                 ),
         )
         .child(
             checkbox(
                 "set-hide-dups",
                 theme,
-                "Hide duplicate entries by source priority (Steam → Xbox → Epic → GOG)",
+                t!("settings.hide_duplicate_entries_by_source"),
                 self.settings.hide_lower_priority_duplicates,
             )
             .on_click(cx.listener(|this, _, _, cx| {
@@ -1149,15 +1165,15 @@ impl BohcaApp {
 
         let connectivity = section_group(
             theme,
-            "Startup & connectivity",
-            "Store region, system tray behavior, startup checks, and offline mode",
+            t!("settings.startup_connectivity"),
+            t!("settings.store_region_system_tray_behavior"),
         )
         .child(self.render_market_selector(theme, "gen", cx))
         .child(
             checkbox(
                 "set-min-tray",
                 theme,
-                "Keep running beside the clock when the window is closed",
+                t!("settings.keep_running_beside_the_clock_when"),
                 self.settings.close_to_tray,
             )
             .on_click(cx.listener(|this, _, _, cx| {
@@ -1170,7 +1186,7 @@ impl BohcaApp {
             checkbox(
                 "set-autostart",
                 theme,
-                "Start with Windows, hidden beside the clock",
+                t!("settings.start_with_windows_hidden_beside_the"),
                 self.starts_with_windows,
             )
             .on_click(cx.listener(|this, _, _, cx| {
@@ -1182,7 +1198,7 @@ impl BohcaApp {
             checkbox(
                 "set-sync-start",
                 theme,
-                "Discover Steam installations when BOHCA starts",
+                t!("settings.discover_steam_installations_when"),
                 self.settings.sync_on_start,
             )
             .on_click(cx.listener(|this, _, _, cx| {
@@ -1195,7 +1211,7 @@ impl BohcaApp {
             checkbox(
                 "set-track-outside",
                 theme,
-                "Count playtime of games started outside BOHCA",
+                t!("settings.count_playtime_of_games_started"),
                 self.settings.track_outside_games,
             )
             .on_click(cx.listener(|this, _, _, cx| {
@@ -1208,7 +1224,7 @@ impl BohcaApp {
             checkbox(
                 "set-conn-start",
                 theme,
-                "Check configured provider connections on startup",
+                t!("settings.check_configured_provider_connections"),
                 self.settings.check_connections_on_start,
             )
             .on_click(cx.listener(|this, _, _, cx| {
@@ -1222,7 +1238,7 @@ impl BohcaApp {
             checkbox(
                 "set-offline",
                 theme,
-                "Offline mode (do not contact remote providers)",
+                t!("settings.offline_mode_do_not_contact_remote"),
                 self.settings.offline,
             )
             .on_click(cx.listener(|this, _, _, cx| {
@@ -1234,14 +1250,14 @@ impl BohcaApp {
 
         let care = section_group(
             theme,
-            "Automatic library care",
-            "Control background artwork, descriptions, and HowLongToBeat lookups",
+            t!("settings.automatic_library_care"),
+            t!("settings.control_background_artwork"),
         )
         .child(
             checkbox(
                 "set-auto-meta",
                 theme,
-                "Automatically download missing artwork & game information",
+                t!("settings.automatically_download_missing_artwork"),
                 self.settings.automatic_metadata,
             )
             .on_click(cx.listener(|this, _, _, cx| {
@@ -1254,7 +1270,7 @@ impl BohcaApp {
             checkbox(
                 "set-auto-hltb",
                 theme,
-                "Automatically look up HowLongToBeat completion estimates",
+                t!("settings.automatically_look_up_howlongtobeat"),
                 self.settings.automatic_hltb,
             )
             .on_click(cx.listener(|this, _, _, cx| {
@@ -1277,13 +1293,13 @@ impl BohcaApp {
                         div()
                             .text_size(px(12.5))
                             .text_color(theme.text_muted)
-                            .child("Background downloads are currently paused."),
+                            .child(t!("settings.background_downloads_are_currently")),
                     )
                     .child(
                         btn_compact(
                             "set-resume-jobs",
                             theme,
-                            "Resume background downloads",
+                            t!("settings.resume_background_downloads"),
                             None,
                             true,
                         )
@@ -1297,8 +1313,8 @@ impl BohcaApp {
 
         let steam_itch = section_group(
             theme,
-            "Steam & itch.io options",
-            "SteamID64, custom Steam library roots, and itch.io OAuth client ID",
+            t!("settings.steam_itch_io_options"),
+            t!("settings.steamid64_custom_steam_library_roots"),
         )
         .child(
             div()
@@ -1327,7 +1343,7 @@ impl BohcaApp {
                     div()
                         .text_size(px(12.5))
                         .text_color(theme.text_muted)
-                        .child("Additional Steam library folders (one absolute path per line)"),
+                        .child(t!("settings.additional_steam_library_folders_one")),
                 )
                 .child(self.steam_roots_input.clone()),
         )
@@ -1340,7 +1356,7 @@ impl BohcaApp {
                     div()
                         .text_size(px(12.5))
                         .text_color(theme.text_muted)
-                        .child("itch.io OAuth Client ID (optional)"),
+                        .child(t!("settings.itch_io_oauth_client_id_optional")),
                 )
                 .child(
                     div()
@@ -1349,9 +1365,15 @@ impl BohcaApp {
                         .child(self.itch_client_id_input.clone()),
                 ),
         )
-        .child(div().pt(SPACE_1).child(
-            btn_primary("set-save-general", theme, "Save general settings", None).on_click(
-                cx.listener(|this, _, _, cx| {
+        .child(
+            div().pt(SPACE_1).child(
+                btn_primary(
+                    "set-save-general",
+                    theme,
+                    t!("settings.save_general_settings"),
+                    None,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
                     let roots: Vec<PathBuf> = this
                         .steam_roots_input
                         .read(cx)
@@ -1378,18 +1400,19 @@ impl BohcaApp {
                         }
                         this.send(Command::Settings(this.settings.clone()));
                     } else {
-                        this.error = Some("Steam roots must be absolute paths".into());
+                        this.error = Some(t!("settings.steam_roots_must_be_absolute_paths").into());
                     }
                     cx.notify();
-                }),
+                })),
             ),
-        ));
+        );
 
         div()
             .flex()
             .flex_col()
             .w_full()
             .gap(SPACE_4)
+            .child(language)
             .child(appearance)
             .child(connectivity)
             .child(self.render_update_settings(theme, cx))
@@ -1404,7 +1427,7 @@ impl BohcaApp {
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let mut presets = div().flex().flex_row().flex_wrap().gap(SPACE_1);
-        for (code, _label) in MARKET_PRESETS {
+        for code in MARKET_PRESETS {
             let active = self.settings.store_market.eq_ignore_ascii_case(code);
             presets = presets.child(
                 btn_compact(
@@ -1432,7 +1455,7 @@ impl BohcaApp {
                 div()
                     .text_size(px(12.5))
                     .text_color(theme.text_muted)
-                    .child("Microsoft Store region (2-letter ISO code)"),
+                    .child(t!("settings.microsoft_store_region_2_letter_iso")),
             )
             .child(
                 div()
@@ -1449,6 +1472,7 @@ impl BohcaApp {
     fn render_settings_keys(&self, theme: &ThemeTokens, cx: &mut Context<Self>) -> gpui::Div {
         let mut status_list = div().flex().flex_col().gap(SPACE_2);
         for (slot, label, url) in CREDENTIAL_SLOTS {
+            let label = text(label);
             let saved = self.credentials.get(slot).copied().unwrap_or(false);
             let active_slot = self.secret_slot == slot;
             let url_open = url.to_string();
@@ -1493,7 +1517,11 @@ impl BohcaApp {
                                 )),
                             )
                             .child(pill(
-                                if saved { "Saved" } else { "Missing" },
+                                if saved {
+                                    t!("settings.saved")
+                                } else {
+                                    t!("settings.missing")
+                                },
                                 if saved {
                                     theme.installed_green
                                 } else {
@@ -1512,7 +1540,7 @@ impl BohcaApp {
                                 btn_compact(
                                     SharedString::from(format!("key-open-{slot}")),
                                     theme,
-                                    "Get key",
+                                    t!("settings.get_key"),
                                     Some(Icon::External),
                                     false,
                                 )
@@ -1527,7 +1555,7 @@ impl BohcaApp {
                                     btn_compact(
                                         SharedString::from(format!("key-check-{slot}")),
                                         theme,
-                                        "Check now",
+                                        t!("common.check_now"),
                                         None,
                                         false,
                                     )
@@ -1546,7 +1574,7 @@ impl BohcaApp {
                                     btn_danger(
                                         SharedString::from(format!("key-rm-{slot}")),
                                         theme,
-                                        "Remove",
+                                        t!("settings.remove"),
                                     )
                                     .h(px(27.0))
                                     .on_click(cx.listener(
@@ -1564,8 +1592,8 @@ impl BohcaApp {
         let selected_label = CREDENTIAL_SLOTS
             .iter()
             .find(|(s, _, _)| *s == self.secret_slot)
-            .map(|(_, l, _)| *l)
-            .unwrap_or("Credential");
+            .map(|(_, l, _)| text(l))
+            .unwrap_or(t!("settings.credential"));
 
         div()
             .flex()
@@ -1575,16 +1603,16 @@ impl BohcaApp {
             .child(
                 section_group(
                     theme,
-                    "Saved credentials (Windows Credential Manager)",
-                    "API keys and tokens are encrypted per-user in Windows Credential Manager and never logged.",
+                    t!("settings.saved_credentials_windows_credential"),
+                    t!("settings.api_keys_and_tokens_are_encrypted"),
                 )
                 .child(status_list),
             )
             .child(
                 section_group(
                     theme,
-                    format!("Update: {selected_label}"),
-                    "Click a credential row above to select which slot to update.",
+                    t!("settings.update_label", label = selected_label),
+                    t!("settings.click_a_credential_row_above_to"),
                 )
                 .child(
                     div()
@@ -1594,8 +1622,14 @@ impl BohcaApp {
                         .gap(SPACE_2)
                         .child(div().flex_1().child(self.secret_value_input.clone()))
                         .child(
-                            btn_primary("key-save-btn", theme, "Save credential", None).on_click(
-                                cx.listener(|this, _, window, cx| {
+                            btn_primary(
+                                "key-save-btn",
+                                theme,
+                                t!("settings.save_credential"),
+                                None,
+                            )
+                            .on_click(cx.listener(
+                                |this, _, window, cx| {
                                     let val =
                                         this.secret_value_input.read(cx).text().trim().to_string();
                                     if !val.is_empty() {
@@ -1607,8 +1641,8 @@ impl BohcaApp {
                                             .update(cx, |i, cx| i.clear(window, cx));
                                         cx.notify();
                                     }
-                                }),
-                            ),
+                                },
+                            )),
                         ),
                 ),
             )
@@ -1625,8 +1659,8 @@ impl BohcaApp {
         col = col.child(
             section_group(
                 theme,
-                "Paths & library portability",
-                "Locked user fields → IGDB metadata → store title. Artwork is selected separately.",
+                t!("settings.paths_library_portability"),
+                t!("settings.locked_user_fields_igdb_metadata_store"),
             )
             .child(
                 div()
@@ -1634,20 +1668,18 @@ impl BohcaApp {
                     .flex_col()
                     .gap(SPACE_1)
                     .text_size(px(12.5))
+                    .child(div().text_color(theme.text).child(t!(
+                        "settings.database",
+                        path = self.paths.database.display()
+                    )))
+                    .child(div().text_color(theme.text).child(t!(
+                        "settings.artwork_path",
+                        path = self.paths.artwork.display()
+                    )))
                     .child(
                         div()
                             .text_color(theme.text)
-                            .child(format!("Database: {}", self.paths.database.display())),
-                    )
-                    .child(
-                        div()
-                            .text_color(theme.text)
-                            .child(format!("Artwork: {}", self.paths.artwork.display())),
-                    )
-                    .child(
-                        div()
-                            .text_color(theme.text)
-                            .child(format!("Logs: {}", self.paths.logs.display())),
+                            .child(t!("settings.logs_path", path = self.paths.logs.display())),
                     ),
             )
             .child(
@@ -1657,33 +1689,49 @@ impl BohcaApp {
                     .flex_wrap()
                     .gap(SPACE_2)
                     .child(
-                        btn_standard("stor-export", theme, "Export JSON", None, false).on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.send(Command::ExportJson);
-                                cx.notify();
-                            }),
-                        ),
+                        btn_standard(
+                            "stor-export",
+                            theme,
+                            t!("settings.export_json"),
+                            None,
+                            false,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.send(Command::ExportJson);
+                            cx.notify();
+                        })),
                     )
                     .child(
-                        btn_standard("stor-import", theme, "Import JSON", None, false).on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.send(Command::ImportJson);
-                                cx.notify();
-                            }),
-                        ),
+                        btn_standard(
+                            "stor-import",
+                            theme,
+                            t!("settings.import_json"),
+                            None,
+                            false,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.send(Command::ImportJson);
+                            cx.notify();
+                        })),
                     )
                     .child(
-                        btn_standard("stor-backup", theme, "Create SQLite backup", None, false)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.send(Command::Backup);
-                                cx.notify();
-                            })),
+                        btn_standard(
+                            "stor-backup",
+                            theme,
+                            t!("settings.create_sqlite_backup"),
+                            None,
+                            false,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.send(Command::Backup);
+                            cx.notify();
+                        })),
                     )
                     .child(
                         btn_standard(
                             "stor-restore-hidden",
                             theme,
-                            "Restore hidden games",
+                            t!("settings.restore_hidden_games"),
                             None,
                             false,
                         )
@@ -1698,14 +1746,14 @@ impl BohcaApp {
         col = col.child(
             section_group(
                 theme,
-                "Restore a library",
-                "Restoring replaces the current library. BOHCA creates a recovery backup first.",
+                t!("settings.restore_a_library"),
+                t!("settings.restoring_replaces_the_current_library"),
             )
             .child(
                 checkbox(
                     "stor-restore-confirm",
                     theme,
-                    "I want to replace this library from a backup",
+                    t!("settings.i_want_to_replace_this_library"),
                     self.restore_confirm,
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -1714,15 +1762,20 @@ impl BohcaApp {
                 })),
             )
             .when(self.restore_confirm, |d| {
-                d.child(div().flex().child(
-                    btn_danger("stor-restore-btn", theme, "Choose backup to restore").on_click(
-                        cx.listener(|this, _, _, cx| {
+                d.child(
+                    div().flex().child(
+                        btn_danger(
+                            "stor-restore-btn",
+                            theme,
+                            t!("settings.choose_backup_to_restore"),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
                             this.send(Command::Restore);
                             this.restore_confirm = false;
                             cx.notify();
-                        }),
+                        })),
                     ),
-                ))
+                )
             }),
         );
 
@@ -1758,14 +1811,20 @@ impl BohcaApp {
                             ),
                     )
                     .child(
-                        btn_compact(("del-saved-view", idx), theme, "Delete view", None, false)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if idx < this.settings.saved_filters.len() {
-                                    this.settings.saved_filters.remove(idx);
-                                    this.send(Command::Settings(this.settings.clone()));
-                                    cx.notify();
-                                }
-                            })),
+                        btn_compact(
+                            ("del-saved-view", idx),
+                            theme,
+                            t!("settings.delete_view"),
+                            None,
+                            false,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if idx < this.settings.saved_filters.len() {
+                                this.settings.saved_filters.remove(idx);
+                                this.send(Command::Settings(this.settings.clone()));
+                                cx.notify();
+                            }
+                        })),
                     ),
             );
         }
@@ -1773,8 +1832,8 @@ impl BohcaApp {
         col = col.child(
             section_group(
                 theme,
-                "Saved smart views",
-                "Keep your current search and library preset together.",
+                t!("settings.saved_smart_views"),
+                t!("settings.keep_your_current_search_and_library"),
             )
             .child(
                 div()
@@ -1784,22 +1843,27 @@ impl BohcaApp {
                     .gap(SPACE_2)
                     .child(div().w(px(240.0)).child(self.filter_name_input.clone()))
                     .child(
-                        btn_standard("stor-save-view", theme, "Save current view", None, false)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                let name =
-                                    this.filter_name_input.read(cx).text().trim().to_string();
-                                if !name.is_empty() {
-                                    this.settings.saved_filters.push(SavedFilter {
-                                        name,
-                                        query: this.query.clone(),
-                                        preset: this.preset,
-                                    });
-                                    this.filter_name_input
-                                        .update(cx, |i, cx| i.clear(window, cx));
-                                    this.send(Command::Settings(this.settings.clone()));
-                                    cx.notify();
-                                }
-                            })),
+                        btn_standard(
+                            "stor-save-view",
+                            theme,
+                            t!("settings.save_current_view"),
+                            None,
+                            false,
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            let name = this.filter_name_input.read(cx).text().trim().to_string();
+                            if !name.is_empty() {
+                                this.settings.saved_filters.push(SavedFilter {
+                                    name,
+                                    query: this.query.clone(),
+                                    preset: this.preset,
+                                });
+                                this.filter_name_input
+                                    .update(cx, |i, cx| i.clear(window, cx));
+                                this.send(Command::Settings(this.settings.clone()));
+                                cx.notify();
+                            }
+                        })),
                     ),
             )
             .child(saved_views_list),
@@ -1808,8 +1872,8 @@ impl BohcaApp {
         col = col.child(
             section_group(
                 theme,
-                "Migrate from Playnite",
-                "Bring an existing Playnite library into BOHCA without touching Playnite's files.",
+                t!("settings.migrate_from_playnite"),
+                t!("settings.bring_an_existing_playnite_library"),
             )
             .child(
                 div()
@@ -1821,7 +1885,7 @@ impl BohcaApp {
                         btn_standard(
                             "stor-playnite-file",
                             theme,
-                            "Import Playnite JSON file…",
+                            t!("settings.import_playnite_json_file"),
                             None,
                             false,
                         )
@@ -1834,7 +1898,7 @@ impl BohcaApp {
                         btn_standard(
                             "stor-playnite-folder",
                             theme,
-                            "Import Playnite library folder…",
+                            t!("settings.import_playnite_library_folder"),
                             None,
                             false,
                         )
@@ -1850,8 +1914,8 @@ impl BohcaApp {
         col = col.child(
             section_group(
                 theme,
-                "Artwork cache",
-                "Selected artwork is always protected.",
+                t!("settings.artwork_cache"),
+                t!("settings.selected_artwork_is_always_protected"),
             )
             .child(
                 div()
@@ -1864,7 +1928,7 @@ impl BohcaApp {
                         div()
                             .text_size(px(13.0))
                             .text_color(theme.text)
-                            .child("Soft disk limit:"),
+                            .child(t!("settings.soft_disk_limit")),
                     )
                     .child(
                         btn_compact("cache-dec", theme, "− 256 MiB", None, false).on_click(
@@ -1894,11 +1958,17 @@ impl BohcaApp {
                         ),
                     )
                     .child(
-                        btn_standard("cache-clean", theme, "Clean unused artwork", None, false)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.send(Command::CleanCache);
-                                cx.notify();
-                            })),
+                        btn_standard(
+                            "cache-clean",
+                            theme,
+                            t!("settings.clean_unused_artwork"),
+                            None,
+                            false,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.send(Command::CleanCache);
+                            cx.notify();
+                        })),
                     ),
             )
             .when_some(self.cache_report.as_ref(), |d, report| {
@@ -1906,11 +1976,15 @@ impl BohcaApp {
                     div()
                         .text_size(px(12.5))
                         .text_color(theme.text_muted)
-                        .child(format!(
-                            "{:.1} MiB cached · {:.1} MiB protected · {} files removed",
-                            report.bytes as f64 / 1_048_576.0,
-                            report.protected_bytes as f64 / 1_048_576.0,
-                            report.removed
+                        .child(t!(
+                            "settings.mib_cached_mib_protected_files_removed",
+                            cached =
+                                bohca_core::i18n::decimal(report.bytes as f64 / 1_048_576.0, 1),
+                            kept = bohca_core::i18n::decimal(
+                                report.protected_bytes as f64 / 1_048_576.0,
+                                1
+                            ),
+                            removed = report.removed
                         )),
                 )
             }),
@@ -1935,8 +2009,8 @@ impl BohcaApp {
 
         section_group(
             theme,
-            "Background download queue",
-            "Pause, resume, retry failed tasks, or inspect individual job logs",
+            t!("settings.background_download_queue"),
+            t!("settings.pause_resume_retry_failed_tasks_or"),
         )
         .child(progress_bar(theme, frac, 8.0))
         .child(
@@ -1950,9 +2024,9 @@ impl BohcaApp {
                         "jobs-pause-toggle",
                         theme,
                         if self.settings.jobs_paused {
-                            "Resume queue"
+                            t!("settings.resume_queue")
                         } else {
-                            "Pause queue"
+                            t!("settings.pause_queue")
                         },
                         Some(if self.settings.jobs_paused {
                             Icon::Download
@@ -1967,18 +2041,23 @@ impl BohcaApp {
                     })),
                 )
                 .child(
-                    btn_standard("jobs-retry-failed", theme, "Retry failed", None, false).on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.send(Command::RetryFailed);
-                            cx.notify();
-                        }),
-                    ),
+                    btn_standard(
+                        "jobs-retry-failed",
+                        theme,
+                        t!("settings.retry_failed"),
+                        None,
+                        false,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.send(Command::RetryFailed);
+                        cx.notify();
+                    })),
                 )
                 .child(
                     btn_standard(
                         "jobs-resume-cancelled",
                         theme,
-                        "Resume cancelled",
+                        t!("settings.resume_cancelled"),
                         None,
                         false,
                     )
@@ -1988,12 +2067,11 @@ impl BohcaApp {
                     })),
                 )
                 .child(
-                    btn_danger("jobs-cancel-all", theme, "Cancel scans & jobs").on_click(
-                        cx.listener(|this, _, _, cx| {
+                    btn_danger("jobs-cancel-all", theme, t!("settings.cancel_scans_jobs"))
+                        .on_click(cx.listener(|this, _, _, cx| {
                             this.send(Command::Cancel);
                             cx.notify();
-                        }),
-                    ),
+                        })),
                 ),
         )
         .child(self.render_jobs_browser(theme, false, cx))
@@ -2014,12 +2092,12 @@ impl BohcaApp {
 
         let mut filter_row = div().flex().flex_row().flex_wrap().gap(SPACE_1);
         for (state, label) in [
-            ("failed", "Failed"),
-            ("pending", "Queued"),
-            ("running", "Downloading"),
-            ("completed", "Completed"),
-            ("cancelled", "Cancelled"),
-            ("all", "All tasks"),
+            ("failed", t!("settings.failed")),
+            ("pending", t!("settings.queued")),
+            ("running", t!("settings.downloading")),
+            ("completed", t!("settings.completed")),
+            ("cancelled", t!("settings.cancelled")),
+            ("all", t!("settings.all_tasks")),
         ] {
             let active = self.job_filter == state;
             filter_row = filter_row.child(
@@ -2083,15 +2161,17 @@ impl BohcaApp {
                 .to_string();
             let gid = job.game_id.clone();
             let job_id = job.id;
-            let details_text = format!(
-                "Job #{}\nGame: {}\nProvider: {}\nKind: {}\nState: {}\nAttempts: {}\nError: {}",
-                job.id,
-                title,
-                job.provider,
-                job.asset_kind.key(),
-                job.state,
-                job.attempts,
-                job.error.as_deref().unwrap_or("none")
+            let details_text = t!(
+                "settings.job_game_provider_kind_state_attempts",
+                id = job.id,
+                title = title,
+                provider = provider_name(&job.provider),
+                key = job.asset_kind.label(),
+                state = state_name(&job.state),
+                attempts = job.attempts,
+                error = job_message(&job)
+                    .as_deref()
+                    .unwrap_or(t!("settings.no_error"))
             );
 
             list = list.child(
@@ -2135,12 +2215,7 @@ impl BohcaApp {
                                             .truncate()
                                             .text_size(px(12.0))
                                             .text_color(theme.text_muted)
-                                            .child(format!(
-                                                "{} · {} · {}",
-                                                job.provider,
-                                                job.asset_kind.key(),
-                                                job.state
-                                            )),
+                                            .child(job_line(&job)),
                                     ),
                             )
                             .child(
@@ -2153,7 +2228,7 @@ impl BohcaApp {
                                         btn_compact(
                                             ("job-det", job_id as usize),
                                             theme,
-                                            "Details",
+                                            t!("common.details"),
                                             None,
                                             false,
                                         )
@@ -2168,7 +2243,7 @@ impl BohcaApp {
                                         btn_compact(
                                             ("job-copy", job_id as usize),
                                             theme,
-                                            "Copy",
+                                            t!("settings.copy"),
                                             None,
                                             false,
                                         )
@@ -2182,7 +2257,7 @@ impl BohcaApp {
                                     ),
                             ),
                     )
-                    .when_some(job.error.clone(), |d, err| {
+                    .when_some(job_message(&job), |d, err| {
                         d.child(
                             div()
                                 .text_size(px(11.5))
@@ -2205,7 +2280,11 @@ impl BohcaApp {
                 div()
                     .text_size(px(12.5))
                     .text_color(theme.text_muted)
-                    .child(format!("{} tasks · {failed} failed", self.data.jobs.len())),
+                    .child(t!(
+                        "settings.tasks_failed",
+                        jobs = self.data.jobs.len(),
+                        failed = failed
+                    )),
             )
             .child(filter_row)
             .child(self.job_query_input.clone())
@@ -2215,7 +2294,7 @@ impl BohcaApp {
                         btn_compact(
                             "jobs-open-full-log",
                             theme,
-                            "Full download log",
+                            t!("settings.full_download_log"),
                             None,
                             false,
                         )

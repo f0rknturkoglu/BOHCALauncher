@@ -8,6 +8,7 @@ use aws_lc_rs::{
     digest,
     signature::{ED25519, UnparsedPublicKey},
 };
+use bohca_core::t;
 use reqwest::{Client, StatusCode, redirect::Policy};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -66,13 +67,16 @@ fn version_order(version: &str) -> Option<(u64, u64, u64, bool, u64)> {
 
 pub fn from_hex(text: &str) -> Result<Vec<u8>> {
     let text = text.trim().as_bytes();
-    ensure!(text.len().is_multiple_of(2), "Incomplete hex text");
+    ensure!(
+        text.len().is_multiple_of(2),
+        t!("metadata.incomplete_hex_text")
+    );
     text.chunks(2)
         .map(|pair| {
             let digits = std::str::from_utf8(pair)?;
             ensure!(
                 pair.iter().all(u8::is_ascii_hexdigit),
-                "Unexpected character in hex text"
+                t!("metadata.unexpected_character_in_hex_text")
             );
             Ok(u8::from_str_radix(digits, 16)?)
         })
@@ -85,22 +89,23 @@ pub fn to_hex(bytes: &[u8]) -> String {
 
 /// Reads a manifest, but only if `signature` (hex) was made for exactly these bytes.
 pub fn verified(manifest: &[u8], signature: &str, public_key: &str) -> Result<Update> {
-    let key = from_hex(public_key).context("Read the update key")?;
-    let signature = from_hex(signature).context("Read the update's signature")?;
+    let key = from_hex(public_key).context(t!("metadata.read_the_update_key"))?;
+    let signature = from_hex(signature).context(t!("metadata.read_the_updates_signature"))?;
     if UnparsedPublicKey::new(&ED25519, key)
         .verify(manifest, &signature)
         .is_err()
     {
-        bail!("The update information is not signed by BOHCA");
+        bail!(t!("metadata.the_update_information_is_not_signed"));
     }
-    let update: Update = serde_json::from_slice(manifest).context("Read the update information")?;
+    let update: Update =
+        serde_json::from_slice(manifest).context(t!("metadata.read_the_update_information"))?;
     ensure!(
         version_order(&update.version).is_some(),
-        "The update has an unknown version format"
+        t!("metadata.the_update_has_an_unknown_version")
     );
     ensure!(
         (1..=MAX_INSTALLER_BYTES).contains(&update.size) && from_hex(&update.sha256)?.len() == 32,
-        "The update information is incomplete"
+        t!("metadata.the_update_information_is_incomplete")
     );
     Ok(update)
 }
@@ -134,7 +139,7 @@ impl Updates {
             if trusted && attempt.previous().len() < 5 {
                 attempt.follow()
             } else {
-                attempt.error("Unexpected redirect")
+                attempt.error(t!("metadata.unexpected_redirect"))
             }
         });
         Ok(Self {
@@ -158,10 +163,10 @@ impl Updates {
         let signature = self
             .latest("update.json.sig")
             .await?
-            .context("The update information is not signed")?;
+            .context(t!("metadata.the_update_information_is_not_signed_2"))?;
         let update = verified(
             &manifest,
-            std::str::from_utf8(&signature).context("Read the update's signature")?,
+            std::str::from_utf8(&signature).context(t!("metadata.read_the_updates_signature"))?,
             &self.public_key,
         )?;
         let newer = version_order(&update.version) > version_order(running);
@@ -198,27 +203,37 @@ impl Updates {
             .map_err(safe_http)?;
         ensure!(
             response.status().is_success(),
-            "The download server answered with HTTP {}",
-            response.status().as_u16()
+            t!(
+                "metadata.the_download_server_answered_with_http",
+                status = response.status().as_u16()
+            )
         );
-        std::fs::create_dir_all(folder).context("Create the folder for updates")?;
-        let mut file = tempfile::NamedTempFile::new_in(folder).context("Store the update")?;
+        std::fs::create_dir_all(folder).context(t!("metadata.create_the_folder_for_updates"))?;
+        let mut file =
+            tempfile::NamedTempFile::new_in(folder).context(t!("metadata.store_the_update"))?;
         let mut checksum = digest::Context::new(&digest::SHA256);
         let mut size = 0u64;
         while let Some(chunk) = response.chunk().await.map_err(safe_http)? {
             size += chunk.len() as u64;
-            ensure!(size <= update.size, "The downloaded update is too large");
+            ensure!(
+                size <= update.size,
+                t!("metadata.the_downloaded_update_is_too_large")
+            );
             checksum.update(&chunk);
-            file.write_all(&chunk).context("Store the update")?;
+            file.write_all(&chunk)
+                .context(t!("metadata.store_the_update"))?;
         }
         ensure!(
             size == update.size
                 && checksum.finish().as_ref() == from_hex(&update.sha256)?.as_slice(),
-            "The downloaded update is damaged and was deleted"
+            t!("metadata.the_downloaded_update_is_damaged_and")
         );
-        file.as_file().sync_all().context("Store the update")?;
+        file.as_file()
+            .sync_all()
+            .context(t!("metadata.store_the_update"))?;
         let path = folder.join(name);
-        file.persist(&path).context("Store the update")?;
+        file.persist(&path)
+            .context(t!("metadata.store_the_update"))?;
         Ok(path)
     }
 }

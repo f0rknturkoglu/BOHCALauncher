@@ -1,5 +1,6 @@
 use super::*;
 use bohca_core::playnite::*;
+use bohca_core::t;
 
 /// Collapse Playnite's HTML descriptions into readable plain text. Bounded and
 /// non-destructive: unknown entities are left as-is.
@@ -106,15 +107,18 @@ impl Database {
             if let (Some((a, _)), Some((b, _))) = (&existing, &source)
                 && a != b
             {
-                preview.warnings.push(format!("{}: Playnite identity conflicts with the provider copy; import will be rejected",game.name));
+                preview.warnings.push(t!(
+                    "database.playnite_identity_conflicts_with_the",
+                    name = game.name
+                ));
                 continue;
             }
             if let Some((catalog, _)) = &source {
                 let prior:Option<String>=self.conn.query_row("SELECT value FROM catalog_identity WHERE catalog_id=?1 AND field='playnite_id'",[catalog],|r|r.get(0)).optional()?;
                 if prior.is_some_and(|v| v != game.playnite_id) {
-                    preview.warnings.push(format!(
-                        "{}: provider copy has a different Playnite ID; import will be rejected",
-                        game.name
+                    preview.warnings.push(t!(
+                        "database.provider_copy_has_a_different_playnite",
+                        name = game.name
                     ));
                     continue;
                 }
@@ -139,7 +143,7 @@ impl Database {
     ) -> Result<PlayniteApplyReport> {
         ensure!(
             library.games.len() <= 100_000,
-            "Playnite import exceeds 100,000 records"
+            t!("database.playnite_import_exceeds_100_000")
         );
         let mut report = PlayniteApplyReport::default();
         let tx = self.conn.transaction()?;
@@ -148,13 +152,13 @@ impl Database {
                 !game.playnite_id.is_empty()
                     && game.playnite_id.len() <= 128
                     && !game.playnite_id.chars().any(char::is_control),
-                "Playnite record has an invalid identifier"
+                t!("database.playnite_record_has_an_invalid")
             );
             ensure!(
                 !game.name.trim().is_empty()
                     && game.name.len() <= 2048
                     && !game.name.contains('\0'),
-                "Playnite record has an invalid title"
+                t!("database.playnite_record_has_an_invalid_title")
             );
             let existing = tx
                 .query_row(
@@ -185,7 +189,7 @@ impl Database {
             {
                 ensure!(
                     existing_catalog == source_catalog,
-                    "Playnite identifier conflicts with the selected provider copy; no changes applied"
+                    t!("database.playnite_identifier_conflicts_with_the")
                 );
             }
             let (catalog, canonical, mapping) = if let Some((catalog, canonical)) = existing {
@@ -205,7 +209,7 @@ impl Database {
             let prior:Option<String>=tx.query_row("SELECT value FROM catalog_identity WHERE catalog_id=?1 AND field='playnite_id'",[&catalog],|r|r.get(0)).optional()?;
             ensure!(
                 prior.as_ref().is_none_or(|v| v == &game.playnite_id),
-                "Provider copy already has a different Playnite identifier; no changes applied"
+                t!("database.provider_copy_already_has_a_different")
             );
             if prior.is_none() {
                 tx.execute(

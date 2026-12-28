@@ -47,6 +47,7 @@ mod native {
 #[cfg(windows)]
 mod native {
     use anyhow::{Context, Result};
+    use bohca_core::t;
     use std::{
         sync::mpsc::{Receiver, RecvTimeoutError},
         time::Duration,
@@ -72,7 +73,7 @@ mod native {
                 },
             },
         },
-        core::{PCWSTR, w},
+        core::{HSTRING, PCWSTR, w},
     };
 
     const WIDTH: i32 = 300;
@@ -106,7 +107,7 @@ mod native {
             let window = CreateWindowExW(
                 WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
                 class.lpszClassName,
-                w!("BOHCA is starting"),
+                &HSTRING::from(t!("windows.bohca_is_starting")),
                 WS_POPUP,
                 (GetSystemMetrics(SM_CXSCREEN) - width) / 2,
                 (GetSystemMetrics(SM_CYSCREEN) - height) / 2,
@@ -117,7 +118,7 @@ mod native {
                 Some(instance),
                 None,
             )
-            .context("Create the launch screen")?;
+            .context(t!("windows.create_the_launch_screen"))?;
             let corners = DWMWCP_ROUNDSMALL;
             // Square corners are fine where Windows does not know this.
             let _ = DwmSetWindowAttribute(
@@ -138,7 +139,7 @@ mod native {
                     break;
                 }
             }
-            DestroyWindow(window).context("Close the launch screen")
+            DestroyWindow(window).context(t!("windows.close_the_launch_screen"))
         }
     }
 

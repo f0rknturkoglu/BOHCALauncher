@@ -9,6 +9,7 @@ use crate::{
     },
     worker::{Command, updates::State},
 };
+use bohca_core::t;
 use gpui::{AnyElement, Context, FontWeight, div, prelude::*};
 
 impl BohcaApp {
@@ -18,8 +19,8 @@ impl BohcaApp {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let label = match &self.update {
-            State::Available { version, .. } => format!("Update {version}"),
-            State::Installing(_) => "Updating…".into(),
+            State::Available { version, .. } => t!("updates.update_version", version = version),
+            State::Installing(_) => t!("updates.updating").into(),
             _ => return None,
         };
         Some(
@@ -61,14 +62,14 @@ impl BohcaApp {
     ) -> impl IntoElement {
         section_group(
             theme,
-            "Updates",
-            "BOHCA only asks GitHub for the newest version. Nothing about your library is sent",
+            t!("updates.updates"),
+            t!("updates.bohca_only_asks_github_for_the"),
         )
         .child(
             checkbox(
                 "set-updates",
                 theme,
-                "Look for a new version once a day",
+                t!("updates.look_for_a_new_version_once"),
                 self.settings.check_for_updates,
             )
             .on_click(cx.listener(|this, _, _, cx| {
@@ -89,33 +90,42 @@ impl BohcaApp {
         let running = env!("CARGO_PKG_VERSION");
         let (title, detail) = match &self.update {
             State::NotChecked => (format!("BOHCA {running}"), None),
-            State::Checking => (format!("BOHCA {running}"), Some("Looking…".to_owned())),
+            State::Checking => (
+                format!("BOHCA {running}"),
+                Some(t!("updates.looking").to_owned()),
+            ),
             State::Newest => (
                 format!("BOHCA {running}"),
-                Some("This is the newest version.".into()),
+                Some(t!("updates.this_is_the_newest_version").into()),
             ),
             State::Available {
                 version, by_setup, ..
             } => (
-                format!("BOHCA {version} is available"),
+                t!("updates.bohca_is_available", version = version),
                 Some(if *by_setup {
-                    format!("You have {running}. BOHCA closes, updates and opens again.")
+                    t!(
+                        "updates.you_have_bohca_closes_updates_and",
+                        running = running
+                    )
                 } else {
-                    format!("You have {running}. Download the new one from its page.")
+                    t!("updates.you_have_download_the_new_one", running = running)
                 }),
             ),
             State::Installing(version) => (
-                format!("Updating to BOHCA {version}"),
-                Some("BOHCA closes by itself when the download is ready.".into()),
+                t!("updates.updating_to_bohca", version = version),
+                Some(t!("updates.bohca_closes_by_itself_when_the").into()),
             ),
             State::Failed(_) => (format!("BOHCA {running}"), None),
         };
         let problem = match &self.update {
-            State::Failed(error) => Some(format!("Looking for a new version failed: {error}")),
+            State::Failed(error) => Some(t!(
+                "updates.looking_for_a_new_version_failed",
+                error = error
+            )),
             State::Available {
                 problem: Some(error),
                 ..
-            } => Some(format!("Not updated: {error}")),
+            } => Some(t!("updates.not_updated", error = error)),
             _ => None,
         };
         let buttons = div().flex().flex_row().flex_wrap().gap(SPACE_2);
@@ -128,7 +138,7 @@ impl BohcaApp {
                             btn_primary_md(
                                 (place, 1usize),
                                 theme,
-                                "Update now",
+                                t!("updates.update_now"),
                                 Some(Icon::Download),
                             )
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -138,13 +148,13 @@ impl BohcaApp {
                         )
                     })
                     .child(
-                        btn_standard((place, 2usize), theme, "What's new", None, false)
+                        btn_standard((place, 2usize), theme, t!("updates.whats_new"), None, false)
                             .on_click(move |_, _, cx| cx.open_url(&page)),
                     )
             }
             State::Checking | State::Installing(_) => buttons,
             _ => buttons.child(
-                btn_standard((place, 3usize), theme, "Check now", None, false)
+                btn_standard((place, 3usize), theme, t!("common.check_now"), None, false)
                     .when(self.settings.offline, |b| b.opacity(0.45))
                     .on_click(cx.listener(|this, _, _, cx| {
                         if !this.settings.offline {

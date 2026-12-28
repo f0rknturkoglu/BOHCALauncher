@@ -249,6 +249,14 @@ removes only the backup.
 Not covered: saves in the Windows registry (the tab says so when a game uses them), saves
 that exist only online, and automatic backups.
 
+## Language
+
+BOHCA speaks English and Turkish. It follows the language of Windows until you choose one
+under **Settings → General → Language**, or press **Ctrl+K** and type `language` or `dil`.
+The change shows at once. Names, descriptions, genres and dates from the stores stay in the
+language they arrive in. Log files and the command line options are always in English. In
+Turkish, the palette also finds pages and actions by their English names.
+
 ## Tray and starting with Windows
 
 Closing the window leaves BOHCA running beside the clock. Click its icon to open it, or

@@ -1,5 +1,6 @@
 //! Bounded native account inventories, staged completely before database writes.
 use super::*;
+use bohca_core::t;
 mod catalog;
 use anyhow::Context;
 use bohca_core::{
@@ -18,11 +19,11 @@ pub fn sync(
 ) -> Result<ConnectedInventory> {
     ensure!(
         matches!(source, Source::Amazon | Source::Xbox) && profile.is_absolute(),
-        "Unsupported inventory source"
+        t!("connectors.unsupported_inventory_source")
     );
     ensure!(
         market.len() == 2 && market.bytes().all(|b| b.is_ascii_uppercase()),
-        "Choose a two-letter Store market"
+        t!("connectors.choose_a_two_letter_store_market")
     );
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -57,7 +58,7 @@ fn make_inventory(
     validate(&identity)?;
     ensure!(
         (!games.is_empty() || source == Source::Xbox) && games.len() <= 100_000,
-        "No positively verified games returned; previous library retained"
+        t!("connectors.no_positively_verified_games_returned")
     );
     let identities = games
         .iter()
@@ -183,7 +184,7 @@ impl AmazonCollector {
             if let Some(previous) = self.games.get(&id) {
                 ensure!(
                     previous.title == candidate.title,
-                    "Conflicting Amazon products across pages"
+                    t!("connectors.conflicting_amazon_products_across")
                 );
             }
             self.games.insert(id, candidate);
@@ -197,7 +198,7 @@ impl AmazonCollector {
         if let Some(next) = &next {
             ensure!(
                 self.cursors.insert(next.clone()),
-                "Repeated Amazon continuation; previous library retained"
+                t!("connectors.repeated_amazon_continuation_previous")
             );
         }
         Ok(next)
@@ -221,10 +222,10 @@ async fn amazon_library(
     };
     let session = amazon(client, profile, saved.as_ref())
         .await
-        .context("Amazon account connection failed")?;
+        .context(t!("connectors.amazon_account_connection_failed"))?;
     ensure!(
         !session.serial.is_empty(),
-        "Reconnect Amazon once to enable live library sync for this BOHCA session"
+        t!("connectors.reconnect_amazon_once_to_enable_live")
     );
     validate(&session.identity)?;
     // Persist the verified rotation before a later library/network failure.
@@ -241,11 +242,11 @@ async fn amazon_library(
     let mut cursor = None::<String>;
     loop {
         let body = json!({"Operation":"GetEntitlements","clientId":"Sonic","syncPoint":null,"nextToken":cursor,"maxResults":50,"productIdFilter":null,"keyId":"d5dc8b8b-86c8-4fc4-ae93-18c0def5314d","hardwareHash":hardware});
-        let value:Value=client.json(client.http.post("https://gaming.amazon.com/api/distribution/entitlements").header(reqwest::header::USER_AGENT,AMAZON_LIBRARY_AGENT).header("UserAgent",AMAZON_LIBRARY_AGENT).header("Content-Type","application/json").header("Content-Encoding","amz-1.0").header("X-Amz-Target","com.amazon.animusdistributionservice.entitlement.AnimusEntitlementsService.GetEntitlements").header("x-amzn-token",&session.access).body(serde_json::to_vec(&body)?)).await.with_context(||format!("Amazon live library request failed on page {}",collector.pages+1))?;
+        let value:Value=client.json(client.http.post("https://gaming.amazon.com/api/distribution/entitlements").header(reqwest::header::USER_AGENT,AMAZON_LIBRARY_AGENT).header("UserAgent",AMAZON_LIBRARY_AGENT).header("Content-Type","application/json").header("Content-Encoding","amz-1.0").header("X-Amz-Target","com.amazon.animusdistributionservice.entitlement.AnimusEntitlementsService.GetEntitlements").header("x-amzn-token",&session.access).body(serde_json::to_vec(&body)?)).await.with_context(||t!("connectors.amazon_live_library_request_failed_on", pages = collector.pages+1))?;
         cursor = collector.page(&value).with_context(|| {
-            format!(
-                "Amazon live library validation failed on page {}",
-                collector.pages
+            t!(
+                "connectors.amazon_live_library_validation_failed",
+                pages = collector.pages
             )
         })?;
         if cursor.is_none() {
@@ -260,7 +261,7 @@ async fn amazon_library(
                 .bearer_auth(&session.access),
         )
         .await
-        .context("Amazon final account verification failed")?;
+        .context(t!("connectors.amazon_final_account_verification"))?;
     ensure!(
         field(&after, "/user_id")? == session.identity.id,
         AccountFailure::InvalidData
@@ -277,7 +278,7 @@ async fn amazon_library(
 fn fragment(uri: &str, expected_state: &str) -> Result<BTreeMap<String, String>> {
     ensure!(
         native_auth::is_callback(Source::Xbox, uri),
-        "Microsoft sign-in returned an unexpected callback address"
+        t!("connectors.microsoft_sign_in_returned_an")
     );
     let uri = Url::parse(uri).map_err(|_| AccountFailure::InvalidData)?;
     // Live adds locale/version metadata to its registered desktop return,
@@ -291,40 +292,40 @@ fn fragment(uri: &str, expected_state: &str) -> Result<BTreeMap<String, String>>
                 && value.len() <= 10
                 && value.bytes().all(|b| b.is_ascii_digit())
                 && query_fields.insert(key.into_owned()),
-            "Microsoft sign-in callback contains unexpected or repeated query parameters"
+            t!("connectors.microsoft_sign_in_callback_contains")
         );
     }
     let mut fields = BTreeMap::new();
     for (k, v) in url::form_urlencoded::parse(
         uri.fragment()
-            .context("Microsoft sign-in callback has no OAuth response fragment")?
+            .context(t!("connectors.microsoft_sign_in_callback_has_no"))?
             .as_bytes(),
     ) {
         ensure!(
             fields.insert(k.into_owned(), v.into_owned()).is_none(),
-            "Microsoft sign-in callback repeats an OAuth response field"
+            t!("connectors.microsoft_sign_in_callback_repeats_an")
         );
     }
     if let Some(error) = fields.get("error") {
         // Fixed categories only: error_description can contain private data.
         let category = match error.as_str() {
-            "access_denied" => "access denied",
-            "invalid_scope" => "requested Store scope rejected",
-            "invalid_request" => "sign-in request rejected",
-            "unauthorized_client" => "Store client not authorized",
+            "access_denied" => t!("connectors.access_denied"),
+            "invalid_scope" => t!("connectors.requested_store_scope_rejected"),
+            "invalid_request" => t!("connectors.sign_in_request_rejected"),
+            "unauthorized_client" => t!("connectors.store_client_not_authorized"),
             "server_error" | "temporarily_unavailable" => {
-                "Microsoft sign-in temporarily unavailable"
+                t!("connectors.microsoft_sign_in_temporarily")
             }
-            _ => "provider rejected sign-in",
+            _ => t!("connectors.provider_rejected_sign_in"),
         };
         return Err(anyhow::Error::new(AccountFailure::Expired).context(category));
     }
     let returned_state = fields
         .get("state")
-        .context("Microsoft sign-in callback did not return the requested state")?;
+        .context(t!("connectors.microsoft_sign_in_callback_did_not"))?;
     ensure!(
         returned_state == expected_state,
-        "Microsoft sign-in callback state does not match this operation"
+        t!("connectors.microsoft_sign_in_callback_state_does")
     );
     Ok(fields)
 }
@@ -388,12 +389,17 @@ fn parse_store_page(value: Value) -> Result<StorePage> {
         json_type(value.get("continuationToken")),
         json_type(value.get("ContinuationToken"))
     );
-    let page:StorePage=serde_json::from_value(value).map_err(|_|anyhow::anyhow!("Xbox Store collection response has an unsupported schema ({shape}); previous library retained"))?;
+    let page: StorePage = serde_json::from_value(value).map_err(|_| {
+        anyhow::anyhow!(t!(
+            "connectors.xbox_store_collection_response_has_an",
+            shape = shape
+        ))
+    })?;
     ensure!(
         page.continuation_token
             .as_ref()
             .is_none_or(|v| v.len() <= 8192),
-        "Xbox Store continuation exceeds the supported limit"
+        t!("connectors.xbox_store_continuation_exceeds_the")
     );
     Ok(page)
 }
@@ -402,7 +408,7 @@ fn parse_store_item(value: Value) -> Result<StoreItem> {
         ("productId", "ProductId"),
         ("productKind", "ProductKind"),
         ("productType", "ProductType"),
-        ("status", "Status"),
+        ("status", t!("common.status")),
         ("ownershipType", "OwnershipType"),
         ("startDate", "StartDate"),
         ("endDate", "EndDate"),
@@ -422,13 +428,14 @@ fn parse_store_item(value: Value) -> Result<StoreItem> {
         .collect::<Vec<_>>()
         .join(", ");
     let item: StoreItem = serde_json::from_value(value).map_err(|_| {
-        anyhow::anyhow!(
-            "Xbox Store license row has an unsupported schema ({shape}); previous library retained"
-        )
+        anyhow::anyhow!(t!(
+            "connectors.xbox_store_license_row_has_an",
+            shape = shape
+        ))
     })?;
     ensure!(
         store_id(&item.product_id),
-        "Xbox Store license productId is not a supported 12-character Store ID; previous library retained"
+        t!("connectors.xbox_store_license_productid_is_not")
     );
     Ok(item)
 }
@@ -439,10 +446,10 @@ impl StoreItem {
                 .ownership_type
                 .eq_ignore_ascii_case("OwnedByBeneficiary")
             && timestamp(&self.start_date)
-                .context("Xbox Store license startDate is not a supported timestamp")?
+                .context(t!("connectors.xbox_store_license_startdate_is_not"))?
                 <= at
             && timestamp(&self.end_date)
-                .context("Xbox Store license endDate is not a supported timestamp")?
+                .context(t!("connectors.xbox_store_license_enddate_is_not"))?
                 > at)
     }
     fn perpetual(&self, at: i64) -> Result<bool> {
@@ -482,22 +489,20 @@ async fn xbox_library(
         Some(start.into()),
         client.cancel.clone(),
     )?;
-    let auth = fragment(&uri, &state).context("Xbox sign-in callback validation failed")?;
+    let auth = fragment(&uri, &state).context(t!("connectors.xbox_sign_in_callback_validation"))?;
     let ticket = auth
         .get("access_token")
         .filter(|s| !s.is_empty() && s.len() <= 16384 && !s.chars().any(char::is_control))
-        .context("Xbox sign-in did not return a valid Store access ticket")?;
+        .context(t!("connectors.xbox_sign_in_did_not_return"))?;
     let id = auth
         .get("user_id")
-        .ok_or_else(|| {
-            anyhow::anyhow!("Store sign-in did not identify the account; previous library retained")
-        })?
+        .ok_or_else(|| anyhow::anyhow!(t!("connectors.store_sign_in_did_not_identify")))?
         .clone();
     let identity = Identity {
         label: format!("Microsoft Store {id}"),
         id,
     };
-    validate(&identity).context("Xbox sign-in returned an unsupported account identifier")?;
+    validate(&identity).context(t!("connectors.xbox_sign_in_returned_an_unsupported"))?;
     let mut items = Vec::<StoreItem>::new();
     let mut cursors = HashSet::new();
     let mut continuation = None::<String>;
@@ -505,9 +510,9 @@ async fn xbox_library(
     loop {
         pages += 1;
         ensure!(pages <= 100, AccountFailure::InvalidData);
-        let value=client.post("https://collections.mp.microsoft.com/v7.0/collections/query",json!({"maxPageSize":100,"market":market,"productTypes":["Game","Durable","Application","Pass"],"continuationToken":continuation,"beneficiaries":[{"identitytype":"msa","identityValue":ticket,"localTicketReference":"1"}]})).await.with_context(||format!("Xbox Store collection request failed on page {pages}"))?;
+        let value=client.post("https://collections.mp.microsoft.com/v7.0/collections/query",json!({"maxPageSize":100,"market":market,"productTypes":["Game","Durable","Application","Pass"],"continuationToken":continuation,"beneficiaries":[{"identitytype":"msa","identityValue":ticket,"localTicketReference":"1"}]})).await.with_context(||t!("connectors.xbox_store_collection_request_failed", pages = pages))?;
         let page = parse_store_page(value)
-            .with_context(|| format!("Xbox Store collection page {pages}"))?;
+            .with_context(|| t!("connectors.xbox_store_collection_page", pages = pages))?;
         let rows = page.items;
         ensure!(
             rows.len() <= 1000 && items.len() + rows.len() <= 100_000,
@@ -515,13 +520,20 @@ async fn xbox_library(
         );
         for (index, row) in rows.into_iter().enumerate() {
             let item = parse_store_item(row).with_context(|| {
-                format!("Xbox Store collection page {pages}, row {}", index + 1)
+                t!(
+                    "connectors.xbox_store_collection_page_row",
+                    pages = pages,
+                    index = index + 1
+                )
             })?;
             items.push(item);
         }
         continuation = page.continuation_token.filter(|v| !v.is_empty());
         if let Some(next) = &continuation {
-            ensure!(cursors.insert(next.clone()), "Repeated Store continuation");
+            ensure!(
+                cursors.insert(next.clone()),
+                t!("connectors.repeated_store_continuation")
+            );
         } else {
             break;
         }
@@ -558,26 +570,26 @@ async fn xbox_library(
                     ]),
             )
             .await
-            .context("Xbox Game Pass PC catalog request failed")?;
+            .context(t!("connectors.xbox_game_pass_pc_catalog_request"))?;
         ensure!(
             rows.first()
                 .and_then(|v| v.get("siglId"))
                 .and_then(Value::as_str)
                 == Some("fdd9e2a7-0fee-49f6-ad69-4354098401ff")
                 && rows.len() <= 5000,
-            "Xbox Game Pass PC catalog metadata is missing or does not match the requested catalog; previous library retained"
+            t!("connectors.xbox_game_pass_pc_catalog_metadata")
         );
         for row in rows.into_iter().skip(1) {
             let id =
-                field(&row, "/id").context("Xbox Game Pass PC catalog entry has no product ID")?;
+                field(&row, "/id").context(t!("connectors.xbox_game_pass_pc_catalog_entry"))?;
             ensure!(
                 store_id(&id) && subscriptions.insert(id),
-                "Xbox Game Pass PC catalog contains invalid or duplicate product IDs; previous library retained"
+                t!("connectors.xbox_game_pass_pc_catalog_contains")
             );
         }
         ensure!(
             !subscriptions.is_empty(),
-            "Xbox Game Pass PC catalog is empty; previous library retained"
+            t!("connectors.xbox_game_pass_pc_catalog_is")
         );
     }
     let mut ids: Vec<_> = owned.union(&subscriptions).cloned().collect();
@@ -586,7 +598,12 @@ async fn xbox_library(
     for (batch_number, batch) in ids.chunks(20).enumerate() {
         let response = catalog::fetch(client, market, batch)
             .await
-            .with_context(|| format!("Xbox Store catalog batch {}", batch_number + 1))?;
+            .with_context(|| {
+                t!(
+                    "connectors.xbox_store_catalog_batch",
+                    batch_number = batch_number + 1
+                )
+            })?;
         resolved.accept(batch, &response)?;
         // A batch can omit individual, otherwise resolvable products. Retry
         // only those IDs once in the same market; never fabricate a title or
@@ -595,7 +612,7 @@ async fn xbox_library(
             let single = vec![id];
             let response = catalog::fetch(client, market, &single)
                 .await
-                .context("Xbox Store missing-product retry")?;
+                .context(t!("connectors.xbox_store_missing_product_retry"))?;
             resolved.accept(&single, &response)?;
         }
     }
@@ -625,13 +642,17 @@ async fn xbox_library(
     }
     ensure!(
         !games.is_empty() || unresolved == 0,
-        "Xbox account verified, but none of the requested game titles could be resolved for this Store region; previous library retained"
+        t!("connectors.xbox_account_verified_but_none_of")
     );
-    let mut warnings = vec![format!(
-        "Store coverage: direct perpetual Full licenses; {excluded} non-game products excluded. PC Game Pass/Ultimate access is a time-bounded catalog observation, not ownership. Other subscription tiers, sharing, console-only catalogs and EA/Ubisoft client licensing are not inferred."
+    let mut warnings = vec![t!(
+        "connectors.store_coverage_direct_perpetual_full",
+        excluded = excluded
     )];
     if unresolved > 0 {
-        warnings.push(format!("Xbox catalog coverage is partial: {unresolved} products were omitted or have no localized title after individual retry. Resolved games imported; previous ownership and subscription observations retained. Retry later or check the Microsoft Store region."));
+        warnings.push(t!(
+            "connectors.xbox_catalog_coverage_is_partial",
+            unresolved = unresolved
+        ));
     }
     let mut result = make_inventory(Source::Xbox, identity, games, pages, warnings)?;
     result.complete = unresolved == 0;

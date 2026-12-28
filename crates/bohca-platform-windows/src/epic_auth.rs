@@ -1,6 +1,7 @@
 //! BOHCA-owned OAuth surface. Codes never enter a console, URL log or database.
 use crate::gog_webview::{Apartment, Controller, Environment};
 use anyhow::{Context, Result, ensure};
+use bohca_core::t;
 use bohca_core::{AccountFailure, AccountProgress, AccountState, Source};
 use sha2::{Digest, Sha256};
 use std::{
@@ -19,7 +20,7 @@ const CODE_SCRIPT: &str = r#"(()=>{try{const t=document.body.innerText;if(t.leng
 fn slot(profile: &Path) -> Result<String> {
     ensure!(
         profile.is_absolute(),
-        "Absolute BOHCA Epic profile required"
+        t!("common.absolute_bohca_epic_profile_required")
     );
     let normalized = profile.to_string_lossy().replace('/', "\\").to_lowercase();
     Ok(format!(
@@ -84,8 +85,8 @@ pub fn sign_in(profile: PathBuf, cancel: Arc<AtomicBool>, progress: Progress) ->
         .name("bohca-epic-auth".into())
         .spawn(move || surface(profile, cancel, progress, false))?
         .join()
-        .map_err(|_| anyhow::anyhow!("Epic authentication thread stopped"))?
-        .context("Epic authorization did not return a code")
+        .map_err(|_| anyhow::anyhow!(t!("windows.epic_authentication_thread_stopped")))?
+        .context(t!("windows.epic_authorization_did_not_return_a"))
 }
 pub fn clear(profile: PathBuf, cancel: Arc<AtomicBool>) -> Result<()> {
     clear_refresh(&profile)?;
@@ -96,7 +97,7 @@ pub fn clear(profile: PathBuf, cancel: Arc<AtomicBool>) -> Result<()> {
         .name("bohca-epic-clear".into())
         .spawn(move || surface(profile, cancel, Arc::new(|_| {}), true))?
         .join()
-        .map_err(|_| anyhow::anyhow!("Epic session cleanup thread stopped"))??;
+        .map_err(|_| anyhow::anyhow!(t!("windows.epic_session_cleanup_thread_stopped")))??;
     Ok(())
 }
 fn surface(
@@ -107,18 +108,18 @@ fn surface(
 ) -> Result<String> {
     ensure!(
         profile.is_absolute(),
-        "Absolute BOHCA Epic profile required"
+        t!("common.absolute_bohca_epic_profile_required")
     );
     ensure!(!cancel.load(Ordering::Relaxed), AccountFailure::Cancelled);
     std::fs::create_dir_all(&profile)?;
     let _apartment = Apartment::new()?;
     let environment = Environment::create(&profile.to_string_lossy(), &cancel)
-        .context("Epic sign-in requires Microsoft WebView2 Evergreen Runtime")?;
+        .context(t!("windows.epic_sign_in_requires_microsoft"))?;
     let closed = Rc::new(Cell::new(false));
     let closing = closed.clone();
     let resize = Rc::new(RefCell::new(None::<Rc<Controller>>));
     let resizing = resize.clone();
-    let window = Window::new("BOHCA — Epic account sign-in")
+    let window = Window::new(t!("windows.bohca_epic_account_sign_in"))
         .size(1000, 760)
         .on_message(move |_, message, _, _| {
             if message == 0x10 {
@@ -161,27 +162,75 @@ fn surface(
     let web = browser.clone();
     let popup_result = result.clone();
     let popup_browser = browser.clone();
-    let registrations=vec![
-        browser.on_navigation_starting(move|args|{
-            let uri=args.uri();
-            if url::Url::parse(&uri).is_ok_and(|u|u.scheme()=="https"&&u.host_str()==Some("localhost")&&u.path()=="/launcher/authorized"&&u.username().is_empty()&&u.password().is_none()&&u.port().is_none_or(|p|p==443)){
-                let _=args.set_cancel(true);
-                let code=url::Url::parse(&uri).ok().and_then(|u|u.query_pairs().find(|(k,_)|k=="code").map(|(_,v)|v.into_owned())).filter(|v|valid_code(v));
-                *nav_result.borrow_mut()=Some(code.ok_or_else(||AccountFailure::InvalidData.into()));
-            }else if !allowed_navigation(&uri){let _=args.set_cancel(true);*nav_result.borrow_mut()=Some(Err(anyhow::anyhow!("Epic sign-in redirect is unsupported. Use Epic email sign-in; this external identity provider is not verified.")));}
+    let registrations = vec![
+        browser.on_navigation_starting(move |args| {
+            let uri = args.uri();
+            if url::Url::parse(&uri).is_ok_and(|u| {
+                u.scheme() == "https"
+                    && u.host_str() == Some("localhost")
+                    && u.path() == "/launcher/authorized"
+                    && u.username().is_empty()
+                    && u.password().is_none()
+                    && u.port().is_none_or(|p| p == 443)
+            }) {
+                let _ = args.set_cancel(true);
+                let code = url::Url::parse(&uri)
+                    .ok()
+                    .and_then(|u| {
+                        u.query_pairs()
+                            .find(|(k, _)| k == "code")
+                            .map(|(_, v)| v.into_owned())
+                    })
+                    .filter(|v| valid_code(v));
+                *nav_result.borrow_mut() =
+                    Some(code.ok_or_else(|| AccountFailure::InvalidData.into()));
+            } else if !allowed_navigation(&uri) {
+                let _ = args.set_cancel(true);
+                *nav_result.borrow_mut() = Some(Err(anyhow::anyhow!(t!(
+                    "windows.epic_sign_in_redirect_is_unsupported"
+                ))));
+            }
         })?,
-        browser.on_new_window_requested(move|args|{
-            let _=args.set_handled(true);
-            let uri=args.uri();
-            if allowed_navigation(&uri){
-                if popup_browser.navigate(&uri).is_err(){*popup_result.borrow_mut()=Some(Err(AccountFailure::Unavailable.into()));}
-            }else{*popup_result.borrow_mut()=Some(Err(anyhow::anyhow!("Epic sign-in popup is unsupported. Use Epic email sign-in; this external identity provider has not been verified.")));}
-        })?,browser.block_downloads()?,browser.on_permission_requested(|args|{let _=args.deny();})?,
-        browser.on_navigation_completed(move|args|{
-            if complete_result.borrow().is_some() || !code_page(&web.source()){return;}
-            if !args.is_success() || matches!(args.status(),401|403|429|503){*complete_result.borrow_mut()=Some(Err(AccountFailure::Unavailable.into()));return;}
-            let done=complete_result.clone();let failed=complete_result.clone();
-            if web.execute_script(CODE_SCRIPT,move|json|{let parsed=json.ok().and_then(|j|serde_json::from_str::<Option<String>>(&j).ok()).flatten().filter(|v|valid_code(v));*done.borrow_mut()=Some(parsed.ok_or_else(||AccountFailure::Expired.into()));}).is_err(){*failed.borrow_mut()=Some(Err(AccountFailure::Unavailable.into()));}
+        browser.on_new_window_requested(move |args| {
+            let _ = args.set_handled(true);
+            let uri = args.uri();
+            if allowed_navigation(&uri) {
+                if popup_browser.navigate(&uri).is_err() {
+                    *popup_result.borrow_mut() = Some(Err(AccountFailure::Unavailable.into()));
+                }
+            } else {
+                *popup_result.borrow_mut() = Some(Err(anyhow::anyhow!(t!(
+                    "windows.epic_sign_in_popup_is_unsupported"
+                ))));
+            }
+        })?,
+        browser.block_downloads()?,
+        browser.on_permission_requested(|args| {
+            let _ = args.deny();
+        })?,
+        browser.on_navigation_completed(move |args| {
+            if complete_result.borrow().is_some() || !code_page(&web.source()) {
+                return;
+            }
+            if !args.is_success() || matches!(args.status(), 401 | 403 | 429 | 503) {
+                *complete_result.borrow_mut() = Some(Err(AccountFailure::Unavailable.into()));
+                return;
+            }
+            let done = complete_result.clone();
+            let failed = complete_result.clone();
+            if web
+                .execute_script(CODE_SCRIPT, move |json| {
+                    let parsed = json
+                        .ok()
+                        .and_then(|j| serde_json::from_str::<Option<String>>(&j).ok())
+                        .flatten()
+                        .filter(|v| valid_code(v));
+                    *done.borrow_mut() = Some(parsed.ok_or_else(|| AccountFailure::Expired.into()));
+                })
+                .is_err()
+            {
+                *failed.borrow_mut() = Some(Err(AccountFailure::Unavailable.into()));
+            }
         })?,
     ];
     if !clear {
@@ -192,7 +241,11 @@ fn surface(
         login
             .query_pairs_mut()
             .append_pair("redirectUrl", &redirect);
-        progress(AccountProgress{source:Source::Epic,state:AccountState::NeedsUserAction,message:"Sign in on Epic's official page. BOHCA receives the authorization response automatically; no copied code or console input is needed. Closing cancels.".into()});
+        progress(AccountProgress {
+            source: Source::Epic,
+            state: AccountState::NeedsUserAction,
+            message: t!("windows.sign_in_on_epics_official_page").into(),
+        });
         browser.navigate(login.as_str())?;
     }
     let deadline = Instant::now() + Duration::from_secs(if clear { 30 } else { 600 });

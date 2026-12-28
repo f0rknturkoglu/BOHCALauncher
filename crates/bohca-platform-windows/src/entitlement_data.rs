@@ -1,6 +1,7 @@
 //! DPAPI boundary for Amazon's game_entitlements.value only. No login/token
 //! store is accessed. Native allocation is cleared and freed exactly once.
 use anyhow::{Context, Result, ensure};
+use bohca_core::t;
 use windows::Win32::{
     Foundation::{HLOCAL, LocalFree},
     Security::Cryptography::{CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptUnprotectData},
@@ -10,7 +11,7 @@ impl OwnedBlob {
     fn bytes(&self) -> Result<&[u8]> {
         ensure!(
             !self.0.pbData.is_null() && (1..=1024 * 1024).contains(&self.0.cbData),
-            "Unexpected protected game-metadata size"
+            t!("windows.unexpected_protected_game_metadata")
         );
         // SAFETY: DPAPI allocated cbData bytes and the guard retains ownership.
         Ok(unsafe { std::slice::from_raw_parts(self.0.pbData, self.0.cbData as usize) })
@@ -33,7 +34,7 @@ impl Drop for OwnedBlob {
 pub fn unprotect_amazon_entitlement(data: &[u8]) -> Result<Vec<u8>> {
     ensure!(
         (20..=1024 * 1024).contains(&data.len()),
-        "Invalid protected game-metadata size"
+        t!("windows.invalid_protected_game_metadata_size")
     );
     let input = CRYPT_INTEGER_BLOB {
         cbData: data.len() as u32,
@@ -54,7 +55,7 @@ pub fn unprotect_amazon_entitlement(data: &[u8]) -> Result<Vec<u8>> {
             &mut output,
         )
     }
-    .context("Cannot read cached game metadata for this Windows user; no login was attempted")?;
+    .context(t!("windows.cannot_read_cached_game_metadata_for"))?;
     let owned = OwnedBlob(output);
     Ok(owned.bytes()?.to_vec())
 }

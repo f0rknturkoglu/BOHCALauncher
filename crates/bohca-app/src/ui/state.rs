@@ -1,4 +1,5 @@
 use crate::worker::LibraryData;
+use bohca_core::t;
 use bohca_core::{
     ArtworkCandidate, ArtworkKind, CatalogRecord, CompletionStyle, ConnectionHealth,
     ConnectionStatus, Game, LaunchAvailability, Preset, Source,
@@ -23,29 +24,31 @@ pub enum Surface {
 }
 
 impl Surface {
-    pub fn nav_items() -> &'static [(Surface, &'static str)] {
-        &[
-            (Surface::Home, "Home"),
-            (Surface::Library, "Library"),
-            (Surface::Stats, "Stats"),
-            (Surface::Sources, "Connections"),
-            (Surface::Health, "Health"),
+    /// The pages in the rail, each with the name of its text.
+    pub fn nav_items() -> [(Surface, &'static str); 5] {
+        [
+            (Surface::Home, "common.home"),
+            (Surface::Library, "common.library"),
+            (Surface::Stats, "common.stats"),
+            (Surface::Sources, "common.connections"),
+            (Surface::Health, "common.health"),
         ]
     }
 }
 
+/// The name of each step's text; a store's own name stands for itself.
 pub const SETUP_STEPS: [&str; 11] = [
-    "Welcome",
+    "state.welcome",
     "Steam",
     "Epic Games",
     "GOG",
-    "Xbox & Game Pass",
+    "state.xbox_game_pass",
     "Amazon Games",
-    "Cover artwork",
-    "Game information",
-    "Steam inventory",
-    "Discover games",
-    "Finish",
+    "state.cover_artwork",
+    "state.game_information",
+    "state.steam_inventory",
+    "state.discover_games",
+    "state.finish",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -67,9 +70,9 @@ impl InstallFilter {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Any => "Any installation",
-            Self::Installed => "Installed",
-            Self::NotInstalled => "Not installed",
+            Self::Any => t!("state.any_installation"),
+            Self::Installed => t!("common.installed"),
+            Self::NotInstalled => t!("common.not_installed"),
         }
     }
 }
@@ -157,11 +160,11 @@ impl SortBy {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Title => "Title",
-            Self::RecentlyPlayed => "Last played",
-            Self::MostPlayed => "Most played",
-            Self::HighestRated => "Top rated",
-            Self::ShortestHltb => "Shortest first",
+            Self::Title => t!("common.title"),
+            Self::RecentlyPlayed => t!("common.last_played"),
+            Self::MostPlayed => t!("state.most_played"),
+            Self::HighestRated => t!("state.top_rated"),
+            Self::ShortestHltb => t!("state.shortest_first"),
         }
     }
 }
@@ -177,9 +180,9 @@ pub enum CardDensity {
 impl CardDensity {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Compact => "S",
-            Self::Standard => "M",
-            Self::Large => "L",
+            Self::Compact => t!("state.size_small"),
+            Self::Standard => t!("state.size_medium"),
+            Self::Large => t!("state.size_large"),
         }
     }
 
@@ -249,20 +252,24 @@ impl HomeFeed {
         });
 
         let mut shelves: Vec<Shelf> = [
-            ("Continue playing", Preset::Recent, played),
+            (t!("state.continue_playing"), Preset::Recent, played),
             (
-                "Ready to play",
+                t!("state.ready_to_play"),
                 Preset::ReadyToPlay,
                 pick(&|g| Preset::ReadyToPlay.accepts(g)),
             ),
-            ("Favorites", Preset::Favorites, pick(&|g| g.favorite)),
             (
-                "Done in an evening",
+                t!("common.favorites"),
+                Preset::Favorites,
+                pick(&|g| g.favorite),
+            ),
+            (
+                t!("state.done_in_an_evening"),
                 Preset::QuickBites,
                 pick(&|g| Preset::QuickBites.accepts(g)),
             ),
             (
-                "Long journeys",
+                t!("state.long_journeys"),
                 Preset::EpicJourneys,
                 pick(&|g| Preset::EpicJourneys.accepts(g)),
             ),
@@ -564,20 +571,20 @@ pub fn format_relative_time(ts: i64) -> String {
         .as_secs() as i64;
     let diff = (now - ts).max(0);
     if diff < 60 {
-        "Just now".into()
+        t!("state.just_now").into()
     } else if diff < 3600 {
-        format!("{} min ago", diff / 60)
+        t!("state.minutes_min_ago", minutes = diff / 60)
     } else if diff < 86400 {
         match diff / 3600 {
-            1 => "1 hour ago".into(),
-            hours => format!("{hours} hours ago"),
+            1 => t!("state.1_hour_ago").into(),
+            hours => t!("state.hours_ago", hours = hours),
         }
     } else {
         match diff / 86400 {
-            1 => "Yesterday".into(),
-            days @ 2..60 => format!("{days} days ago"),
-            days @ 60..730 => format!("{} months ago", days / 30),
-            days => format!("{} years ago", days / 365),
+            1 => t!("state.yesterday").into(),
+            days @ 2..60 => t!("state.days_days_ago", days = days),
+            days @ 60..730 => t!("state.months_ago", months = days / 30),
+            days => t!("state.years_ago", years = days / 365),
         }
     }
 }
@@ -585,37 +592,37 @@ pub fn format_relative_time(ts: i64) -> String {
 pub fn record_status(record: &CatalogRecord) -> String {
     let mut parts = Vec::new();
     if record.installed {
-        parts.push("Installed locally".to_owned());
+        parts.push(t!("state.installed_locally").to_owned());
     }
     if record.active_owned {
         if record.source == Source::Amazon {
-            parts.push("Owned — live Amazon entitlement".to_owned());
+            parts.push(t!("state.owned_live_amazon_entitlement").to_owned());
         } else if record.source == Source::Itch {
             match record.identities.get("itch_claim_type").map(String::as_str) {
-                Some("purchase") => parts.push("Purchased on itch.io".to_owned()),
+                Some("purchase") => parts.push(t!("state.purchased_on_itch_io").to_owned()),
                 Some("claimed_or_bundle" | "claimed") => {
-                    parts.push("Claimed / bundle / gift access".to_owned())
+                    parts.push(t!("state.claimed_bundle_gift_access").to_owned())
                 }
-                _ => parts.push("Owned, acquisition type unknown".to_owned()),
+                _ => parts.push(t!("state.owned_acquisition_type_unknown").to_owned()),
             }
         } else {
-            parts.push("Owned — verified observation".to_owned());
+            parts.push(t!("state.owned_verified_observation").to_owned());
         }
     } else if record.owned {
         if record.source == Source::Itch {
-            parts.push("Historical observation".to_owned());
+            parts.push(t!("state.historical_observation").to_owned());
         } else {
-            parts.push("Ownership observed historically".to_owned());
+            parts.push(t!("state.ownership_observed_historically").to_owned());
         }
     }
     if record.source == Source::Amazon && record.observations.iter().any(|o| o.origin == "cached") {
-        parts.push("Cached historical observation (may be stale)".to_owned());
+        parts.push(t!("state.cached_historical_observation_may_be").to_owned());
     }
     if record.subscription {
-        parts.push("Game Pass access (subscription, not ownership)".to_owned());
+        parts.push(t!("state.game_pass_access_subscription_not").to_owned());
     }
     if parts.is_empty() {
-        parts.push("Observed in library".to_owned());
+        parts.push(t!("state.observed_in_library").to_owned());
     }
     parts.join(" · ")
 }

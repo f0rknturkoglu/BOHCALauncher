@@ -1,5 +1,6 @@
 //! SQLite repository, accessed exclusively from a background worker.
 use anyhow::{Context, Result, ensure};
+use bohca_core::t;
 use bohca_core::*;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -71,7 +72,7 @@ pub struct Database {
 impl Database {
     pub fn open(path: &Path) -> Result<Self> {
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).context("Create library directory")?;
+            std::fs::create_dir_all(parent).context(t!("database.create_library_directory"))?;
         }
         let mut lock_path = path.as_os_str().to_os_string();
         lock_path.push(".lock");
@@ -81,24 +82,27 @@ impl Database {
             .create(true)
             .truncate(false)
             .open(Path::new(&lock_path))
-            .context("Open library ownership lock")?;
-        instance_lock.try_lock().context(
-            "Cannot acquire library ownership; close other BOHCA processes using this library or choose a different --data-dir",
-        )?;
-        let mut conn = Connection::open(path).context("Open BOHCA library")?;
+            .context(t!("database.open_library_ownership_lock"))?;
+        instance_lock
+            .try_lock()
+            .context(t!("database.cannot_acquire_library_ownership_close"))?;
+        let mut conn = Connection::open(path).context(t!("database.open_bohca_library"))?;
         conn.busy_timeout(Duration::from_secs(5))?;
         conn.pragma_update(None, "foreign_keys", true)?;
         conn.pragma_update(None, "trusted_schema", false)?;
         let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
         ensure!(
             version <= VERSION,
-            "Library schema {version} is newer than this BOHCA build; use a newer version"
+            t!(
+                "database.library_schema_is_newer_than_this",
+                version = version
+            )
         );
         if version == 0 {
             let existing:i64=conn.query_row("SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",[],|r|r.get(0))?;
             ensure!(
                 existing == 0,
-                "Refusing to initialize an unrelated database"
+                t!("database.refusing_to_initialize_an_unrelated")
             );
             let tx = conn.transaction()?;
             tx.execute_batch(include_str!("schema.sql"))?;
@@ -114,7 +118,7 @@ impl Database {
             tx.commit()?;
         }
         let app_id: i64 = conn.pragma_query_value(None, "application_id", |r| r.get(0))?;
-        ensure!(app_id == APP_ID, "This file is not a BOHCA library");
+        ensure!(app_id == APP_ID, t!("database.this_file_is_not_a_bohca"));
         if version == 1 {
             let recovery =
                 path.with_file_name(format!("before-schema-2-{}.sqlite3", Uuid::new_v4()));
@@ -187,8 +191,14 @@ impl Database {
             [],
         )?;
         conn.execute("UPDATE jobs SET state=CASE WHEN attempts>=5 THEN 'failed' ELSE 'pending' END,generation=generation+1 WHERE state='running'", [])?;
-        conn.execute("UPDATE sync_runs SET state='failed',finished_at=?1,error='Application stopped during sync; retry required' WHERE state='running'",[now()])?;
-        conn.execute("UPDATE connector_state SET state='stale',error='Previous operation interrupted; rescan to refresh' WHERE state='running'",[])?;
+        conn.execute(
+            "UPDATE sync_runs SET state='failed',finished_at=?1,error=?2 WHERE state='running'",
+            params![now(), t!("database.application_stopped_during_sync")],
+        )?;
+        conn.execute(
+            "UPDATE connector_state SET state='stale',error=?1 WHERE state='running'",
+            [t!("database.previous_operation_interrupted")],
+        )?;
         Ok(Self {
             conn,
             _instance_lock: instance_lock,
@@ -205,7 +215,7 @@ impl Database {
             )
             .optional()?;
         value.map_or(Ok(Settings::default()), |s| {
-            serde_json::from_str(&s).context("Read saved settings")
+            serde_json::from_str(&s).context(t!("database.read_saved_settings"))
         })
     }
     pub fn save_settings(&self, settings: &Settings) -> Result<()> {
@@ -215,24 +225,23 @@ impl Database {
                     .store_market
                     .bytes()
                     .all(|b| b.is_ascii_uppercase()),
-            "Microsoft Store region must be a two-letter country code"
+            t!("database.microsoft_store_region_must_be_a")
         );
-        ensure!(settings.setup_step <= 10, "Invalid setup step");
+        ensure!(settings.setup_step <= 10, t!("database.invalid_setup_step"));
         ensure!(
             (64..=16384).contains(&settings.cache_limit_mib),
-            "Cache limit must be 64–16384 MiB"
+            t!("database.cache_limit_must_be_64_16384")
         );
         self.conn.execute("INSERT INTO settings VALUES('application',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[serde_json::to_string(settings)?])?;
         Ok(())
     }
     pub fn add_manual(&mut self, title: &str, target: LaunchTarget) -> Result<String> {
         target.validate()?;
-        ensure!(!title.trim().is_empty(), "Enter a game title");
+        ensure!(!title.trim().is_empty(), t!("common.enter_a_game_title"));
         if let LaunchTarget::Executable { path, .. } = &target {
             ensure!(
                 path.is_file(),
-                "Executable does not exist: {}",
-                path.display()
+                t!("database.executable_does_not_exist", path = path.display())
             );
         }
         let source_id = Uuid::new_v4().to_string();
@@ -574,7 +583,7 @@ impl Database {
     pub fn set_user_rating(&self, game: &str, score: Option<u8>) -> Result<()> {
         ensure!(
             score.is_none_or(|v| (1..=10).contains(&v)),
-            "Rating must be between 1 and 10"
+            t!("database.rating_must_be_between_1_and")
         );
         self.set_override(game, "user_rating", score.map(|v| v.to_string()).as_deref())
     }
@@ -582,9 +591,9 @@ impl Database {
         let tag = tag.trim();
         ensure!(
             !tag.is_empty() && tag.len() <= 64 && !tag.chars().any(char::is_control),
-            "Tag must be 1–64 bytes"
+            t!("database.tag_must_be_1_64_bytes")
         );
-        ensure!(games.len() <= 100_000, "Too many games");
+        ensure!(games.len() <= 100_000, t!("database.too_many_games"));
         let tx = self.conn.transaction()?;
         tx.execute(
             "INSERT OR IGNORE INTO tags VALUES(?1,?2)",
@@ -599,7 +608,7 @@ impl Database {
             let exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM game_tags gt JOIN tags t ON t.id=gt.tag_id WHERE gt.game_id=?1 AND t.name=?2)",params![game,tag],|r|r.get(0))?;
             ensure!(
                 count < 32 || exists,
-                "A game already has 32 tags; no changes applied"
+                t!("database.a_game_already_has_32_tags")
             );
             tx.execute(
                 "INSERT OR IGNORE INTO game_tags SELECT ?1,id FROM tags WHERE name=?2",
@@ -615,7 +624,7 @@ impl Database {
             let new = new.trim();
             ensure!(
                 !new.is_empty() && new.len() <= 64 && !new.chars().any(char::is_control),
-                "Invalid tag name"
+                t!("database.invalid_tag_name")
             );
             if old == new {
                 return Ok(());
@@ -647,12 +656,12 @@ impl Database {
     pub fn set_override(&self, id: &str, field: &str, value: Option<&str>) -> Result<()> {
         ensure!(
             ["title", "description"].contains(&field) || METADATA_FIELDS.contains(&field),
-            "Unsupported override field"
+            t!("database.unsupported_override_field")
         );
         if let Some(value) = value {
             ensure!(
                 value.len() <= 65536 && (field != "title" || !value.trim().is_empty()),
-                "Invalid override"
+                t!("database.invalid_override")
             );
             self.conn.execute("INSERT INTO user_overrides VALUES(?1,?2,?3,1) ON CONFLICT(game_id,field) DO UPDATE SET value=excluded.value",params![id,field,value])?;
         } else {
@@ -674,7 +683,7 @@ impl Database {
                     && fields
                         .iter()
                         .all(|(k, v)| METADATA_FIELDS.contains(&k.as_str()) && v.len() <= 65536),
-                "Invalid structured metadata overrides"
+                t!("database.invalid_structured_metadata_overrides")
             );
         }
         let tx = self.conn.transaction()?;
@@ -700,31 +709,31 @@ impl Database {
     pub fn set_completion_time(&self, game: &str, entry: &CompletionTime) -> Result<()> {
         ensure!(
             (0..=100_000 * 3600).contains(&entry.seconds),
-            "Completion estimate is out of range"
+            t!("database.completion_estimate_is_out_of_range")
         );
         ensure!(
             matches!(entry.source.as_str(), "hltb" | "manual" | "import"),
-            "Unknown completion source"
+            t!("database.unknown_completion_source")
         );
         ensure!(
             matches!(
                 entry.confidence.as_str(),
                 "confirmed" | "manual" | "unverified"
             ),
-            "Unknown completion confidence"
+            t!("database.unknown_completion_confidence")
         );
         ensure!(
             !entry.provided_by.is_empty()
                 && entry.provided_by.len() <= 64
                 && !entry.provided_by.chars().any(char::is_control),
-            "Invalid completion author"
+            t!("database.invalid_completion_author")
         );
         ensure!(
             entry
                 .source_url
                 .as_ref()
                 .is_none_or(|url| url.len() <= 4096 && !url.chars().any(char::is_control)),
-            "Invalid completion source URL"
+            t!("database.invalid_completion_source_url")
         );
         self.conn.execute("INSERT INTO completion_times(game_id,style,seconds,source,source_url,confidence,provided_by,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8) ON CONFLICT(game_id,style) DO UPDATE SET seconds=excluded.seconds,source=excluded.source,source_url=excluded.source_url,confidence=excluded.confidence,provided_by=excluded.provided_by,updated_at=excluded.updated_at",params![game,entry.style.key(),entry.seconds,entry.source,entry.source_url,entry.confidence,entry.provided_by,now()])?;
         Ok(())
@@ -738,7 +747,7 @@ impl Database {
     ) -> Result<()> {
         ensure!(
             entries.len() <= 4 && entries.iter().all(|e| e.source == "hltb"),
-            "Invalid HLTB result"
+            t!("database.invalid_hltb_result")
         );
         let tx = self.conn.unchecked_transaction()?;
         for entry in entries {
@@ -767,7 +776,7 @@ impl Database {
     pub fn set_tags(&mut self, id: &str, tags: &[String]) -> Result<()> {
         ensure!(
             tags.len() <= 32 && tags.iter().all(|t| !t.trim().is_empty() && t.len() <= 64),
-            "Use up to 32 tags, each at most 64 bytes"
+            t!("database.use_up_to_32_tags_each")
         );
         let tx = self.conn.transaction()?;
         tx.execute("DELETE FROM game_tags WHERE game_id=?1", [id])?;
@@ -793,11 +802,11 @@ impl Database {
     ) -> Result<()> {
         ensure!(
             !title.trim().is_empty() && title.len() <= 2048 && description.len() <= 65536,
-            "Invalid game details"
+            t!("database.invalid_game_details")
         );
         ensure!(
             tags.len() <= 32 && tags.iter().all(|t| !t.trim().is_empty() && t.len() <= 64),
-            "Use up to 32 tags, each at most 64 bytes"
+            t!("database.use_up_to_32_tags_each")
         );
         let tx = self.conn.transaction()?;
         for (field, value) in [("title", title), ("description", description)] {
@@ -838,14 +847,14 @@ impl Database {
         Ok(())
     }
     pub fn merge(&mut self, into: &str, other: &str) -> Result<()> {
-        ensure!(into != other, "Choose two different games");
+        ensure!(into != other, t!("database.choose_two_different_games"));
         let tx = self.conn.transaction()?;
         let count: i64 = tx.query_row(
             "SELECT count(*) FROM games WHERE id IN(?1,?2)",
             params![into, other],
             |r| r.get(0),
         )?;
-        ensure!(count == 2, "Game no longer exists");
+        ensure!(count == 2, t!("common.game_no_longer_exists"));
         let running: i64 = tx.query_row(
             "SELECT count(*) FROM play_sessions WHERE game_id IN(?1,?2) AND state='running'",
             params![into, other],
@@ -853,7 +862,7 @@ impl Database {
         )?;
         ensure!(
             running == 0,
-            "Finish directly tracked play sessions before merging games"
+            t!("database.finish_directly_tracked_play_sessions")
         );
         tx.execute(
             "UPDATE jobs SET state='cancelled' WHERE game_id=?1 AND state IN('pending','running')",
@@ -1046,16 +1055,16 @@ impl Database {
     ) -> Result<()> {
         ensure!(
             ["steamgriddb", "igdb", "artwork", "information", "hltb"].contains(&provider),
-            "Unknown metadata provider"
+            t!("database.unknown_metadata_provider")
         );
         ensure!(
             (provider == "steamgriddb" || provider == "artwork" || kind == ArtworkKind::Grid)
                 && (provider == "steamgriddb" || selected_url.is_none()),
-            "IGDB jobs do not download selected artwork"
+            t!("database.igdb_jobs_do_not_download_selected")
         );
         ensure!(
             selected_url.is_none_or(|v| v.len() <= 4096),
-            "Selected artwork URL is too long"
+            t!("database.selected_artwork_url_is_too_long")
         );
         self.conn.execute(
             ENQUEUE_SQL,
@@ -1070,13 +1079,13 @@ impl Database {
     ) -> Result<usize> {
         ensure!(
             ["steamgriddb", "igdb", "artwork", "information", "hltb"].contains(&provider),
-            "Unknown metadata provider"
+            t!("database.unknown_metadata_provider")
         );
         ensure!(
             requests.len() <= 400000
                 && ((provider == "steamgriddb" || provider == "artwork")
                     || requests.iter().all(|(_, k)| *k == ArtworkKind::Grid)),
-            "Invalid asset batch"
+            t!("database.invalid_asset_batch")
         );
         let tx = self.conn.transaction()?;
         let mut written = 0;
@@ -1109,7 +1118,7 @@ impl Database {
                     "artwork" | "information" | "hltb"
                 ) && (p == "artwork"
                     || *k == ArtworkKind::Grid)),
-            "Invalid metadata plan"
+            t!("database.invalid_metadata_plan")
         );
         let tx = self.conn.transaction()?;
         let mut written = 0;
@@ -1149,7 +1158,7 @@ impl Database {
                 p,
                 "hltb" | "information" | "grid" | "icon" | "hero" | "logo"
             )),
-            "Invalid preferred metadata field"
+            t!("database.invalid_preferred_metadata_field")
         );
         let tx = self.conn.transaction()?;
         let mut job = if let Some(p) = purpose {
@@ -1247,7 +1256,7 @@ impl Database {
     ) -> Result<()> {
         ensure!(
             matches!(purpose, "artwork" | "information" | "hltb"),
-            "Invalid metadata purpose"
+            t!("database.invalid_metadata_purpose")
         );
         self.conn.execute("UPDATE jobs SET state='cancelled',generation=generation+1,error='Resolved by ' || ?4 || '. Previous failure: ' || COALESCE(error,'') WHERE game_id=?1 AND state='failed' AND asset_kind=?3 AND ((?2='artwork' AND provider IN('artwork','steamgriddb')) OR (?2='information' AND provider IN('information','igdb')) OR (?2='hltb' AND provider='hltb'))",params![game,purpose,kind.key(),provider])?;
         Ok(())
@@ -1295,7 +1304,7 @@ impl Database {
     pub fn approve_identity(&self, game: &str, provider: &str, id: &str) -> Result<()> {
         ensure!(
             ["steamgriddb", "igdb"].contains(&provider) && id.parse::<u64>().is_ok(),
-            "Invalid provider identity"
+            t!("database.invalid_provider_identity")
         );
         self.conn.execute("INSERT INTO external_ids VALUES(?1,?2,?3,1) ON CONFLICT(game_id,provider) DO UPDATE SET external_id=excluded.external_id,user_approved=1",params![game,provider,id])?;
         Ok(())
@@ -1304,7 +1313,7 @@ impl Database {
     pub fn save_automatic_identity(&self, game: &str, provider: &str, id: u64) -> Result<()> {
         ensure!(
             ["steamgriddb", "igdb"].contains(&provider),
-            "Unknown metadata provider"
+            t!("database.unknown_metadata_provider")
         );
         self.conn.execute(
             "INSERT INTO external_ids VALUES(?1,?2,?3,0) ON CONFLICT(game_id,provider) DO NOTHING",
@@ -1339,7 +1348,7 @@ impl Database {
         for (field, value) in &result.fields {
             ensure!(
                 METADATA_FIELDS.contains(&field.as_str()) && value.len() <= 65536,
-                "Invalid structured metadata field"
+                t!("database.invalid_structured_metadata_field")
             );
             tx.execute("INSERT INTO metadata_values VALUES(?1,?2,?3,?4,?5) ON CONFLICT(game_id,field,provider) DO UPDATE SET value=excluded.value,fetched_at=excluded.fetched_at",params![game,field,result.provider,value,now()])?;
         }
@@ -1366,25 +1375,25 @@ impl Database {
     pub fn backup(&self, path: &Path) -> Result<()> {
         ensure!(
             !path.exists(),
-            "Backup already exists; choose a new filename"
+            t!("database.backup_already_exists_choose_a_new")
         );
         let file = tempfile::NamedTempFile::new_in(
             path.parent()
-                .context("Backup requires a parent directory")?,
+                .context(t!("database.backup_requires_a_parent_directory"))?,
         )?;
         self.conn
             .backup(rusqlite::MAIN_DB, file.path(), None)
-            .context("Create consistent SQLite backup")?;
+            .context(t!("database.create_consistent_sqlite_backup"))?;
         file.as_file().sync_all()?;
         file.persist_noclobber(path)
-            .context("Commit SQLite backup")?;
+            .context(t!("database.commit_sqlite_backup"))?;
         Ok(())
     }
     pub fn validate_backup(path: &Path) -> Result<()> {
         let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         ensure!(
             conn.pragma_query_value::<i64, _>(None, "application_id", |r| r.get(0))? == APP_ID,
-            "Not a BOHCA backup"
+            t!("database.not_a_bohca_backup")
         );
         ensure!(
             (1..=VERSION).contains(&conn.pragma_query_value::<i64, _>(
@@ -1392,15 +1401,15 @@ impl Database {
                 "user_version",
                 |r| r.get(0)
             )?),
-            "Unsupported backup schema"
+            t!("database.unsupported_backup_schema")
         );
         let check: String = conn.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
-        ensure!(check == "ok", "Backup integrity check failed");
+        ensure!(check == "ok", t!("database.backup_integrity_check_failed"));
         let violations: i64 =
             conn.query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| {
                 r.get(0)
             })?;
-        ensure!(violations == 0, "Backup has broken references");
+        ensure!(violations == 0, t!("database.backup_has_broken_references"));
         validate_domain_rows(&conn)?;
         Ok(())
     }
@@ -1408,7 +1417,9 @@ impl Database {
         Self::validate_backup(path)?;
         self.backup(recovery)?;
         let upgraded = tempfile::NamedTempFile::new_in(
-            recovery.parent().context("Recovery directory missing")?,
+            recovery
+                .parent()
+                .context(t!("database.recovery_directory_missing"))?,
         )?;
         let source = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         source.backup(rusqlite::MAIN_DB, upgraded.path(), None)?;
@@ -1448,7 +1459,7 @@ impl Database {
                 upgraded.path(),
                 None::<fn(rusqlite::backup::Progress)>,
             )
-            .context("Restore SQLite backup")?;
+            .context(t!("database.restore_sqlite_backup"))?;
         self.invalidate_account_sessions()?;
         self.conn
             .execute("UPDATE jobs SET state=CASE WHEN attempts>=5 THEN 'failed' ELSE 'pending' END,generation=generation+1 WHERE state='running'", [])?;
@@ -1458,7 +1469,7 @@ impl Database {
     pub fn export_json(&mut self, path: &Path) -> Result<()> {
         ensure!(
             !path.exists(),
-            "Export already exists; choose a new filename"
+            t!("database.export_already_exists_choose_a_new")
         );
         let tx = self.conn.transaction()?;
         let mut tables = BTreeMap::new();
@@ -1493,36 +1504,37 @@ impl Database {
         };
         let mut file = tempfile::NamedTempFile::new_in(
             path.parent()
-                .context("Export requires a parent directory")?,
+                .context(t!("database.export_requires_a_parent_directory"))?,
         )?;
         serde_json::to_writer_pretty(file.as_file_mut(), &export)?;
         file.as_file().sync_all()?;
-        file.persist_noclobber(path).context("Commit JSON export")?;
+        file.persist_noclobber(path)
+            .context(t!("database.commit_json_export"))?;
         tx.commit()?;
         Ok(())
     }
     pub fn import_json(&mut self, path: &Path) -> Result<usize> {
         ensure!(
             std::fs::metadata(path)?.len() <= 64 * 1024 * 1024,
-            "Import exceeds 64 MiB"
+            t!("database.import_exceeds_64_mib")
         );
         let export: LibraryExport =
             serde_json::from_reader(std::fs::File::open(path)?.take(64 * 1024 * 1024 + 1))
-                .context("Read BOHCA JSON export")?;
+                .context(t!("database.read_bohca_json_export"))?;
         ensure!(
             export.format == "bohca-library" && export.version == 1,
-            "Unsupported library export format"
+            t!("database.unsupported_library_export_format")
         );
         ensure!(
             export
                 .tables
                 .keys()
                 .all(|k| EXPORT_TABLES.contains(&k.as_str())),
-            "Export contains unknown tables"
+            t!("database.export_contains_unknown_tables")
         );
         ensure!(
             export.tables.values().map(Vec::len).sum::<usize>() <= 500_000,
-            "Too many imported records"
+            t!("database.too_many_imported_records")
         );
         let tx = self.conn.transaction()?;
         tx.pragma_update(None, "defer_foreign_keys", true)?;
@@ -1546,17 +1558,17 @@ impl Database {
             );
             let mut statement = tx.prepare(&sql)?;
             for row in rows {
-                let object = row.as_object().context("Invalid export row")?;
+                let object = row.as_object().context(t!("database.invalid_export_row"))?;
                 ensure!(
                     object.keys().all(|k| columns.contains(k)),
-                    "Unknown column in export"
+                    t!("database.unknown_column_in_export")
                 );
                 if *table == "launch_profiles" {
                     let target: LaunchTarget = serde_json::from_str(
                         object
                             .get("target_json")
                             .and_then(|v| v.as_str())
-                            .context("Missing launch profile")?,
+                            .context(t!("database.missing_launch_profile"))?,
                     )?;
                     target.validate()?;
                 }
@@ -1565,15 +1577,15 @@ impl Database {
                         object
                             .get("id")
                             .and_then(|v| v.as_str())
-                            .context("Missing game ID")?,
+                            .context(t!("database.missing_game_id"))?,
                     )?;
                     let title = object
                         .get("title")
                         .and_then(|v| v.as_str())
-                        .context("Missing game title")?;
+                        .context(t!("database.missing_game_title"))?;
                     ensure!(
                         !title.trim().is_empty() && title.len() <= 2048,
-                        "Invalid imported title"
+                        t!("database.invalid_imported_title")
                     );
                 }
                 if *table == "catalog_entries" {
@@ -1581,15 +1593,15 @@ impl Database {
                         object
                             .get("source")
                             .and_then(|v| v.as_str())
-                            .context("Missing catalog source")?,
+                            .context(t!("database.missing_catalog_source"))?,
                     )?;
                     let source_id = object
                         .get("source_id")
                         .and_then(|v| v.as_str())
-                        .context("Missing source ID")?;
+                        .context(t!("database.missing_source_id"))?;
                     ensure!(
                         !source_id.is_empty() && source_id.len() <= 512,
-                        "Invalid imported source ID"
+                        t!("database.invalid_imported_source_id")
                     );
                 }
                 if *table == "settings"
@@ -1599,11 +1611,11 @@ impl Database {
                         object
                             .get("value")
                             .and_then(|v| v.as_str())
-                            .context("Missing application settings")?,
+                            .context(t!("database.missing_application_settings"))?,
                     )?;
                     ensure!(
                         settings.steam_roots.iter().all(|p| p.is_absolute()),
-                        "Imported Steam roots must be absolute"
+                        t!("database.imported_steam_roots_must_be_absolute")
                     );
                 }
                 let mut values = vec![];
@@ -1653,11 +1665,14 @@ impl Database {
                                 ))
                             .then_some(&account_default)
                         })
-                        .context("Export row is missing a column")?;
+                        .context(t!("database.export_row_is_missing_a_column"))?;
                     values.push(match value {
                         serde_json::Value::Null => rusqlite::types::Value::Null,
                         serde_json::Value::String(s) => {
-                            ensure!(s.len() <= 1024 * 1024, "Imported field too large");
+                            ensure!(
+                                s.len() <= 1024 * 1024,
+                                t!("database.imported_field_too_large")
+                            );
                             rusqlite::types::Value::Text(s.clone())
                         }
                         serde_json::Value::Bool(b) => {
@@ -1670,7 +1685,7 @@ impl Database {
                                 bail_import_number()?
                             }
                         }
-                        _ => anyhow::bail!("Invalid exported field"),
+                        _ => anyhow::bail!(t!("database.invalid_exported_field")),
                     });
                 }
                 inserted += statement.execute(rusqlite::params_from_iter(values))?;
@@ -1686,7 +1701,7 @@ impl Database {
     }
 }
 fn bail_import_number() -> Result<rusqlite::types::Value> {
-    anyhow::bail!("Unsupported numeric value in library export")
+    anyhow::bail!(t!("database.unsupported_numeric_value_in_library"))
 }
 fn migrate_v2(conn: &mut Connection) -> Result<()> {
     let tx = conn.transaction()?;
@@ -1739,18 +1754,21 @@ fn validate_domain_rows(conn: &Connection) -> Result<()> {
         let settings: Settings = serde_json::from_str(&settings)?;
         ensure!(
             (64..=16384).contains(&settings.cache_limit_mib),
-            "Invalid cache size limit"
+            t!("database.invalid_cache_size_limit")
         );
         ensure!(
             settings.steam_roots.iter().all(|p| p.is_absolute()),
-            "Steam roots must be absolute"
+            t!("database.steam_roots_must_be_absolute")
         );
     }
     let bad_jobs:i64=conn.query_row("SELECT count(*) FROM jobs WHERE provider NOT IN('steamgriddb','igdb','artwork','information','hltb') OR attempts<0 OR attempts>5",[],|r|r.get(0))?;
-    ensure!(bad_jobs == 0, "Library contains invalid metadata jobs");
+    ensure!(
+        bad_jobs == 0,
+        t!("database.library_contains_invalid_metadata_jobs")
+    );
     if conn.pragma_query_value::<i64, _>(None, "user_version", |r| r.get(0))? >= 2 {
         let bad:i64=conn.query_row("SELECT count(*) FROM jobs WHERE generation<0 OR asset_kind NOT IN('grid','hero','logo','icon') OR (provider='igdb' AND (asset_kind<>'grid' OR selected_url IS NOT NULL)) OR length(selected_url)>4096",[],|r|r.get(0))?;
-        ensure!(bad == 0, "Library contains invalid asset jobs");
+        ensure!(bad == 0, t!("database.library_contains_invalid_asset_jobs"));
     }
     let mut assets = conn.prepare("SELECT DISTINCT kind FROM artwork_assets")?;
     for kind in assets.query_map([], |r| r.get::<_, String>(0))? {
@@ -1772,7 +1790,7 @@ fn validate_domain_rows(conn: &Connection) -> Result<()> {
                     source.as_str(),
                     "epic" | "gog" | "steam" | "amazon" | "xbox" | "ubisoft" | "battlenet" | "itch"
                 ),
-                "Invalid account source"
+                t!("database.invalid_account_source")
             );
             let mode: String =
                 if conn.pragma_query_value::<i64, _>(None, "user_version", |r| r.get(0))? >= 5 {
@@ -1797,7 +1815,7 @@ fn validate_domain_rows(conn: &Connection) -> Result<()> {
             ) {
                 ensure!(
                     !label.is_empty() && label.len() <= 128 && !label.chars().any(char::is_control),
-                    "Invalid verified account label"
+                    t!("database.invalid_verified_account_label")
                 );
                 ensure!(
                     (ConnectionMode::AmazonNative
@@ -1822,12 +1840,12 @@ fn validate_domain_rows(conn: &Connection) -> Result<()> {
                             && key.strip_prefix("gog:").is_some_and(|v| !v.is_empty()
                                 && v.len() <= 32
                                 && v.bytes().all(|b| b.is_ascii_digit()))),
-                    "Invalid verified account scope"
+                    t!("database.invalid_verified_account_scope")
                 );
             } else {
                 ensure!(
                     matches!(mode.as_str(), "manual" | "steam_api"),
-                    "Invalid connection mode"
+                    t!("database.invalid_connection_mode")
                 );
                 ensure!(
                     !label.is_empty()
@@ -1835,26 +1853,26 @@ fn validate_domain_rows(conn: &Connection) -> Result<()> {
                         && label
                             .chars()
                             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-')),
-                    "Invalid account label"
+                    t!("database.invalid_account_label")
                 );
                 let expected = if source == "steam" {
                     format!("steam:{label}")
                 } else {
                     format!("snapshot:{}", label.to_ascii_lowercase())
                 };
-                ensure!(key == expected, "Account scope mismatch");
+                ensure!(key == expected, t!("database.account_scope_mismatch"));
             }
             let _: AccountState = serde_json::from_value(serde_json::Value::String(state))
-                .context("Invalid account state")?;
+                .context(t!("database.invalid_account_state"))?;
         }
         let bad:i64=conn.query_row("SELECT count(*) FROM entitlement_observations WHERE first_observed<0 OR last_observed<first_observed OR length(account_key)>256",[],|r|r.get(0))?;
-        ensure!(bad == 0, "Invalid entitlement observation");
+        ensure!(bad == 0, t!("database.invalid_entitlement_observation"));
         let bad:i64=conn.query_row("SELECT count(*) FROM catalog_identity WHERE field NOT IN('namespace','catalog_id','product_id','content_type','subscription_valid_until','subscription_account','playnite_id','itch_claim_type','battlenet_region') OR length(value)=0 OR length(value)>256",[],|r|r.get(0))?;
-        ensure!(bad == 0, "Invalid catalog identity");
+        ensure!(bad == 0, t!("database.invalid_catalog_identity"));
     }
     if conn.pragma_query_value::<i64, _>(None, "user_version", |r| r.get(0))? >= 8 {
         let bad:i64=conn.query_row("SELECT count(*) FROM completion_times WHERE seconds<0 OR style NOT IN('main_story','main_extra','completionist','all_styles') OR source NOT IN('hltb','manual','import') OR confidence NOT IN('confirmed','manual','unverified') OR length(provided_by)=0 OR length(provided_by)>64 OR (source_url IS NOT NULL AND length(source_url)>4096)",[],|r|r.get(0))?;
-        ensure!(bad == 0, "Invalid completion-time record");
+        ensure!(bad == 0, t!("database.invalid_completion_time_record"));
     }
     Ok(())
 }
@@ -1877,7 +1895,7 @@ pub fn normalize(title: &str) -> String {
 pub fn health(games: &[Game], sources: &[SourceState], jobs: &[Job]) -> Vec<Finding> {
     let mut findings = vec![];
     for game in games {
-        let mut add = |category: &str, severity: &str, reason: String, repair: &str| {
+        let mut add = |category: &str, severity: &str, reason: String, repair: &'static str| {
             findings.push(Finding {
                 id: format!("{}:{category}", game.id),
                 game_id: Some(game.id.clone()),
@@ -1885,15 +1903,15 @@ pub fn health(games: &[Game], sources: &[SourceState], jobs: &[Job]) -> Vec<Find
                 category: category.into(),
                 severity: severity.into(),
                 reason,
-                repair: repair.into(),
+                repair,
             })
         };
         if game.artwork.as_ref().is_none_or(|p| !p.is_file()) {
             add(
                 "artwork",
                 "info",
-                "No usable grid artwork on disk".into(),
-                "Search artwork",
+                t!("database.no_usable_grid_artwork_on_disk").into(),
+                "common.search_artwork",
             );
         }
         for profile in &game.profiles {
@@ -1912,8 +1930,8 @@ pub fn health(games: &[Game], sources: &[SourceState], jobs: &[Job]) -> Vec<Find
                 add(
                     "launch_path",
                     "warning",
-                    format!("{} is missing", path.display()),
-                    "Edit launch profile",
+                    t!("database.is_missing", path = path.display()),
+                    "database.edit_launch_profile",
                 );
             }
         }
@@ -1932,8 +1950,8 @@ pub fn health(games: &[Game], sources: &[SourceState], jobs: &[Job]) -> Vec<Find
                 reason: source
                     .error
                     .clone()
-                    .unwrap_or_else(|| "Last successful sync is over seven days old".into()),
-                repair: "Rescan source".into(),
+                    .unwrap_or_else(|| t!("database.last_successful_sync_is_over_seven").into()),
+                repair: "database.rescan_source",
             });
         }
     }
@@ -1947,8 +1965,8 @@ pub fn health(games: &[Game], sources: &[SourceState], jobs: &[Job]) -> Vec<Find
             reason: job
                 .error
                 .clone()
-                .unwrap_or_else(|| "Metadata job failed".into()),
-            repair: "Retry metadata".into(),
+                .unwrap_or_else(|| t!("database.metadata_job_failed").into()),
+            repair: "database.retry_metadata",
         });
     }
     findings

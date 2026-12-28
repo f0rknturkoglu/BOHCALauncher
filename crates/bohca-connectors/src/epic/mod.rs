@@ -1,6 +1,7 @@
 //! In-process Epic account/library connector. Shared compatibility OAuth client is user-authorized.
 //! Shipping cutover is gated on real authenticated library acceptance.
 use anyhow::{Context, Result, ensure};
+use bohca_core::t;
 use bohca_core::*;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -73,9 +74,7 @@ impl Collector {
         ensure!(status == 200, AccountFailure::Expired);
         let mut account: Account = serde_json::from_str(json)
             .map_err(|_| AccountFailure::Expired)
-            .context(
-                "Official Epic account page did not expose the required account ID/display name",
-            )?;
+            .context(t!("connectors.official_epic_account_page_did_not"))?;
         account.account_id.make_ascii_lowercase();
         ensure!(
             account.account_id.len() == 32
@@ -88,7 +87,7 @@ impl Collector {
         if let Some((id, _)) = &self.identity {
             ensure!(
                 id == &account.account_id,
-                "Epic account changed during sync; previous library retained"
+                t!("connectors.epic_account_changed_during_sync")
             );
         } else {
             self.identity = Some((account.account_id, account.display_name));
@@ -161,7 +160,7 @@ impl Collector {
             if let Some(previous) = self.identities.get(&app) {
                 ensure!(
                     previous == &ids,
-                    "Conflicting Epic application identity; previous library retained"
+                    t!("connectors.conflicting_epic_application_identity")
                 );
                 self.duplicates += 1;
                 continue;
@@ -190,7 +189,7 @@ impl Collector {
                     && cursor.len() <= 2048
                     && !cursor.chars().any(char::is_control)
                     && self.cursors.insert(cursor.clone()),
-                "Invalid/repeated Epic continuation cursor; previous library retained"
+                t!("connectors.invalid_repeated_epic_continuation")
             );
         } else {
             self.ended = true;
@@ -217,17 +216,17 @@ impl Collector {
                     .or_default() += 1;
                 counts
             });
-        let coverage = format!(
-            "Epic coverage: game-classified {}; DLC {}; demos {}; soundtracks {}; bundles {}; unclassified {}. Library Service pages {}; {} identical application observations deduplicated; {} non-game/Unreal records excluded. Completeness covers this query, not all provider entitlement categories.",
-            kinds.get("game").copied().unwrap_or(0),
-            kinds.get("dlc").copied().unwrap_or(0),
-            kinds.get("demo").copied().unwrap_or(0),
-            kinds.get("soundtrack").copied().unwrap_or(0),
-            kinds.get("bundle").copied().unwrap_or(0),
-            kinds.get("unclassified").copied().unwrap_or(0),
-            self.pages,
-            self.duplicates,
-            self.excluded
+        let coverage = t!(
+            "connectors.epic_coverage_game_classified_dlc",
+            games = kinds.get("game").copied().unwrap_or(0),
+            dlc = kinds.get("dlc").copied().unwrap_or(0),
+            demos = kinds.get("demo").copied().unwrap_or(0),
+            music = kinds.get("soundtrack").copied().unwrap_or(0),
+            bundles = kinds.get("bundle").copied().unwrap_or(0),
+            unclassified = kinds.get("unclassified").copied().unwrap_or(0),
+            pages = self.pages,
+            duplicates = self.duplicates,
+            excluded = self.excluded
         );
         Ok(ConnectedInventory {
             account_key: format!("epic:{id}"),

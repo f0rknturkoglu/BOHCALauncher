@@ -14,6 +14,7 @@ fn command_line(executable: &Path, data_dir: Option<&Path>) -> String {
 mod native {
     use super::command_line;
     use anyhow::{Context, Result};
+    use bohca_core::t;
     use std::{io::ErrorKind, path::Path};
     use winreg::{RegKey, enums::*};
 
@@ -49,18 +50,18 @@ mod native {
         let user = RegKey::predef(HKEY_CURRENT_USER);
         let (run, _) = user
             .create_subkey(format!(r"{root}\Run"))
-            .context("Open the Windows startup list")?;
+            .context(t!("windows.open_the_windows_startup_list"))?;
         if let Some(command) = command {
             // Turning it on here also undoes an earlier "off" in Task Manager.
             if let Ok(key) = user.open_subkey_with_flags(approved(root), KEY_SET_VALUE) {
                 ignore_missing(key.delete_value(NAME))
-                    .context("Allow BOHCA in the startup list")?;
+                    .context(t!("windows.allow_bohca_in_the_startup_list"))?;
             }
             run.set_value(NAME, &command)
-                .context("Add BOHCA to the Windows startup list")
+                .context(t!("windows.add_bohca_to_the_windows_startup"))
         } else {
             ignore_missing(run.delete_value(NAME))
-                .context("Remove BOHCA from the Windows startup list")
+                .context(t!("windows.remove_bohca_from_the_windows_startup"))
         }
     }
 
@@ -119,7 +120,7 @@ pub fn starts_with_windows(_: Option<&Path>) -> anyhow::Result<bool> {
 
 #[cfg(not(windows))]
 pub fn set_start_with_windows(_: bool, _: Option<&Path>) -> anyhow::Result<()> {
-    anyhow::bail!("Starting with the system is only available on Windows")
+    anyhow::bail!(bohca_core::t!("windows.starting_with_the_system_is_only"))
 }
 
 #[cfg(test)]

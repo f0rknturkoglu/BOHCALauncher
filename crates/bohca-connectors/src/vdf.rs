@@ -1,5 +1,6 @@
 //! Bounded Valve KeyValues reader, including quoted paths, comments and old library lists.
 use anyhow::{Result, bail, ensure};
+use bohca_core::t;
 #[derive(Clone, Debug)]
 pub enum Value {
     Text(String),
@@ -40,7 +41,7 @@ enum Token {
 pub fn parse(input: &str) -> Result<Value> {
     ensure!(
         input.len() <= 4 * 1024 * 1024,
-        "VDF file exceeds 4 MiB limit"
+        t!("connectors.vdf_file_exceeds_4_mib_limit")
     );
     let mut chars = input.trim_start_matches('\u{feff}').chars().peekable();
     let mut tokens = vec![];
@@ -71,13 +72,13 @@ pub fn parse(input: &str) -> Result<Value> {
                                 value.push('\\');
                                 value.push(other);
                             }
-                            None => bail!("Unterminated VDF escape"),
+                            None => bail!(t!("connectors.unterminated_vdf_escape")),
                         }
                     } else {
                         value.push(c);
                     }
                 }
-                ensure!(ended, "Unterminated quoted VDF string");
+                ensure!(ended, t!("connectors.unterminated_quoted_vdf_string"));
                 tokens.push(Token::Text(value));
             }
             _ => {
@@ -100,17 +101,17 @@ pub fn parse(input: &str) -> Result<Value> {
         depth: usize,
         expect_close: bool,
     ) -> Result<Value> {
-        ensure!(depth <= 32, "VDF nesting exceeds 32 levels");
+        ensure!(depth <= 32, t!("connectors.vdf_nesting_exceeds_32_levels"));
         let mut entries = vec![];
         while *pos < tokens.len() {
             if matches!(tokens[*pos], Token::Close) {
-                ensure!(expect_close, "Unexpected VDF closing brace");
+                ensure!(expect_close, t!("connectors.unexpected_vdf_closing_brace"));
                 *pos += 1;
                 return Ok(Value::Object(entries));
             }
             let key = match &tokens[*pos] {
                 Token::Text(s) => s.clone(),
-                _ => bail!("Expected VDF key"),
+                _ => bail!(t!("connectors.expected_vdf_key")),
             };
             *pos += 1;
             let value = match tokens.get(*pos) {
@@ -122,11 +123,11 @@ pub fn parse(input: &str) -> Result<Value> {
                     *pos += 1;
                     object(tokens, pos, depth + 1, true)?
                 }
-                _ => bail!("Missing value for VDF key {key}"),
+                _ => bail!(t!("connectors.missing_value_for_vdf_key", key = key)),
             };
             entries.push((key, value));
         }
-        ensure!(!expect_close, "Missing VDF closing brace");
+        ensure!(!expect_close, t!("connectors.missing_vdf_closing_brace"));
         Ok(Value::Object(entries))
     }
     object(&tokens, &mut 0, 0, false)

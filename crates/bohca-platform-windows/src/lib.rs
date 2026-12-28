@@ -1,6 +1,8 @@
 //! Native Windows integration boundary. All functions run on background workers.
 use anyhow::{Context, Result, ensure};
 use bohca_core::LaunchTarget;
+use bohca_core::t;
+mod language;
 mod launch_state;
 mod storage_context;
 pub use launch_state::{cached_launch_availability, clear_launch_cache, launch_availability};
@@ -24,6 +26,7 @@ pub use activity::{awake_ms, return_unused_memory};
 pub use autostart::{set_start_with_windows, starts_with_windows};
 pub use game_watcher::GameWatcher;
 pub use gamepad::{GamepadAction, GamepadNavigator, GamepadState, NavDirection, poll_controller};
+pub use language::system_language;
 pub use launch_screen::{LaunchScreen, wake_graphics};
 pub use process_monitor::{PlayProgress, observe_game, place_of_executable, runs_since};
 pub use save_backup::{
@@ -66,7 +69,7 @@ pub use inline_video::{InlineVideoPlayer, InlineVideoSnapshot, InlineVideoState,
 pub use media_player::open_trailer_player;
 #[cfg(not(windows))]
 pub fn unprotect_amazon_entitlement(_: &[u8]) -> Result<Vec<u8>> {
-    anyhow::bail!("Amazon cached entitlement observations require the current Windows user")
+    anyhow::bail!(t!("windows.amazon_cached_entitlement_observations"))
 }
 #[cfg(not(windows))]
 pub fn open_trailer_player(
@@ -76,7 +79,7 @@ pub fn open_trailer_player(
     _: Option<String>,
     _: Option<String>,
 ) -> Result<()> {
-    anyhow::bail!("In-app trailer player is supported on Windows")
+    anyhow::bail!(t!("windows.in_app_trailer_player_is_supported"))
 }
 
 /// A file of this name beside `bohca.exe` makes that copy portable.
@@ -105,11 +108,14 @@ impl DataPaths {
         let root = match explicit.or_else(portable) {
             Some(path) => path,
             None => directories::ProjectDirs::from("org", "BOHCA", "BOHCA")
-                .context("Cannot resolve Windows user data directory")?
+                .context(t!("windows.cannot_resolve_windows_user_data"))?
                 .data_local_dir()
                 .to_path_buf(),
         };
-        ensure!(root.is_absolute(), "Data directory must be absolute");
+        ensure!(
+            root.is_absolute(),
+            t!("windows.data_directory_must_be_absolute")
+        );
         Ok(Self {
             database: root.join("library.sqlite3"),
             artwork: root.join("artwork"),
@@ -120,7 +126,8 @@ impl DataPaths {
     }
     pub fn create(&self) -> Result<()> {
         for dir in [&self.root, &self.artwork, &self.logs, &self.backups] {
-            std::fs::create_dir_all(dir).with_context(|| format!("Create {}", dir.display()))?;
+            std::fs::create_dir_all(dir)
+                .with_context(|| t!("windows.create_dir", dir = dir.display()))?;
         }
         Ok(())
     }
@@ -134,22 +141,22 @@ pub fn launch(target: &LaunchTarget) -> Result<Option<Child>> {
             args,
             working_dir,
         } => {
-            ensure!(path.is_file(), "Executable is missing: {}", path.display());
+            ensure!(
+                path.is_file(),
+                t!("windows.executable_is_missing", path = path.display())
+            );
             let mut command = Command::new(path);
             command.args(args);
             if let Some(dir) = working_dir.as_deref().or_else(|| path.parent()) {
                 ensure!(
                     dir.is_dir(),
-                    "Working directory is missing: {}",
-                    dir.display()
+                    t!("windows.working_directory_is_missing", dir = dir.display())
                 );
                 command.current_dir(dir);
             }
-            Ok(Some(
-                command
-                    .spawn()
-                    .context("Windows could not start the executable")?,
-            ))
+            Ok(Some(command.spawn().context(t!(
+                "windows.windows_could_not_start_the_executable"
+            ))?))
         }
         LaunchTarget::Steam { app_id } => {
             launch_uri(&format!("steam://rungameid/{app_id}"))?;
@@ -195,7 +202,7 @@ pub fn open_store(source: bohca_core::Source) -> Result<()> {
         bohca_core::Source::Itch => "https://itch.io/",
         bohca_core::Source::Ea => "https://www.ea.com/",
         bohca_core::Source::Rockstar => "https://store.rockstargames.com/",
-        _ => anyhow::bail!("No verified store destination for this source"),
+        _ => anyhow::bail!(t!("windows.no_verified_store_destination_for_this")),
     };
     launch_uri(url)
 }
@@ -223,7 +230,7 @@ pub fn open_install_target(source: bohca_core::Source, source_id: &str) -> Resul
         bohca_core::Source::Rockstar => launch_uri("https://store.rockstargames.com/"),
         bohca_core::Source::Amazon => launch_uri("https://gaming.amazon.com/"),
         bohca_core::Source::Manual => {
-            anyhow::bail!("Manual games cannot be installed via store protocol")
+            anyhow::bail!(t!("windows.manual_games_cannot_be_installed_via"))
         }
     }
 }
@@ -235,14 +242,14 @@ pub fn open_itch_api_keys_page() -> Result<()> {
 pub fn open_https_url(url: &str) -> Result<()> {
     ensure!(
         url.starts_with("https://"),
-        "Only https:// URLs may be opened in the browser"
+        t!("windows.only_https_urls_may_be_opened")
     );
     launch_uri(url)
 }
 
 pub fn amazon_database_path() -> Result<PathBuf> {
     Ok(directories::BaseDirs::new()
-        .context("Cannot resolve current-user local app data")?
+        .context(t!("windows.cannot_resolve_current_user_local_app"))?
         .data_local_dir()
         .join("Amazon Games/Data/Games/Sql/GameInstallInfo.sqlite"))
 }
@@ -278,13 +285,13 @@ fn launch_uri(uri: &str) -> Result<()> {
     let accepted = Launcher::LaunchUriAsync(&Uri::CreateUri(&HSTRING::from(uri))?)?.join()?;
     ensure!(
         accepted,
-        "No installed store client accepted the launch protocol"
+        t!("windows.no_installed_store_client_accepted_the")
     );
     Ok(())
 }
 #[cfg(not(windows))]
 fn launch_uri(_: &str) -> Result<()> {
-    anyhow::bail!("Store protocol launching requires Windows")
+    anyhow::bail!(t!("windows.store_protocol_launching_requires"))
 }
 
 #[cfg(windows)]
@@ -316,7 +323,7 @@ pub fn packaged_apps() -> Result<Vec<PackagedApp>> {
 }
 #[cfg(not(windows))]
 pub fn packaged_apps() -> Result<Vec<PackagedApp>> {
-    anyhow::bail!("Package discovery requires Windows")
+    anyhow::bail!(t!("windows.package_discovery_requires_windows"))
 }
 
 #[cfg(windows)]
@@ -330,17 +337,17 @@ fn launch_packaged(aumid: &str) -> Result<()> {
             if entry.AppUserModelId()? == aumid {
                 ensure!(
                     entry.LaunchAsync()?.join()?,
-                    "Windows rejected app activation"
+                    t!("windows.windows_rejected_app_activation")
                 );
                 return Ok(());
             }
         }
     }
-    anyhow::bail!("Packaged application is no longer installed")
+    anyhow::bail!(t!("windows.packaged_application_is_no_longer"))
 }
 #[cfg(not(windows))]
 fn launch_packaged(_: &str) -> Result<()> {
-    anyhow::bail!("Package activation requires Windows")
+    anyhow::bail!(t!("windows.package_activation_requires_windows"))
 }
 
 #[cfg(windows)]
@@ -361,7 +368,7 @@ pub fn read_secret(name: &str) -> Result<Option<String>> {
         }
         Err(error) if error.code().0 as u32 == 0x80070490 => Ok(None),
         Err(_) => {
-            anyhow::bail!("Windows PasswordVault is unavailable; configure the provider again")
+            anyhow::bail!(t!("windows.windows_passwordvault_is_unavailable"))
         }
     }
 }
@@ -377,7 +384,7 @@ pub fn remove_secret(name: &str) -> Result<()> {
 }
 #[cfg(not(windows))]
 pub fn save_secret(_: &str, _: &str) -> Result<()> {
-    anyhow::bail!("Protected credentials require Windows")
+    anyhow::bail!(t!("windows.protected_credentials_require_windows"))
 }
 #[cfg(not(windows))]
 pub fn read_secret(_: &str) -> Result<Option<String>> {
@@ -385,7 +392,7 @@ pub fn read_secret(_: &str) -> Result<Option<String>> {
 }
 #[cfg(not(windows))]
 pub fn remove_secret(_: &str) -> Result<()> {
-    anyhow::bail!("Protected credentials require Windows")
+    anyhow::bail!(t!("windows.protected_credentials_require_windows"))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -471,14 +478,14 @@ pub fn gog_installs() -> Result<Vec<GogInstall>> {
             {
                 Ok(k) => k,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-                Err(e) => return Err(e).context("Read GOG installed-game registry"),
+                Err(e) => return Err(e).context(t!("windows.read_gog_installed_game_registry")),
             };
             for id in key.enum_keys() {
                 let id = id?;
                 let game = key.open_subkey(&id)?;
                 let path: PathBuf = game
                     .get_value::<String, _>("path")
-                    .with_context(|| format!("GOG {id} has no installation path"))?
+                    .with_context(|| t!("windows.gog_has_no_installation_path", id = id))?
                     .into();
                 let title = game
                     .get_value::<String, _>("gameName")
@@ -505,7 +512,7 @@ pub fn gog_installs() -> Result<Vec<GogInstall>> {
 }
 #[cfg(not(windows))]
 pub fn gog_installs() -> Result<Vec<GogInstall>> {
-    anyhow::bail!("GOG registry discovery requires Windows")
+    anyhow::bail!(t!("windows.gog_registry_discovery_requires"))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -659,7 +666,7 @@ pub fn ubisoft_installs() -> Result<Vec<UbisoftInstall>> {
             {
                 Ok(k) => k,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-                Err(e) => return Err(e).context("Read Ubisoft Connect installed-game registry"),
+                Err(e) => return Err(e).context(t!("windows.read_ubisoft_connect_installed_game")),
             };
             for id in key.enum_keys() {
                 let id = id?;
@@ -707,7 +714,7 @@ pub fn ubisoft_installs() -> Result<Vec<UbisoftInstall>> {
 }
 #[cfg(not(windows))]
 pub fn ubisoft_installs() -> Result<Vec<UbisoftInstall>> {
-    anyhow::bail!("Ubisoft registry discovery requires Windows")
+    anyhow::bail!(t!("windows.ubisoft_registry_discovery_requires"))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -739,7 +746,7 @@ pub fn battlenet_uninstall_entries() -> Result<Vec<BattleNetUninstallEntry>> {
                     .get_value::<String, _>("UninstallString")
                     .unwrap_or_default();
                 let publisher = entry
-                    .get_value::<String, _>("Publisher")
+                    .get_value::<String, _>(t!("common.publisher"))
                     .unwrap_or_default();
                 let is_bnet = uninstall_str.contains("Battle.net")
                     || uninstall_str.contains("Blizzard Uninstaller")
@@ -787,7 +794,7 @@ pub fn battlenet_uninstall_entries() -> Result<Vec<BattleNetUninstallEntry>> {
 }
 #[cfg(not(windows))]
 pub fn battlenet_uninstall_entries() -> Result<Vec<BattleNetUninstallEntry>> {
-    anyhow::bail!("Battle.net registry discovery requires Windows")
+    anyhow::bail!(t!("windows.battle_net_registry_discovery_requires"))
 }
 
 #[cfg(windows)]
@@ -821,7 +828,7 @@ pub fn ea_installs() -> Result<Vec<EaInstall>> {
 
                     let title = entry
                         .get_value::<String, _>("DisplayName")
-                        .or_else(|_| entry.get_value::<String, _>("Title"))
+                        .or_else(|_| entry.get_value::<String, _>(t!("common.title")))
                         .ok()
                         .map(|s| s.trim().to_owned())
                         .filter(|s| !s.is_empty())
@@ -860,7 +867,7 @@ pub fn ea_installs() -> Result<Vec<EaInstall>> {
                     continue;
                 };
                 let publisher = entry
-                    .get_value::<String, _>("Publisher")
+                    .get_value::<String, _>(t!("common.publisher"))
                     .unwrap_or_default();
                 if !publisher.contains("Electronic Arts") && !publisher.contains("EA") {
                     continue;
@@ -904,7 +911,7 @@ pub fn ea_installs() -> Result<Vec<EaInstall>> {
 }
 #[cfg(not(windows))]
 pub fn ea_installs() -> Result<Vec<EaInstall>> {
-    anyhow::bail!("EA App registry discovery requires Windows")
+    anyhow::bail!(t!("windows.ea_app_registry_discovery_requires"))
 }
 
 #[cfg(windows)]
@@ -944,7 +951,7 @@ pub fn rockstar_installs() -> Result<Vec<RockstarInstall>> {
 
                 let title = entry
                     .get_value::<String, _>("DisplayName")
-                    .or_else(|_| entry.get_value::<String, _>("Title"))
+                    .or_else(|_| entry.get_value::<String, _>(t!("common.title")))
                     .ok()
                     .map(|s| s.trim().to_owned())
                     .filter(|s| !s.is_empty())
@@ -975,7 +982,7 @@ pub fn rockstar_installs() -> Result<Vec<RockstarInstall>> {
                     continue;
                 };
                 let publisher = entry
-                    .get_value::<String, _>("Publisher")
+                    .get_value::<String, _>(t!("common.publisher"))
                     .unwrap_or_default();
                 if !publisher.contains("Rockstar") {
                     continue;
@@ -1022,7 +1029,7 @@ pub fn rockstar_installs() -> Result<Vec<RockstarInstall>> {
 }
 #[cfg(not(windows))]
 pub fn rockstar_installs() -> Result<Vec<RockstarInstall>> {
-    anyhow::bail!("Rockstar Games registry discovery requires Windows")
+    anyhow::bail!(t!("windows.rockstar_games_registry_discovery"))
 }
 
 #[cfg(test)]

@@ -11,6 +11,7 @@ use crate::ui::{
     },
 };
 use bohca_core::Source;
+use bohca_core::t;
 use gpui::{
     AnyElement, BoxShadow, Context, FontWeight, Hsla, MouseButton, MouseDownEvent, ObjectFit,
     RenderImage, SharedString, div, hsla, img, linear_color_stop, linear_gradient, prelude::*, px,
@@ -22,8 +23,8 @@ pub(super) const COVER_CAPTION_HEIGHT: f32 = 52.0;
 
 pub(super) fn format_playtime(minutes: i64) -> Option<String> {
     match minutes {
-        m if m >= 60 => Some(format!("{} h", m / 60)),
-        m if m > 0 => Some(format!("{m} min")),
+        m if m >= 60 => Some(t!("cards.m_h", m = m / 60)),
+        m if m > 0 => Some(t!("cards.m_min", m = m)),
         _ => None,
     }
 }
@@ -393,7 +394,7 @@ impl BohcaApp {
                                         cx.notify();
                                     }))
                                     .child(icon_svg(Icon::Play, 13.0, theme.accent_contrast))
-                                    .child("Play"),
+                                    .child(t!("common.play")),
                             )
                         })
                         .child(
@@ -534,8 +535,8 @@ impl BohcaApp {
             meta.id.clone(),
         );
         let detail = format_playtime(meta.playtime_minutes)
-            .map(|t| format!("{t} played"))
-            .or_else(|| meta.installed.then(|| "Installed".to_owned()));
+            .map(|t| t!("cards.t_played", t = t))
+            .or_else(|| meta.installed.then(|| t!("common.installed").to_owned()));
 
         Some(
             div()

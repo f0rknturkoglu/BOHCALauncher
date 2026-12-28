@@ -36,6 +36,8 @@ no binary release or version tag is implied. See the
   page or action, search titles and tags, switch between virtualized
   grid/list views, filter by service/install state/tag/personal score, manage tags,
   use favorites and saved views, and choose a launch profile.
+- **Use it in English or Turkish:** BOHCA follows the language of Windows, or the one you
+  choose in **Settings → General**, and changes at once.
 - **Keep control of identity:** review source copies, explicitly merge or split
   records, repair launch targets, and hide games without deleting their files.
   Review indexed cross-store suggestions with evidence, conflicts and persistent rejections.

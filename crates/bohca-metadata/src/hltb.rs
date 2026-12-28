@@ -1,6 +1,7 @@
 //! Anonymous website lookup, independently implemented from the public Playnite
 //! adapter's protocol. No HLTB account, user cookies or playtime upload.
 use super::*;
+use bohca_core::t;
 use serde_json::{Value, json};
 
 pub(super) struct SearchAuth {
@@ -36,7 +37,7 @@ impl SearchRow {
     fn into_match(self) -> Result<HltbMatch> {
         ensure!(
             self.game_id > 0 && !self.game_name.trim().is_empty() && self.game_name.len() <= 512,
-            "Invalid HLTB identity"
+            t!("metadata.invalid_hltb_identity")
         );
         let mut times = Vec::new();
         for (style, seconds) in [
@@ -47,7 +48,7 @@ impl SearchRow {
         ] {
             ensure!(
                 (0..=360_000_000).contains(&seconds),
-                "Invalid HLTB duration"
+                t!("metadata.invalid_hltb_duration")
             );
             if seconds > 0 {
                 times.push(CompletionTime {
@@ -56,7 +57,7 @@ impl SearchRow {
                     source: "hltb".into(),
                     source_url: Some(format!("https://howlongtobeat.com/game/{}", self.game_id)),
                     confidence: "unverified".into(),
-                    provided_by: "HowLongToBeat community".into(),
+                    provided_by: t!("metadata.howlongtobeat_community").into(),
                     updated_at: now(),
                 });
             }
@@ -72,7 +73,7 @@ impl Providers {
     pub async fn search_hltb(&self, title: &str) -> Result<Vec<HltbMatch>> {
         ensure!(
             !title.trim().is_empty() && title.len() <= 512,
-            "Enter a game title"
+            t!("common.enter_a_game_title")
         );
         let mut auth = self.hltb_auth.lock().await;
         if auth
@@ -89,15 +90,17 @@ impl Providers {
                 .map_err(safe_http)?;
             ensure!(
                 response.status().is_success(),
-                "HowLongToBeat search initialization unavailable (HTTP {}); retry later",
-                response.status().as_u16()
+                t!(
+                    "metadata.howlongtobeat_search_initialization",
+                    status = response.status().as_u16()
+                )
             );
             let data: Value = self.receive_json(response).await?;
             let token = data
                 .get("token")
                 .and_then(Value::as_str)
                 .filter(|v| !v.is_empty() && v.len() <= 8192)
-                .context("HowLongToBeat search protocol changed; existing estimates retained")?;
+                .context(t!("metadata.howlongtobeat_search_protocol_changed"))?;
             *auth = Some(SearchAuth {
                 expires: tokio::time::Instant::now() + Duration::from_secs(80),
                 token: token.into(),
@@ -105,7 +108,9 @@ impl Providers {
                 hp_value: data.get("hpVal").and_then(Value::as_str).map(str::to_owned),
             });
         }
-        let current = auth.as_ref().context("HLTB search session unavailable")?;
+        let current = auth
+            .as_ref()
+            .context(t!("metadata.hltb_search_session_unavailable"))?;
         let mut body = json!({"searchType":"games","searchTerms":title.split_whitespace().collect::<Vec<_>>(),"searchPage":1,"size":20,"searchOptions":{"games":{"userId":0,"platform":"","sortCategory":"popular","rangeCategory":"main","rangeTime":{"min":null,"max":null},"gameplay":{"perspective":"","flow":"","genre":"","difficulty":""},"rangeYear":{"min":"","max":""},"modifier":""},"users":{"sortCategory":"postcount"},"lists":{"sortCategory":"follows"},"filter":"","sort":0,"randomizer":0},"useCache":true});
         let mut request = self
             .client
@@ -126,13 +131,16 @@ impl Providers {
         let status = response.status();
         if !status.is_success() {
             *auth = None;
-            bail!(
-                "HowLongToBeat lookup unavailable (HTTP {}); previous estimates retained. Retry or open the website",
-                status.as_u16()
-            );
+            bail!(t!(
+                "metadata.howlongtobeat_lookup_unavailable_http",
+                status = status.as_u16()
+            ));
         }
         let response: SearchResponse = self.receive_json(response).await?;
-        ensure!(response.data.len() <= 100, "HLTB response is too large");
+        ensure!(
+            response.data.len() <= 100,
+            t!("metadata.hltb_response_is_too_large")
+        );
         response
             .data
             .into_iter()

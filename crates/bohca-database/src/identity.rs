@@ -1,5 +1,6 @@
 use super::*;
 use bohca_core::identity::{self, CandidateReport, IdentityRecord};
+use bohca_core::t;
 
 impl Database {
     pub fn identity_candidates(&self, include_rejected: bool) -> Result<CandidateReport> {
@@ -63,10 +64,13 @@ impl Database {
         Ok(report)
     }
     pub fn decide_identity(&self, left: &str, right: &str, decision: Option<&str>) -> Result<()> {
-        ensure!(left != right, "Choose different catalog records");
+        ensure!(
+            left != right,
+            t!("database.choose_different_catalog_records")
+        );
         ensure!(
             matches!(decision, None | Some("rejected" | "later")),
-            "Unknown identity decision"
+            t!("database.unknown_identity_decision")
         );
         let (left, right) = if left < right {
             (left, right)

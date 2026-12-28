@@ -7,6 +7,7 @@
 //!   or direct executable launch.
 //! - Live Rockstar account ownership is not claimed; discovery is local installation only.
 use super::*;
+use bohca_core::t;
 use bohca_platform_windows::RockstarInstall;
 use std::collections::BTreeMap;
 
@@ -53,13 +54,14 @@ impl Connector for Rockstar {
             let title = item
                 .title
                 .filter(|t| !t.trim().is_empty())
-                .unwrap_or_else(|| format!("Rockstar Game ({id})"));
+                .unwrap_or_else(|| t!("connectors.rockstar_game", id = id));
 
             if !item.path.is_dir() {
                 snapshot.complete = false;
-                snapshot.warnings.push(format!(
-                    "Rockstar install folder missing for {id}: {}",
-                    item.path.display()
+                snapshot.warnings.push(t!(
+                    "connectors.rockstar_install_folder_missing_for",
+                    id = id,
+                    path = item.path.display()
                 ));
                 continue;
             }

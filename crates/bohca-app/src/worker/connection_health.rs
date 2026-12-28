@@ -1,4 +1,5 @@
 use super::*;
+use bohca_core::t;
 
 const MAX_CONCURRENT_CHECKS: usize = 3;
 const ACTIVE_SECONDS: i64 = 15 * 60;
@@ -87,9 +88,9 @@ impl State {
                 schedule.failures = schedule.failures.saturating_add(1);
                 let delay = retry_seconds(schedule.failures);
                 schedule.next_check = health.checked_at + delay;
-                health.message.push_str(&format!(
-                    " Automatic retry in {} min; you can retry now.",
-                    delay / 60
+                health.message.push_str(&t!(
+                    "worker.automatic_retry_in_min_you_can",
+                    delay = delay / 60
                 ));
             }
             ConnectionStatus::NeedsLogin | ConnectionStatus::Unchecked => {
@@ -175,9 +176,13 @@ pub(super) fn start(
     );
     let igdb = platform::read_secret("igdb_client_id").and_then(|id| {
         platform::read_secret("igdb_token").map(|token| match (id, token) {
-            (Some(id), Some(token)) if !id.trim().is_empty() && !token.trim().is_empty() => Some(Probe::Igdb(id, token)),
+            (Some(id), Some(token)) if !id.trim().is_empty() && !token.trim().is_empty() => {
+                Some(Probe::Igdb(id, token))
+            }
             (None, None) => None,
-            _ => Some(Probe::Configuration("Add both the IGDB Client ID and access token in Metadata & keys, then save to verify.")),
+            _ => Some(Probe::Configuration(t!(
+                "worker.add_both_the_igdb_client_id"
+            ))),
         })
     });
     key_probe(&mut probes, "igdb", "IGDB", None, igdb);
@@ -193,9 +198,7 @@ pub(super) fn start(
                 {
                     Probe::Steam(key, settings.steam_id.clone())
                 } else {
-                    Probe::Configuration(
-                        "Add your SteamID64 in Metadata & keys before verifying the Steam API key.",
-                    )
+                    Probe::Configuration(t!("worker.add_your_steamid64_in_metadata_keys"))
                 }
             })
         }),
@@ -261,7 +264,7 @@ pub(super) fn start(
             source,
             label,
             status: ConnectionStatus::Checking,
-            message: "Verifying access in the background…".into(),
+            message: t!("worker.verifying_access_in_the_background").into(),
             checked_at: time,
         };
         state.requested.remove(&id);
@@ -302,7 +305,7 @@ pub(super) fn start(
                         Ok(())
                     });
                     match tokio::time::timeout(Duration::from_secs(45), &mut task).await {
-                        Ok(result) => result.context("Connection check worker stopped").and_then(|r| r),
+                        Ok(result) => result.context(t!("worker.connection_check_worker_stopped")).and_then(|r| r),
                         Err(_) => {
                             cancel.store(true, Ordering::Relaxed);
                             // Keep the provider guard until its cooperative worker has stopped.
@@ -319,9 +322,9 @@ pub(super) fn start(
                             Probe::Igdb(id, token) => client.search_igdb(&id, &token, "Portal").await.map(|_| ()),
                             Probe::Steam(key, id) => client.check_steam_key(&key, &id).await,
                             Probe::Itch(key) => client.check_itch_key(&key).await,
-                            Probe::SecretUnavailable => Err(anyhow::anyhow!("Saved credential is unavailable")),
+                            Probe::SecretUnavailable => Err(anyhow::anyhow!(t!("worker.saved_credential_is_unavailable"))),
                             Probe::Configuration(_) | Probe::Account(..) => {
-                                Err(anyhow::anyhow!("Connection check is unavailable"))
+                                Err(anyhow::anyhow!(t!("worker.connection_check_is_unavailable")))
                             }
                         }
                     };
@@ -335,17 +338,17 @@ pub(super) fn start(
             match result {
                 Ok(()) => {
                     health.status = ConnectionStatus::Active;
-                    health.message = "Access verified online. Background checks will keep this status up to date.".into();
+                    health.message = t!("worker.access_verified_online_background").into();
                 }
                 Err(error) => {
                     let rejected = error.downcast_ref::<bohca_metadata::AuthorizationError>().is_some()
                         || matches!(error.downcast_ref::<AccountFailure>(), Some(AccountFailure::Expired));
                     health.status = if rejected { ConnectionStatus::NeedsLogin } else { ConnectionStatus::Unavailable };
                     health.message = if rejected {
-                        "Authorization expired or was rejected. Reconnect or update the key to restore access.".into()
+                        t!("worker.authorization_expired_or_was_rejected").into()
                     } else {
                         // Provider errors may contain request URLs: never echo them into UI/logs.
-                        "The service could not be reached or its response could not be verified. Your saved connection is retained.".into()
+                        t!("worker.the_service_could_not_be_reached").into()
                     };
                 }
             }

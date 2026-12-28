@@ -19,6 +19,7 @@ use crate::{
     },
     worker::Command,
 };
+use bohca_core::t;
 use bohca_core::{ArtworkKind, CompletionStyle, Game, LaunchAvailability, Source};
 use bohca_metadata::GameMediaBundle;
 use gpui::{
@@ -59,7 +60,7 @@ impl BohcaApp {
         let height = px(height);
         let game_id = game.id.clone();
         if self.preferred_ready(game) {
-            return btn_hero(id, theme, "Play", Some(Icon::Play))
+            return btn_hero(id, theme, t!("common.play"), Some(Icon::Play))
                 .h(height)
                 .min_w(px(132.0))
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -69,7 +70,7 @@ impl BohcaApp {
                 .into_any_element();
         }
         if game.installed() {
-            return btn_hero(id, theme, "Repair launch", Some(Icon::Repair))
+            return btn_hero(id, theme, t!("hero.repair_launch"), Some(Icon::Repair))
                 .h(height)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.select_game(game_id.clone());
@@ -86,7 +87,7 @@ impl BohcaApp {
             return btn_hero(
                 id,
                 theme,
-                format!("Install on {}", source.name()),
+                t!("hero.install_on", source = source.name()),
                 Some(Icon::Download),
             )
             .h(height)
@@ -104,7 +105,7 @@ impl BohcaApp {
             return btn_hero(
                 id,
                 theme,
-                format!("Open {}", source.name()),
+                t!("hero.open_source", source = source.name()),
                 Some(Icon::External),
             )
             .h(height)
@@ -114,7 +115,7 @@ impl BohcaApp {
             }))
             .into_any_element();
         }
-        btn_hero(id, theme, "Configure launch", Some(Icon::Edit))
+        btn_hero(id, theme, t!("hero.configure_launch"), Some(Icon::Edit))
             .h(height)
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.select_game(game_id.clone());
@@ -346,9 +347,9 @@ impl BohcaApp {
                     },
                     if favorite { theme.heart_pink } else { light },
                     if favorite {
-                        "Remove favorite"
+                        t!("common.remove_favorite")
                     } else {
-                        "Favorite"
+                        t!("common.favorite")
                     },
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -361,23 +362,23 @@ impl BohcaApp {
                     "hero-launch",
                     Icon::Filter,
                     light,
-                    "Install & launch options",
+                    t!("common.install_launch_options"),
                 )
                 .on_click(
                     cx.listener(|this, _, _, cx| this.show_detail_tab(DetailTab::Launch, cx)),
                 ),
             )
             .child(
-                round("hero-saves", Icon::Save, light, "Save backups").on_click(
+                round("hero-saves", Icon::Save, light, t!("common.save_backups")).on_click(
                     cx.listener(|this, _, _, cx| this.show_detail_tab(DetailTab::Saves, cx)),
                 ),
             )
             .child(
-                round("hero-edit", Icon::Edit, light, "Edit game")
+                round("hero-edit", Icon::Edit, light, t!("hero.edit_game"))
                     .on_click(cx.listener(|this, _, _, cx| this.open_edit_game(cx))),
             )
             .child(
-                round("hero-more", Icon::More, light, "More").on_click(cx.listener(
+                round("hero-more", Icon::More, light, t!("common.more")).on_click(cx.listener(
                     move |this, event: &gpui::ClickEvent, _, cx| {
                         this.context_menu = Some((menu_id.clone(), event.position()));
                         cx.notify();
@@ -433,9 +434,9 @@ impl BohcaApp {
                         .h_full()
                         .cursor_pointer()
                         .tooltip(tip(if current == Some(score) {
-                            format!("{score}/10, click to clear")
+                            t!("hero.10_click_to_clear", score = score)
                         } else {
-                            format!("Rate {score}/10")
+                            t!("hero.rate_score_10", score = score)
                         }))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.send(Command::Rate {
@@ -505,14 +506,14 @@ impl BohcaApp {
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let played = game_playtime(game);
-        let playtime = stat_cell(theme, Icon::Clock, "Playtime", None)
+        let playtime = stat_cell(theme, Icon::Clock, t!("common.playtime"), None)
             .child(stat_value(
                 theme,
                 format_playtime(played / 60).unwrap_or_else(|| {
                     if game.last_played.is_some() {
-                        "No time recorded".into()
+                        t!("hero.no_time_recorded").into()
                     } else {
-                        "Not played yet".into()
+                        t!("hero.not_played_yet").into()
                     }
                 }),
                 played > 0,
@@ -520,8 +521,8 @@ impl BohcaApp {
             .when_some(game.last_played, |d, ts| {
                 let when = format_relative_time(ts).to_lowercase();
                 let note = match format_playtime(game.idle_seconds / 60) {
-                    Some(idle) => format!("Last played {when} · {idle} idle"),
-                    None => format!("Last played {when}"),
+                    Some(idle) => t!("hero.last_played_idle", when = when, idle = idle),
+                    None => t!("hero.last_played", when = when),
                 };
                 d.child(stat_note(theme, note))
             });
@@ -540,9 +541,9 @@ impl BohcaApp {
             "hltb-change",
             theme,
             if target.is_some() {
-                "Change"
+                t!("hero.change")
             } else {
-                "Find match"
+                t!("hero.find_match")
             },
             None,
             false,
@@ -556,9 +557,18 @@ impl BohcaApp {
             // Rounded down like the playtime beside it.
             let played_hours = played / 3600;
             match progress_percent(played, seconds) {
-                Some(percent) => format!("{played_hours} h / {hours:.0} h · {percent}%"),
-                None if played > 0 => format!("{played_hours} h / {hours:.0} h"),
-                None => format!("{hours:.0} h"),
+                Some(percent) => t!(
+                    "hero.hours_of_percent",
+                    played = played_hours,
+                    hours = format_args!("{hours:.0}"),
+                    percent = percent
+                ),
+                None if played > 0 => t!(
+                    "hero.hours_of",
+                    played = played_hours,
+                    hours = format_args!("{hours:.0}")
+                ),
+                None => t!("common.hours_h", hours = format_args!("{:.0}", hours)),
             }
         });
         let others = known
@@ -566,12 +576,16 @@ impl BohcaApp {
             .skip(1)
             .map(|time| {
                 let label = match time.style {
-                    CompletionStyle::MainStory => "Story",
-                    CompletionStyle::MainExtra => "Extras",
-                    CompletionStyle::Completionist => "Full",
-                    CompletionStyle::AllStyles => "Average",
+                    CompletionStyle::MainStory => t!("hero.story"),
+                    CompletionStyle::MainExtra => t!("hero.extras"),
+                    CompletionStyle::Completionist => t!("hero.full"),
+                    CompletionStyle::AllStyles => t!("hero.average"),
                 };
-                format!("{label} {:.0} h", time.hours())
+                t!(
+                    "hero.label_hours_h",
+                    label = label,
+                    hours = format_args!("{:.0}", time.hours())
+                )
             })
             .collect::<Vec<_>>()
             .join(" · ");
@@ -579,13 +593,13 @@ impl BohcaApp {
         let hltb = stat_cell(
             theme,
             Icon::Goal,
-            "How long to beat",
+            t!("hero.how_long_to_beat"),
             Some(change.into_any_element()),
         )
         .child(
             stat_value(
                 theme,
-                value.unwrap_or_else(|| "No times yet".into()),
+                value.unwrap_or_else(|| t!("hero.no_times_yet").into()),
                 target.is_some(),
             )
             .id("hltb-value")
@@ -616,21 +630,21 @@ impl BohcaApp {
                 .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
                 .into_any_element()
             });
-            stat_cell(theme, Icon::Star, "Critics", link)
+            stat_cell(theme, Icon::Star, t!("hero.critics"), link)
                 .child(stat_value(
                     theme,
-                    score.map_or_else(|| "No score".to_owned(), |s| format!("{s} / 100")),
+                    score.map_or_else(|| t!("hero.no_score").to_owned(), |s| format!("{s} / 100")),
                     score.is_some(),
                 ))
                 .when_some(reviews, |d, count| {
                     d.child(stat_note(
                         theme,
-                        format!("{} Steam reviews", format_compact_count(count)),
+                        t!("hero.steam_reviews", count = format_compact_count(count)),
                     ))
                 })
         });
 
-        let rating = stat_cell(theme, Icon::Heart, "Your rating", None).child(
+        let rating = stat_cell(theme, Icon::Heart, t!("hero.your_rating"), None).child(
             div()
                 .flex()
                 .items_center()

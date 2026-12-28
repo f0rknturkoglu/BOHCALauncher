@@ -1,3 +1,4 @@
+use bohca_core::t;
 use bohca_core::{ConnectionStatus, Source, ThemeMode, ThemePalette};
 use bohca_platform_windows::SystemThemeInfo;
 use gpui::{Hsla, Pixels, WindowAppearance, hsla, px, rgb, rgba};
@@ -630,12 +631,12 @@ impl ThemeTokens {
 
     pub fn connection_colors(&self, status: ConnectionStatus) -> (&'static str, Hsla, Hsla) {
         let (label, fg) = match status {
-            ConnectionStatus::Active => ("Active", self.installed_green),
-            ConnectionStatus::NeedsLogin => ("Reconnect required", self.error_text),
-            ConnectionStatus::Unavailable => ("Retry scheduled", self.warning_text),
-            ConnectionStatus::Checking => ("Checking…", self.text_muted),
-            ConnectionStatus::Offline => ("Offline", self.text_muted),
-            ConnectionStatus::Unchecked => ("Not verified", self.text_muted),
+            ConnectionStatus::Active => (t!("theme.active"), self.installed_green),
+            ConnectionStatus::NeedsLogin => (t!("theme.reconnect_required"), self.error_text),
+            ConnectionStatus::Unavailable => (t!("theme.retry_scheduled"), self.warning_text),
+            ConnectionStatus::Checking => (t!("common.checking"), self.text_muted),
+            ConnectionStatus::Offline => (t!("common.offline"), self.text_muted),
+            ConnectionStatus::Unchecked => (t!("theme.not_verified"), self.text_muted),
         };
         let bg = hsla(fg.h, fg.s, fg.l, if self.dark { 0.14 } else { 0.10 });
         (label, fg, bg)

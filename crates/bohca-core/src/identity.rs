@@ -1,4 +1,5 @@
 //! Bounded, deterministic suggestions. Only a human can confirm a relationship.
+use crate::t;
 use crate::*;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -25,10 +26,10 @@ pub enum Confidence {
 impl Confidence {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Verified => "Verified exact identity",
-            Self::Strong => "Strong candidate",
-            Self::Review => "Needs review",
-            Self::Insufficient => "Insufficient evidence",
+            Self::Verified => t!("core.verified_exact_identity"),
+            Self::Strong => t!("core.strong_candidate"),
+            Self::Review => t!("core.needs_review"),
+            Self::Insufficient => t!("core.insufficient_evidence"),
         }
     }
 }
@@ -165,14 +166,14 @@ pub fn candidates(records: &[IdentityRecord]) -> CandidateReport {
                     .any(|v| !matches!(v.as_str(), "game" | "unknown"))
                     || matches!((&left.content_type,&right.content_type),(Some(a),Some(b)) if a!=b)
                 {
-                    conflicts.push("Source content types differ or identify DLC/demo/bundle content; explicit review required".into());
+                    conflicts.push(t!("core.source_content_types_differ_or").into());
                 }
                 let shared = left
                     .confirmed_ids
                     .iter()
                     .any(|(provider, id)| right.confirmed_ids.get(provider) == Some(id));
                 if shared {
-                    evidence.push("Both records share a user-confirmed external identity".into());
+                    evidence.push(t!("core.both_records_share_a_user_confirmed").into());
                 }
                 for (provider, id) in &left.confirmed_ids {
                     if right
@@ -180,26 +181,22 @@ pub fn candidates(records: &[IdentityRecord]) -> CandidateReport {
                         .get(provider)
                         .is_some_and(|other| other != id)
                     {
-                        conflicts.push(format!("Different confirmed {provider} IDs"));
+                        conflicts.push(t!("core.different_confirmed_ids", provider = provider));
                     }
                 }
                 let exact = tokens[a] == tokens[b];
                 if exact {
-                    evidence.push("Normalized source titles are identical; this alone does not prove identity".into());
+                    evidence.push(t!("core.normalized_source_titles_are_identical").into());
                 } else {
-                    evidence.push("Edition-aware base/title tokens match".into());
+                    evidence.push(t!("core.edition_aware_base_title_tokens_match").into());
                 }
                 let flags_a: BTreeSet<_> = tokens[a].iter().filter(|v| qualified(v)).collect();
                 let flags_b: BTreeSet<_> = tokens[b].iter().filter(|v| qualified(v)).collect();
                 if flags_a != flags_b {
-                    conflicts.push(
-                        "Edition, content type, region or release-year markers differ".into(),
-                    );
+                    conflicts.push(t!("core.edition_content_type_region_or_release").into());
                 }
                 if !flags_a.is_empty() || !flags_b.is_empty() {
-                    conflicts.push(
-                        "Special edition/content/year markers require explicit review".into(),
-                    );
+                    conflicts.push(t!("core.special_edition_content_year_markers").into());
                 }
                 let confidence = if !conflicts.is_empty() {
                     Confidence::Review

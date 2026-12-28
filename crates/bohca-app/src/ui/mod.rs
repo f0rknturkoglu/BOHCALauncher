@@ -9,6 +9,7 @@ mod health;
 mod home;
 mod library;
 mod modals;
+mod names;
 mod notifications;
 mod palette;
 mod quick_view;
@@ -42,9 +43,11 @@ use crate::{
         updates::State as UpdateState,
     },
 };
+use bohca_core::t;
 use bohca_core::{
     AccountProgress, ArtworkKind, ConnectionHealth, FrameRate, Preset, Settings, Source,
     SyncFieldChange, ThemeMode, ThemePalette,
+    i18n::LanguageChoice,
     identity::CandidateReport,
     playnite::{PlayniteImportOptions, PlaynitePreview},
     search::SearchKey,
@@ -370,7 +373,7 @@ impl BohcaApp {
         let weak_self = cx.entity().downgrade();
         let search_input = cx.new(move |cx| {
             let weak = weak_self.clone();
-            TextInput::new(cx, "Search your games")
+            TextInput::new(cx, "app.search_your_games")
                 .borderless(true)
                 .on_change(move |text, _, cx| {
                     let next = text.to_owned();
@@ -391,7 +394,7 @@ impl BohcaApp {
         let palette_input = cx.new(move |cx| {
             let typing = weak_palette.clone();
             let running = weak_palette;
-            TextInput::new(cx, "Jump to a game, page or action")
+            TextInput::new(cx, "app.jump_to_a_game_page_or")
                 .borderless(true)
                 .on_change(move |text, _, cx| {
                     let _ = typing.update(cx, |app, cx| app.type_in_palette(text, cx));
@@ -404,33 +407,33 @@ impl BohcaApp {
         let weak_coll = cx.entity().downgrade();
         let new_collection_input = cx.new(move |cx| {
             let weak = weak_coll.clone();
-            TextInput::new(cx, "Collection name…").on_submit(move |_, window, cx| {
+            TextInput::new(cx, "app.collection_name").on_submit(move |_, window, cx| {
                 let _ = weak.update(cx, |app, cx| {
                     app.commit_new_collection(window, cx);
                 });
             })
         });
 
-        let bulk_tag_input = cx.new(|cx| TextInput::new(cx, "Tag name…"));
-        let tag_new_input = cx.new(|cx| TextInput::new(cx, "New tag name…"));
+        let bulk_tag_input = cx.new(|cx| TextInput::new(cx, "app.tag_name"));
+        let tag_new_input = cx.new(|cx| TextInput::new(cx, "app.new_tag_name"));
         let custom_save_dir_input =
-            cx.new(|cx| TextInput::new(cx, "Absolute path to save folder…"));
+            cx.new(|cx| TextInput::new(cx, "app.absolute_path_to_save_folder"));
 
         let secret_value_input =
-            cx.new(|cx| TextInput::new(cx, "Paste API key or token…").masked(true));
-        let steam_id_input = cx.new(|cx| TextInput::new(cx, "Your 17-digit SteamID64"));
+            cx.new(|cx| TextInput::new(cx, "app.paste_api_key_or_token").masked(true));
+        let steam_id_input = cx.new(|cx| TextInput::new(cx, "app.your_17_digit_steamid64"));
         let steam_roots_input = cx.new(|cx| {
-            TextInput::new(cx, "Additional Steam library folders (one per line)").multiline(true, 3)
+            TextInput::new(cx, "app.additional_steam_library_folders_one").multiline(true, 3)
         });
         let itch_client_id_input =
-            cx.new(|cx| TextInput::new(cx, "Optional itch.io OAuth Client ID"));
+            cx.new(|cx| TextInput::new(cx, "app.optional_itch_io_oauth_client_id"));
         let store_market_input = cx.new(|cx| TextInput::new(cx, "US"));
-        let filter_name_input = cx.new(|cx| TextInput::new(cx, "Name this view…"));
-        let account_label_input = cx.new(|cx| TextInput::new(cx, "Account label (1–64 chars)"));
+        let filter_name_input = cx.new(|cx| TextInput::new(cx, "app.name_this_view"));
+        let account_label_input = cx.new(|cx| TextInput::new(cx, "app.account_label_1_64_chars"));
         let weak_job_q = cx.entity().downgrade();
         let job_query_input = cx.new(move |cx| {
             let weak = weak_job_q.clone();
-            TextInput::new(cx, "Search game, provider or error…").on_change(move |text, _, cx| {
+            TextInput::new(cx, "app.search_game_provider_or_error").on_change(move |text, _, cx| {
                 let next = text.to_owned();
                 let _ = weak.update(cx, |app, cx| {
                     if app.job_query != next {
@@ -444,7 +447,7 @@ impl BohcaApp {
         let weak_merge_q = cx.entity().downgrade();
         let edit_merge_query_input = cx.new(move |cx| {
             let weak = weak_merge_q.clone();
-            TextInput::new(cx, "Filter games to merge…").on_change(move |text, _, cx| {
+            TextInput::new(cx, "app.filter_games_to_merge").on_change(move |text, _, cx| {
                 let next = text.to_owned();
                 let _ = weak.update(cx, |app, cx| {
                     if app.edit_merge_query != next {
@@ -454,21 +457,22 @@ impl BohcaApp {
                 });
             })
         });
-        let edit_title_input = cx.new(|cx| TextInput::new(cx, "Game title"));
-        let edit_tags_input = cx.new(|cx| TextInput::new(cx, "Tags (comma separated)"));
+        let edit_title_input = cx.new(|cx| TextInput::new(cx, "app.game_title"));
+        let edit_tags_input = cx.new(|cx| TextInput::new(cx, "common.tags_comma_separated"));
         let edit_description_input =
-            cx.new(|cx| TextInput::new(cx, "Game description").multiline(true, 4));
-        let manual_title_input = cx.new(|cx| TextInput::new(cx, "Game title"));
-        let manual_path_input = cx.new(|cx| TextInput::new(cx, "Executable path"));
-        let manual_workdir_input = cx.new(|cx| TextInput::new(cx, "Working directory (optional)"));
+            cx.new(|cx| TextInput::new(cx, "app.game_description").multiline(true, 4));
+        let manual_title_input = cx.new(|cx| TextInput::new(cx, "app.game_title"));
+        let manual_path_input = cx.new(|cx| TextInput::new(cx, "app.executable_path"));
+        let manual_workdir_input =
+            cx.new(|cx| TextInput::new(cx, "app.working_directory_optional"));
         let manual_args_input =
-            cx.new(|cx| TextInput::new(cx, "One argument per line").multiline(true, 3));
-        let hltb_query_input = cx.new(|cx| TextInput::new(cx, "Search HowLongToBeat title…"));
-        let completion_hours_input = cx.new(|cx| TextInput::new(cx, "e.g. 12.5"));
+            cx.new(|cx| TextInput::new(cx, "app.one_argument_per_line").multiline(true, 3));
+        let hltb_query_input = cx.new(|cx| TextInput::new(cx, "app.search_howlongtobeat_title"));
+        let completion_hours_input = cx.new(|cx| TextInput::new(cx, "app.for_example_12_5"));
         let weak_pkg_q = cx.entity().downgrade();
         let package_query_input = cx.new(move |cx| {
             let weak = weak_pkg_q.clone();
-            TextInput::new(cx, "Filter Windows apps…").on_change(move |text, _, cx| {
+            TextInput::new(cx, "app.filter_windows_apps").on_change(move |text, _, cx| {
                 let next = text.to_owned();
                 let _ = weak.update(cx, |app, cx| {
                     if app.package_query != next {
@@ -801,7 +805,7 @@ impl BohcaApp {
             history_run: None,
             history_after: 0,
             history_fields: Vec::new(),
-            status: "Opening local library…".into(),
+            status: t!("app.opening_local_library").into(),
             error: None,
             system_theme,
             images: ImageCache::default(),
@@ -867,8 +871,8 @@ impl BohcaApp {
         if !self.tray_explained {
             self.tray_explained = true;
             tray.show_notification(
-                "BOHCA is still running",
-                "It keeps counting playtime. Click the icon to open it, right-click to quit.",
+                t!("common.bohca_is_still_running"),
+                t!("app.it_keeps_counting_playtime_click_the"),
             );
         }
         self.in_tray = true;
@@ -903,11 +907,11 @@ impl BohcaApp {
                     }
             )
         {
-            self.status = "Test window: nothing was started or changed.".into();
+            self.status = t!("app.test_window_nothing_was_started_or").into();
             return;
         }
         if self.worker.sender.try_send(command).is_err() {
-            self.error = Some("Background worker queue is busy; try again shortly.".into());
+            self.error = Some(t!("app.background_worker_queue_is_busy_try").into());
         }
     }
 
@@ -951,6 +955,25 @@ impl BohcaApp {
             .collect();
         self.tag_selection
             .retain(|id| visible.contains(id.as_str()));
+    }
+
+    /// Shows everything in the chosen language, also the texts kept from earlier.
+    pub(super) fn show_language(&mut self) {
+        bohca_core::i18n::set_language(self.settings.language);
+        self.status = bohca_core::i18n::retell(&self.status);
+        self.error = self.error.as_deref().map(bohca_core::i18n::retell);
+        self.refresh_palette();
+        if self.loaded {
+            self.refresh_home();
+        }
+    }
+
+    pub(super) fn choose_language(&mut self, choice: LanguageChoice, cx: &mut Context<Self>) {
+        self.settings.language = choice;
+        self.show_language();
+        // The worker keeps the choice and writes its own findings again.
+        self.send(Command::Settings(self.settings.clone()));
+        cx.notify();
     }
 
     fn refresh_home(&mut self) {
@@ -1069,7 +1092,7 @@ impl BohcaApp {
                 continue;
             }
             let val = game.metadata.get(key).cloned().unwrap_or_default();
-            let input = cx.new(|cx| TextInput::new(cx, key).with_text(val));
+            let input = cx.new(|cx| TextInput::new(cx, "").with_text(val));
             inputs.push((key.to_owned(), input));
         }
         self.metadata_field_inputs = inputs;
@@ -1150,7 +1173,10 @@ impl BohcaApp {
                 self.inline_video = Some(player);
             }
             Err(err) => {
-                self.error = Some(format!("Inline trailer playback unavailable: {err:#}"));
+                self.error = Some(t!(
+                    "app.inline_trailer_playback_unavailable",
+                    err = format_args!("{:#}", err)
+                ));
             }
         }
     }
@@ -1424,8 +1450,10 @@ impl BohcaApp {
                             "GPUI library presentation loaded"
                         );
                     }
-                    if self.status.starts_with("Opening") {
-                        self.status = "Library ready · offline first".into();
+                    // The language may have changed since the window opened.
+                    let status = bohca_core::i18n::retell(&self.status);
+                    if status == t!("app.opening_local_library") {
+                        self.status = t!("app.library_ready_offline_first").into();
                     }
                 }
                 Event::Settings(settings) => {
@@ -1452,8 +1480,12 @@ impl BohcaApp {
                     }
                     let duplicates_changed = self.settings.hide_lower_priority_duplicates
                         != settings.hide_lower_priority_duplicates;
+                    let language_changed = self.settings.language != settings.language;
                     self.settings = settings;
                     self.refresh_palette();
+                    if language_changed {
+                        self.show_language();
+                    }
                     if duplicates_changed && self.loaded {
                         self.refresh_home();
                     }
@@ -1801,8 +1833,8 @@ impl BohcaApp {
 
     fn step_surface(&mut self, forward: bool, cx: &mut Context<Self>) {
         let order: Vec<Surface> = Surface::nav_items()
-            .iter()
-            .map(|(surface, _)| *surface)
+            .into_iter()
+            .map(|(surface, _)| surface)
             .chain([Surface::Settings])
             .collect();
         let current = if self.surface == Surface::GameDetails {
