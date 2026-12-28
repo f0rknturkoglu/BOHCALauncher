@@ -1404,6 +1404,8 @@
   "connectors.itch_sign_in_not_completed": "itch.io girişi tamamlanmadı. Bu pencereyi kapatıp BOHCA Launcher'a dönebilirsin.",
   "connectors.steam_achievements_unreadable": "Steam'in bu bilgisayardaki başarım dosyaları okunamadı",
   "connectors.galaxy_achievements_unreadable": "GOG Galaxy'nin bu bilgisayardaki veritabanı okunamadı",
+  "connectors.epic_list_is_newer": "Epic başlatıcısı oyun listesini daha yeni bir biçimde tutuyor (sürüm {version}). Bazı oyunlar eksik olabilir.",
+  "connectors.epic_list_line_unreadable": "Epic başlatıcısının oyun listesinde {line}. satır okunamadı",
   "metadata.resolve_owned_artwork_cache": "Görsel önbelleği bulunamadı",
   "metadata.remove_unused_cached_artwork": "Kullanılmayan görseller kaldırılamadı",
   "metadata.invalid_hltb_identity": "Geçersiz HLTB kimliği",

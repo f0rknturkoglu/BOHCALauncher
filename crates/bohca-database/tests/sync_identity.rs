@@ -332,3 +332,25 @@ fn identity_rejections_reconsideration_merge_split_and_portability_preserve_data
     assert_eq!(db.library()?.len(), 2);
     Ok(())
 }
+
+#[test]
+fn the_name_of_an_epic_folder_does_not_replace_a_better_title() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut db = Database::open(&dir.path().join("library.db"))?;
+    let folder = dir.path().join("BuildName");
+    let mut s = snapshot(Source::Epic, &folder);
+    s.games[0].title = "BuildName".into();
+    apply(&mut db, &s)?;
+    assert_eq!(db.library()?[0].title, "BuildName");
+    s.games[0].title = "Real Name".into();
+    apply(&mut db, &s)?;
+    assert_eq!(db.library()?[0].title, "Real Name");
+    s.games[0].title = "BuildName".into();
+    let run = apply(&mut db, &s)?;
+    assert_eq!(db.library()?[0].title, "Real Name");
+    assert!(db.sync_fields(run, 0)?.is_empty());
+    s.games[0].title = "Renamed".into();
+    apply(&mut db, &s)?;
+    assert_eq!(db.library()?[0].title, "Renamed");
+    Ok(())
+}

@@ -1,7 +1,7 @@
 //! Native Windows integration boundary. All functions run on background workers.
 use anyhow::{Context, Result, ensure};
-use bohca_core::LaunchTarget;
 use bohca_core::t;
+use bohca_core::{CatalogRecord, LaunchTarget};
 mod language;
 mod launch_state;
 mod storage_context;
@@ -144,7 +144,8 @@ impl DataPaths {
     }
 }
 
-pub fn launch(target: &LaunchTarget) -> Result<Option<Child>> {
+/// `records` are those of the game in the library; Epic's launcher is told more with them.
+pub fn launch(target: &LaunchTarget, records: &[CatalogRecord]) -> Result<Option<Child>> {
     target.validate()?;
     match target {
         LaunchTarget::Executable {
@@ -174,9 +175,7 @@ pub fn launch(target: &LaunchTarget) -> Result<Option<Child>> {
             Ok(None)
         }
         LaunchTarget::Epic { app_name } => {
-            launch_uri(&format!(
-                "com.epicgames.launcher://apps/{app_name}?action=launch&silent=true"
-            ))?;
+            launch_uri(&epic_link(app_name, records, "launch&silent=true")?)?;
             Ok(None)
         }
         LaunchTarget::WindowsApp { aumid } => {
@@ -202,6 +201,31 @@ pub fn launch(target: &LaunchTarget) -> Result<Option<Child>> {
         }
     }
 }
+/// Both of Epic's launchers take the short name of an app, but have to look it up. The full one,
+/// which their own shortcuts have, also works for games that they have not listed yet.
+fn epic_link(app_name: &str, records: &[CatalogRecord], action: &str) -> Result<String> {
+    LaunchTarget::Epic {
+        app_name: app_name.into(),
+    }
+    .validate()?;
+    let record =
+        (records.iter()).find(|r| r.source == bohca_core::Source::Epic && r.source_id == app_name);
+    let part = |name: &str| {
+        (record.and_then(|record| record.identities.get(name))).filter(|text| {
+            !text.is_empty()
+                && (text.bytes()).all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
+        })
+    };
+    let app = match (part("namespace"), part("catalog_id")) {
+        (Some(namespace), Some(item)) if !app_name.contains(':') => {
+            format!("{namespace}%3A{item}%3A{app_name}")
+        }
+        _ => app_name.into(),
+    };
+    Ok(format!(
+        "com.epicgames.launcher://apps/{app}?action={action}"
+    ))
+}
 /// Fixed provider home pages only; this is a browser handoff, never a game install/launch.
 pub fn open_store(source: bohca_core::Source) -> Result<()> {
     let url = match source {
@@ -219,12 +243,14 @@ pub fn open_store(source: bohca_core::Source) -> Result<()> {
 }
 
 /// Triggers the native store launcher/protocol to install an uninstalled game.
-pub fn open_install_target(source: bohca_core::Source, source_id: &str) -> Result<()> {
+pub fn open_install_target(
+    source: bohca_core::Source,
+    source_id: &str,
+    records: &[CatalogRecord],
+) -> Result<()> {
     match source {
         bohca_core::Source::Steam => launch_uri(&format!("steam://install/{source_id}")),
-        bohca_core::Source::Epic => launch_uri(&format!(
-            "com.epicgames.launcher://apps/{source_id}?action=install"
-        )),
+        bohca_core::Source::Epic => launch_uri(&epic_link(source_id, records, "install")?),
         bohca_core::Source::Ubisoft => launch_uri(&format!("uplay://install/{source_id}")),
         bohca_core::Source::Xbox => {
             launch_uri(&format!("ms-windows-store://pdp/?ProductId={source_id}"))
@@ -1108,6 +1134,36 @@ pub fn rockstar_installs() -> Result<Vec<RockstarInstall>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn epic_is_told_the_full_name_if_it_is_known() -> Result<()> {
+        let mut record: CatalogRecord = serde_json::from_value(serde_json::json!({
+            "id":"1","source":"epic","source_id":"Sugar","title":"Example",
+            "installed":false,"owned":true,"subscription":false
+        }))?;
+        let short = "com.epicgames.launcher://apps/Sugar?action=install";
+        assert_eq!(epic_link("Sugar", &[], "install")?, short);
+        let mut records = [record.clone()];
+        assert_eq!(epic_link("Sugar", &records, "install")?, short);
+        for (key, value) in [("namespace", "space"), ("catalog_id", "item1")] {
+            record.identities.insert(key.into(), value.into());
+        }
+        records[0] = record.clone();
+        assert_eq!(
+            epic_link("Sugar", &records, "launch&silent=true")?,
+            "com.epicgames.launcher://apps/space%3Aitem1%3ASugar?action=launch&silent=true"
+        );
+        assert_eq!(
+            epic_link("Other", &records, "install")?,
+            "com.epicgames.launcher://apps/Other?action=install"
+        );
+        records[0]
+            .identities
+            .insert("namespace".into(), "a?action=uninstall&".into());
+        assert_eq!(epic_link("Sugar", &records, "install")?, short);
+        assert!(epic_link("a?action=uninstall", &[], "install").is_err());
+        Ok(())
+    }
 
     #[test]
     fn only_a_marked_folder_is_portable() -> Result<()> {

@@ -4,7 +4,7 @@
 |---|---|---|---|
 | Manual | User-selected native EXE | Not applicable | EXE, argv, working directory |
 | Steam | Registry, VDF, multiple libraries, appmanifest files | User-key Web API; existing 1,014-game validation path retained | Steam protocol |
-| Epic | Installed-game manifests including namespace/catalog IDs | Native Rust OAuth, immutable account ID and paginated library; JSON fallback | Existing Epic protocol |
+| Epic | The new launcher's `installations.jsonl` and the older launcher's manifests, including namespace/catalog IDs | Native Rust OAuth, immutable account ID and paginated library; JSON fallback | Existing Epic protocol |
 | GOG | HKLM/HKCU registry, 32/64-bit views | Isolated BOHCA web session; verified ID and paginated products | Registered EXE |
 | Xbox / Store | Explicit user selection of current-user packages | Native Store license collection; separate PC Game Pass / Ultimate access; partial coverage disclosed | AppListEntry activation |
 | Amazon | Read-only GameInstallInfo.sqlite | Native Amazon sign-in and paginated live library; historical cache import remains separate | Manual EXE profile required |
@@ -76,6 +76,38 @@ sanitized without key-bearing URLs. An incomplete/empty response is an error.
 [Legendary's manifest model](https://github.com/legendary-gl/legendary/blob/master/legendary/models/egl.py)
 informs Epic local fields; no external CLI/runtime is bundled. GOG Galaxy SDK
 is not treated as an unrestricted account-library API. Inventory synchronization below runs on explicit user requests. Quiet identity/key checks are enabled at startup and every 15 minutes by the user-authorized connection-health feature; see METADATA-AND-CONNECTION-HEALTH.md. Broader edition evidence, GOG launch-argument parsing and shortcut import remain future work.
+
+## Epic's two launchers — looked at on 2026-12-29
+
+In October 2026 Epic published a new launcher as a preview. It keeps what is installed in
+`%LOCALAPPDATA%\com.epicgames.eglv2\installations.jsonl` and no longer writes the files in
+`%PROGRAMDATA%\Epic\EpicGamesLauncher\Data\Manifests`. BOHCA reads both places:
+
+- In the list, the newest line of each installation counts. Removed games, add-ons, Fab
+  content, engines and first downloads that are not finished are left out. A game that is
+  being updated stays.
+- The list has no names. They come from the launcher's `cache\<environment>\catalog-cache.json`,
+  then from the older files that it keeps in `import-scan\v1-items`. Without either, a new
+  game is called like its folder; a title that is in the library already stays.
+- If a game is in both places, the new launcher's record counts. What it took over and
+  removed since does not come back from an older file.
+- A line that cannot be read, or a newer version of the list, is reported and makes the scan
+  partial, so that no game is taken for removed.
+- Nothing is written there, and the launcher's sign-in files are not opened.
+
+**Play** and **Install** use the `com.epicgames.launcher://apps/…` links, which both launchers
+register. BOHCA sends the full name (`namespace:catalog item:app`) when it knows it, as Epic's
+own shortcuts do, and otherwise the short one.
+
+The format was learned from [a report to Playnite](https://github.com/JosefNemec/Playnite/issues/4448)
+and [an unofficial description](https://github.com/Zyhloh/Unofficial-EGL-Documentation); Epic
+documents neither. It was tried with a made-up list and with launcher 0.139.0 without any
+installed game. **Not yet tried with a real game that the new launcher installed.**
+
+**BOHCA does not download Epic games itself.** Epic's terms allow only the uses they name,
+forbid reverse engineering and automated access, and let Epic end an account together with its
+games. No case of that for a third-party launcher was found, but the loss would be the user's.
+The new launcher is also still changing. To be looked at again when its preview ends.
 
 ## Native Epic account connection — 0.4.2, live verified 2026-10-16
 

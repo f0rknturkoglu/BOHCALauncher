@@ -522,6 +522,12 @@ wgpu backend from a terminal, for example set `$env:WGPU_BACKEND='vulkan'` for
 that session and run `bohca.exe`. Keep the driver's limitations in mind; BOHCA
 does not silently modify machine-wide driver or environment settings.
 
+## Epic's new launcher
+
+BOHCA finds installed games of both Epic launchers, also if you have only the new one.
+Refresh the library after you install or remove a game there. **Install** and **Play** open
+Epic's launcher; BOHCA does not download Epic games itself.
+
 ## Connect Epic and GOG
 
 Connections → Epic → Connect Epic Account opens Epic's official sign-in in BOHCA's

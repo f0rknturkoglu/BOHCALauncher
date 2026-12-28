@@ -26,6 +26,7 @@ fn manifest_with_unavailable_installation_is_never_an_authoritative_empty_scan()
     )?;
     let epic = Epic {
         manifests: root.into(),
+        launcher: None,
     }
     .discover(&cancel)?;
     assert!(!epic.complete);

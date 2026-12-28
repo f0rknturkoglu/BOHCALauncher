@@ -96,7 +96,7 @@ disk does not establish account ownership.
 | --- | --- | --- | --- |
 | Manual | User-selected EXE | Not applicable | EXE, arguments and working directory |
 | Steam | Registry, manifests and multiple library folders | Owned games via your Web API key and SteamID64 | Steam protocol |
-| Epic Games | Installed-game manifests with catalog/namespace IDs | Native Rust OAuth, immutable account ID and paginated library; JSON fallback | Epic launcher protocol |
+| Epic Games | Both Epic launchers, the new one of October 2026 too, with catalog/namespace IDs | Native Rust OAuth, immutable account ID and paginated library; JSON fallback | Epic launcher protocol |
 | GOG | Windows registry, including 32/64-bit views | BOHCA-owned web session, verified user ID, paginated products; JSON fallback | Registered EXE |
 | Xbox / Microsoft Store | Installed applications selected by the user | Native Store license collection; separate PC Game Pass / Ultimate access, partial catalog coverage disclosed | Windows application activation |
 | Amazon Games | Read-only installed-game database | Native sign-in and paginated live library; legacy cache import remains separate | Manual EXE profile |

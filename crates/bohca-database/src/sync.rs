@@ -484,13 +484,25 @@ impl Database {
                     )?;
                 }
             }
+            // Epic's launcher does not always know a name. The folder's stands in for it then, but
+            // not in place of the name that the library has already.
+            let stands_in = snapshot.source == Source::Epic
+                && snapshot.scope == SnapshotScope::Local
+                && (record.install_path.as_ref())
+                    .and_then(|folder| folder.file_name())
+                    .is_some_and(|name| name.to_string_lossy() == record.title);
+            let title = if stands_in && !is_new {
+                old_title.clone()
+            } else {
+                record.title.clone()
+            };
             changed |= field(
                 &tx,
                 run,
                 &catalog,
                 "catalog_title",
                 (!is_new).then_some(old_title),
-                Some(record.title.clone()),
+                Some(title.clone()),
             )?;
             if let Some(seconds) = record.imported_playtime_seconds {
                 changed |= field(
@@ -502,9 +514,9 @@ impl Database {
                     Some(seconds.to_string()),
                 )?;
             }
-            tx.execute("UPDATE catalog_entries SET title=?2,imported_playtime_seconds=COALESCE(?3,imported_playtime_seconds) WHERE id=?1",params![catalog,record.title,record.imported_playtime_seconds])?;
+            tx.execute("UPDATE catalog_entries SET title=?2,imported_playtime_seconds=COALESCE(?3,imported_playtime_seconds) WHERE id=?1",params![catalog,title,record.imported_playtime_seconds])?;
             // Source fallback follows title changes; provider metadata and user overrides take precedence.
-            tx.execute("UPDATE games SET title=?2,normalized_title=?3 WHERE id=?1 AND (SELECT count(*) FROM catalog_entries WHERE game_id=?1)=1",params![game,record.title,normalize(&record.title)])?;
+            tx.execute("UPDATE games SET title=?2,normalized_title=?3 WHERE id=?1 AND (SELECT count(*) FROM catalog_entries WHERE game_id=?1)=1",params![game,title,normalize(&title)])?;
             if matches!(
                 snapshot.scope,
                 SnapshotScope::Account

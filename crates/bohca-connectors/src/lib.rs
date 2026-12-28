@@ -303,7 +303,10 @@ fn steam_manifest(path: &Path, steamapps: &Path) -> Result<DiscoveredGame> {
 }
 
 pub struct Epic {
+    /// One file for each game, from the launcher before October 2026.
     pub manifests: PathBuf,
+    /// The data folder of the launcher since then. Both can be on one PC.
+    pub launcher: Option<PathBuf>,
 }
 impl Epic {
     pub fn installed() -> Self {
@@ -312,6 +315,65 @@ impl Epic {
                 std::env::var_os("PROGRAMDATA").unwrap_or_else(|| "C:\\ProgramData".into()),
             )
             .join("Epic/EpicGamesLauncher/Data/Manifests"),
+            launcher: std::env::var_os("LOCALAPPDATA")
+                .map(|local| Path::new(&local).join("com.epicgames.eglv2")),
+        }
+    }
+
+    fn add_installed(installed: Vec<epic::installed::Game>, snapshot: &mut Snapshot) {
+        for game in installed {
+            let read = || -> Result<DiscoveredGame> {
+                let target = LaunchTarget::Epic {
+                    app_name: game.app.clone(),
+                };
+                target.validate()?;
+                let executable = if game.program.is_empty() {
+                    None
+                } else {
+                    Some(child_path(&game.folder, &game.program)?)
+                };
+                let there = game.folder.is_dir();
+                // The name of the folder is only for games that are not in the library yet.
+                let title = game
+                    .title
+                    .clone()
+                    .or_else(|| Some(game.folder.file_name()?.to_string_lossy().into_owned()))
+                    .unwrap_or_else(|| game.app.clone());
+                Ok(DiscoveredGame {
+                    identities: [
+                        ("namespace", game.namespace.clone()),
+                        ("catalog_id", game.item.clone()),
+                    ]
+                    .into_iter()
+                    .filter(|(_, v)| !v.is_empty())
+                    .map(|(k, v)| (k.into(), v))
+                    .collect(),
+                    source_id: game.app.clone(),
+                    title,
+                    install_path: there.then(|| game.folder.clone()),
+                    executable,
+                    launch: Some(target),
+                    owned: false,
+                    subscription: false,
+                    imported_playtime_seconds: None,
+                })
+            };
+            match read() {
+                Ok(game) => {
+                    if game.install_path.is_none() {
+                        snapshot.complete = false;
+                        snapshot.warnings.push(t!(
+                            "connectors.epic_installation_unavailable_or",
+                            source_id = game.source_id
+                        ));
+                    }
+                    snapshot.games.push(game);
+                }
+                Err(e) => {
+                    snapshot.complete = false;
+                    snapshot.warnings.push(format!("{}: {e}", game.app));
+                }
+            }
         }
     }
 }
@@ -331,6 +393,8 @@ struct EpicManifest {
     catalog_namespace: String,
     #[serde(default)]
     catalog_item_id: String,
+    #[serde(default)]
+    installation_guid: String,
 }
 impl Connector for Epic {
     fn source(&self) -> Source {
@@ -340,8 +404,9 @@ impl Connector for Epic {
         capabilities(self.source())
     }
     fn discover(&self, cancel: &AtomicBool) -> Result<Snapshot> {
+        let launcher = self.launcher.as_deref().filter(|data| data.is_dir());
         ensure!(
-            self.manifests.is_dir(),
+            launcher.is_some() || self.manifests.is_dir(),
             t!(
                 "connectors.epic_manifests_not_found_at",
                 manifests = self.manifests.display()
@@ -354,6 +419,17 @@ impl Connector for Epic {
             complete: true,
             warnings: vec![],
         };
+        let mut known = Vec::new();
+        if let Some(data) = launcher {
+            let mut installed = epic::installed::read(data, cancel)?;
+            snapshot.complete = installed.warnings.is_empty();
+            snapshot.warnings.append(&mut installed.warnings);
+            known = installed.known;
+            Self::add_installed(installed.games, &mut snapshot);
+            if !self.manifests.is_dir() {
+                return Ok(snapshot);
+            }
+        }
         for entry in std::fs::read_dir(&self.manifests)? {
             check_cancel(cancel)?;
             let path = entry?.path();
@@ -364,6 +440,15 @@ impl Connector for Epic {
                 let manifest: EpicManifest = serde_json::from_str(&read_bounded(&path)?)?;
                 if !manifest.main_game_app_name.is_empty()
                     && manifest.main_game_app_name != manifest.app_name
+                {
+                    return Ok(None);
+                }
+                // The new launcher takes games over with their number and may have removed them.
+                let taken_over = !manifest.installation_guid.is_empty()
+                    && (known.iter())
+                        .any(|id| id.eq_ignore_ascii_case(&manifest.installation_guid));
+                if taken_over
+                    || (snapshot.games.iter()).any(|game| game.source_id == manifest.app_name)
                 {
                     return Ok(None);
                 }
@@ -570,6 +655,7 @@ mod tests {
         )?;
         let snapshot = Epic {
             manifests: temp.path().into(),
+            launcher: None,
         }
         .discover(&AtomicBool::new(false))?;
         assert_eq!(snapshot.games.len(), 1);

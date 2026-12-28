@@ -1421,6 +1421,8 @@
   "connectors.itch_sign_in_not_completed": "itch.io sign-in was not completed. You may close this window and return to BOHCA Launcher.",
   "connectors.steam_achievements_unreadable": "Steam's achievement files on this PC could not be read",
   "connectors.galaxy_achievements_unreadable": "GOG Galaxy's database on this PC could not be read",
+  "connectors.epic_list_is_newer": "Epic's launcher keeps its list of games in a newer way (version {version}). Some games may be missing.",
+  "connectors.epic_list_line_unreadable": "Line {line} in the list of games of Epic's launcher could not be read",
   "metadata.resolve_owned_artwork_cache": "Resolve owned artwork cache",
   "metadata.remove_unused_cached_artwork": "Remove unused cached artwork",
   "metadata.invalid_hltb_identity": "Invalid HLTB identity",

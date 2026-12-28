@@ -1191,7 +1191,11 @@ async fn run(
                                     });
                                 },
                                 Command::OpenStore(source)=>platform::open_store(source)?,
-                                Command::InstallGame{source,source_id}=>platform::open_install_target(source,&source_id)?,
+                                Command::InstallGame{source,source_id}=>{
+                                    let games=db.library()?;
+                                    let game=games.iter().find(|g|g.records.iter().any(|r|r.source==source&&r.source_id==source_id));
+                                    platform::open_install_target(source,&source_id,game.map_or(&[],|g|&g.records))?;
+                                },
                                 Command::Offer{game,source,source_id,take}=>{downloads.ask(game,source,source_id,take,&mut tasks);return Ok(false);},
                                 Command::Download(order)=>{
                                     let title=find_game(&db,&order.game)?.title;
@@ -1441,7 +1445,7 @@ async fn run(
                                 Command::Launch{game,profile}=>{
                                     let game=find_game(&db,&game)?;let profile=game.profiles.iter().find(|p|p.id==profile).context(t!("worker.launch_profile_not_found"))?;ensure!(game.launchable(profile),t!("worker.store_copy_is_not_observed_installed"));
                                     let availability=platform::launch_availability(&game,profile); ensure!(availability==LaunchAvailability::Ready,"{}",availability.label());
-                                    if sessions.is_followed(&game.id) { platform::launch(&profile.target)?; return Ok(false); }
+                                    if sessions.is_followed(&game.id) { platform::launch(&profile.target,&game.records)?; return Ok(false); }
                                     let mut folders: Vec<PathBuf> = game
                                         .records
                                         .iter()
@@ -1453,7 +1457,7 @@ async fn run(
                                         folders.push(platform::place_of_executable(path));
                                     }
                                     let session = db.start_session(&game.id, Some(&profile.id), !folders.is_empty())?;
-                                    match platform::launch(&profile.target) {
+                                    match platform::launch(&profile.target, &game.records) {
                                         Ok(child) if child.is_none() && folders.is_empty() => {
                                             emit(&events, &ctx, Event::Notice(t!("worker.launched_bohca_does_not_know_this").into()));
                                         }
