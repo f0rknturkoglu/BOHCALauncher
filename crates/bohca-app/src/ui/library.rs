@@ -59,7 +59,7 @@ impl BohcaApp {
         self.open_preset(Preset::All, cx);
     }
 
-    fn sync_all_stores(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn sync_all_stores(&mut self, cx: &mut Context<Self>) {
         for source in [
             Source::Steam,
             Source::Epic,
@@ -163,6 +163,8 @@ impl BohcaApp {
         let narrowed = filtering || !self.query.is_empty();
         let found = narrowed.then(|| {
             let count = match self.filtered.len() {
+                1 if self.close_matches => "1 similar name".to_owned(),
+                n if self.close_matches && n > 0 => format!("{n} similar names"),
                 1 => "1 game".to_owned(),
                 n => format!("{n} games"),
             };

@@ -2,6 +2,7 @@ use crate::worker::LibraryData;
 use bohca_core::{
     ArtworkCandidate, ArtworkKind, CatalogRecord, CompletionStyle, ConnectionHealth,
     ConnectionStatus, Game, LaunchAvailability, Preset, Source,
+    search::{Search, SearchKey},
 };
 use bohca_metadata::{ProviderMatch, hltb::HltbMatch};
 use std::{
@@ -694,10 +695,12 @@ pub fn build_card_meta(data: &LibraryData) -> Vec<CardMeta> {
 pub struct FilterResult {
     pub indices: Vec<usize>,
     pub hidden_duplicate_ids: HashSet<String>,
+    /// Nothing fits the typed text; these games only resemble it.
+    pub close_only: bool,
 }
 
 pub struct FilterCriteria<'a> {
-    pub search_text: &'a [String],
+    pub search_keys: &'a [SearchKey],
     pub candidate_games: &'a HashSet<String>,
     pub query: &'a str,
     pub preset: Preset,
@@ -732,7 +735,7 @@ pub fn game_main_hltb_secs(game: &Game) -> i64 {
 }
 
 pub fn compute_filtered_indices(data: &LibraryData, criteria: &FilterCriteria<'_>) -> FilterResult {
-    let query_lower = criteria.query.to_lowercase();
+    let search = Search::new(criteria.query, criteria.search_keys.iter());
     let mut indices: Vec<usize> = data
         .games
         .iter()
@@ -742,11 +745,11 @@ pub fn compute_filtered_indices(data: &LibraryData, criteria: &FilterCriteria<'_
                 && criteria.filters.accepts(g)
                 && (criteria.preset != Preset::DuplicateCandidates
                     || criteria.candidate_games.contains(&g.id))
-                && (query_lower.is_empty()
+                && (criteria.query.is_empty()
                     || criteria
-                        .search_text
+                        .search_keys
                         .get(*i)
-                        .is_some_and(|text| text.contains(&query_lower)))
+                        .is_some_and(|key| search.accepts(key)))
         })
         .map(|(i, _)| i)
         .collect();
@@ -795,6 +798,7 @@ pub fn compute_filtered_indices(data: &LibraryData, criteria: &FilterCriteria<'_
     FilterResult {
         indices,
         hidden_duplicate_ids,
+        close_only: search.is_close_only(),
     }
 }
 
@@ -1011,14 +1015,14 @@ mod tests {
         let g2 = sample_game("2", "Apex", Source::Epic, false, false, Some(500));
         let g3 = sample_game("3", "Balatro", Source::Gog, true, false, None);
         let data = sample_library(vec![g1, g2, g3]);
-        let search: Vec<String> = data.games.iter().map(Game::search_text).collect();
+        let search: Vec<SearchKey> = data.games.iter().map(Game::search_key).collect();
         let candidates = HashSet::new();
         let summary = LibrarySummary::compute(&data, &candidates, &HashMap::new());
 
         let alpha = compute_filtered_indices(
             &data,
             &FilterCriteria {
-                search_text: &search,
+                search_keys: &search,
                 candidate_games: &candidates,
                 query: "",
                 preset: Preset::All,
@@ -1033,7 +1037,7 @@ mod tests {
         let recent = compute_filtered_indices(
             &data,
             &FilterCriteria {
-                search_text: &search,
+                search_keys: &search,
                 candidate_games: &candidates,
                 query: "",
                 preset: Preset::All,
@@ -1048,7 +1052,7 @@ mod tests {
         let tag_filtered = compute_filtered_indices(
             &data,
             &FilterCriteria {
-                search_text: &search,
+                search_keys: &search,
                 candidate_games: &candidates,
                 query: "",
                 preset: Preset::All,
@@ -1062,6 +1066,26 @@ mod tests {
             },
         );
         assert_eq!(tag_filtered.indices, vec![0]);
+
+        let typed = |query: &str| {
+            let found = compute_filtered_indices(
+                &data,
+                &FilterCriteria {
+                    search_keys: &search,
+                    candidate_games: &candidates,
+                    query,
+                    preset: Preset::All,
+                    filters: &LibraryFilters::default(),
+                    sort_by: SortBy::Title,
+                    sort_ascending: true,
+                    hide_lower_priority_duplicates: false,
+                },
+            );
+            (found.indices, found.close_only)
+        };
+        assert_eq!(typed("rpg zel"), (vec![0], false));
+        assert_eq!(typed("baltaro"), (vec![2], true));
+        assert_eq!(typed("nothing like it"), (vec![], false));
 
         assert_eq!(summary.preset_count(Preset::Installed), 2);
         assert_eq!(summary.preset_count(Preset::Favorites), 1);
@@ -1101,13 +1125,13 @@ mod tests {
         let steam = sample_game("steam-1", "Hades", Source::Steam, true, false, None);
         let epic = sample_game("epic-1", "Hades", Source::Epic, false, false, None);
         let data = sample_library(vec![epic, steam]);
-        let search: Vec<String> = data.games.iter().map(Game::search_text).collect();
+        let search: Vec<SearchKey> = data.games.iter().map(Game::search_key).collect();
         let candidates = HashSet::new();
 
         let res = compute_filtered_indices(
             &data,
             &FilterCriteria {
-                search_text: &search,
+                search_keys: &search,
                 candidate_games: &candidates,
                 query: "",
                 preset: Preset::All,

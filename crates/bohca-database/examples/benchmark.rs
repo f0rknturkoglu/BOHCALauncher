@@ -1,6 +1,6 @@
 //! Synthetic, isolated storage/query benchmark. Never seeds the user's production library.
 use anyhow::Result;
-use bohca_core::*;
+use bohca_core::{search::Search, *};
 use bohca_database::{Database, health};
 use std::{path::PathBuf, time::Instant};
 fn main() -> Result<()> {
@@ -44,17 +44,25 @@ fn main() -> Result<()> {
         let start = Instant::now();
         let library = db.library()?;
         let load_ms = start.elapsed().as_secs_f64() * 1000.;
-        let search: Vec<_> = library.iter().map(Game::search_text).collect();
+        let search: Vec<_> = library.iter().map(Game::search_key).collect();
         let start = Instant::now();
         let mut hits = 0;
         for _ in 0..100 {
-            hits += std::hint::black_box(&search)
-                .iter()
-                .filter(|s| s.contains(std::hint::black_box("game 00")))
-                .count();
+            let keys = std::hint::black_box(&search);
+            let wanted = Search::new(std::hint::black_box("game 00"), keys.iter());
+            hits += keys.iter().filter(|key| wanted.accepts(key)).count();
         }
         std::hint::black_box(hits);
         let search_ms = start.elapsed().as_secs_f64() * 1000. / 100.;
+        // The slowest case: nothing fits, so every title is compared letter by letter.
+        let start = Instant::now();
+        for _ in 0..10 {
+            let keys = std::hint::black_box(&search);
+            let wanted = Search::new(std::hint::black_box("benhcmrak game"), keys.iter());
+            hits += keys.iter().filter(|key| wanted.accepts(key)).count();
+        }
+        std::hint::black_box(hits);
+        let mistyped_search_ms = start.elapsed().as_secs_f64() * 1000. / 10.;
         let start = Instant::now();
         let findings = health(&library, &db.source_states()?, &db.jobs()?);
         let health_ms = start.elapsed().as_secs_f64() * 1000.;
@@ -63,7 +71,7 @@ fn main() -> Result<()> {
         let backup_ms = start.elapsed().as_secs_f64() * 1000.;
         println!(
             "{}",
-            serde_json::json!({"games":count,"init_ms":init_ms,"import_ms":import_ms,"load_ms":load_ms,"cached_search_ms":search_ms,"health_ms":health_ms,"findings":findings.len(),"backup_ms":backup_ms,"profile":if cfg!(debug_assertions){"debug"}else{"release"}})
+            serde_json::json!({"games":count,"init_ms":init_ms,"import_ms":import_ms,"load_ms":load_ms,"cached_search_ms":search_ms,"mistyped_search_ms":mistyped_search_ms,"health_ms":health_ms,"findings":findings.len(),"backup_ms":backup_ms,"profile":if cfg!(debug_assertions){"debug"}else{"release"}})
         );
         if let Some(root) = &export {
             let dest = root.join(count.to_string());

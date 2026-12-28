@@ -32,7 +32,8 @@ no binary release or version tag is implied. See the
   Epic/GOG JSON exports remain an advanced fallback.
 - **Set up step by step:** configure only the accounts and API keys you use;
   setup progress survives restart, with Back, Skip and a step picker.
-- **Find and launch games:** search titles and tags, switch between virtualized
+- **Find and launch games:** press Ctrl+K and type to start any game or reach any
+  page or action, search titles and tags, switch between virtualized
   grid/list views, filter by service/install state/tag/personal score, manage tags,
   use favorites and saved views, and choose a launch profile.
 - **Keep control of identity:** review source copies, explicitly merge or split

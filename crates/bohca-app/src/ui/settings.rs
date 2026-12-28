@@ -25,7 +25,7 @@ use gpui::{
 };
 use std::{collections::HashMap, path::PathBuf};
 
-const SETTINGS_TABS: [(&str, Icon); 6] = [
+pub(super) const SETTINGS_TABS: [(&str, Icon); 6] = [
     ("General", Icon::Filter),
     ("Accounts", Icon::Connections),
     ("Metadata & keys", Icon::Collections),

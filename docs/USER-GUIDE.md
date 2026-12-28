@@ -102,7 +102,16 @@ not mean that the omitted product was uninstalled or no longer owned.
   yourself. Installed status is separate from ownership.
 - Games are stored immediately. Close/reopen BOHCA to use them offline.
 
-Search titles/tags with Ctrl+F or Ctrl+K. **View** switches between covers and a list and
+**Ctrl+K** opens a list of every game, page and action. Type part of a name, or its
+first letters ("gta"), choose with the arrow keys and press Enter: an installed game
+starts, and any other game opens its page. Shift+Enter always opens the game page, and
+Esc closes the list. On a game page it also offers actions for that game. Clicking
+"Ctrl K" in the search box does the same.
+
+Search titles/tags in the library with Ctrl+F. Both searches ignore case, accents and
+punctuation, so "halflife" finds Half-Life and "pokemon" finds Pokémon. If nothing fits,
+they look for typing mistakes: "oblibion" finds Oblivion, marked as a similar name. Words
+of up to three letters and numbers have to be right. **View** switches between covers and a list and
 sets the cover size and the order; choose the current order again to reverse it. Select
 library presets, toggle
 favorites, and save current queries/presets as named views in Settings. Click a

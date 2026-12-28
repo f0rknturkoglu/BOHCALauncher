@@ -1,0 +1,1060 @@
+//! Ctrl+K: every game, page and action in one list that needs no mouse.
+
+use crate::{
+    ui::{
+        BohcaApp, OpenPalette, PaletteDown, PaletteOpenPage, PaletteUp,
+        assets::Icon,
+        cards::format_playtime,
+        components::{icon_svg, provider_mark, surface_elevated},
+        settings::SETTINGS_TABS,
+        state::{CardMeta, Surface, format_relative_time},
+        theme::{
+            RADIUS_MD, RADIUS_SM, SPACE_1, SPACE_2, SPACE_3, SPACE_4, TEXT_BASE, TEXT_MD, TEXT_SM,
+            TEXT_XS, ThemeTokens, rgba_u8,
+        },
+    },
+    worker::Command,
+};
+use bohca_core::{
+    Preset, ThemeMode,
+    search::{Fit, Search, SearchKey},
+};
+use gpui::{
+    AnyElement, Context, FocusHandle, Focusable, FontWeight, MouseButton, MouseMoveEvent,
+    ScrollHandle, SharedString, Window, div, prelude::*, px,
+};
+use std::cmp::Reverse;
+
+/// Games offered before anything is typed.
+const RECENT_GAMES: usize = 5;
+const FOUND_GAMES: usize = 8;
+const FOUND_PLACES: usize = 6;
+const WIDTH: f32 = 640.0;
+const ROW_HEIGHT: f32 = 48.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Group {
+    Games,
+    ThisGame,
+    Pages,
+    Actions,
+    Library,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Action {
+    Favorite,
+    EditDetails,
+    AddGame,
+    AddWindowsApps,
+    SyncStores,
+    Offline,
+    Downloads,
+    LookForUpdates,
+    LibraryView,
+    Theme(ThemeMode),
+    Activity,
+    Quit,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Target {
+    Game(String),
+    Page(Surface),
+    SettingsTab(usize),
+    Collection(Preset),
+    /// Looks for the typed text in the library itself, which also searches tags.
+    Library(String),
+    Do(Action),
+}
+
+/// A game that can be found.
+struct Candidate {
+    id: String,
+    name: SearchKey,
+    ready: bool,
+    last_played: Option<i64>,
+}
+
+/// A page or an action that can be found.
+struct Place {
+    row: Row,
+    name: SearchKey,
+    /// Other words people use for it.
+    also: SearchKey,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Row {
+    group: Group,
+    target: Target,
+    icon: Icon,
+    label: SharedString,
+    /// Where it leads, for pages inside another page.
+    note: &'static str,
+}
+
+impl Row {
+    fn game(id: String) -> Self {
+        Self {
+            group: Group::Games,
+            target: Target::Game(id),
+            icon: Icon::Library,
+            label: SharedString::default(),
+            note: "",
+        }
+    }
+}
+
+pub(super) struct Palette {
+    games: Vec<Candidate>,
+    places: Vec<Place>,
+    typed: String,
+    rows: Vec<Row>,
+    /// Nothing fits what was typed; the rows only resemble it.
+    close_only: bool,
+    selected: usize,
+    scroll: ScrollHandle,
+}
+
+impl Palette {
+    fn show(&mut self, typed: &str) {
+        self.typed = typed.trim().to_owned();
+        self.arrange();
+        self.selected = 0;
+        self.scroll.scroll_to_item(0);
+    }
+
+    fn arrange(&mut self) {
+        (self.rows, self.close_only) = arrange(&self.typed, &self.games, &self.places);
+    }
+
+    fn step(&mut self, forward: bool) {
+        let count = self.rows.len();
+        if count == 0 {
+            return;
+        }
+        self.selected = if forward {
+            (self.selected + 1) % count
+        } else {
+            (self.selected + count - 1) % count
+        };
+        // The first row brings its heading along.
+        let child = if self.selected == 0 {
+            0
+        } else {
+            child_index(&self.rows, self.selected)
+        };
+        self.scroll.scroll_to_item(child);
+    }
+}
+
+/// Position of a row in the list on screen, where each group starts with a heading.
+fn child_index(rows: &[Row], row: usize) -> usize {
+    let headings = rows
+        .iter()
+        .take(row + 1)
+        .enumerate()
+        .filter(|(at, r)| starts_group(rows, *at, r))
+        .count();
+    row + headings
+}
+
+fn starts_group(rows: &[Row], at: usize, row: &Row) -> bool {
+    at == 0
+        || rows
+            .get(at - 1)
+            .is_none_or(|before| before.group != row.group)
+}
+
+/// The rows for what was typed: the best group first, games before the rest when equal.
+/// Also says whether they only resemble it.
+fn arrange(typed: &str, games: &[Candidate], places: &[Place]) -> (Vec<Row>, bool) {
+    let key = SearchKey::new(typed);
+    if key.is_empty() {
+        let mut recent: Vec<&Candidate> =
+            games.iter().filter(|g| g.last_played.is_some()).collect();
+        recent.sort_by_key(|g| Reverse(g.last_played));
+        let rows = recent
+            .into_iter()
+            .take(RECENT_GAMES)
+            .map(|g| Row::game(g.id.clone()))
+            .chain(places.iter().map(|p| p.row.clone()))
+            .collect();
+        return (rows, false);
+    }
+
+    let mut found: Vec<(Fit, &Candidate)> = games
+        .iter()
+        .filter_map(|g| Some((g.name.fit(&key)?, g)))
+        .collect();
+    // Games come in title order, and the sort keeps it where everything else is equal.
+    found.sort_by_key(|(fit, g)| (*fit, !g.ready, Reverse(g.last_played)));
+    let mut groups: Vec<(Fit, Vec<Row>)> = Vec::new();
+    if let Some((best, _)) = found.first() {
+        groups.push((
+            *best,
+            found
+                .iter()
+                .take(FOUND_GAMES)
+                .map(|(_, g)| Row::game(g.id.clone()))
+                .collect(),
+        ));
+    }
+    for group in [Group::ThisGame, Group::Pages, Group::Actions] {
+        let mut hits: Vec<(Fit, bool, &Place)> = places
+            .iter()
+            .filter(|p| p.row.group == group)
+            .filter_map(|p| {
+                let by_name = p.name.fit(&key).map(|fit| (fit, false));
+                // Letters inside an unseen word would look like a mistake.
+                let by_other_word = p
+                    .also
+                    .fit(&key)
+                    .filter(|fit| *fit <= Fit::Words)
+                    .map(|_| (Fit::Words, true));
+                let (fit, other) = by_name.into_iter().chain(by_other_word).min()?;
+                Some((fit, other, p))
+            })
+            .collect();
+        hits.sort_by_key(|(fit, other, _)| (*fit, *other));
+        if let Some((best, _, _)) = hits.first() {
+            groups.push((
+                *best,
+                hits.iter()
+                    .take(FOUND_PLACES)
+                    .map(|(_, _, p)| p.row.clone())
+                    .collect(),
+            ));
+        }
+    }
+    groups.sort_by_key(|(best, _)| *best);
+    let mut rows: Vec<Row> = groups.into_iter().flat_map(|(_, rows)| rows).collect();
+    let close_only = rows.is_empty();
+    if close_only {
+        rows = resembling(typed, games, places);
+    }
+    let close_only = close_only && !rows.is_empty();
+    rows.push(Row {
+        group: Group::Library,
+        target: Target::Library(typed.to_owned()),
+        icon: Icon::Search,
+        label: format!("Search the library for “{typed}”").into(),
+        note: "Titles and tags",
+    });
+    (rows, close_only)
+}
+
+/// What was probably meant when nothing fits.
+fn resembling(typed: &str, games: &[Candidate], places: &[Place]) -> Vec<Row> {
+    let names = games
+        .iter()
+        .map(|g| &g.name)
+        .chain(places.iter().flat_map(|p| [&p.name, &p.also]));
+    let search = Search::new(typed, names);
+    if !search.is_close_only() {
+        return Vec::new();
+    }
+    let mut found: Vec<&Candidate> = games.iter().filter(|g| search.accepts(&g.name)).collect();
+    found.sort_by_key(|g| (!g.ready, Reverse(g.last_played)));
+    let places = places
+        .iter()
+        .filter(|p| search.accepts(&p.name) || search.accepts(&p.also));
+    found
+        .into_iter()
+        .take(FOUND_GAMES)
+        .map(|g| Row::game(g.id.clone()))
+        .chain(places.take(FOUND_PLACES).map(|p| p.row.clone()))
+        .collect()
+}
+
+impl BohcaApp {
+    pub(super) fn on_open_palette(
+        &mut self,
+        _: &OpenPalette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.palette.is_some() {
+            self.palette = None;
+        } else {
+            self.open_palette(window, cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn open_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.context_menu = None;
+        self.sort_menu_open = false;
+        self.notifications_open = false;
+        self.detail_lightbox_index = None;
+        // A dialog may hold unsaved text; it has to be closed first.
+        if self.has_open_modal() {
+            return;
+        }
+        let mut palette = Palette {
+            games: self.palette_games(),
+            places: self.palette_places(),
+            typed: String::new(),
+            rows: Vec::new(),
+            close_only: false,
+            selected: 0,
+            scroll: ScrollHandle::new(),
+        };
+        palette.show("");
+        self.palette = Some(palette);
+        self.palette_return = window.focused(cx);
+        self.palette_input
+            .update(cx, |input, cx| input.clear(window, cx));
+        let handle = self.palette_input.focus_handle(cx);
+        window.focus(&handle, cx);
+        cx.notify();
+    }
+
+    /// Gives the keyboard back once the palette is gone, however it was closed.
+    pub(super) fn palette_focus_to_restore(&mut self) -> Option<FocusHandle> {
+        if self.palette.is_some() {
+            return None;
+        }
+        self.palette_return.take()
+    }
+
+    pub(super) fn type_in_palette(&mut self, typed: &str, cx: &mut Context<Self>) {
+        if let Some(palette) = &mut self.palette {
+            palette.show(typed);
+            cx.notify();
+        }
+    }
+
+    /// Keeps an open palette true when the library or the settings change underneath it.
+    pub(super) fn refresh_palette(&mut self) {
+        if self.palette.is_none() {
+            return;
+        }
+        let games = self.palette_games();
+        let places = self.palette_places();
+        if let Some(palette) = &mut self.palette {
+            let chosen = palette
+                .rows
+                .get(palette.selected)
+                .map(|row| row.target.clone());
+            palette.games = games;
+            palette.places = places;
+            palette.arrange();
+            palette.selected = palette
+                .rows
+                .iter()
+                .position(|row| Some(&row.target) == chosen.as_ref())
+                .unwrap_or(0);
+        }
+    }
+
+    fn palette_games(&self) -> Vec<Candidate> {
+        self.home
+            .all
+            .iter()
+            .filter_map(|&index| self.card_meta.get(index))
+            .map(|meta| Candidate {
+                id: meta.id.clone(),
+                name: SearchKey::new(&meta.title),
+                ready: meta.launchable,
+                last_played: meta.last_played,
+            })
+            .collect()
+    }
+
+    fn palette_places(&self) -> Vec<Place> {
+        let mut places = Vec::new();
+        let mut add = |group, target, icon, label: SharedString, note, also: &str| {
+            places.push(Place {
+                name: SearchKey::new(&label),
+                also: SearchKey::new(also),
+                row: Row {
+                    group,
+                    target,
+                    icon,
+                    label,
+                    note,
+                },
+            });
+        };
+
+        if self.surface == Surface::GameDetails
+            && let Some(game) = self
+                .data
+                .games
+                .iter()
+                .find(|g| Some(&g.id) == self.selected.as_ref())
+        {
+            let (label, icon) = if game.favorite {
+                ("Remove from favorites", Icon::HeartFilled)
+            } else {
+                ("Add to favorites", Icon::Heart)
+            };
+            let here = Group::ThisGame;
+            let favorite = Target::Do(Action::Favorite);
+            add(here, favorite, icon, label.into(), "", "favourite like");
+            let edit = Target::Do(Action::EditDetails);
+            let also = "change rename title artwork cover tags";
+            add(here, edit, Icon::Edit, "Edit details".into(), "", also);
+        }
+
+        for &(surface, label) in Surface::nav_items() {
+            let also = match surface {
+                Surface::Home => "start",
+                Surface::Library => "all games",
+                Surface::Stats => "statistics playtime hours",
+                Surface::Sources => "stores accounts steam epic gog xbox amazon",
+                Surface::Health => "problems storage repair",
+                Surface::GameDetails | Surface::Settings => "",
+            };
+            add(
+                Group::Pages,
+                Target::Page(surface),
+                Self::surface_icon(surface),
+                label.into(),
+                "",
+                also,
+            );
+        }
+        for (preset, icon) in [
+            (Preset::Installed, Icon::Installed),
+            (Preset::Favorites, Icon::Heart),
+            (Preset::Recent, Icon::Clock),
+            (Preset::Unplayed, Icon::Star),
+        ] {
+            let also = match preset {
+                Preset::Favorites => "favourites liked",
+                Preset::Unplayed => "backlog never played",
+                _ => "",
+            };
+            let target = Target::Collection(preset);
+            let label = preset.label().into();
+            add(Group::Pages, target, icon, label, "Library", also);
+        }
+        add(
+            Group::Pages,
+            Target::Page(Surface::Settings),
+            Icon::Settings,
+            "Settings".into(),
+            "",
+            "preferences options",
+        );
+        for (tab, &(label, icon)) in SETTINGS_TABS.iter().enumerate() {
+            let also = match tab {
+                0 => "settings theme startup tray updates",
+                1 => "settings sign in login",
+                2 => "settings api artwork",
+                3 => "settings folders backup",
+                4 => "settings downloads queue",
+                _ => "settings first run guide",
+            };
+            let target = Target::SettingsTab(tab);
+            add(Group::Pages, target, icon, label.into(), "Settings", also);
+        }
+
+        let mut act = |action, icon, label: &'static str, also: &str| {
+            add(
+                Group::Actions,
+                Target::Do(action),
+                icon,
+                label.into(),
+                "",
+                also,
+            );
+        };
+        act(
+            Action::AddGame,
+            Icon::Plus,
+            "Add a game",
+            "new manual program exe",
+        );
+        act(
+            Action::AddWindowsApps,
+            Icon::Plus,
+            "Add installed Windows apps",
+            "xbox microsoft store new",
+        );
+        act(
+            Action::SyncStores,
+            Icon::Refresh,
+            "Sync stores",
+            "scan refresh library update games",
+        );
+        let offline = if self.settings.offline {
+            "Go online"
+        } else {
+            "Go offline"
+        };
+        act(
+            Action::Offline,
+            Icon::Connections,
+            offline,
+            "internet network mode",
+        );
+        let downloads = if self.settings.jobs_paused {
+            "Resume downloads"
+        } else {
+            "Pause downloads"
+        };
+        act(
+            Action::Downloads,
+            Icon::Download,
+            downloads,
+            "background jobs artwork",
+        );
+        if !self.settings.offline {
+            act(
+                Action::LookForUpdates,
+                Icon::Info,
+                "Look for a new version",
+                "check for updates bohca upgrade",
+            );
+        }
+        act(
+            Action::LibraryView,
+            if self.settings.grid {
+                Icon::List
+            } else {
+                Icon::Grid
+            },
+            if self.settings.grid {
+                "Show the library as a list"
+            } else {
+                "Show the library as covers"
+            },
+            "view grid",
+        );
+        for mode in ThemeMode::ALL {
+            if mode != self.settings.theme_mode {
+                let label = match mode {
+                    ThemeMode::Dark => "Use the dark theme",
+                    ThemeMode::Light => "Use the light theme",
+                    ThemeMode::System => "Use the Windows theme",
+                };
+                let also = "mode colour color appearance system";
+                act(Action::Theme(mode), Icon::Filter, label, also);
+            }
+        }
+        act(
+            Action::Activity,
+            Icon::Bell,
+            "Show activity",
+            "notifications errors messages",
+        );
+        act(Action::Quit, Icon::Close, "Quit BOHCA", "exit close");
+        places
+    }
+
+    /// Does what the highlighted row says. `page` opens a game's page instead of playing it.
+    pub(super) fn run_palette(&mut self, page: bool, cx: &mut Context<Self>) {
+        let Some(row) = self
+            .palette
+            .as_ref()
+            .and_then(|p| p.rows.get(p.selected).cloned())
+        else {
+            return;
+        };
+        self.palette = None;
+        // The field that had the keyboard may belong to the page being left.
+        self.palette_return = Some(self.focus_handle.clone());
+        match row.target {
+            Target::Game(id) => {
+                let ready = self.card_meta.iter().any(|m| m.id == id && m.launchable);
+                if ready && !page {
+                    self.launch_game(&id);
+                } else {
+                    self.open_game_details(id, cx);
+                }
+            }
+            Target::Page(surface) => self.go_to(surface, cx),
+            Target::SettingsTab(tab) => {
+                self.settings_section = tab;
+                self.go_to(Surface::Settings, cx);
+            }
+            Target::Collection(preset) => self.open_preset(preset, cx),
+            Target::Library(typed) => {
+                self.open_preset(Preset::All, cx);
+                self.query.clone_from(&typed);
+                self.search_input
+                    .update(cx, |input, cx| input.set_text(typed, cx));
+                self.refilter();
+            }
+            Target::Do(action) => self.run_palette_action(action, cx),
+        }
+        cx.notify();
+    }
+
+    fn run_palette_action(&mut self, action: Action, cx: &mut Context<Self>) {
+        match action {
+            Action::Favorite => {
+                if let Some(id) = self.selected.clone()
+                    && let Some(game) = self.data.games.iter().find(|g| g.id == id)
+                {
+                    let was = game.favorite;
+                    self.toggle_favorite(&id, was);
+                }
+            }
+            Action::EditDetails => self.open_edit_game(cx),
+            Action::AddGame => self.send(Command::PickExecutable(None)),
+            Action::AddWindowsApps => self.send(Command::Packages),
+            Action::SyncStores => self.sync_all_stores(cx),
+            Action::Offline => {
+                self.settings.offline = !self.settings.offline;
+                self.send(Command::Settings(self.settings.clone()));
+            }
+            Action::Downloads => self.send(Command::PauseJobs(!self.settings.jobs_paused)),
+            Action::LookForUpdates => {
+                self.send(Command::CheckForUpdates);
+                // The answer appears there.
+                self.settings_section = 0;
+                self.go_to(Surface::Settings, cx);
+            }
+            Action::LibraryView => self.set_library_view(!self.settings.grid, cx),
+            Action::Theme(mode) => {
+                self.settings.theme_mode = mode;
+                self.settings.dark_mode = mode != ThemeMode::Light;
+                self.refresh_theme(self.last_appearance, cx);
+                self.send(Command::Settings(self.settings.clone()));
+            }
+            Action::Activity => self.notifications_open = true,
+            Action::Quit => {
+                self.tray = None;
+                cx.quit();
+            }
+        }
+    }
+
+    pub(super) fn step_palette(&mut self, forward: bool, cx: &mut Context<Self>) {
+        if let Some(palette) = &mut self.palette {
+            palette.step(forward);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn render_palette(
+        &mut self,
+        theme: &ThemeTokens,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let palette = self.palette.as_ref()?;
+        let rows = palette.rows.clone();
+        let selected = palette.selected;
+        let scroll = palette.scroll.clone();
+        let typing = !palette.typed.is_empty();
+        let close_only = palette.close_only;
+
+        let viewport = window.viewport_size();
+        let viewport_h: f32 = viewport.height.into();
+        let viewport_w: f32 = viewport.width.into();
+        let top = (viewport_h * 0.12).max(24.0);
+        let width = WIDTH.min(viewport_w - 32.0);
+
+        let mut list = div()
+            .id("palette-list")
+            .flex()
+            .flex_col()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&scroll)
+            .px(SPACE_2)
+            .pb(SPACE_2);
+        let mut runs_game = false;
+        let mut opens_game = false;
+        for (at, row) in rows.iter().enumerate() {
+            if starts_group(&rows, at, row) {
+                let title = match row.group {
+                    Group::Games if close_only => "Games with a similar name",
+                    Group::Games if typing => "Games",
+                    Group::Games => "Recently played",
+                    Group::ThisGame => "This game",
+                    Group::Pages => "Pages",
+                    Group::Actions => "Actions",
+                    Group::Library => "Library",
+                };
+                list = list.child(
+                    div()
+                        .flex_shrink_0()
+                        .px(SPACE_3)
+                        .pt(SPACE_3)
+                        .pb(SPACE_1)
+                        .text_size(TEXT_XS)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.text_muted)
+                        .child(title),
+                );
+            }
+            let game = match &row.target {
+                Target::Game(id) => self.card_meta.iter().find(|m| &m.id == id).cloned(),
+                _ => None,
+            };
+            if at == selected {
+                runs_game = game.as_ref().is_some_and(|m| m.launchable);
+                opens_game = game.is_some();
+            }
+            list = list.child(self.render_palette_row(at, row, game, at == selected, theme, cx));
+        }
+
+        let key = |label: &'static str| {
+            div()
+                .px(px(6.0))
+                .py(px(1.0))
+                .rounded(px(4.0))
+                .border_1()
+                .border_color(theme.border)
+                .text_color(theme.text)
+                .child(label)
+        };
+        let hint = |keys: AnyElement, label: &'static str| {
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(6.0))
+                .child(keys)
+                .child(label)
+        };
+        let enter = match (runs_game, opens_game) {
+            (true, _) => "Play",
+            (false, true) => "Game page",
+            _ => "Go",
+        };
+        let footer = div()
+            .flex()
+            .flex_row()
+            .flex_shrink_0()
+            .items_center()
+            .gap(SPACE_4)
+            .h(px(38.0))
+            .px(SPACE_4)
+            .border_t_1()
+            .border_color(theme.border_subtle)
+            .text_size(TEXT_XS)
+            .text_color(theme.text_muted)
+            .child(hint(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap(px(2.0))
+                    .child(icon_svg(Icon::ArrowUp, 12.0, theme.text))
+                    .child(icon_svg(Icon::ArrowDown, 12.0, theme.text))
+                    .into_any_element(),
+                "Choose",
+            ))
+            .child(hint(key("Enter").into_any_element(), enter))
+            .when(runs_game, |d| {
+                d.child(hint(key("Shift Enter").into_any_element(), "Game page"))
+            })
+            .child(div().flex_1())
+            .child(hint(key("Esc").into_any_element(), "Close"));
+
+        let card = surface_elevated(theme)
+            .id("palette")
+            .key_context("Palette")
+            .on_action(cx.listener(|this, _: &PaletteUp, _, cx| this.step_palette(false, cx)))
+            .on_action(cx.listener(|this, _: &PaletteDown, _, cx| this.step_palette(true, cx)))
+            .on_action(cx.listener(|this, _: &PaletteOpenPage, _, cx| this.run_palette(true, cx)))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .w(px(width))
+            .max_h(px((viewport_h - top - 24.0).min(560.0)))
+            .p(px(0.0))
+            .overflow_hidden()
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap(SPACE_3)
+                    .h(px(54.0))
+                    .px(px(18.0))
+                    .border_b_1()
+                    .border_color(theme.border_subtle)
+                    .text_size(TEXT_MD)
+                    .child(icon_svg(Icon::Search, 18.0, theme.text_muted))
+                    .child(div().flex_1().min_w_0().child(self.palette_input.clone())),
+            )
+            .child(list)
+            .child(footer);
+
+        Some(
+            div()
+                .id("palette-backdrop")
+                .absolute()
+                .inset_0()
+                .occlude()
+                .flex()
+                .flex_col()
+                .items_center()
+                .pt(px(top))
+                .bg(rgba_u8(4, 5, 8, 150))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.palette = None;
+                        cx.notify();
+                    }),
+                )
+                .child(card)
+                .into_any_element(),
+        )
+    }
+
+    fn render_palette_row(
+        &mut self,
+        at: usize,
+        row: &Row,
+        game: Option<CardMeta>,
+        selected: bool,
+        theme: &ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (picture, label, note) = match &game {
+            Some(meta) => (
+                self.game_icon(meta, 34.0),
+                SharedString::from(meta.title.clone()),
+                game_note(meta),
+            ),
+            None => (
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(34.0))
+                    .flex_shrink_0()
+                    .rounded(RADIUS_SM)
+                    .bg(theme.glass)
+                    .child(icon_svg(row.icon, 16.0, theme.text_muted))
+                    .into_any_element(),
+                row.label.clone(),
+                row.note.to_owned(),
+            ),
+        };
+        let store = game
+            .as_ref()
+            .and_then(|m| m.source_marks.first())
+            .map(|(source, _)| provider_mark(*source, 15.0, theme.text_muted));
+        div()
+            .id(("palette-row", at))
+            .flex()
+            .flex_row()
+            .flex_shrink_0()
+            .items_center()
+            .gap(SPACE_3)
+            .h(px(ROW_HEIGHT))
+            .px(SPACE_3)
+            .rounded(RADIUS_MD)
+            .cursor_pointer()
+            .when(selected, |d| d.bg(theme.selection_bg))
+            // Only a moving pointer chooses, so that scrolling with the keys is not undone.
+            .on_mouse_move(cx.listener(move |this, _: &MouseMoveEvent, _, cx| {
+                if let Some(palette) = &mut this.palette
+                    && palette.selected != at
+                {
+                    palette.selected = at;
+                    cx.notify();
+                }
+            }))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if let Some(palette) = &mut this.palette {
+                    palette.selected = at;
+                }
+                this.run_palette(false, cx);
+            }))
+            .child(picture)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(TEXT_BASE)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme.text)
+                    .child(label),
+            )
+            .when(!note.is_empty(), |d| {
+                d.child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(TEXT_SM)
+                        .text_color(theme.text_muted)
+                        .child(note),
+                )
+            })
+            .children(store)
+            .into_any_element()
+    }
+}
+
+fn game_note(meta: &CardMeta) -> String {
+    let state = if meta.launchable {
+        None
+    } else if meta.installed {
+        Some("Installed".to_owned())
+    } else {
+        Some("Not installed".to_owned())
+    };
+    let played = format_playtime(meta.playtime_minutes).map(|time| format!("{time} played"));
+    let when = meta.last_played.map(format_relative_time);
+    [state, played, when]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn game(title: &str, ready: bool, last_played: Option<i64>) -> Candidate {
+        Candidate {
+            id: title.into(),
+            name: SearchKey::new(title),
+            ready,
+            last_played,
+        }
+    }
+
+    fn place(group: Group, action: Action, label: &'static str, also: &str) -> Place {
+        Place {
+            name: SearchKey::new(label),
+            also: SearchKey::new(also),
+            row: Row {
+                group,
+                target: Target::Do(action),
+                icon: Icon::Info,
+                label: label.into(),
+                note: "",
+            },
+        }
+    }
+
+    fn places() -> Vec<Place> {
+        vec![
+            place(Group::Pages, Action::Activity, "Settings", "preferences"),
+            place(Group::Actions, Action::SyncStores, "Sync stores", "refresh"),
+            place(Group::Actions, Action::Quit, "Quit BOHCA", "exit close"),
+        ]
+    }
+
+    fn names(typed: &str, games: &[Candidate]) -> Vec<String> {
+        arrange(typed, games, &places())
+            .0
+            .into_iter()
+            .map(|row| match row.target {
+                Target::Game(id) => id,
+                _ => row.label.to_string(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn starts_with_the_games_played_last() {
+        let games = [
+            game("Never", true, None),
+            game("Older", true, Some(10)),
+            game("Newest", false, Some(20)),
+        ];
+        assert_eq!(
+            names("  ", &games),
+            ["Newest", "Older", "Settings", "Sync stores", "Quit BOHCA"]
+        );
+    }
+
+    #[test]
+    fn the_best_name_wins_then_what_can_be_played() {
+        let games = [
+            game("Dead Cells", false, Some(99)),
+            game("Dead Space", true, None),
+            game("Deadlock", true, Some(5)),
+            game("Red Dead", true, Some(50)),
+            game("Portal", true, Some(1)),
+        ];
+        assert_eq!(
+            names("dead", &games),
+            [
+                "Deadlock",
+                "Dead Space",
+                "Dead Cells",
+                "Red Dead",
+                "Search the library for “dead”"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_page_named_exactly_comes_before_loosely_matching_games() {
+        let games = [game("The Settings Game", true, None)];
+        assert_eq!(names("settings", &games)[0], "Settings");
+        // Equal fits keep the game first.
+        let games = [game("Settlers", true, None)];
+        assert_eq!(names("sett", &games)[..2], ["Settlers", "Settings"]);
+    }
+
+    #[test]
+    fn other_words_find_actions_only_from_their_start() {
+        assert_eq!(names("exit", &[])[0], "Quit BOHCA");
+        assert_eq!(names("xit", &[]), ["Search the library for “xit”"]);
+    }
+
+    #[test]
+    fn mistyped_names_are_found_only_when_nothing_fits() {
+        let games = [
+            game("Deadlock", true, None),
+            game("Dread", true, Some(3)),
+            game("Settlers", true, None),
+        ];
+        assert_eq!(names("dedlock", &games)[0], "Deadlock");
+        assert!(arrange("dedlock", &games, &places()).1);
+        assert_eq!(names("setings", &games)[0], "Settings");
+        assert_eq!(names("dread", &games).len(), 2);
+        assert!(!arrange("dread", &games, &places()).1);
+        // Nothing even close: the library search stays, and that is not a similar name.
+        assert_eq!(names("zzzzzz", &games).len(), 1);
+        assert!(!arrange("zzzzzz", &games, &places()).1);
+    }
+
+    #[test]
+    fn long_results_are_cut_short() {
+        let games: Vec<Candidate> = (0..50)
+            .map(|n| game(&format!("Game {n}"), true, None))
+            .collect();
+        assert_eq!(names("game", &games).len(), FOUND_GAMES + 1);
+    }
+
+    #[test]
+    fn choosing_goes_round_and_counts_headings() {
+        let mut palette = Palette {
+            games: vec![game("One", true, Some(1))],
+            places: places(),
+            typed: String::new(),
+            rows: Vec::new(),
+            close_only: false,
+            selected: 0,
+            scroll: ScrollHandle::new(),
+        };
+        palette.show("");
+        palette.step(false);
+        assert_eq!(palette.selected, 3);
+        assert_eq!(child_index(&palette.rows, 0), 1);
+        // Three headings: recently played, pages and actions.
+        assert_eq!(child_index(&palette.rows, 3), 6);
+        palette.step(true);
+        assert_eq!(palette.selected, 0);
+    }
+
+    #[test]
+    fn space_is_left_to_a_text_field() {
+        let context = |name: &str| gpui::KeyContext::parse(name).unwrap_or_default();
+        let predicate = gpui::KeyBindingContextPredicate::parse(crate::ui::OUTSIDE_TEXT);
+        let applies = |contexts: &[gpui::KeyContext]| {
+            predicate
+                .as_ref()
+                .is_ok_and(|p| p.depth_of(contexts).is_some())
+        };
+        assert!(applies(&[context("BohcaApp")]));
+        assert!(!applies(&[context("BohcaApp"), context("TextInput")]));
+    }
+}

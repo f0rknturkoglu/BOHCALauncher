@@ -10,6 +10,7 @@ mod home;
 mod library;
 mod modals;
 mod notifications;
+mod palette;
 mod quick_view;
 mod settings;
 mod shell;
@@ -46,6 +47,7 @@ use bohca_core::{
     SyncFieldChange, ThemeMode, ThemePalette,
     identity::CandidateReport,
     playnite::{PlayniteImportOptions, PlaynitePreview},
+    search::SearchKey,
 };
 use bohca_metadata::{GameMediaBundle, cache::CacheReport};
 use bohca_platform_windows::{
@@ -76,19 +78,29 @@ actions!(
         DismissOverlay,
         PrevMedia,
         NextMedia,
-        ToggleMediaPlay
+        ToggleMediaPlay,
+        OpenPalette,
+        PaletteUp,
+        PaletteDown,
+        PaletteOpenPage
     ]
 );
+
+/// For plain keys, which would otherwise never reach a field that is being typed in.
+const OUTSIDE_TEXT: &str = "BohcaApp && !TextInput";
 
 pub fn bind_keys(cx: &mut App) {
     text_input::bind_keys(cx);
     cx.bind_keys([
         KeyBinding::new("ctrl-f", FocusSearch, None),
-        KeyBinding::new("ctrl-k", FocusSearch, None),
+        KeyBinding::new("ctrl-k", OpenPalette, None),
         KeyBinding::new("escape", DismissOverlay, None),
         KeyBinding::new("left", PrevMedia, Some("BohcaApp")),
         KeyBinding::new("right", NextMedia, Some("BohcaApp")),
-        KeyBinding::new("space", ToggleMediaPlay, Some("BohcaApp")),
+        KeyBinding::new("space", ToggleMediaPlay, Some(OUTSIDE_TEXT)),
+        KeyBinding::new("up", PaletteUp, Some("Palette > TextInput")),
+        KeyBinding::new("down", PaletteDown, Some("Palette > TextInput")),
+        KeyBinding::new("shift-enter", PaletteOpenPage, Some("Palette > TextInput")),
     ]);
 }
 
@@ -132,16 +144,22 @@ pub struct BohcaApp {
     // Library filtering & view state
     query: String,
     search_input: Entity<TextInput>,
+    palette_input: Entity<TextInput>,
+    palette: Option<palette::Palette>,
+    /// What had the keyboard before the palette opened.
+    palette_return: Option<FocusHandle>,
     filters: LibraryFilters,
     preset: Preset,
     sort_by: SortBy,
     sort_ascending: bool,
     card_density: CardDensity,
     filtered: Vec<usize>,
-    search_text: Vec<String>,
+    search_keys: Vec<SearchKey>,
     card_meta: Vec<CardMeta>,
     summary: LibrarySummary,
     hidden_duplicate_ids: HashSet<String>,
+    /// The library shows names that only resemble what was typed.
+    close_matches: bool,
     candidate_games: HashSet<String>,
     known_tags: Vec<String>,
     missing_artwork_count: usize,
@@ -366,6 +384,20 @@ impl BohcaApp {
                             cx.notify();
                         }
                     });
+                })
+        });
+
+        let weak_palette = cx.entity().downgrade();
+        let palette_input = cx.new(move |cx| {
+            let typing = weak_palette.clone();
+            let running = weak_palette;
+            TextInput::new(cx, "Jump to a game, page or action")
+                .borderless(true)
+                .on_change(move |text, _, cx| {
+                    let _ = typing.update(cx, |app, cx| app.type_in_palette(text, cx));
+                })
+                .on_submit(move |_, _, cx| {
+                    let _ = running.update(cx, |app, cx| app.run_palette(false, cx));
                 })
         });
 
@@ -638,13 +670,17 @@ impl BohcaApp {
             metadata_busy: false,
             query: String::new(),
             search_input,
+            palette_input,
+            palette: None,
+            palette_return: None,
             filters: LibraryFilters::default(),
             preset: Preset::All,
             sort_by: SortBy::default(),
             sort_ascending: true,
             card_density: CardDensity::default(),
             filtered: Vec::new(),
-            search_text: Vec::new(),
+            search_keys: Vec::new(),
+            close_matches: false,
             card_meta: Vec::new(),
             summary: LibrarySummary::default(),
             hidden_duplicate_ids: HashSet::new(),
@@ -794,6 +830,13 @@ impl BohcaApp {
             _smoke_task: smoke_task,
         };
         app.drain_worker_events(Some(window), cx);
+        // Without anything focused, no shortcut works: from the start, and after the field
+        // that was being typed in goes away.
+        window.focus(&app.focus_handle, cx);
+        cx.on_focus_lost(window, |app, window, cx| {
+            window.focus(&app.focus_handle, cx);
+        })
+        .detach();
         crate::startup_step(launch_started, "interface built");
         app
     }
@@ -888,7 +931,7 @@ impl BohcaApp {
         let result = compute_filtered_indices(
             &self.data,
             &FilterCriteria {
-                search_text: &self.search_text,
+                search_keys: &self.search_keys,
                 candidate_games: &self.candidate_games,
                 query: &self.query,
                 preset: self.preset,
@@ -900,6 +943,7 @@ impl BohcaApp {
         );
         self.filtered = result.indices;
         self.hidden_duplicate_ids = result.hidden_duplicate_ids;
+        self.close_matches = result.close_only;
         let visible: HashSet<&str> = self
             .filtered
             .iter()
@@ -913,7 +957,7 @@ impl BohcaApp {
         let all = compute_filtered_indices(
             &self.data,
             &FilterCriteria {
-                search_text: &self.search_text,
+                search_keys: &self.search_keys,
                 candidate_games: &self.candidate_games,
                 query: "",
                 preset: Preset::All,
@@ -1232,7 +1276,8 @@ impl BohcaApp {
     }
 
     fn has_open_modal(&self) -> bool {
-        self.context_menu.is_some()
+        self.palette.is_some()
+            || self.context_menu.is_some()
             || self.detail_lightbox_index.is_some()
             || self.copy_info.is_some()
             || self.hltb_dialog.is_some()
@@ -1341,10 +1386,10 @@ impl BohcaApp {
                         .collect();
                     self.known_tags.sort();
                     self.known_tags.dedup();
-                    self.search_text = data
+                    self.search_keys = data
                         .games
                         .iter()
-                        .map(bohca_core::Game::search_text)
+                        .map(bohca_core::Game::search_key)
                         .collect();
                     self.card_meta = build_card_meta(&data);
                     self.missing_artwork_count =
@@ -1371,6 +1416,7 @@ impl BohcaApp {
                     self.refresh_summary();
                     self.refilter();
                     self.refresh_home();
+                    self.refresh_palette();
                     if initial {
                         tracing::info!(
                             games = self.data.games.len(),
@@ -1407,6 +1453,7 @@ impl BohcaApp {
                     let duplicates_changed = self.settings.hide_lower_priority_duplicates
                         != settings.hide_lower_priority_duplicates;
                     self.settings = settings;
+                    self.refresh_palette();
                     if duplicates_changed && self.loaded {
                         self.refresh_home();
                     }
@@ -1567,7 +1614,10 @@ impl BohcaApp {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.context_menu.is_some() {
+        if self.palette.is_some() {
+            self.palette = None;
+            cx.notify();
+        } else if self.context_menu.is_some() {
             self.context_menu = None;
             cx.notify();
         } else if self.sort_menu_open {
@@ -1641,6 +1691,17 @@ impl BohcaApp {
         cx: &mut Context<Self>,
     ) {
         use bohca_platform_windows::{GamepadAction, NavDirection};
+        if self.palette.is_some() {
+            match action {
+                GamepadAction::Back => self.palette = None,
+                GamepadAction::Select => self.run_palette(false, cx),
+                GamepadAction::Navigate(NavDirection::Up) => self.step_palette(false, cx),
+                GamepadAction::Navigate(NavDirection::Down) => self.step_palette(true, cx),
+                _ => {}
+            }
+            cx.notify();
+            return;
+        }
         match action {
             GamepadAction::PrevTab => {
                 self.step_surface(false, cx);
@@ -1890,6 +1951,9 @@ impl Render for BohcaApp {
         self.images.begin_frame(&self.worker.thumbnails);
         self.poll_gamepad(in_front, cx);
         self.drain_worker_events(Some(window), cx);
+        if let Some(handle) = self.palette_focus_to_restore() {
+            window.focus(&handle, cx);
+        }
 
         let theme = cx.try_global::<ThemeTokens>().copied().unwrap_or_else(|| {
             ThemeTokens::resolve_with_system(
@@ -2000,10 +2064,13 @@ impl Render for BohcaApp {
             .render_screenshot_lightbox(&theme, window, cx)
             .map(IntoElement::into_any_element);
 
+        let palette_el = self.render_palette(&theme, window, cx);
+
         root.relative()
             .key_context("BohcaApp")
             .track_focus(&self.focus_handle(cx))
             .on_action(cx.listener(Self::on_focus_search))
+            .on_action(cx.listener(Self::on_open_palette))
             .on_action(cx.listener(Self::on_dismiss_overlay))
             .on_action(cx.listener(Self::on_prev_media))
             .on_action(cx.listener(Self::on_next_media))
@@ -2053,5 +2120,6 @@ impl Render for BohcaApp {
             .children(playnite_el)
             .children(lightbox_el)
             .children(context_menu_el)
+            .children(palette_el)
     }
 }

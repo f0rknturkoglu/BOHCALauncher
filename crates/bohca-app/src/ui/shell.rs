@@ -5,7 +5,6 @@ use crate::{
     ui::{
         BohcaApp,
         assets::Icon,
-        cards::title_tint,
         components::{btn_compact, btn_icon, icon_svg, spinner, surface_elevated, tip},
         state::Surface,
         theme::{
@@ -298,9 +297,7 @@ impl BohcaApp {
             let Some(meta) = self.card_meta.get(index).cloned() else {
                 continue;
             };
-            let art = self
-                .images
-                .get_or_request(meta.icon.as_deref(), &self.worker.thumbnails, 0);
+            let art = self.game_icon(&meta, 36.0);
             let id = meta.id.clone();
             let hover_bg = theme.glass;
             col = col.child(
@@ -318,27 +315,7 @@ impl BohcaApp {
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.open_game_details(id.clone(), cx);
                     }))
-                    .child(match art {
-                        Some(image) => img(image)
-                            .size(px(36.0))
-                            .rounded(RADIUS_SM)
-                            .object_fit(ObjectFit::Cover)
-                            .flex_shrink_0()
-                            .into_any_element(),
-                        None => div()
-                            .size(px(36.0))
-                            .rounded(RADIUS_SM)
-                            .flex_shrink_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .bg(title_tint(&meta.title))
-                            .text_size(TEXT_SM)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(gpui::white())
-                            .child(meta.initials.clone())
-                            .into_any_element(),
-                    })
+                    .child(art)
                     .when(open, |d| {
                         d.child(
                             div()
@@ -391,9 +368,16 @@ impl BohcaApp {
             .when(self.query.is_empty(), |d| {
                 d.child(
                     div()
+                        .id("global-search-palette")
                         .flex_shrink_0()
+                        .px(px(6.0))
+                        .py(px(3.0))
+                        .rounded(RADIUS_SM)
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover_clear))
                         .text_size(TEXT_XS)
                         .text_color(theme.text_muted)
+                        .on_click(cx.listener(|this, _, window, cx| this.open_palette(window, cx)))
                         .child("Ctrl K"),
                 )
             })

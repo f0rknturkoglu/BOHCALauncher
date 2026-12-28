@@ -9,6 +9,7 @@ history.
 | Part | Where | Behaviour |
 | --- | --- | --- |
 | Rail | `ui/shell.rs` | 76 px, expands with labels. Navigation, then favourite and recent games when the window is tall enough |
+| Command palette | `ui/palette.rs` | Ctrl+K. One field and one list over the dimmed page: games with their icon and store, then pages and actions |
 | Title bar | `ui/shell.rs` | Transparent, floats over content. Search, offline or paused state, activity bell, window controls |
 | Home | `ui/home.rs` | Full-width stage for one game, paged shelves, then the whole library as a grid |
 | Library | `ui/library.rs`, `ui/collections.rs` | Collections panel, store segments, filters, sorting, density, grid or list |

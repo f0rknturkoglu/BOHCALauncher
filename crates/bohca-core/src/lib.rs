@@ -11,6 +11,7 @@ pub mod display;
 pub mod identity;
 pub mod playnite;
 pub mod saves;
+pub mod search;
 
 pub fn now() -> i64 {
     SystemTime::now()
@@ -551,8 +552,9 @@ impl Game {
     pub fn installed(&self) -> bool {
         self.records.iter().any(|r| r.installed)
     }
-    pub fn search_text(&self) -> String {
-        format!("{} {}", self.title, self.tags.join(" ")).to_lowercase()
+    /// Title and tags, for searching the library.
+    pub fn search_key(&self) -> search::SearchKey {
+        search::SearchKey::new(&format!("{} {}", self.title, self.tags.join(" ")))
     }
 }
 

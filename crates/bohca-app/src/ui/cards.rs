@@ -63,6 +63,32 @@ impl BohcaApp {
     }
 
     /// Cover art, falling back to cropped hero art and finally to a typographic cover.
+    /// Small square picture of a game, or its initials.
+    pub(super) fn game_icon(&mut self, meta: &CardMeta, size: f32) -> AnyElement {
+        let art = self
+            .images
+            .get_or_request(meta.icon.as_deref(), &self.worker.thumbnails, 0);
+        let frame = |d: gpui::Div| d.size(px(size)).rounded(RADIUS_SM).flex_shrink_0();
+        match art {
+            Some(image) => img(image)
+                .size(px(size))
+                .rounded(RADIUS_SM)
+                .object_fit(ObjectFit::Cover)
+                .flex_shrink_0()
+                .into_any_element(),
+            None => frame(div())
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(title_tint(&meta.title))
+                .text_size(TEXT_SM)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(gpui::white())
+                .child(meta.initials.clone())
+                .into_any_element(),
+        }
+    }
+
     pub(super) fn cover_art(
         &mut self,
         meta: &CardMeta,
