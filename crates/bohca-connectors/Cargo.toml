@@ -8,6 +8,7 @@ license.workspace = true
 bohca-core.workspace = true
 bohca-platform-windows.workspace = true
 anyhow.workspace = true
+tracing.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 rusqlite.workspace = true
@@ -16,6 +17,7 @@ reqwest = { workspace = true, features = ["form"] }
 tokio.workspace = true
 sha2.workspace = true
 url = "2.5.8"
+crc32fast = "1.5.2"
 time = { version = "0.3.55", features = ["parsing"] }
 
 [dev-dependencies]

@@ -8,12 +8,14 @@ pub mod ea;
 pub mod epic;
 pub mod gog_downloads;
 pub mod itch;
+pub mod itch_downloads;
 #[cfg(windows)]
 pub mod native_accounts;
 pub mod playnite;
 pub mod rockstar;
 pub mod ubisoft;
 pub mod vdf;
+mod zip_check;
 pub use amazon::Amazon;
 use anyhow::{Context, Result, bail, ensure};
 pub use battlenet::BattleNet;
@@ -478,7 +480,13 @@ impl Connector for Gog {
     }
 }
 
-pub fn scan(source: Source, settings: &Settings, cancel: &AtomicBool) -> Result<Snapshot> {
+/// `placed` are the games that BOHCA put on this computer by itself.
+pub fn scan(
+    source: Source,
+    settings: &Settings,
+    placed: &[downloads::Placed],
+    cancel: &AtomicBool,
+) -> Result<Snapshot> {
     match source {
         Source::Steam => Steam {
             roots: settings.steam_roots.clone(),
@@ -493,7 +501,11 @@ pub fn scan(source: Source, settings: &Settings, cancel: &AtomicBool) -> Result<
         .discover(cancel),
         Source::Ubisoft => Ubisoft::system().discover(cancel),
         Source::BattleNet => BattleNet::system().discover(cancel),
-        Source::Itch => Itch::system().discover(cancel),
+        Source::Itch => {
+            let mut snapshot = Itch::system().discover(cancel)?;
+            itch::add_placed(&mut snapshot, placed);
+            Ok(snapshot)
+        }
         Source::Ea => Ea::system().discover(cancel),
         Source::Rockstar => Rockstar::system().discover(cancel),
         Source::Manual => bail!(t!("connectors.use_add_game_to_choose_a")),

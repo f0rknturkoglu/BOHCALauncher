@@ -16,7 +16,7 @@ use super::{
 };
 use crate::worker::{
     Command,
-    downloads::{Act, Order},
+    downloads::{Act, Order, installs_from},
 };
 use bohca_core::{
     Source,
@@ -41,6 +41,7 @@ pub(super) struct Downloads {
 
 pub(super) struct InstallDialog {
     game: String,
+    source: Source,
     source_id: String,
     title: String,
     offer: Option<Result<Offer, String>>,
@@ -74,7 +75,8 @@ fn state_line(download: &Download, progress: Option<&Progress>) -> String {
     };
     match (download.state, progress) {
         (State::Waiting, Some(progress)) => match progress.phase {
-            Phase::Asking => t!("downloads.asking_gog").into(),
+            Phase::Tool => t!("downloads.fetching_butler").into(),
+            Phase::Asking => t!("downloads.asking", store = download.source.name()),
             Phase::Checking => t!("downloads.checking_what_is_there").into(),
             Phase::Fetching => {
                 let mut line = done(progress.done, progress.size);
@@ -98,6 +100,9 @@ fn state_line(download: &Download, progress: Option<&Progress>) -> String {
         (State::Failed, _) => download.problem.clone().unwrap_or_default(),
         (State::Ready, _) if download.install => t!("downloads.installs_soon").into(),
         (State::Ready, _) => t!("downloads.ready_to_install").into(),
+        (State::Installing, _) if download.source == Source::Itch => {
+            t!("downloads.is_being_unpacked").into()
+        }
         (State::Installing, _) => t!("downloads.is_being_installed").into(),
         (State::Done, _) => t!(
             "downloads.installed_in",
@@ -140,10 +145,10 @@ impl BohcaApp {
         (self.downloads.progress.as_ref()).filter(|p| p.id == download.id)
     }
 
-    /// BOHCA installs from GOG by itself; elsewhere the store's own program does it.
+    /// BOHCA installs from some stores by itself; elsewhere the store's own program does it.
     pub(super) fn install_label(source: Source) -> String {
         match source {
-            Source::Gog => t!("downloads.install").into(),
+            Source::Gog | Source::Itch => t!("downloads.install").into(),
             _ => t!("hero.install_on", source = source.name()),
         }
     }
@@ -178,7 +183,7 @@ impl BohcaApp {
         source_id: String,
         cx: &mut Context<Self>,
     ) {
-        if source != Source::Gog {
+        if !installs_from(source, &source_id) {
             self.send(Command::InstallGame { source, source_id });
             return cx.notify();
         }
@@ -188,6 +193,7 @@ impl BohcaApp {
             .unwrap_or_default();
         self.install_dialog = Some(InstallDialog {
             game: game.to_owned(),
+            source,
             source_id,
             title,
             offer: None,
@@ -209,9 +215,11 @@ impl BohcaApp {
             return;
         }
         dialog.offer = None;
-        let (game, source_id) = (dialog.game.clone(), dialog.source_id.clone());
+        let (game, source) = (dialog.game.clone(), dialog.source);
+        let source_id = dialog.source_id.clone();
         self.send(Command::Offer {
             game,
+            source,
             source_id,
             take: false,
         });
@@ -253,6 +261,7 @@ impl BohcaApp {
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
         let dialog = self.install_dialog.as_ref()?;
+        let store = dialog.source.name();
         let note = |text: SharedString| {
             div()
                 .text_size(TEXT_SM)
@@ -274,7 +283,7 @@ impl BohcaApp {
                     .flex_row()
                     .items_center()
                     .gap(SPACE_3)
-                    .child(provider_mark(Source::Gog, 22.0, theme.text_muted))
+                    .child(provider_mark(dialog.source, 22.0, theme.text_muted))
                     .child(
                         div()
                             .flex_1()
@@ -304,11 +313,11 @@ impl BohcaApp {
                         .gap(SPACE_3)
                         .py(SPACE_4)
                         .child(spinner("install-asking", 18.0, theme.accent))
-                        .child(note(t!("downloads.asking_gog").into())),
+                        .child(note(t!("downloads.asking", store = store).into())),
                 );
             }
             Some(Err(problem)) => {
-                let (source, source_id) = (Source::Gog, dialog.source_id.clone());
+                let (source, source_id) = (dialog.source, dialog.source_id.clone());
                 card = card
                     .child(
                         div()
@@ -327,14 +336,13 @@ impl BohcaApp {
                                 btn_primary_md(
                                     "install-connect",
                                     theme,
-                                    t!("downloads.connect_gog"),
+                                    t!("downloads.connect", store = store),
                                     Some(Icon::Connections),
                                 )
                                 .on_click(cx.listener(
                                     move |this, _, _, cx| {
                                         this.install_dialog = None;
-                                        this.connection_repair("", Some(source));
-                                        this.go_to(Surface::Sources, cx);
+                                        this.repair_sign_in(source, cx);
                                     },
                                 )),
                             )
@@ -357,7 +365,7 @@ impl BohcaApp {
                                 btn_standard(
                                     "install-page",
                                     theme,
-                                    t!("downloads.open_gog_page"),
+                                    t!("downloads.open_page", store = store),
                                     Some(Icon::External),
                                     false,
                                 )
@@ -402,7 +410,13 @@ impl BohcaApp {
                             .flex()
                             .flex_col()
                             .gap(SPACE_2)
-                            .child(note(t!("downloads.language").into()))
+                            .child(note(
+                                match dialog.source {
+                                    Source::Itch => t!("downloads.version"),
+                                    _ => t!("downloads.language"),
+                                }
+                                .into(),
+                            ))
                             .child(languages),
                     );
                 }
@@ -441,53 +455,52 @@ impl BohcaApp {
                             ))
                         }),
                 );
-                card = card
-                    .child(
-                        checkbox(
-                            "install-windows",
-                            theme,
-                            t!("downloads.show_the_installer"),
-                            dialog.windows,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            if let Some(dialog) = &mut this.install_dialog {
-                                dialog.windows = !dialog.windows;
-                            }
-                            cx.notify();
-                        })),
-                    )
-                    .child(note(t!("downloads.agreement_and_permission").into()))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .gap(SPACE_2)
-                            .child(
-                                btn_primary_md(
-                                    "install-start",
-                                    theme,
-                                    t!("downloads.download_and_install"),
-                                    Some(Icon::Download),
-                                )
-                                .h(px(36.0))
-                                .on_click(cx.listener(|this, _, _, cx| this.start_download(cx))),
+                let has_installer = (edition.parts.iter())
+                    .any(|part| part.name.as_ref().is_none_or(|name| name.ends_with(".exe")));
+                if dialog.source == Source::Itch {
+                    card = card.child(note(t!("downloads.about_butler").into()));
+                }
+                if has_installer {
+                    card = card
+                        .child(
+                            checkbox(
+                                "install-windows",
+                                theme,
+                                t!("downloads.show_the_installer"),
+                                dialog.windows,
                             )
-                            .child(
-                                btn_standard(
-                                    "install-cancel",
-                                    theme,
-                                    t!("common.cancel"),
-                                    None,
-                                    false,
-                                )
-                                .on_click(cx.listener(
-                                    |this, _, _, cx| {
-                                        this.install_dialog = None;
-                                        cx.notify();
-                                    },
-                                )),
-                            ),
-                    );
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Some(dialog) = &mut this.install_dialog {
+                                    dialog.windows = !dialog.windows;
+                                }
+                                cx.notify();
+                            })),
+                        )
+                        .child(note(t!("downloads.agreement_and_permission").into()));
+                }
+                card = card.child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .gap(SPACE_2)
+                        .child(
+                            btn_primary_md(
+                                "install-start",
+                                theme,
+                                t!("downloads.download_and_install"),
+                                Some(Icon::Download),
+                            )
+                            .h(px(36.0))
+                            .on_click(cx.listener(|this, _, _, cx| this.start_download(cx))),
+                        )
+                        .child(
+                            btn_standard("install-cancel", theme, t!("common.cancel"), None, false)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.install_dialog = None;
+                                    cx.notify();
+                                })),
+                        ),
+                );
             }
         }
         Some(
@@ -503,6 +516,18 @@ impl BohcaApp {
         )
     }
 
+    /// Leads to where the account can be connected again.
+    fn repair_sign_in(&mut self, source: Source, cx: &mut Context<Self>) {
+        if source == Source::Itch {
+            // Its browser sign-in is for the list of games only; files need a key.
+            self.connection_repair("itch_key", None);
+            self.secret_slot = "itch_key".into();
+            return cx.notify();
+        }
+        self.connection_repair("", Some(source));
+        self.go_to(Surface::Sources, cx);
+    }
+
     fn start_download(&mut self, cx: &mut Context<Self>) {
         let library = self.games_folder();
         let Some(dialog) = self.install_dialog.take() else {
@@ -513,6 +538,7 @@ impl BohcaApp {
         {
             let edition = offer.editions.swap_remove(dialog.edition);
             self.send(Command::Download(Order {
+                source: dialog.source,
                 game: dialog.game,
                 source_id: dialog.source_id,
                 language: edition.language,
@@ -622,7 +648,10 @@ impl BohcaApp {
         for download in &open {
             let first = open.first().is_some_and(|d| d.id == download.id);
             let runs = running.as_ref() == Some(&download.id);
-            let can_go_first = several && !runs && !(first && running.is_none());
+            let can_go_first = several
+                && !runs
+                && download.state != State::Installing
+                && !(first && running.is_none());
             body = body.child(self.download_card(download, can_go_first, theme, cx));
         }
         if !over.is_empty() {
@@ -708,18 +737,16 @@ impl BohcaApp {
             );
         }
         if download.sign_in {
+            let source = download.source;
             buttons = buttons.child(
                 btn_compact(
                     button("sign-in"),
                     theme,
-                    t!("downloads.connect_gog"),
+                    t!("downloads.connect", store = download.source.name()),
                     Some(Icon::Connections),
                     true,
                 )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.connection_repair("", Some(Source::Gog));
-                    this.go_to(Surface::Sources, cx);
-                })),
+                .on_click(cx.listener(move |this, _, _, cx| this.repair_sign_in(source, cx))),
             );
         }
         let main = match download.state {

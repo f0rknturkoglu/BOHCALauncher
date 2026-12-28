@@ -414,6 +414,20 @@ there. The download and the installed game need space at the same time.
 BOHCA does not update, move or remove these games yet. Remove them in the Windows settings like
 any other program. Goodies, older versions and installers for other systems are not offered.
 
+## Install games from itch.io
+
+Games you own on itch.io can be installed without the itch app. Save an API key from itch.io
+under **Settings → Metadata & keys**, open a game that is not installed and choose **Install**.
+When a game comes in several versions, you choose one; demos and 32-bit versions stand last.
+
+The first time, BOHCA also fetches butler (11 MB), itch.io's own tool. It unpacks the game and
+compares it with what its makers uploaded. Pausing, going on after a power cut, the folder and
+the setting for the downloaded files work as with GOG.
+
+BOHCA never writes into a folder that already has something in it. To remove a game, delete its
+folder. Extra programs that a game asks for, such as a Visual C++ package, are not installed for
+you. Browser games, `.msi` packages and files that lie on other sites are not offered.
+
 ## Tray and starting with Windows
 
 Closing the window leaves BOHCA running beside the clock. Click its icon to open it, or

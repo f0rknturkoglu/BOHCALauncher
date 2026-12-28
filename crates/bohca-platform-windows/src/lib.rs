@@ -12,6 +12,7 @@ use std::{
 };
 pub mod activity;
 pub mod autostart;
+pub mod butler;
 pub mod captures;
 pub mod couch;
 pub mod game_setup;

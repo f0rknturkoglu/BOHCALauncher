@@ -243,5 +243,7 @@ klasörleri yerine örnek bir klasör gösterir; içinde `steam` (Steam klasör�
 
 `BOHCA_TEST_GOG`, geliştirme derlemesinde GOG indirmelerini `http://127.0.0.1:<port>`
 adresindeki bir deneme sunucusuna yönlendirir. Dosyaları başka bir porttan vermelidir.
-`--smoke-…` ile açılan pencereler bu değişken yoksa indirme başlatmaz ve sürdürmez; böylece
+`BOHCA_TEST_ITCH` aynısını itch.io için yapar; butler da o sunucudan istenir ve kayıtlı anahtar
+yerine `test-key` gönderilir. Biri ayarlıyken öteki mağazaya ulaşılmaz.
+`--smoke-…` ile açılan pencereler bu değişkenlerden biri yoksa indirme başlatmaz ve sürdürmez; böylece
 gerçek bir kitaplığın kopyası gerçek oyun klasörüne yazmaz.

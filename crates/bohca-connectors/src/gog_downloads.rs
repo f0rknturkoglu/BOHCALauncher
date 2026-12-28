@@ -1,7 +1,7 @@
 //! Reads which installers GOG offers for a game.
 use anyhow::{Result, ensure};
 use bohca_core::{
-    AccountFailure,
+    AccountFailure, Source,
     downloads::{Edition, Offer, Part},
     t,
 };
@@ -58,6 +58,7 @@ fn parts(files: &[File]) -> impl Iterator<Item = Part> + '_ {
             page: file.page.clone().filter(|_| !patch)?,
             about: bytes(file.size.as_deref().unwrap_or_default()),
             label,
+            ..Part::default()
         })
     })
 }
@@ -109,7 +110,10 @@ pub fn offer(json: &str) -> Result<Offer> {
         );
         editions.push(edition);
     }
-    ensure!(!editions.is_empty(), t!("files.no_windows_version"));
+    ensure!(
+        !editions.is_empty(),
+        t!("files.no_windows_version", store = Source::Gog.name())
+    );
     Ok(Offer { editions })
 }
 

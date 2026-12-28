@@ -234,7 +234,7 @@ the store itself, and says under which rules. Each further store is a decision o
 | --- | --- | :-: | --- |
 | 5.1 | ✅ One download queue | L | Pause, resume, order, disk-space check. After a restart, what is on the disk is checked piece by piece and only the rest is fetched. A lost connection is waited for |
 | 5.2 | ✅ GOG | L | The official offline installers with owned add-ons, in the chosen language, through the GOG sign-in BOHCA already has. GOG Galaxy is not needed. **Not yet tried with a real GOG account**, only with a stand-in server |
-| 5.3 | itch.io | M | Through butler, itch.io's own tool |
+| 5.3 | ✅ itch.io | M | BOHCA downloads; butler, itch.io's own tool, unpacks and checks. butler is fetched from itch.io once, in one known version, and never gets the account's key. **Not yet tried with a real itch.io account**, only with a stand-in server and the real butler |
 | 5.4 | Epic, then Amazon | L | Account risk and provider terms reviewed before each |
 | 5.5 | Update, repair, move, uninstall | L | |
 | 5.6 | Storage map | M | |

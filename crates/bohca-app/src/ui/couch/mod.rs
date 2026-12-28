@@ -9,7 +9,10 @@ use super::{
     details::{install_supported, open_store_action},
     state::{FilterCriteria, LibraryFilters, SortBy, compute_filtered_indices, game_playtime},
 };
-use crate::worker::{Command, downloads::Act};
+use crate::worker::{
+    Command,
+    downloads::{Act, installs_from},
+};
 use bohca_core::{ArtworkKind, Game, Preset, Source, downloads::State, i18n, t};
 use bohca_platform_windows::{
     GamepadAction, NavDirection, PadFamily,
@@ -910,8 +913,9 @@ impl BohcaApp {
                 id,
                 act: Act::Resume,
             },
-            None if source == Source::Gog => Command::Offer {
+            None if installs_from(source, &source_id) => Command::Offer {
                 game: game.to_owned(),
+                source,
                 source_id,
                 take: true,
             },

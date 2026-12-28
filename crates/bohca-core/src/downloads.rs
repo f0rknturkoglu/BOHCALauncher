@@ -7,13 +7,19 @@ use std::path::{Path, PathBuf};
 pub const FOLDER: &str = "BOHCA downloads";
 
 /// One file, as the store lists it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Part {
     pub label: String,
     /// Where the store's own site hands it out. Not an address that opens the file.
     pub page: String,
     /// The store rounds this.
     pub about: u64,
+    /// What to call the file, when its address does not tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Of the whole file, if the store's list has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub md5: Option<String>,
 }
 
 /// What can be installed in one language: the game, then its owned add-ons.
@@ -109,6 +115,29 @@ impl Download {
     }
 }
 
+/// A game that BOHCA put somewhere by itself. Unlike an installer, that leaves no trace in
+/// Windows, so BOHCA has to remember it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Placed {
+    pub source: Source,
+    pub source_id: String,
+    pub title: String,
+    pub folder: PathBuf,
+    pub program: PathBuf,
+    pub arguments: Vec<String>,
+    /// The page of what was installed.
+    pub page: String,
+    pub placed_at: i64,
+}
+
+impl Placed {
+    /// Whether the person deleted it. A drive that is not connected proves nothing, so the
+    /// folder around it has to be there.
+    pub fn is_gone(&self) -> bool {
+        !self.folder.exists() && self.folder.parent().is_some_and(|around| around.is_dir())
+    }
+}
+
 /// How far the download that runs now has come.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Progress {
@@ -129,6 +158,8 @@ impl Progress {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
+    /// Fetches what is needed to unpack the game.
+    Tool,
     /// Asks the store for the files.
     Asking,
     /// Reads what was there before an interruption.

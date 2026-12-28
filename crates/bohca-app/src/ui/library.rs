@@ -85,6 +85,7 @@ impl BohcaApp {
             Source::BattleNet,
             Source::Ea,
             Source::Rockstar,
+            Source::Itch,
         ] {
             self.send(Command::Scan(source));
         }

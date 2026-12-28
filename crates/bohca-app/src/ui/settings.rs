@@ -414,6 +414,7 @@ impl BohcaApp {
                             (Source::BattleNet, t!("settings.scan_battle_net")),
                             (Source::Ea, t!("settings.scan_ea_app")),
                             (Source::Rockstar, t!("settings.scan_rockstar")),
+                            (Source::Itch, t!("settings.scan_itch")),
                         ]
                         .into_iter()
                         .map(|(src, label)| {
@@ -860,6 +861,7 @@ impl BohcaApp {
                             Source::BattleNet,
                             Source::Ea,
                             Source::Rockstar,
+                            Source::Itch,
                         ]
                         .into_iter()
                         .map(|src| {

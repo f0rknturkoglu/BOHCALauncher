@@ -9,8 +9,9 @@ Downloads (decided by the owner on 2026-12-28; earlier versions excluded them): 
 download and install games the connected account owns, from the store's own servers only.
 - Nothing starts without the person choosing it, and it can be paused or removed any time.
 - Every file is checked against what the store says about it before it is run.
-- The store's own installer does the installing. DRM and access checks are never bypassed.
-- Session cookies and tokens stay in the store's isolated browser profile. No client secrets
+- The store's own installer or tool does the installing. DRM and access checks are never bypassed.
+- Session cookies and tokens stay in the store's isolated browser profile, keys in the Windows
+  Credential Manager; a store's tool never gets them. No client secrets
   of store launchers. Temporary download addresses are neither stored nor logged.
 - No torrents, no files from anywhere but the store. Each further store is a decision of its own.
 

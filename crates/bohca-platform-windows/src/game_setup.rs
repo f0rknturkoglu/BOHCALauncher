@@ -6,11 +6,46 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-/// The options of Inno Setup, which GOG's installers are made with.
-fn options(folder: &Path, quiet: bool) -> Result<String> {
+/// What an installer was made with. Each kind has options of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Maker {
+    /// All installers of GOG are.
+    Inno,
+    Nsis,
+}
+
+/// Looks into a program for the marks that these leave near its start. `None`: it is not an
+/// installer, as far as can be told.
+pub fn maker(program: &Path) -> Result<Option<Maker>> {
+    use std::io::Read;
+    let mut start = Vec::new();
+    std::fs::File::open(program)?
+        .take(4 * 1024 * 1024)
+        .read_to_end(&mut start)?;
+    let has = |mark: &str| {
+        let wide: Vec<u8> = mark.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        [mark.as_bytes(), &wide]
+            .iter()
+            .any(|mark| start.windows(mark.len()).any(|part| part == *mark))
+    };
+    Ok(if has("Inno Setup") {
+        Some(Maker::Inno)
+    } else if has("Nullsoft") {
+        Some(Maker::Nsis)
+    } else {
+        None
+    })
+}
+
+fn options(folder: &Path, maker: Maker, quiet: bool) -> Result<String> {
     let folder = folder.to_string_lossy();
     let folder = folder.trim_end_matches(['\\', '/']);
     ensure!(!folder.contains('"'), t!("setup.start"));
+    if maker == Maker::Nsis {
+        // The folder has to come last and without quotes, even with spaces in it.
+        let quiet = if quiet { "/S " } else { "" };
+        return Ok(format!("{quiet}/D={folder}"));
+    }
     let place = format!("/DIR=\"{folder}\"");
     Ok(if quiet {
         format!("/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NOGUI /SP- {place}")
@@ -32,7 +67,13 @@ fn outcome(code: u32) -> Result<()> {
 /// Waits until the installer has finished. Windows asks the person for permission when the
 /// installer needs it. `leave` stops the waiting, not the installer.
 #[cfg(windows)]
-pub fn install(setup: &Path, folder: &Path, quiet: bool, leave: &AtomicBool) -> Result<()> {
+pub fn install(
+    setup: &Path,
+    folder: &Path,
+    maker: Maker,
+    quiet: bool,
+    leave: &AtomicBool,
+) -> Result<()> {
     use anyhow::Context;
     use windows::{
         Win32::{
@@ -59,7 +100,7 @@ pub fn install(setup: &Path, folder: &Path, quiet: bool, leave: &AtomicBool) -> 
     ensure!(setup.is_absolute() && setup.is_file(), t!("setup.start"));
     let file = HSTRING::from(setup);
     let place = HSTRING::from(setup.parent().unwrap_or(setup));
-    let options = HSTRING::from(options(folder, quiet)?);
+    let options = HSTRING::from(options(folder, maker, quiet)?);
     let mut start = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
         fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
@@ -94,7 +135,7 @@ pub fn install(setup: &Path, folder: &Path, quiet: bool, leave: &AtomicBool) -> 
     outcome(code)
 }
 #[cfg(not(windows))]
-pub fn install(_: &Path, _: &Path, _: bool, _: &AtomicBool) -> Result<()> {
+pub fn install(_: &Path, _: &Path, _: Maker, _: bool, _: &AtomicBool) -> Result<()> {
     bail!(t!("setup.start"))
 }
 
@@ -130,12 +171,38 @@ mod tests {
 
     #[test]
     fn the_installer_is_told_the_folder() -> Result<()> {
-        let quiet = options(Path::new(r"D:\My Games\Örnek - 2"), true)?;
+        let quiet = options(Path::new(r"D:\My Games\Örnek - 2"), Maker::Inno, true)?;
         assert!(quiet.ends_with(r#"/DIR="D:\My Games\Örnek - 2""#));
         assert!(quiet.starts_with("/VERYSILENT "));
         // A backslash before the quote would swallow it.
-        assert!(options(Path::new("D:\\"), false)?.ends_with("/DIR=\"D:\""));
-        assert!(options(Path::new("D:\\a\" /X"), true).is_err());
+        assert!(options(Path::new("D:\\"), Maker::Inno, false)?.ends_with("/DIR=\"D:\""));
+        assert!(options(Path::new("D:\\a\" /X"), Maker::Inno, true).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn nsis_wants_the_folder_last_and_bare() -> Result<()> {
+        let quiet = options(Path::new(r"D:\My Games\Örnek"), Maker::Nsis, true)?;
+        assert_eq!(quiet, r"/S /D=D:\My Games\Örnek");
+        Ok(())
+    }
+
+    #[test]
+    fn installers_are_told_from_games() -> Result<()> {
+        let folder = tempfile::tempdir()?;
+        let file = folder.path().join("a.exe");
+        let wide: Vec<u8> = "Inno Setup"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        for (inside, kind) in [
+            (wide.as_slice(), Some(Maker::Inno)),
+            (b"MZ..Nullsoft Install System v3", Some(Maker::Nsis)),
+            (b"MZ just a game", None),
+        ] {
+            std::fs::write(&file, inside)?;
+            assert_eq!(maker(&file)?, kind);
+        }
         Ok(())
     }
 

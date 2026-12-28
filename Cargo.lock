@@ -562,6 +562,7 @@ dependencies = [
  "bohca-core",
  "bohca-database",
  "bohca-platform-windows",
+ "crc32fast",
  "reqwest",
  "rusqlite",
  "serde",
@@ -570,6 +571,7 @@ dependencies = [
  "tempfile",
  "time",
  "tokio",
+ "tracing",
  "url",
 ]
 

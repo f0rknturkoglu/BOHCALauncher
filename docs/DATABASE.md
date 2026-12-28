@@ -272,3 +272,8 @@ order: which copy of which game, the pages of the store that hand out its files,
 and how far it is. Temporary download addresses are never stored. How much of a file is good
 is not stored either; it is read from the file itself. The queue belongs to this PC and is
 not part of JSON exports.
+
+Games from itch.io that BOHCA unpacked by itself are listed as JSON in the table `settings`
+under the key `placed`, with their folder and program. One whose folder was deleted is
+forgotten at the next start or scan and can be installed again; a drive that is not connected does not
+count as deleted.

@@ -59,7 +59,7 @@ pub enum Event {
     /// Whether Windows starts this copy of BOHCA at sign-in.
     StartsWithWindows(bool),
     Update(updates::State),
-    /// What GOG offers for a game.
+    /// What a store offers for a game.
     Offer {
         source_id: String,
         result: Result<bohca_core::downloads::Offer, String>,
@@ -212,9 +212,10 @@ pub enum Command {
         source: Source,
         source_id: String,
     },
-    /// Asks GOG what can be installed. With `take`, the usual choice is made at once.
+    /// Asks the store what can be installed. With `take`, the usual choice is made at once.
     Offer {
         game: String,
+        source: Source,
         source_id: String,
         take: bool,
     },
@@ -891,6 +892,7 @@ enum Task {
     UpdateChecked(Result<Option<bohca_metadata::updates::Update>>),
     Offer {
         game: String,
+        source: Source,
         source_id: String,
         take: bool,
         result: Result<bohca_core::downloads::Offer>,
@@ -901,7 +903,8 @@ enum Task {
     },
     GameInstalled {
         id: String,
-        result: Result<()>,
+        /// Where the game is, when nobody else knows.
+        result: Result<Option<bohca_core::downloads::Placed>>,
     },
     GamesFolder(Option<PathBuf>),
     /// Setup closes BOHCA, so this only arrives when it did not get that far.
@@ -1083,9 +1086,19 @@ async fn run(
     if let Err(error) = sessions.resume(&db, &mut tasks) {
         tracing::warn!(error=%error, "Playtime from before the restart could not be continued");
     }
+    if let Err(error) = db.forget_deleted() {
+        tracing::warn!(error=%error, "Deleted itch.io games could not be looked for");
+    }
     refresh(&db, &events, &ctx, &mut cached_identity)?;
     if settings.sync_on_start {
-        start_scan(Source::Steam, &settings, &db, &mut scans, &mut tasks, false)?;
+        start_scan(
+            Source::Steam,
+            &settings,
+            &mut db,
+            &mut scans,
+            &mut tasks,
+            false,
+        )?;
     }
     // Unit worker tests never probe the signed-in user's real credentials.
     #[cfg(not(test))]
@@ -1179,7 +1192,7 @@ async fn run(
                                 },
                                 Command::OpenStore(source)=>platform::open_store(source)?,
                                 Command::InstallGame{source,source_id}=>platform::open_install_target(source,&source_id)?,
-                                Command::Offer{game,source_id,take}=>{downloads.ask(game,source_id,take,&mut tasks);return Ok(false);},
+                                Command::Offer{game,source,source_id,take}=>{downloads.ask(game,source,source_id,take,&mut tasks);return Ok(false);},
                                 Command::Download(order)=>{
                                     let title=find_game(&db,&order.game)?.title;
                                     downloads.add(order,title)?;
@@ -1321,8 +1334,8 @@ async fn run(
                                 Command::RestoreHidden=>db.restore_hidden_games()?,
                                 Command::OpenDesktopLibrary=>{platform::open_desktop_library()?;return Ok(false);},
                                 Command::Reload=>{platform::clear_launch_cache();},
-                                Command::Scan(source)=>start_scan(source,&settings,&db,&mut scans,&mut tasks,false)?,
-                                Command::ScanConfirmed(source)=>start_scan(source,&settings,&db,&mut scans,&mut tasks,true)?,
+                                Command::Scan(source)=>start_scan(source,&settings,&mut db,&mut scans,&mut tasks,false)?,
+                                Command::ScanConfirmed(source)=>start_scan(source,&settings,&mut db,&mut scans,&mut tasks,true)?,
                                 Command::Cancel=>{metadata_plan=None;emit(&events,&ctx,Event::MetadataActivity(false));for cancel in scans.values(){cancel.store(true,Ordering::Relaxed);}abort_jobs(&mut jobs,None);db.cancel_jobs(None)?;settings.jobs_paused=true;db.save_settings(&settings)?;emit(&events,&ctx,Event::Settings(settings.clone()));emit(&events,&ctx,Event::Notice(t!("worker.cancellation_requested_automatic").into()));},
                                 Command::CancelGame(game)=>{abort_jobs(&mut jobs,Some(&game));db.cancel_jobs(Some(&game))?;},
                                 Command::PauseJobs(paused)=>{if paused{metadata_plan=None;emit(&events,&ctx,Event::MetadataActivity(false));}settings.jobs_paused=paused;if paused{abort_jobs(&mut jobs,None);db.pause_jobs()?;}db.save_settings(&settings)?;emit(&events,&ctx,Event::Settings(settings.clone()));},
@@ -1631,16 +1644,16 @@ async fn run(
                                     Err(e)=>{db.fail_sync(run,source,&format!("{e:#}"))?;return Err(e);}
                                 }
                             },
-                            Task::Offer{game,source_id,take,result}=>{
+                            Task::Offer{game,source,source_id,take,result}=>{
                                 if take {
                                     let title=find_game(&db,&game)?.title;
-                                    let order=result.and_then(|offer|downloads::Downloads::usual_order(game,source_id,&offer,&settings));
+                                    let order=result.and_then(|offer|downloads::Downloads::usual_order(game,source,source_id,&offer,&settings));
                                     match order.and_then(|order|downloads.add(order,title.clone())) {
                                         Ok(())=>{downloads.save(&mut db)?;emit(&events,&ctx,Event::Downloads(downloads.list()));},
                                         Err(error)=>emit(&events,&ctx,Event::Error(format!("{title}: {error:#}"))),
                                     }
                                 } else {
-                                    emit(&events,&ctx,Event::Offer{source_id,result:result.map_err(|error|if matches!(error.downcast_ref::<AccountFailure>(),Some(AccountFailure::Expired)) {t!("downloads.sign_in_to_gog_first").into()} else {format!("{error:#}")})});
+                                    emit(&events,&ctx,Event::Offer{source_id,result:result.map_err(|error|if matches!(error.downcast_ref::<AccountFailure>(),Some(AccountFailure::Expired)) {downloads::sign_in_text(source,false)} else {format!("{error:#}")})});
                                 }
                                 return Ok(false);
                             },
@@ -1651,15 +1664,17 @@ async fn run(
                                 return Ok(false);
                             },
                             Task::GameInstalled{id,result}=>{
-                                let told=downloads.installed(&id,result,settings.keep_installers);
+                                let source=downloads.source_of(&id);
+                                if let Ok(Some(placed))=&result {db.place(placed.clone())?;}
+                                let told=downloads.installed(&id,result.map(drop),settings.keep_installers);
                                 downloads.save(&mut db)?;
                                 emit(&events,&ctx,Event::Downloads(downloads.list()));
                                 match told {
                                     Some(Ok(message))=>{
                                         emit(&events,&ctx,Event::Notice(message));
-                                        // Its installer told Windows about the game; now the library learns of it.
+                                        // Its installer told Windows about the game, or it was noted above; now the library learns of it.
                                         platform::clear_launch_cache();
-                                        if !scans.contains_key(&Source::Gog) {start_scan(Source::Gog,&settings,&db,&mut scans,&mut tasks,false)?;}
+                                        if let Some(source)=source.filter(|source|!scans.contains_key(source)) {start_scan(source,&settings,&mut db,&mut scans,&mut tasks,false)?;}
                                     },
                                     Some(Err(error))=>emit(&events,&ctx,Event::Error(format!("{error:#}"))),
                                     None=>{},
@@ -2170,7 +2185,7 @@ fn import_artwork(
 fn start_scan(
     source: Source,
     settings: &Settings,
-    db: &Database,
+    db: &mut Database,
     scans: &mut HashMap<Source, Arc<AtomicBool>>,
     tasks: &mut JoinSet<Task>,
     allow_large_removals: bool,
@@ -2182,13 +2197,16 @@ fn start_scan(
     let run = db.begin_sync(source, SnapshotScope::Local)?;
     let cancel = Arc::new(AtomicBool::new(false));
     scans.insert(source, cancel.clone());
-    let settings = settings.clone();
+    if source == Source::Itch {
+        db.forget_deleted()?;
+    }
+    let (settings, placed) = (settings.clone(), db.placed()?);
     tasks.spawn_blocking(move || Task::Scan {
         run,
         source,
         allow_large_removals,
         steam_id: None,
-        result: bohca_connectors::scan(source, &settings, &cancel),
+        result: bohca_connectors::scan(source, &settings, &placed, &cancel),
     });
     Ok(())
 }

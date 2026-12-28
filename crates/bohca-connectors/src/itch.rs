@@ -888,6 +888,37 @@ impl Connector for Itch {
     }
 }
 
+/// Adds the games that BOHCA unpacked by itself, as long as they are still there. What the itch
+/// app says about its own copy of a game comes first.
+pub(crate) fn add_placed(snapshot: &mut Snapshot, placed: &[downloads::Placed]) {
+    for game in placed.iter().filter(|p| p.source == Source::Itch) {
+        let known = snapshot
+            .games
+            .iter()
+            .any(|g| g.source_id == game.source_id && g.install_path.is_some());
+        let launch = LaunchTarget::Executable {
+            path: game.program.clone(),
+            args: game.arguments.clone(),
+            working_dir: game.program.parent().map(Path::to_path_buf),
+        };
+        if known || !game.program.is_file() || launch.validate().is_err() {
+            continue;
+        }
+        snapshot.games.push(DiscoveredGame {
+            identities: BTreeMap::from([("product_id".into(), game.source_id.clone())]),
+            source_id: game.source_id.clone(),
+            title: game.title.clone(),
+            install_path: Some(game.folder.clone()),
+            executable: Some(game.program.clone()),
+            launch: Some(launch),
+            owned: false,
+            subscription: false,
+            imported_playtime_seconds: None,
+        });
+    }
+    snapshot.games.sort_by(|a, b| a.source_id.cmp(&b.source_id));
+}
+
 fn norm_itch_path(path: &Path) -> String {
     path.to_string_lossy()
         .replace('/', "\\")
@@ -1242,6 +1273,41 @@ fn open_butler_replica(database: &Path, cancel: &AtomicBool) -> Result<ButlerRep
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn games_that_bohca_unpacked_are_found_while_they_are_there() -> Result<()> {
+        let folder = tempfile::tempdir()?;
+        let program = folder.path().join("game.exe");
+        let placed = |id: &str, program: PathBuf| downloads::Placed {
+            source: Source::Itch,
+            source_id: id.into(),
+            title: "Example".into(),
+            folder: folder.path().into(),
+            program,
+            arguments: vec![],
+            page: "/uploads/1/download".into(),
+            placed_at: 1,
+        };
+        fs::write(&program, "MZ")?;
+        let all = [
+            placed("7", program.clone()),
+            placed("8", folder.path().join("deleted.exe")),
+        ];
+        let mut snapshot = Snapshot {
+            source: Source::Itch,
+            scope: SnapshotScope::Local,
+            games: vec![],
+            complete: true,
+            warnings: vec![],
+        };
+        add_placed(&mut snapshot, &all);
+        // Once is enough, also when the itch app has it too.
+        add_placed(&mut snapshot, &all);
+        assert_eq!(snapshot.games.len(), 1);
+        assert_eq!(snapshot.games[0].source_id, "7");
+        assert_eq!(snapshot.games[0].executable.as_ref(), Some(&program));
+        Ok(())
+    }
 
     #[test]
     fn oauth_pkce_authorize_url_and_callback_validation_enforce_state_and_code() -> Result<()> {

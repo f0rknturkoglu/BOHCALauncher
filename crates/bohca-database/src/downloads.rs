@@ -1,7 +1,7 @@
 use crate::Database;
 use anyhow::Result;
-use bohca_core::downloads::Download;
-use rusqlite::params;
+use bohca_core::downloads::{Download, Placed};
+use rusqlite::{OptionalExtension, params};
 
 impl Database {
     /// In the order of the queue. What cannot be read any more is left out.
@@ -38,13 +38,60 @@ impl Database {
         tx.commit()?;
         Ok(())
     }
+
+    /// The games that BOHCA unpacked by itself.
+    pub fn placed(&self) -> Result<Vec<Placed>> {
+        let text: Option<String> = self
+            .conn
+            .query_row("SELECT value FROM settings WHERE key='placed'", [], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        Ok(text
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default())
+    }
+
+    /// Remembers one, in place of an earlier one of the same store copy.
+    pub fn place(&mut self, new: Placed) -> Result<()> {
+        let mut all = self.placed()?;
+        all.retain(|p| (p.source, &p.source_id) != (new.source, &new.source_id));
+        all.push(new);
+        self.conn.execute(
+            "INSERT INTO settings VALUES('placed',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            [serde_json::to_string(&all)?],
+        )?;
+        Ok(())
+    }
+
+    /// Forgets those whose folder was deleted, so that they can be installed again. A scan of
+    /// itch.io cannot tell that by itself when the itch app is missing.
+    pub fn forget_deleted(&mut self) -> Result<()> {
+        let (gone, left): (Vec<_>, Vec<_>) = self.placed()?.into_iter().partition(Placed::is_gone);
+        if gone.is_empty() {
+            return Ok(());
+        }
+        let tx = self.conn.transaction()?;
+        for game in gone {
+            tx.execute(
+                "UPDATE installations SET present=0 WHERE path=?1 AND catalog_id IN (SELECT id FROM catalog_entries WHERE source=?2 AND source_id=?3)",
+                params![game.folder.to_string_lossy(), game.source.key(), game.source_id],
+            )?;
+        }
+        tx.execute(
+            "UPDATE settings SET value=?1 WHERE key='placed'",
+            [serde_json::to_string(&left)?],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use bohca_core::{
-        Source,
+        DiscoveredGame, Snapshot, SnapshotScope, Source,
         downloads::{Part, State},
     };
 
@@ -64,6 +111,7 @@ mod tests {
                 label: "Örnek".into(),
                 page: "/downlink/ornek/en1installer0".into(),
                 about: 5,
+                ..Part::default()
             }],
             files: vec![],
             quiet: true,
@@ -81,6 +129,85 @@ mod tests {
         assert_eq!(again.downloads()?, queue);
         again.save_downloads(&queue[1..])?;
         assert_eq!(again.downloads()?, queue[1..]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_placed_game_is_remembered_once() -> Result<()> {
+        let folder = tempfile::tempdir()?;
+        let mut db = Database::open(&folder.path().join("library.sqlite3"))?;
+        let settings = db.settings()?;
+        let make = |id: &str, folder: &str| Placed {
+            source: Source::Itch,
+            source_id: id.into(),
+            title: "Örnek".into(),
+            folder: folder.into(),
+            program: format!("{folder}/game.exe").into(),
+            arguments: vec![],
+            page: "/uploads/1/download".into(),
+            placed_at: 1,
+        };
+        db.place(make("1", "D:/Old"))?;
+        db.place(make("2", "D:/Other"))?;
+        db.place(make("1", "D:/New"))?;
+        assert_eq!(db.placed()?, [make("2", "D:/Other"), make("1", "D:/New")]);
+        db.save_settings(&settings)?;
+        assert_eq!(db.placed()?.len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn a_deleted_game_can_be_installed_again() -> Result<()> {
+        let place = tempfile::tempdir()?;
+        let mut db = Database::open(&place.path().join("library.sqlite3"))?;
+        let make = |id: &str, folder: std::path::PathBuf| Placed {
+            source: Source::Itch,
+            source_id: id.into(),
+            title: "Örnek".into(),
+            program: folder.join("game.exe"),
+            folder,
+            arguments: vec![],
+            page: "/uploads/1/download".into(),
+            placed_at: 1,
+        };
+        let all = [
+            make("1", place.path().join("Deleted")),
+            make("2", place.path().join("There")),
+            // On a drive that is not connected.
+            make("3", place.path().join("drive").join("Away")),
+        ];
+        std::fs::create_dir(&all[1].folder)?;
+        let games = all.iter().map(|p| DiscoveredGame {
+            identities: Default::default(),
+            source_id: p.source_id.clone(),
+            title: p.title.clone(),
+            install_path: Some(p.folder.clone()),
+            executable: Some(p.program.clone()),
+            launch: None,
+            owned: false,
+            subscription: false,
+            imported_playtime_seconds: None,
+        });
+        let snapshot = Snapshot {
+            source: Source::Itch,
+            scope: SnapshotScope::Local,
+            games: games.collect(),
+            complete: false,
+            warnings: vec![],
+        };
+        let run = db.begin_sync(Source::Itch, SnapshotScope::Local)?;
+        db.apply_snapshot(run, &snapshot)?;
+        for game in all.clone() {
+            db.place(game)?;
+        }
+        db.forget_deleted()?;
+        assert_eq!(db.placed()?, all[1..]);
+        let present: Vec<String> = db
+            .conn
+            .prepare("SELECT c.source_id FROM installations i JOIN catalog_entries c ON c.id=i.catalog_id WHERE i.present=1 ORDER BY 1")?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        assert_eq!(present, ["2", "3"]);
         Ok(())
     }
 }

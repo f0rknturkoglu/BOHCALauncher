@@ -151,7 +151,7 @@ fn start() -> Result<()> {
                 bohca_core::Source::Amazon,
             ] {
                 let run = db.begin_sync(source, bohca_core::SnapshotScope::Local)?;
-                match bohca_connectors::scan(source, &settings, &cancel) {
+                match bohca_connectors::scan(source, &settings, &[], &cancel) {
                     Ok(snapshot) => {
                         db.apply_snapshot(run, &snapshot)?;
                         println!(

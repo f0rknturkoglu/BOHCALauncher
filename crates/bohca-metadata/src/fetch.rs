@@ -110,7 +110,36 @@ impl Fetcher {
 
     /// Asks for name, size and checksums. `None` when the address is too old.
     pub async fn look(&self, url: &str) -> Result<Option<Found>> {
-        let name = file_name(url)?;
+        let Some(mut found) = self.measure(url, file_name(url)?).await? else {
+            return Ok(None);
+        };
+        // Some files have none. That is no reason to refuse them: installers check themselves.
+        let checks = self.checks(url).await.ok().flatten();
+        found.checks = checks.filter(|checks| checks.size == found.size);
+        Ok(Some(found))
+    }
+
+    /// For stores that tell the name, and perhaps the checksum, somewhere else.
+    pub async fn look_for(
+        &self,
+        url: &str,
+        name: &str,
+        md5: Option<&str>,
+    ) -> Result<Option<Found>> {
+        let plain = Path::new(name).file_name().is_some_and(|last| last == name);
+        ensure!(plain, t!("fetch.unexpected_file"));
+        let Some(mut found) = self.measure(url, name.to_owned()).await? else {
+            return Ok(None);
+        };
+        found.checks = md5.and_then(sum_from).map(|sum| Checks {
+            size: found.size,
+            whole: Some(sum),
+            pieces: Vec::new(),
+        });
+        Ok(Some(found))
+    }
+
+    async fn measure(&self, url: &str, name: String) -> Result<Option<Found>> {
         let first = self.ask(url, 0, Some(0)).await?;
         if is_expired(first.status()) {
             return Ok(None);
@@ -125,14 +154,11 @@ impl Fetcher {
         };
         drop(first);
         ensure!(size > 0, t!("fetch.size_unknown"));
-        // Some files have none. That is no reason to refuse them: installers check themselves.
-        let checks = self.checks(url).await.ok().flatten();
-        let checks = checks.filter(|checks| checks.size == size);
         Ok(Some(Found {
             url: url.to_owned(),
             name,
             size,
-            checks,
+            checks: None,
         }))
     }
 

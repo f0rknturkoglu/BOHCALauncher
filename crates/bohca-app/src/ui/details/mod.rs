@@ -741,6 +741,7 @@ pub(super) fn install_supported(record: &CatalogRecord) -> bool {
             Source::Steam
                 | Source::Epic
                 | Source::Gog
+                | Source::Itch
                 | Source::Ubisoft
                 | Source::Ea
                 | Source::Xbox

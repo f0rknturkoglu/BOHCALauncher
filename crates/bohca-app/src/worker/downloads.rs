@@ -4,12 +4,17 @@ use super::{
     platform,
 };
 use anyhow::{Context, bail, ensure};
+use bohca_connectors::itch_downloads::{self, Api, Setup};
 use bohca_core::{
     AccountFailure, Settings, Source, Uuid,
-    downloads::{self, Download, Offer, Part, Phase, Progress, State},
+    downloads::{self, Download, Offer, Part, Phase, Placed, Progress, State},
     now, t,
 };
-use bohca_metadata::fetch::{End, Fetcher, Lost, Watch};
+use bohca_metadata::fetch::{End, Fetcher, Found, Lost, Watch};
+use bohca_platform_windows::{
+    butler::{self, Butler},
+    game_setup::Maker,
+};
 use std::{
     collections::HashMap,
     sync::atomic::{AtomicU8, AtomicU64},
@@ -26,6 +31,7 @@ const TRIES: u32 = 60;
 /// What the person chose.
 #[derive(Clone, Debug)]
 pub struct Order {
+    pub source: Source,
     pub game: String,
     pub source_id: String,
     pub language: String,
@@ -77,9 +83,8 @@ pub(super) struct Downloads {
     /// When to try again without having been asked, and how often that happened.
     again: HashMap<String, (Instant, u32)>,
     installing: Option<(String, Arc<AtomicBool>)>,
-    /// Address of the store and its browser profile.
-    shop: String,
-    profile: PathBuf,
+    /// The data folder: browser profiles and tools are in it.
+    root: PathBuf,
     saved: Instant,
     told: Option<Progress>,
     /// Test windows run on copies of real libraries: they must not go on with real downloads.
@@ -97,18 +102,84 @@ impl Drop for Downloads {
     }
 }
 
-/// Whether a test server stands in for GOG.
+/// Whether test servers stand in for the stores.
 pub fn is_test() -> bool {
-    cfg!(debug_assertions) && std::env::var_os("BOHCA_TEST_GOG").is_some()
+    cfg!(debug_assertions)
+        && ["BOHCA_TEST_GOG", "BOHCA_TEST_ITCH"]
+            .iter()
+            .any(|name| std::env::var_os(name).is_some())
 }
 
-/// GOG, or a test server for development builds.
-fn shop() -> String {
-    #[cfg(debug_assertions)]
-    if let Ok(server) = std::env::var("BOHCA_TEST_GOG") {
-        return server;
+/// The stores that BOHCA installs from by itself.
+pub fn installs_from(source: Source, source_id: &str) -> bool {
+    match source {
+        Source::Gog => true,
+        // Others are folders of the itch app.
+        Source::Itch => source_id.parse::<u64>().is_ok(),
+        _ => false,
     }
-    bohca_platform_windows::gog_files::GOG.into()
+}
+
+#[derive(Clone, Debug)]
+enum Shop {
+    Gog { address: String, profile: PathBuf },
+    Itch { api: String, tools: PathBuf },
+}
+
+impl Shop {
+    /// The store itself, or a test server for development builds. While there is a test server
+    /// for one store, the others are out of reach.
+    fn of(source: Source, root: &Path) -> Result<Self> {
+        let address = |real: &str, test: &str| {
+            if is_test() {
+                std::env::var(test).unwrap_or_else(|_| "http://127.0.0.1:9".into())
+            } else {
+                real.to_owned()
+            }
+        };
+        Ok(match source {
+            Source::Gog => Self::Gog {
+                address: address(bohca_platform_windows::gog_files::GOG, "BOHCA_TEST_GOG"),
+                profile: root.join("auth/gog"),
+            },
+            Source::Itch => Self::Itch {
+                api: address(itch_downloads::API, "BOHCA_TEST_ITCH"),
+                tools: root.join("tools"),
+            },
+            other => bail!(t!("downloads.not_from_there", store = other.name())),
+        })
+    }
+
+    fn is_secure(&self) -> bool {
+        let (Self::Gog { address, .. } | Self::Itch { api: address, .. }) = self;
+        address.starts_with("https://")
+    }
+}
+
+/// The key is read when it is needed and stays in memory only as long as that.
+fn itch(api: &str) -> Result<Api> {
+    let key = if is_test() {
+        Some("test-key".to_owned())
+    } else {
+        platform::read_secret("itch_key")?
+    };
+    Api::new(api, &key.context(AccountFailure::Expired)?)
+}
+
+fn wait_for<T>(work: impl Future<Output = Result<T>>) -> Result<T> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(work)
+}
+
+/// What to do when a store does not accept the saved sign-in.
+pub(super) fn sign_in_text(source: Source, again: bool) -> String {
+    match source {
+        Source::Itch => t!("downloads.itch_needs_a_key").into(),
+        source if again => t!("downloads.sign_in_again", store = source.name()),
+        source => t!("downloads.sign_in_first", store = source.name()),
+    }
 }
 
 impl Downloads {
@@ -126,8 +197,7 @@ impl Downloads {
             running: None,
             again: HashMap::new(),
             installing: None,
-            shop: shop(),
-            profile: root.join("auth/gog"),
+            root: root.to_owned(),
             saved: Instant::now(),
             told: None,
             held: !is_test() && std::env::args().any(|arg| arg.starts_with("--smoke")),
@@ -147,18 +217,29 @@ impl Downloads {
     pub(super) fn ask(
         &self,
         game: String,
+        source: Source,
         source_id: String,
         take: bool,
         tasks: &mut JoinSet<Task>,
     ) {
-        let (shop, profile) = (self.shop.clone(), self.profile.clone());
+        let shop = Shop::of(source, &self.root);
         tasks.spawn_blocking(move || {
-            let cancel = Arc::new(AtomicBool::new(false));
-            let result =
-                bohca_platform_windows::gog_files::details(&shop, profile, &source_id, cancel)
-                    .and_then(|json| bohca_connectors::gog_downloads::offer(&json));
+            let result = shop.and_then(|shop| match shop {
+                Shop::Gog { address, profile } => {
+                    let cancel = Arc::new(AtomicBool::new(false));
+                    bohca_platform_windows::gog_files::details(
+                        &address, profile, &source_id, cancel,
+                    )
+                    .and_then(|json| bohca_connectors::gog_downloads::offer(&json))
+                }
+                Shop::Itch { api, .. } => {
+                    let api = itch(&api)?;
+                    wait_for(api.offer(&source_id))
+                }
+            });
             Task::Offer {
                 game,
+                source,
                 source_id,
                 take,
                 result,
@@ -168,6 +249,7 @@ impl Downloads {
 
     pub(super) fn usual_order(
         game: String,
+        source: Source,
         source_id: String,
         offer: &Offer,
         settings: &Settings,
@@ -175,8 +257,9 @@ impl Downloads {
         let edition = offer
             .editions
             .get(offer.best(bohca_core::i18n::language()))
-            .context(t!("files.no_windows_version"))?;
+            .context(t!("files.no_windows_version", store = source.name()))?;
         Ok(Order {
+            source,
             game,
             source_id,
             language: edition.language.clone(),
@@ -191,7 +274,7 @@ impl Downloads {
             downloads::is_usable_library(&order.library),
             t!("downloads.choose_another_folder")
         );
-        let known = |d: &Download| d.source == Source::Gog && d.source_id == order.source_id;
+        let known = |d: &Download| d.source == order.source && d.source_id == order.source_id;
         ensure!(
             !self.list.iter().any(|d| known(d) && !d.is_over()),
             t!("downloads.already_in_the_list", title = title)
@@ -199,7 +282,7 @@ impl Downloads {
         self.list.retain(|d| !known(d));
         self.list.push(Download {
             id: Uuid::new_v4().to_string(),
-            source: Source::Gog,
+            source: order.source,
             size: order.parts.iter().map(|part| part.about).sum(),
             source_id: order.source_id,
             game: order.game,
@@ -322,19 +405,21 @@ impl Downloads {
                 speed: 0.0,
                 fetching: false,
             });
-            let work = Work {
-                shop: self.shop.clone(),
-                profile: self.profile.clone(),
-                pages: next.parts.iter().map(|part| part.page.clone()).collect(),
-                folder: next.files(),
-                library: next.library.clone(),
+            let (parts, folder) = (next.parts.clone(), next.files());
+            let (library, target) = (next.library.clone(), next.target());
+            let work = Shop::of(next.source, &self.root).map(|shop| Work {
+                shop,
+                parts,
+                folder,
+                library,
+                target,
                 cancel,
                 shared,
-            };
+            });
             let id = next.id.clone();
             tasks.spawn_blocking(move || Task::Downloaded {
                 id,
-                result: work.run(),
+                result: work.and_then(|work| work.run()),
             });
             changed = true;
         }
@@ -350,13 +435,23 @@ impl Downloads {
             self.installing = Some((next.id.clone(), leave.clone()));
             let (id, folder, target) = (next.id.clone(), next.files(), next.target());
             let (files, quiet) = (next.files.clone(), next.quiet);
+            let setup = Setup {
+                source_id: next.source_id.clone(),
+                title: next.title.clone(),
+                folder,
+                files,
+                target,
+                quiet,
+                page: next
+                    .parts
+                    .first()
+                    .map(|p| p.page.clone())
+                    .unwrap_or_default(),
+            };
+            let shop = Shop::of(next.source, &self.root);
             tasks.spawn_blocking(move || Task::GameInstalled {
                 id,
-                result: (files.iter())
-                    .filter(|file| file.to_lowercase().ends_with(".exe"))
-                    .try_for_each(|file| {
-                        platform::game_setup::install(&folder.join(file), &target, quiet, &leave)
-                    }),
+                result: shop.and_then(|shop| install(&shop, &setup, &leave)),
             });
             changed = true;
         }
@@ -370,7 +465,8 @@ impl Downloads {
             let phase = match running.shared.phase.load(Ordering::Relaxed) {
                 0 => Phase::Asking,
                 1 => Phase::Checking,
-                _ => Phase::Fetching,
+                2 => Phase::Fetching,
+                _ => Phase::Tool,
             };
             let passed = running.seen.0.elapsed().as_secs_f64();
             if phase != Phase::Fetching || !running.fetching {
@@ -455,7 +551,10 @@ impl Downloads {
                 let tries = self.again.get(id).map_or(0, |(_, tries)| *tries) + 1;
                 let pause = Duration::from_secs(10 * u64::from(tries.min(12)));
                 (self.again).insert(id.to_owned(), (Instant::now() + pause, tries));
-                download.problem = Some(t!("downloads.no_connection_tries_again").into());
+                download.problem = Some(t!(
+                    "downloads.no_connection_tries_again",
+                    store = download.source.name()
+                ));
                 tracing::warn!(error = %format!("{error:#}"), tries, "A download waits for a connection");
                 None
             }
@@ -467,7 +566,7 @@ impl Downloads {
                     Some(AccountFailure::Expired)
                 );
                 download.problem = Some(if download.sign_in {
-                    t!("downloads.sign_in_to_gog_again").into()
+                    sign_in_text(download.source, true)
                 } else {
                     format!("{error:#}")
                 });
@@ -479,6 +578,10 @@ impl Downloads {
                 )))
             }
         }
+    }
+
+    pub(super) fn source_of(&self, id: &str) -> Option<Source> {
+        Some(self.list.iter().find(|d| d.id == id)?.source)
     }
 
     /// Returns what the person should be told.
@@ -529,12 +632,35 @@ fn delete(folder: &Path) {
     }
 }
 
+/// Runs the store's installers, or unpacks the game where the store has none. Then BOHCA is the
+/// only one who knows where the game is.
+fn install(shop: &Shop, setup: &Setup, leave: &AtomicBool) -> Result<Option<Placed>> {
+    match shop {
+        Shop::Gog { .. } => (setup.files.iter())
+            .filter(|file| file.to_lowercase().ends_with(".exe"))
+            .try_for_each(|file| {
+                platform::game_setup::install(
+                    &setup.folder.join(file),
+                    &setup.target,
+                    Maker::Inno,
+                    setup.quiet,
+                    leave,
+                )
+            })
+            .map(|()| None),
+        Shop::Itch { tools, .. } => {
+            let butler = Butler::find(tools).context(t!("itch.wrong_butler"))?;
+            setup.run(&butler, leave).map(Some)
+        }
+    }
+}
+
 struct Work {
-    shop: String,
-    profile: PathBuf,
-    pages: Vec<String>,
+    shop: Shop,
+    parts: Vec<Part>,
     folder: PathBuf,
     library: PathBuf,
+    target: PathBuf,
     cancel: Arc<AtomicBool>,
     shared: Arc<Shared>,
 }
@@ -543,6 +669,16 @@ struct Eye<'a> {
     work: &'a Work,
     /// Bytes of the files before this one.
     before: u64,
+}
+
+/// For what is not part of the game.
+struct Aside<'a>(&'a Work);
+
+impl Watch for Aside<'_> {
+    fn stop(&self) -> bool {
+        self.0.cancel.load(Ordering::Relaxed)
+    }
+    fn at(&self, _: u64) {}
 }
 
 impl Watch for Eye<'_> {
@@ -567,21 +703,65 @@ impl Work {
             Phase::Asking => 0,
             Phase::Checking => 1,
             Phase::Fetching => 2,
+            Phase::Tool => 3,
         };
         self.shared.phase.store(number, Ordering::Relaxed);
     }
 
-    fn addresses(&self, pages: Vec<String>) -> Result<Vec<String>> {
-        let (profile, cancel) = (self.profile.clone(), self.cancel.clone());
-        bohca_platform_windows::gog_files::addresses(&self.shop, profile, pages, cancel)
+    /// Asks where the parts lie now, in their order.
+    async fn addresses(&self, parts: &[Part]) -> Result<Vec<String>> {
+        match &self.shop {
+            Shop::Gog { address, profile } => {
+                let pages = parts.iter().map(|part| part.page.clone()).collect();
+                let (profile, cancel) = (profile.clone(), self.cancel.clone());
+                bohca_platform_windows::gog_files::addresses(address, profile, pages, cancel)
+            }
+            Shop::Itch { api, .. } => {
+                let api = itch(api)?;
+                let mut addresses = Vec::new();
+                for part in parts {
+                    addresses.push(api.address(&part.page).await?);
+                }
+                Ok(addresses)
+            }
+        }
+    }
+
+    async fn look(&self, fetcher: &Fetcher, part: &Part, address: &str) -> Result<Found> {
+        let found = match &part.name {
+            Some(name) => (fetcher.look_for(address, name, part.md5.as_deref())).await?,
+            None => fetcher.look(address).await?,
+        };
+        found.context(AccountFailure::Unavailable)
+    }
+
+    /// Fetches butler from itch.io when it is not here yet.
+    async fn need_butler(&self, fetcher: &Fetcher, api: &str, tools: &Path) -> Result<()> {
+        let place = tools.join("new");
+        if Butler::find(tools).is_some() {
+            // Left over when BOHCA was closed in just that moment.
+            let _ = std::fs::remove_dir_all(&place);
+            return Ok(());
+        }
+        self.phase(Phase::Tool);
+        let shop = if is_test() { api } else { butler::SHOP };
+        let address = format!("{shop}{}", butler::PAGE);
+        let found = (fetcher.look_for(&address, "butler.zip", None).await?)
+            .context(AccountFailure::Unavailable)?;
+        ensure!(found.size < 64 * 1024 * 1024, t!("itch.wrong_butler"));
+        if let End::Whole(archive) = fetcher.fetch(&found, &place, &Aside(self)).await? {
+            let settled = Butler::settle(&archive, tools);
+            // A wrong one must not be taken for a finished download the next time.
+            let _ = std::fs::remove_dir_all(&place);
+            settled?;
+        }
+        self.phase(Phase::Asking);
+        Ok(())
     }
 
     /// Runs on a thread of its own, where writing to a slow disk holds nothing up.
     fn run(&self) -> Result<Ended> {
-        let result = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()?
-            .block_on(self.fetch());
+        let result = wait_for(self.fetch());
         if self.cancel.load(Ordering::Relaxed) {
             return Ok(Ended::Stopped);
         }
@@ -589,28 +769,34 @@ impl Work {
     }
 
     async fn fetch(&self) -> Result<Ended> {
-        let fetcher = Fetcher::new(self.shop.starts_with("https://"))?;
+        let fetcher = Fetcher::new(self.shop.is_secure())?;
+        if let Shop::Itch { api, tools } = &self.shop {
+            // Better now than after some gigabytes.
+            ensure!(
+                !itch_downloads::is_taken(&self.target),
+                t!("itch.folder_is_taken", folder = self.target.display())
+            );
+            self.need_butler(&fetcher, api, tools).await?;
+        }
         let mut files = Vec::new();
-        for (page, address) in self.pages.iter().zip(self.addresses(self.pages.clone())?) {
+        for (part, address) in self.parts.iter().zip(self.addresses(&self.parts).await?) {
             if self.cancel.load(Ordering::Relaxed) {
                 return Ok(Ended::Stopped);
             }
-            let found = (fetcher.look(&address).await?).context(AccountFailure::Unavailable)?;
-            let known = |(_, other): &(&String, bohca_metadata::fetch::Found)| {
-                other.name.eq_ignore_ascii_case(&found.name)
-            };
+            let found = self.look(&fetcher, part, &address).await?;
+            let known = |(_, other): &(&Part, Found)| other.name.eq_ignore_ascii_case(&found.name);
             if !found.name.to_lowercase().starts_with("patch_") && !files.iter().any(known) {
-                files.push((page, found));
+                files.push((part, found));
             }
         }
-        ensure!(!files.is_empty(), t!("files.no_windows_version"));
+        ensure!(!files.is_empty(), t!("fetch.unexpected_file"));
         let size: u64 = files.iter().map(|(_, found)| found.size).sum();
         self.shared.size.store(size, Ordering::Relaxed);
         self.enough_space(size)?;
 
         let mut before = 0;
         let mut names = Vec::new();
-        for (page, mut found) in files {
+        for (part, mut found) in files {
             let eye = Eye { work: self, before };
             let mut renewed = 0;
             loop {
@@ -622,10 +808,9 @@ impl Work {
                         renewed += 1;
                         ensure!(renewed < 20, AccountFailure::Unavailable);
                         self.phase(Phase::Asking);
-                        let address = (self.addresses(vec![page.clone()])?.pop())
+                        let address = (self.addresses(std::slice::from_ref(part)).await?.pop())
                             .context(AccountFailure::Unavailable)?;
-                        let again =
-                            (fetcher.look(&address).await?).context(AccountFailure::Unavailable)?;
+                        let again = self.look(&fetcher, part, &address).await?;
                         if again.name != found.name || again.size != found.size {
                             bail!(t!("downloads.a_newer_version_came_out"));
                         }
@@ -667,6 +852,7 @@ mod tests {
 
     fn order(id: &str, library: &Path) -> Order {
         Order {
+            source: Source::Gog,
             game: "game".into(),
             source_id: id.into(),
             language: "English".into(),
@@ -674,6 +860,7 @@ mod tests {
                 label: "Example".into(),
                 page: "/downlink/example/en1installer0".into(),
                 about: 10,
+                ..Part::default()
             }],
             library: library.into(),
             quiet: true,

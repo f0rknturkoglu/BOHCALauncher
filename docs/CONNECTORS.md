@@ -192,6 +192,36 @@ Installing uses the same isolated session, in an invisible page of `auth/gog`:
 These pages are not documented by GOG and may change. **Not tried with a real account so
 far**, only with a stand-in server that answers in the same way.
 
+### itch.io downloads
+
+- The files of a game come from `api.itch.io/games/<id>/uploads`, asked with the saved key and,
+  for paid games, the number of the purchase from `/profile/owned-keys`. Only games for Windows
+  that itch.io stores itself are offered: archives and programs, no soundtracks, no links to
+  other sites. The browser sign-in asks for the list of games only, so an API key may be needed.
+- `/uploads/<id>/download` and `/builds/<id>/download/archive/default` answer with a temporary
+  address. The key goes to `api.itch.io` only, never on to the file server. The address is asked
+  for again when it has expired, and is neither stored nor logged.
+- [butler](https://github.com/itchio/butler) (MIT licence) unpacks. BOHCA fetches version
+  15.32.0 from `broth.itch.zone` when the first itch.io game is installed, into `tools` in its
+  data folder, and compares the SHA-256 of the archive and of all three files with known ones,
+  again before each use. It is not part of BOHCA's installer. A newer butler comes with a newer
+  BOHCA.
+- butler's background service is not used: it writes the account's key to its database and into
+  the download folder in plain text. BOHCA only calls `extract`, `verify` and `configure`, on
+  files that are here already, without the key.
+- Builds pushed with butler come with a signature. Every file of the game is compared with it
+  and repaired from the archive if it differs. Other uploads are compared with their MD5
+  checksum if itch.io names one, and with the checksums in the archive. butler does not look at
+  those of `.zip` files, so BOHCA compares them itself. A damaged game is deleted and fetched
+  again on the next try.
+- A game is unpacked beside the download and moved to its place when it is whole. An existing
+  folder with something in it is never touched. Installers made with Inno Setup or NSIS are
+  recognised and run; other single programs are copied. MSI packages are not offered.
+- itch.io has no list of installed games in Windows, so BOHCA remembers them itself (key
+  `placed` in the table `settings`). The itch app does not know about them.
+
+**Not tried with a real account so far**, nor with a real NSIS installer.
+
 All account sign-in windows need Microsoft WebView2 Evergreen Runtime; the loader
 is statically linked so ordinary offline use does not require it. It is not silently
 installed. Reopen/import/restore cannot manufacture Connected; explicit verification
