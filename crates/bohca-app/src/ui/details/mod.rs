@@ -467,29 +467,47 @@ impl BohcaApp {
                     .size_full()
                     .overflow_y_scroll()
                     .child(
-                        div().flex().flex_col().w_full().child(hero).child(
-                            div()
-                                .relative()
-                                .flex()
-                                .flex_col()
-                                .w_full()
-                                .gap(px(COLUMN_GAP))
-                                .pl(px(left))
-                                .pr(px(GUTTER))
-                                .pb(px(56.0))
-                                .children(backdrop)
-                                // The header ends in the plain canvas colour.
-                                .child(div().absolute().top_0().left_0().right_0().h(px(220.0)).bg(
-                                    linear_gradient(
-                                        180.0,
-                                        linear_color_stop(theme.panel_fill, 0.0),
-                                        linear_color_stop(theme.panel_fill.opacity(0.0), 1.0),
-                                    ),
-                                ))
-                                .child(stats)
-                                .child(tab_bar)
-                                .child(body),
-                        ),
+                        // Short tabs still fill the window, so the glow behind them does too.
+                        div()
+                            .flex()
+                            .flex_col()
+                            .w_full()
+                            .min_h_full()
+                            .child(hero)
+                            .child(
+                                div()
+                                    .relative()
+                                    .flex()
+                                    .flex_col()
+                                    .flex_grow(1.0)
+                                    .flex_shrink_0()
+                                    .w_full()
+                                    .gap(px(COLUMN_GAP))
+                                    .pl(px(left))
+                                    .pr(px(GUTTER))
+                                    .pb(px(56.0))
+                                    .children(backdrop)
+                                    // The header ends in the plain canvas colour.
+                                    .child(
+                                        div()
+                                            .absolute()
+                                            .top_0()
+                                            .left_0()
+                                            .right_0()
+                                            .h(px(220.0))
+                                            .bg(linear_gradient(
+                                                180.0,
+                                                linear_color_stop(theme.panel_fill, 0.0),
+                                                linear_color_stop(
+                                                    theme.panel_fill.opacity(0.0),
+                                                    1.0,
+                                                ),
+                                            )),
+                                    )
+                                    .child(stats)
+                                    .child(tab_bar)
+                                    .child(body),
+                            ),
                     ),
             )
             .when(-scroll_y > 60.0, |d| d.child(top_scrim(theme)))
