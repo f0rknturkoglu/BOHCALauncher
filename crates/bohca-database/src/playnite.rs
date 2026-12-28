@@ -1,4 +1,5 @@
 use super::*;
+use bohca_core::edits::Status;
 use bohca_core::playnite::*;
 use bohca_core::t;
 
@@ -273,6 +274,20 @@ impl Database {
                     [&canonical],
                 )?;
             }
+            if options.status {
+                // What was decided in BOHCA stays.
+                for (field, value) in [
+                    ("status", game.status.map(Status::key)),
+                    ("notes", game.notes.as_deref()),
+                ] {
+                    if let Some(value) = value {
+                        tx.execute(
+                            "INSERT OR IGNORE INTO user_overrides VALUES(?1,?2,?3,1)",
+                            params![canonical, field, value],
+                        )?;
+                    }
+                }
+            }
             if options.hidden && game.hidden {
                 tx.execute("INSERT INTO user_overrides VALUES(?1,'hidden','true',1) ON CONFLICT(game_id,field) DO UPDATE SET value='true'",[&canonical])?;
             }
@@ -323,6 +338,7 @@ impl Database {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bohca_core::edits::{Change, Edit};
     fn library() -> PlayniteLibrary {
         PlayniteLibrary {
             games: vec![PlayniteGame {
@@ -333,6 +349,8 @@ mod tests {
                 favorite: true,
                 tags: vec!["Roguelike".into()],
                 categories: vec!["Action".into()],
+                status: Some(Status::Completed),
+                notes: Some("Beat it twice".into()),
                 ..Default::default()
             }],
             warnings: vec![],
@@ -351,6 +369,10 @@ mod tests {
             .context("imported game")?
             .clone();
         db.set_override(&game_id, "title", Some("My Own Title"))?;
+        db.edit_games(&[Change {
+            games: vec![game_id.clone()],
+            edit: Edit::Status(Some(Status::Playing)),
+        }])?;
         let again = db.apply_playnite(&library(), PlayniteImportOptions::default())?;
         assert_eq!(again.created, 0);
         assert_eq!(again.updated, 1);
@@ -359,6 +381,8 @@ mod tests {
         assert_eq!(games[0].title, "My Own Title");
         assert_eq!(games[0].tags, ["Action", "Roguelike"]);
         assert!(games[0].favorite);
+        assert_eq!(games[0].status, Some(Status::Playing));
+        assert_eq!(games[0].notes, "Beat it twice");
         assert_eq!(games[0].last_played, Some(1_700_000_000));
         assert_eq!(games[0].records[0].imported_playtime_seconds, Some(7200));
         drop(db);

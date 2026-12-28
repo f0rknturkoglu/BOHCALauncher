@@ -1,13 +1,13 @@
-# Database contract (schema v8)
+# Database contract (schema v11)
 
-SQLite uses application_id 0x424F4843, user_version 9, foreign keys,
+SQLite uses application_id 0x424F4843, user_version 11, foreign keys,
 trusted_schema=OFF, WAL and synchronous=NORMAL. One background owner holds an
 exclusive OS lock on <database>.lock before opening/recovering SQLite. The
 five-second busy timeout and ownership rules from 0.2 are preserved.
 
 ## Migration and recovery
 
-Fresh databases create schema 7 transactionally. Schema 2 upgrades first create
+Fresh databases create the current schema transactionally. Schema 2 upgrades first create
 a consistent before-schema-3-<uuid>.sqlite3 recovery backup, then atomically add
 the v3 columns/tables/indexes. Schema 1 still upgrades its jobs table through v2
 (with its before-schema-2 backup), then upgrades through v3. Each step updates
@@ -16,10 +16,10 @@ reapply it. Versions 1/2/3 then create a consistent before-schema-4 recovery
 backup and atomically add provenance/account/catalog-identity tables.
 Future/unrelated schemas are rejected.
 
-Schema 1/2/3/4/5/6/7 backups are validated before restore. Restore first backs up the
+Backups of every earlier schema are validated before restore. Restore first backs up the
 current library, copies the selected backup to a private temporary database,
 upgrades the copy, and restores it. The source backup is never modified. The
-older binaries reject a schema 7 library; return to an explicit pre-upgrade backup
+older binaries reject a library with a newer schema; return to an explicit pre-upgrade backup
 if you need to use that binary. Credentials remain outside SQLite in WinCred.
 
 ## Existing data
@@ -250,3 +250,16 @@ versions refuse a schema 10 library. `play_sessions` gains three columns:
 A `running` session with `seen_at` is left open when the library is opened; the worker
 continues or closes it. One without it becomes `interrupted`, as before. JSON exports made
 before schema 10 can still be imported.
+
+## Schema 11 achievements
+
+Schema 1–10 upgrades create a `before-schema-11-<id>.sqlite3` backup first. Older BOHCA
+versions refuse a schema 11 library. Two tables are added:
+
+- `achievement_sets`: one row per store copy (`catalog_id`), with where the list came from,
+  when it was read, and how many are unlocked. Reading a list again replaces it as a whole.
+- `achievements`: the achievements of a copy: key, name, description, hidden or not, icons,
+  unlocked and when, and the share of players in percent when it is known.
+
+They follow their copy when games are merged or split, and are part of JSON exports.
+Exports made before schema 11 can still be imported.

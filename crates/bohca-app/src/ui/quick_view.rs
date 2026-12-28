@@ -1,12 +1,12 @@
 //! Library companions: the "Continue playing" row and the side panel with a game's essentials.
 
+use crate::ui::edits::status_icon;
+use crate::ui::reach::Reach;
 use crate::ui::{
     BohcaApp,
     assets::Icon,
     cards::{format_playtime, title_tint},
-    components::{
-        btn_icon, btn_standard, display_text, icon_svg, provider_mark, section_title, tip,
-    },
+    components::{btn_icon, btn_standard, display_text, icon_svg, provider_mark, section_title},
     details::DetailTab,
     home::{excerpt, fit_box},
     state::{format_relative_time, game_main_hltb_secs, game_playtime},
@@ -18,8 +18,8 @@ use crate::ui::{
 use bohca_core::t;
 use bohca_core::{ArtworkKind, Game, Preset};
 use gpui::{
-    AnyElement, Context, FontWeight, MouseButton, MouseDownEvent, ObjectFit, SharedString, div,
-    img, linear_color_stop, linear_gradient, prelude::*, px,
+    AnyElement, Context, FontWeight, MouseButton, MouseDownEvent, ObjectFit, Role, SharedString,
+    div, img, linear_color_stop, linear_gradient, prelude::*, px,
 };
 
 pub(super) const QUICK_VIEW_WIDTH: f32 = 348.0;
@@ -126,6 +126,7 @@ impl BohcaApp {
         Some(
             div()
                 .id(("recent", position))
+                .reach(Role::Button, meta.title.clone())
                 .relative()
                 .flex_shrink_0()
                 .w(px(width))
@@ -134,7 +135,7 @@ impl BohcaApp {
                 .bg(title_tint(&meta.title))
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
-                    this.card_click(&click_id, event.click_count(), cx);
+                    this.card_click(&click_id, event, cx);
                 }))
                 .on_mouse_down(
                     MouseButton::Right,
@@ -281,19 +282,19 @@ impl BohcaApp {
                     36.0,
                     false,
                 )
-                .tooltip(tip(if favorite {
+                .named(if favorite {
                     t!("common.remove_favorite")
                 } else {
                     t!("common.favorite")
-                }))
+                })
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.toggle_favorite(&fav_id, favorite);
+                    this.toggle_favorite(&fav_id, favorite, cx);
                     cx.notify();
                 })),
             )
             .child(
                 btn_icon("quick-launch", theme, Icon::Filter, 36.0, false)
-                    .tooltip(tip(t!("common.install_launch_options")))
+                    .named(t!("common.install_launch_options"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.open_game_details(launch_id.clone(), cx);
                         this.show_detail_tab(DetailTab::Launch, cx);
@@ -301,13 +302,15 @@ impl BohcaApp {
             )
             .child(
                 btn_icon("quick-saves", theme, Icon::Save, 36.0, false)
-                    .tooltip(tip(t!("common.save_backups")))
+                    .named(t!("common.save_backups"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.open_game_details(saves_id.clone(), cx);
                         this.show_detail_tab(DetailTab::Saves, cx);
                     })),
             );
 
+        let status = self.render_status_choice("quick-status", &game, theme, cx);
+        let notes = game.notes.clone();
         let tile = |label: &'static str, value: String| {
             div()
                 .flex_1()
@@ -380,6 +383,7 @@ impl BohcaApp {
             shots = shots.child(
                 div()
                     .id(("quick-shot", position))
+                    .reach(Role::Button, t!("reach.screenshot", number = position + 1))
                     .w(px(thumb_w))
                     .h(px((thumb_w * 9.0 / 16.0).floor()))
                     .rounded(RADIUS_SM)
@@ -420,7 +424,29 @@ impl BohcaApp {
                         cx,
                     )))
                     .child(actions)
+                    .child(status)
                     .child(tiles)
+                    .when(!notes.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(4.0))
+                                .child(
+                                    div()
+                                        .text_size(TEXT_XS)
+                                        .text_color(theme.text_muted)
+                                        .child(t!("edits.your_notes")),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(TEXT_BASE)
+                                        .line_height(px(20.0))
+                                        .text_color(theme.text)
+                                        .child(excerpt(&notes, 400)),
+                                ),
+                        )
+                    })
                     .when(!summary.trim().is_empty(), |d| {
                         d.child(
                             div()
@@ -589,6 +615,7 @@ impl BohcaApp {
                     .child(
                         div()
                             .id("quick-close")
+                            .reach(Role::Button, t!("common.close"))
                             .ml_auto()
                             .flex()
                             .items_center()
@@ -598,7 +625,7 @@ impl BohcaApp {
                             .bg(rgba_u8(10, 12, 16, 150))
                             .cursor_pointer()
                             .hover(|s| s.bg(rgba_u8(10, 12, 16, 230)))
-                            .tooltip(tip(t!("common.close")))
+                            .named(t!("common.close"))
                             .on_click(cx.listener(|this, _, _, cx| this.close_quick_view(cx)))
                             .child(icon_svg(Icon::Close, 13.0, light)),
                     ),
@@ -650,6 +677,13 @@ impl BohcaApp {
             (Preset::Recent, t!("quick_view.recent"), Icon::Clock),
             (Preset::Unplayed, t!("common.unplayed"), Icon::Play),
         ];
+        for preset in [Preset::Playing, Preset::Backlog] {
+            if self.summary.preset_count(preset) > 0
+                && let Some(status) = preset.status()
+            {
+                tabs.push((preset, preset.label(), status_icon(status)));
+            }
+        }
         let tag_active = !self.filters.tag.is_empty() || self.filters.smart.is_some();
         // Narrow windows scroll the tabs sideways, so the covers never move down.
         let mut row = div()
@@ -665,7 +699,8 @@ impl BohcaApp {
         let mut count = 0;
         let mut chosen = 0;
         if !tabs.iter().any(|(preset, _, _)| *preset == self.preset) {
-            tabs.push((self.preset, self.preset.label(), Icon::Collections));
+            let icon = self.preset.status().map_or(Icon::Collections, status_icon);
+            tabs.push((self.preset, self.preset.label(), icon));
         }
         for (preset, label, icon) in tabs {
             let selected = !tag_active && self.preset == preset;
@@ -757,6 +792,7 @@ fn collection_tab(
     let hover_bg = theme.glass;
     div()
         .id(id)
+        .reach(Role::Tab, label.to_owned())
         .flex()
         .flex_row()
         .items_center()

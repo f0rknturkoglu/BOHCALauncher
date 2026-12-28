@@ -1,5 +1,7 @@
 //! Artwork-first game cards shared by the home stage, its shelves and the library.
 
+use crate::ui::edits::{status_color, status_icon};
+use crate::ui::reach::Reach;
 use crate::ui::{
     BohcaApp,
     assets::Icon,
@@ -14,7 +16,8 @@ use bohca_core::Source;
 use bohca_core::t;
 use gpui::{
     AnyElement, BoxShadow, Context, FontWeight, Hsla, MouseButton, MouseDownEvent, ObjectFit,
-    RenderImage, SharedString, div, hsla, img, linear_color_stop, linear_gradient, prelude::*, px,
+    RenderImage, Role, SharedString, div, hsla, img, linear_color_stop, linear_gradient,
+    prelude::*, px,
 };
 use std::sync::Arc;
 
@@ -179,13 +182,18 @@ impl BohcaApp {
             .into_any_element()
     }
 
-    pub(super) fn card_click(&mut self, id: &str, clicks: usize, cx: &mut Context<Self>) {
+    pub(super) fn card_click(
+        &mut self,
+        id: &str,
+        event: &gpui::ClickEvent,
+        cx: &mut Context<Self>,
+    ) {
+        let clicks = event.click_count();
         self.context_menu = None;
-        if self.tag_selection_mode {
-            if !self.tag_selection.remove(id) {
-                self.tag_selection.insert(id.to_owned());
-            }
-        } else if self.surface == Surface::Library && self.quick_view_fits {
+        if self.select_click(id, event.modifiers(), cx) {
+            return;
+        }
+        if self.surface == Surface::Library && self.quick_view_fits {
             // The first click of a pair can reflow the grid and put another card under the
             // pointer, so only a card whose panel is already open launches.
             let open = self.quick_view.as_deref() == Some(id);
@@ -221,8 +229,8 @@ impl BohcaApp {
         let height = (width * 1.5).round();
         let installed = meta.installed_for(source);
         let launchable = installed && meta.launchable;
-        let selecting = self.tag_selection_mode;
-        let selected = selecting && self.tag_selection.contains(&meta.id);
+        let selecting = self.selection.on;
+        let selected = self.selection.contains(&meta.id);
         let shown = group == "library-card"
             && self.quick_view_fits
             && self.quick_view.as_deref() == Some(meta.id.as_str());
@@ -339,7 +347,7 @@ impl BohcaApp {
                         .hover(|s| s.bg(rgba_u8(8, 10, 14, 225)))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
-                            this.toggle_favorite(&fav_id, favorite);
+                            this.toggle_favorite(&fav_id, favorite, cx);
                             cx.notify();
                         }))
                         .child(icon_svg(
@@ -469,6 +477,17 @@ impl BohcaApp {
                     .items_center()
                     .gap(SPACE_2)
                     .child(stores)
+                    .children(meta.status.map(|status| {
+                        div()
+                            .id((SharedString::from(format!("{group}-status")), position))
+                            .flex_shrink_0()
+                            .named(status.label())
+                            .child(icon_svg(
+                                status_icon(status),
+                                14.0,
+                                status_color(status, theme),
+                            ))
+                    }))
                     .when_some(meta.last_played.map(format_relative_time), |d, played| {
                         d.child(
                             div()
@@ -483,6 +502,9 @@ impl BohcaApp {
         Some(
             div()
                 .id((group, position))
+                .role(Role::ListItem)
+                .aria_label(meta.title.clone())
+                .when(gamepad_focused, |d| d.aria_active_descendant())
                 .group(hover_group)
                 .flex()
                 .flex_col()
@@ -490,7 +512,7 @@ impl BohcaApp {
                 .w(px(width))
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
-                    this.card_click(&click_id, event.click_count(), cx);
+                    this.card_click(&click_id, event, cx);
                 }))
                 .on_mouse_down(
                     MouseButton::Right,
@@ -541,6 +563,7 @@ impl BohcaApp {
         Some(
             div()
                 .id(("home-wide", position))
+                .reach(Role::Button, meta.title.clone())
                 .group(hover_group.clone())
                 .relative()
                 .flex_shrink_0()
@@ -573,7 +596,7 @@ impl BohcaApp {
                     }
                 }))
                 .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
-                    this.card_click(&click_id, event.click_count(), cx);
+                    this.card_click(&click_id, event, cx);
                 }))
                 .on_mouse_down(
                     MouseButton::Right,

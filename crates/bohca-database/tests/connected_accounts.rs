@@ -241,7 +241,7 @@ fn v5_native_cutover_preserves_helper_evidence_without_aliasing_display_name() -
         [settings.to_string()],
     )?;
     // Simulate a genuine v5 database: later additive tables and columns do not yet exist.
-    conn.execute_batch("DROP TABLE completion_times; ALTER TABLE play_sessions DROP COLUMN idle_seconds; ALTER TABLE play_sessions DROP COLUMN seen_at; ALTER TABLE play_sessions DROP COLUMN awake_ms;")?;
+    conn.execute_batch("DROP TABLE achievements; DROP TABLE achievement_sets; DROP TABLE completion_times; ALTER TABLE play_sessions DROP COLUMN idle_seconds; ALTER TABLE play_sessions DROP COLUMN seen_at; ALTER TABLE play_sessions DROP COLUMN awake_ms;")?;
     conn.pragma_update(None, "user_version", 5)?;
     drop(conn);
     let mut db = Database::open(&path)?;

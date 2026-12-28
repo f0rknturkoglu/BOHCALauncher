@@ -1,9 +1,10 @@
 use super::{DetailMediaItem, encode_query, format_duration, page_card};
+use crate::ui::reach::Reach;
 use crate::{
     ui::{
         BohcaApp,
         assets::Icon,
-        components::{btn_compact, btn_icon, icon_svg, tip},
+        components::{btn_compact, btn_icon, icon_svg},
         theme::{
             RADIUS_MD, RADIUS_SM, SPACE_1, SPACE_2, SPACE_3, TEXT_BASE, TEXT_SM, TEXT_XS,
             ThemeTokens, rgba_u8,
@@ -16,8 +17,8 @@ use bohca_core::{Game, TrailerAutoplayMode};
 use bohca_metadata::GameTrailer;
 use bohca_platform_windows::InlineVideoState;
 use gpui::{
-    Context, FontWeight, ObjectFit, div, img, linear_color_stop, linear_gradient, prelude::*, px,
-    relative,
+    Context, FontWeight, ObjectFit, Role, div, img, linear_color_stop, linear_gradient, prelude::*,
+    px, relative,
 };
 
 const MEDIA_PADDING: f32 = 12.0;
@@ -51,7 +52,7 @@ impl BohcaApp {
             Some(Icon::External),
             false,
         )
-        .tooltip(tip(t!("media.search_youtube_for_a_trailer")))
+        .named(t!("media.search_youtube_for_a_trailer"))
         .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&fallback_search)));
 
         let inner_w = (width - 2.0 * MEDIA_PADDING - 2.0).max(240.0);
@@ -117,6 +118,7 @@ impl BohcaApp {
         // Trigger muted inline autoplay if enabled and user is viewing a direct trailer.
         if let DetailMediaItem::Trailer(ref tr) = active_item
             && self.settings.trailer_autoplay == TrailerAutoplayMode::MutedAutoplay
+            && !self.less_motion()
             && let Some(url) = tr.video_url.as_deref()
             && self.inline_video_url.as_deref() != Some(url)
             && !self.has_open_modal()
@@ -200,6 +202,7 @@ impl BohcaApp {
                         this.inline_video_hovered = *hovered;
                         if *hovered
                             && this.settings.trailer_autoplay == TrailerAutoplayMode::Hover
+                            && !this.less_motion()
                             && let Some(url) = video_url_hover.as_deref()
                             && this.inline_video_url.as_deref() != Some(url)
                             && !this.has_open_modal()
@@ -387,6 +390,7 @@ impl BohcaApp {
                                             .child(
                                                 div()
                                                     .id("trailer-ctrl-toggle")
+                                                    .reach(Role::Button, t!("reach.play_or_pause"))
                                                     .flex()
                                                     .items_center()
                                                     .justify_center()
@@ -416,6 +420,7 @@ impl BohcaApp {
                                             .child(
                                                 div()
                                                     .id("trailer-ctrl-mute")
+                                                    .reach(Role::Button, t!("reach.sound"))
                                                     .px(px(8.0))
                                                     .h(px(28.0))
                                                     .flex()
@@ -467,6 +472,7 @@ impl BohcaApp {
                                             .child(
                                                 div()
                                                     .id("trailer-popout")
+                                                    .reach(Role::Button, t!("media.theater"))
                                                     .px(px(8.0))
                                                     .h(px(28.0))
                                                     .flex()
@@ -499,6 +505,10 @@ impl BohcaApp {
                                             .child(
                                                 div()
                                                     .id("stage-trailer-ext")
+                                                    .reach(
+                                                        Role::Link,
+                                                        t!("reach.open_trailer_page"),
+                                                    )
                                                     .flex()
                                                     .flex_row()
                                                     .items_center()
@@ -559,6 +569,7 @@ impl BohcaApp {
                                             d.child(
                                                 div()
                                                     .id("stage-trailer-theater")
+                                                    .reach(Role::Button, t!("media.theater"))
                                                     .px(px(10.0))
                                                     .py(px(5.0))
                                                     .rounded(RADIUS_SM)
@@ -589,6 +600,7 @@ impl BohcaApp {
                                     .child(
                                         div()
                                             .id("stage-trailer-ext")
+                                            .reach(Role::Link, t!("reach.open_trailer_page"))
                                             .flex()
                                             .flex_row()
                                             .items_center()
@@ -631,6 +643,7 @@ impl BohcaApp {
 
                 div()
                     .id("media-stage-screenshot")
+                    .reach(Role::Button, t!("reach.screenshot", number = ss_index + 1))
                     .relative()
                     .w_full()
                     .h(px(stage_h))
@@ -713,6 +726,11 @@ impl BohcaApp {
         };
         let step = |id: &'static str, icon: Icon, target: Option<usize>, cx: &mut Context<Self>| {
             btn_icon(id, theme, icon, 28.0, false)
+                .named(if matches!(icon, Icon::Back) {
+                    t!("reach.previous_picture")
+                } else {
+                    t!("reach.next_picture")
+                })
                 .when(target.is_none(), |b| b.opacity(0.35))
                 .when_some(target, |b, index| {
                     b.on_click(cx.listener(move |this, _, _, cx| this.show_media(index, cx)))
@@ -854,6 +872,7 @@ impl BohcaApp {
                 rail = rail.child(
                     div()
                         .id(("media-trailer", index))
+                        .reach(Role::Button, trailer.name.clone())
                         .flex()
                         .flex_row()
                         .items_center()
@@ -906,6 +925,7 @@ impl BohcaApp {
                 heading(t!("media.screenshots")).child(
                     div()
                         .id("media-all-shots")
+                        .reach(Role::Button, t!("media.all_total", total = total))
                         .cursor_pointer()
                         .hover(move |s| s.text_color(hover_fg))
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -925,6 +945,7 @@ impl BohcaApp {
                 grid = grid.child(
                     div()
                         .id(("media-shot", index))
+                        .reach(Role::Button, t!("reach.screenshot", number = ss_index + 1))
                         .relative()
                         .w(px(thumb_w))
                         .h(px((thumb_w * 9.0 / 16.0).floor()))
@@ -992,6 +1013,10 @@ impl BohcaApp {
             items = items.child(
                 div()
                     .id(("media-thumb", index))
+                    .reach(
+                        Role::Button,
+                        t!("reach.picture_or_trailer", number = index + 1),
+                    )
                     .relative()
                     .flex_shrink_0()
                     .w(px(120.0))

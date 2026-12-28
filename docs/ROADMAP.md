@@ -186,11 +186,11 @@ for one game each from Steam, Epic, GOG and Xbox, started inside and outside BOH
 | 2.1 | ✅ Ctrl+K command palette | M | Games, pages, settings and actions in one list. Enter plays an installed game or opens the page of any other; Shift+Enter always opens the page. Accents, punctuation and Turkish letters do not matter, and first letters work ("gta"). Also fixed: Space could not be typed in any text field, and no shortcut worked until the first click |
 | 2.2 | ✅ Typo-tolerant search | S | The palette and the library use the same search in `bohca-core`. When nothing fits, names with the fewest typing mistakes are shown and marked as similar: one mistake in words of four to seven letters, two in longer ones. Shorter words and numbers have to be right. On the PC above, the slowest case (every name resembles the typed text) takes 31 ms with 10,000 games; a search that fits takes 3 ms |
 | 2.3 | ✅ Turkish and English interface | L | About 1,600 texts moved to one file per language. BOHCA follows Windows, or the choice in Settings → General and the palette, and changes at once. Messages kept from earlier are shown in the chosen language too. Tests fail when a text is missing in a language, unused, or fills in other values. Names, descriptions and genres stay as the stores supply them; the console options and log files stay English. More languages later |
-| 2.4 | ✅ Smart collections | M | Saved rules that fill themselves: store, tag, genre, installed, favorite, played or never played, playtime, last played, time to beat and own rating, joined by "all" or "any". The editor shows the fitting games while the rules change, and the current filters can be kept as a collection. Rules follow a renamed tag. A rule for Playing, Backlog, Completed and Dropped comes with those statuses in 2.5 |
-| 2.5 | Status, notes and bulk edit with undo | M | Playing, Backlog, Completed, Dropped |
-| 2.6 | "What should I play?" | S | From own library, by free time and HowLongToBeat |
-| 2.7 | Sortable columns in the list view | M | The list exists; columns do not. Open request at Heronite |
-| 2.8 | Accessibility pass | M | Full keyboard use, larger text, contrast, reduced motion |
+| 2.4 | ✅ Smart collections | M | Saved rules that fill themselves: store, tag, genre, installed, favorite, played or never played, playtime, last played, time to beat and own rating, joined by "all" or "any". The editor shows the fitting games while the rules change, and the current filters can be kept as a collection. Rules follow a renamed tag. |
+| 2.5 | ✅ Status, notes and bulk edit with undo | M | Playing, Backlog, Completed and Dropped, shown on covers, in the list, as tabs, as a shelf on Home and as a rule for smart collections. A note per game. Several games can be chosen with Ctrl, Shift or Ctrl+A to change status, tags, favorites or hide them together. Ctrl+Z takes back the last 100 changes of this kind until BOHCA closes. Playnite import brings statuses and notes along. Everything in the Edit game dialog is covered too: name, description, tags, pictures, time to beat, launch options, merging and splitting |
+| 2.6 | ✅ "What should I play?" | S | Suggests games from the own library for an evening, a weekend or a few weeks, and says why: status, own and critics' rating, favorite genres, time left. Works offline and without any account |
+| 2.7 | ✅ Sortable columns in the list view | M | Status, playtime, last played, time to beat, rating, release, store and genres; a click on a heading sorts. The order is remembered and also applies to covers. Games without a value always come last. Columns that do not fit are left out. Also fixed: "Shortest first" sorted the longest first. Headings can be dragged to another place, or moved with the arrows in the columns menu |
+| 2.8 | ✅ Accessibility pass | M | Tab, Enter, Space, the arrow keys and the menu key reach everything, with a visible ring; dialogs keep the keyboard to themselves. Interface size up to 150 %, high contrast and less motion follow Windows or an own choice. Controls have names and roles for screen readers, checked through Windows UI Automation; a full session with Narrator or NVDA is still to be done |
 
 **Exit check:** any game launches within three key presses after typing its name, and
 no untranslated text remains in either language.
@@ -199,15 +199,16 @@ no untranslated text remains in either language.
 
 | # | Step | Size | Notes |
 | --- | --- | :-: | --- |
-| 3.1 | Achievement model with sources and rarity | M | Same visible-source rule as metadata |
-| 3.2 | Steam, then GOG, Epic and Xbox | L | One provider at a time; Epic and Xbox need their own feasibility check first |
-| 3.3 | Achievements on the game page and a hub | M | Hidden ones stay hidden until revealed |
-| 3.4 | 365-day activity calendar and sessions | M | Depends on Phase 1 data |
-| 3.5 | Year in review with a share image | M | Created locally, never uploaded |
-| 3.6 | Screenshots and clips gallery | M | Reads Steam and Xbox Game Bar folders |
+| 3.1 | ✅ Achievement model with sources and rarity | M | A list belongs to one store copy and says where and when it was read; the copy that is furthest stands for the game. Kept through merging, splitting, backups and exports |
+| 3.2 | ✅ Steam, then GOG, Epic and Xbox | L | Steam is read from the files of the Steam client, without a key, in the language of BOHCA; with the Web API key also games never started on this PC. GOG and Epic come from the database of GOG Galaxy, when it is installed and connected there. How many players have each one is asked from Steam. **Xbox is not covered:** Microsoft's service would work with the existing sign-in, but could not be tried, and the numbers Galaxy uses for Xbox games do not fit BOHCA's. Epic without Galaxy needs a service meant for its own launcher |
+| 3.3 | ✅ Achievements on the game page and a hub | M | A tab with all, unlocked and locked ones, and a page with recently unlocked, rarest, nearly complete and complete games. Hidden ones stay hidden until clicked |
+| 3.4 | ✅ 365-day activity calendar and sessions | M | On the statistics page: every day of the past year, longest streak and day, and the sessions of a chosen day. Playtime imported from stores has no days and is not in it |
+| 3.5 | ✅ Year in review with a share image | M | A 1080 × 1350 PNG to save or copy, drawn on this PC and never uploaded. Years before BOHCA counted playtime show the achievements of then |
+| 3.6 | ✅ Screenshots and clips gallery | M | Reads the folders of Steam and the Game Bar, by month and by game, also on the page of each game. Nothing is moved or deleted. Recordings made by Steam itself are stored in pieces that no other player opens, and are left out |
 
 **Exit check:** Steam achievements match the Steam client for ten games, including
-games with none.
+games with none. *So far compared for one game (10 of 80, the same as in Steam): the PC
+above has Steam files with achievements for only one game.*
 
 ### Phase 4 — Couch mode (1.0)
 

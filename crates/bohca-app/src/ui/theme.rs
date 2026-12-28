@@ -122,6 +122,8 @@ pub struct ThemeTokens {
     pub cinema_bg: Hsla,
     pub cinema_text: Hsla,
     pub cinema_muted: Hsla,
+    /// Only lines and plain surfaces: no tint and no artwork behind text.
+    pub contrast: bool,
 }
 
 fn srgb_channel_linear(c: u8) -> f32 {
@@ -474,6 +476,49 @@ impl ThemeTokens {
             cinema_bg: rgb_u8(cinema_rgb[0], cinema_rgb[1], cinema_rgb[2]),
             cinema_text: rgb_u8(244, 247, 251),
             cinema_muted: rgb_u8(186, 196, 212),
+            contrast: false,
+        }
+    }
+
+    /// Plain surfaces, solid lines and ink that stands out as far as it can.
+    pub fn with_high_contrast(self) -> Self {
+        let (ink, paper) = if self.dark { (255, 0) } else { (0, 255) };
+        // One step from the paper towards the ink.
+        let step = |by: u8| {
+            let v = if self.dark { by } else { 255 - by };
+            rgb_u8(v, v, v)
+        };
+        let paper_rgb = [paper; 3];
+        let accent = self.accent.to_rgb();
+        let accent_ink = ensure_accent_ink_on_surface(
+            [accent.r, accent.g, accent.b].map(|c| (c * 255.0).round() as u8),
+            paper_rgb,
+            self.dark,
+        );
+        Self {
+            contrast: true,
+            accent_text: rgb_u8(accent_ink[0], accent_ink[1], accent_ink[2]),
+            panel_fill: rgb_u8(paper, paper, paper),
+            faint_bg: step(10),
+            elevated_bg: step(14),
+            extreme_bg: step(20),
+            glass: step(34),
+            glass_hover: step(64),
+            glass_border: step(150),
+            widget_weak_bg: step(30),
+            widget_hover_bg: step(58),
+            widget_active_bg: step(78),
+            border_subtle: step(120),
+            border: step(150),
+            border_hover: step(255),
+            focus_ring: rgb_u8(accent_ink[0], accent_ink[1], accent_ink[2]),
+            text: rgb_u8(ink, ink, ink),
+            text_muted: step(214),
+            selection_bg: self.accent.opacity(if self.dark { 0.38 } else { 0.30 }),
+            cinema_bg: rgb_u8(0, 0, 0),
+            cinema_text: rgb_u8(255, 255, 255),
+            cinema_muted: rgb_u8(228, 232, 238),
+            ..self
         }
     }
 
@@ -492,7 +537,7 @@ impl ThemeTokens {
         oled_dark: bool,
     ) -> Self {
         let amount = intensity.clamp(0.0, 1.0);
-        if amount <= 0.01 {
+        if amount <= 0.01 || self.contrast {
             return *self;
         }
         let dark = self.dark;
@@ -681,6 +726,9 @@ mod tests {
         let sys = SystemThemeInfo {
             dark_mode: true,
             accent_rgb: Some([250, 250, 250]),
+            high_contrast: false,
+            reduce_motion: false,
+            text_percent: 100,
         };
         for palette in palettes {
             for dark in [true, false] {
@@ -711,10 +759,51 @@ mod tests {
     }
 
     #[test]
+    fn high_contrast_ink_stands_out_in_every_palette() {
+        let sys = SystemThemeInfo {
+            dark_mode: true,
+            accent_rgb: Some([250, 250, 250]),
+            high_contrast: true,
+            reduce_motion: false,
+            text_percent: 100,
+        };
+        let bytes = |color: Hsla| {
+            let c = color.to_rgb();
+            [c.r, c.g, c.b].map(|v| (v * 255.0).round() as u8)
+        };
+        for palette in ThemePalette::ALL {
+            for (mode, appearance) in [
+                (ThemeMode::Dark, WindowAppearance::Dark),
+                (ThemeMode::Light, WindowAppearance::Light),
+            ] {
+                let theme = ThemeTokens::resolve_with_system(mode, palette, appearance, &sys)
+                    .with_high_contrast();
+                for (name, ink, on, least) in [
+                    ("text", theme.text, theme.elevated_bg, 12.0),
+                    ("muted text", theme.text_muted, theme.extreme_bg, 7.0),
+                    ("links", theme.accent_text, theme.panel_fill, 4.5),
+                    ("button text", theme.accent_contrast, theme.accent, 4.5),
+                    ("outlines", theme.border, theme.faint_bg, 3.0),
+                    ("focus ring", theme.focus_ring, theme.panel_fill, 3.0),
+                ] {
+                    let ratio = contrast_ratio(bytes(ink), bytes(on));
+                    assert!(ratio >= least, "{palette:?} {mode:?} {name}: {ratio:.2}");
+                }
+                // Artwork no longer changes it.
+                let tinted = theme.with_game_ambience([200, 30, 30], [250, 80, 10], 1.0, false);
+                assert_eq!(tinted.panel_fill, theme.panel_fill);
+            }
+        }
+    }
+
+    #[test]
     fn game_ambience_keeps_wcag_aa_contrast_across_extreme_colors() {
         let sys = SystemThemeInfo {
             dark_mode: true,
             accent_rgb: None,
+            high_contrast: false,
+            reduce_motion: false,
+            text_percent: 100,
         };
         let samples = [
             ([250, 250, 10], [255, 255, 20]),

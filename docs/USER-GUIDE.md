@@ -112,8 +112,10 @@ Search titles/tags in the library with Ctrl+F. Both searches ignore case, accent
 punctuation, so "halflife" finds Half-Life and "pokemon" finds Pokémon. If nothing fits,
 they look for typing mistakes: "oblibion" finds Oblivion, marked as a similar name. Words
 of up to three letters and numbers have to be right. **View** switches between covers and a list and
-sets the cover size and the order; choose the current order again to reverse it. Select
-library presets, toggle
+sets the cover size and the order; choose the current order again to reverse it. In the
+list, a click on a column heading sorts by it, and the button at the end of the headings
+chooses the columns. Drag a heading to move its column, or use the arrows in that
+menu. Select library presets, toggle
 favorites, and save current queries/presets as named views in Settings. Click a
 game to show it in a side panel, and choose **Open game page** there for the rest.
 When the window is too narrow for the panel, a click opens the game page. Clicking
@@ -129,6 +131,22 @@ fits neither "at least" nor "at most". The pencil beside the chosen collection c
 deletes it; games are never deleted with it. **Keep as smart collection** in the filter
 panel starts one from the current filters. The first four are also tabs above the
 library, and Ctrl+K finds all of them by name.
+
+**Status and notes.** Mark a game as Playing, Backlog, Completed or Dropped in its menu,
+in the side panel or on its page. Click the chosen status again to clear it. Each status
+in use gets a place in the collections panel, and Playing and Backlog also get a tab. The
+game page keeps a note, for example about where you left off.
+
+**Several games at once.** Ctrl+click or Shift+click games in the library, press Ctrl+A,
+or right-click one and pick **Choose several games**. The bar at the bottom changes status,
+tags and favorites of all of them, or hides them. **Ctrl+Z** takes back such changes one by
+one until BOHCA closes, and Ctrl+Y repeats them. This includes the Edit game dialog: name,
+description, tags, pictures, time to beat, launch options, merging and splitting. A picture
+can only come back while its file is still in the picture storage.
+
+**What should I play?** on Home, or in the Ctrl+K list, suggests a game from your library.
+Say how much time you have; BOHCA looks at your statuses, ratings, favorite genres and how
+long games take, and says why it picked one. Nothing leaves your computer.
 
 Multiple copies
 have separate source badges and launch targets. Context menus offer common actions.
@@ -174,6 +192,8 @@ Uninstalled games never show a fake Play button; they offer to install or open t
 store instead. The tabs below are:
 
 - **Overview:** trailers and screenshots, the description, installation details and facts.
+- **Achievements:** shown when BOHCA found any. See [Achievements](#achievements).
+- **Gallery:** your screenshots and clips of the game, when there are any.
 - **Install & launch:** each store copy with its status, and the launch profiles.
 - **Saves:** where the saves are, and backups of them. See [Save backups](#save-backups).
 - **Requirements:** shown when the store publishes them.
@@ -184,6 +204,40 @@ and scroll position.
 Ownership is shown honestly: installed, verified ownership, historical ownership,
 cached Amazon observation and Game Pass subscription access are labelled
 separately and never merged into a single "owned" claim.
+
+## Achievements
+
+BOHCA finds achievements on its own; there is nothing to set up:
+
+- **Steam:** from the files of the Steam client on this PC, for games you started here.
+  With a Steam Web API key in **Settings → Setup**, all other Steam games too.
+- **GOG and Epic Games:** from GOG Galaxy, when it is installed and the account is connected
+  in it. Without Galaxy, or for Xbox, BOHCA cannot read achievements yet.
+
+The **Achievements** page shows what you unlocked last, your rarest ones, and the games that
+are complete or nearly so. On the page of a game, the tab lists all of them. Hidden
+achievements keep their secret until you click them. After you close a game, new ones appear
+within seconds.
+
+How many players have an achievement is asked from Steam with the number of the game only.
+Offline mode, paused downloads or turning off automatic metadata also stops this.
+
+## Your year
+
+**Statistics** shows every day of the past year: the more you played, the brighter. Click a
+day to see its sessions. Only playtime that BOHCA counted itself has a day.
+
+**Look back on your year** makes a picture of your most played games, playtime, longest
+streak and achievements. Save it or copy it to share it; BOHCA does not upload it.
+
+## Screenshots and clips
+
+The **Gallery** shows screenshots taken with Steam, and screenshots and clips from the
+Windows Game Bar, sorted by month. Click one to see it large, and use the arrow keys to go
+through them. Clips open in your own video player. BOHCA only reads these folders; to delete
+something, use **Show in folder**. Recordings made with Steam's own recorder are not shown.
+Game Bar captures are matched by the title of the window; those that fit no game are shown
+under the title of the window. Captures of hidden games are left out.
 
 ## Completion estimates
 
@@ -268,6 +322,21 @@ under **Settings → General → Language**, or press **Ctrl+K** and type `langu
 The change shows at once. Names, descriptions, genres and dates from the stores stay in the
 language they arrive in. Log files and the command line options are always in English. In
 Turkish, the palette also finds pages and actions by their English names.
+
+## Keyboard, size and contrast
+
+The arrow keys choose a game on Home and in the library, Enter opens it and the menu key
+(or Shift+F10) shows its menu. Tab moves through everything else, with a ring around the
+current place; Enter or Space presses it. Up, Down, Page Up and Page Down scroll other
+pages, and Esc closes dialogs. Screen readers get the names of all controls.
+
+Under **Settings → General → Accessibility**:
+
+- **Interface size** enlarges everything up to 150 %, as far as the screen has room.
+- **High contrast** uses plain backgrounds and solid outlines without tint from artwork.
+- **Less motion** stops fades and spinning icons and never starts trailers by itself.
+
+All three follow Windows at first: its text size, contrast themes and animation effects.
 
 ## Tray and starting with Windows
 
@@ -437,8 +506,7 @@ and the whole library below. The rail on the left switches pages and can expand 
 show labels. In the library, the collections panel keeps advanced collections under
 More.
 Use the filter button above the covers for service, installation, tags, favorites and personal
-score. Tags → Select games enables cover/list checkboxes. Apply targets only
-explicitly selected visible games; changing filters drops hidden selections.
+score.
 Single-game tags remain in Edit game. Renaming/removing library tags is a separate,
 labelled library-wide action; removal requires confirmation. Edit game contains personal rating,
 metadata, artwork and launch-profile controls, leaving the main game page focused

@@ -1,6 +1,7 @@
 //! Local discovery never executes imported targets or establishes account ownership.
 pub mod account_import;
 pub mod accounts;
+pub mod achievements;
 mod amazon;
 pub mod battlenet;
 pub mod ea;

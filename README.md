@@ -5,7 +5,7 @@
 A native Windows game library for installed games and connected Steam, Epic,
 GOG, Amazon and Microsoft Store accounts. Xbox permanent licenses and supported
 PC Game Pass / Ultimate access remain separate. Built with **Rust 2024,
-egui/eframe, wgpu and SQLite**, with an offline-first library and optional metadata.
+GPUI and SQLite**, with an offline-first library and optional metadata.
 
 The 0.6.3 development build adds automatic metadata and HowLongToBeat downloads,
 adaptive connection health checks and a more consistent native interface.
@@ -36,6 +36,14 @@ no binary release or version tag is implied. See the
   page or action, search titles and tags, switch between virtualized
   grid/list views, filter by service/install state/tag/personal score, manage tags,
   use favorites and saved views, and choose a launch profile.
+- **Decide what to play next:** mark games as Playing, Backlog, Completed or Dropped, add
+  notes, change many games at once with undo, or let BOHCA suggest one that fits your time.
+- **See what you achieved:** achievements from Steam, GOG and Epic Games in one place, with
+  the rarest and the nearly complete games. A calendar shows every day you played, and your
+  year becomes a picture you can share.
+- **Look back:** screenshots and clips from Steam and the Game Bar, sorted by game and month.
+- **Use it your way:** everything works from the keyboard, with a larger interface, high
+  contrast, less motion and names for screen readers.
 - **Use it in English or Turkish:** BOHCA follows the language of Windows, or the one you
   choose in **Settings → General**, and changes at once.
 - **Keep control of identity:** review source copies, explicitly merge or split

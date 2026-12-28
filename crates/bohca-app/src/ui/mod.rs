@@ -1,24 +1,32 @@
+mod achievements;
 pub mod ambience;
 pub mod assets;
 mod backdrop;
+pub(crate) mod calendar;
 mod cards;
 mod collections;
 pub mod components;
 mod details;
+mod edits;
+pub(crate) mod gallery;
 mod health;
 mod home;
 mod library;
+mod list;
 mod modals;
 mod names;
 mod notifications;
 mod palette;
 mod quick_view;
+mod reach;
+mod review;
 mod settings;
 mod shell;
 mod smart;
 mod sources;
 pub mod state;
 mod stats;
+mod suggest;
 pub mod theme;
 mod updates;
 
@@ -86,7 +94,18 @@ actions!(
         OpenPalette,
         PaletteUp,
         PaletteDown,
-        PaletteOpenPage
+        PaletteOpenPage,
+        UndoEdit,
+        RedoEdit,
+        SelectAllGames,
+        FocusNext,
+        FocusPrev,
+        MoveUp,
+        MoveDown,
+        PageUp,
+        PageDown,
+        OpenRinged,
+        RingedMenu
     ]
 );
 
@@ -102,6 +121,19 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("left", PrevMedia, Some("BohcaApp")),
         KeyBinding::new("right", NextMedia, Some("BohcaApp")),
         KeyBinding::new("space", ToggleMediaPlay, Some(OUTSIDE_TEXT)),
+        KeyBinding::new("ctrl-z", UndoEdit, Some(OUTSIDE_TEXT)),
+        KeyBinding::new("ctrl-y", RedoEdit, Some(OUTSIDE_TEXT)),
+        KeyBinding::new("ctrl-shift-z", RedoEdit, Some(OUTSIDE_TEXT)),
+        KeyBinding::new("ctrl-a", SelectAllGames, Some(OUTSIDE_TEXT)),
+        KeyBinding::new("tab", FocusNext, Some("BohcaApp")),
+        KeyBinding::new("shift-tab", FocusPrev, Some("BohcaApp")),
+        KeyBinding::new("up", MoveUp, Some(OUTSIDE_TEXT)),
+        KeyBinding::new("down", MoveDown, Some(OUTSIDE_TEXT)),
+        KeyBinding::new("pageup", PageUp, Some(OUTSIDE_TEXT)),
+        KeyBinding::new("pagedown", PageDown, Some(OUTSIDE_TEXT)),
+        KeyBinding::new("enter", OpenRinged, Some(OUTSIDE_TEXT)),
+        KeyBinding::new("menu", RingedMenu, Some(OUTSIDE_TEXT)),
+        KeyBinding::new("shift-f10", RingedMenu, Some(OUTSIDE_TEXT)),
         KeyBinding::new("up", PaletteUp, Some("Palette > TextInput")),
         KeyBinding::new("down", PaletteDown, Some("Palette > TextInput")),
         KeyBinding::new("shift-enter", PaletteOpenPage, Some("Palette > TextInput")),
@@ -152,10 +184,15 @@ pub struct BohcaApp {
     palette: Option<palette::Palette>,
     /// What had the keyboard before the palette opened.
     focus_next: Option<FocusHandle>,
+    keyboard: reach::Keyboard,
+    /// How much larger than usual everything is drawn.
+    interface_scale: f32,
+    was_in_front: bool,
+    /// Size, contrast and motion have to be applied again.
+    assists_due: bool,
     filters: LibraryFilters,
     preset: Preset,
-    sort_by: SortBy,
-    sort_ascending: bool,
+    columns_menu_open: bool,
     card_density: CardDensity,
     filtered: Vec<usize>,
     search_keys: Vec<SearchKey>,
@@ -173,6 +210,7 @@ pub struct BohcaApp {
 
     // Collections, grid virtual scroll & tagging state
     library_grid_scroll: UniformListScrollHandle,
+    library_list_scroll: UniformListScrollHandle,
     docked_games_scroll: UniformListScrollHandle,
     last_scroll_row: usize,
     scroll_direction_down: bool,
@@ -181,6 +219,8 @@ pub struct BohcaApp {
     new_collection_input: Entity<TextInput>,
     smart_name_input: Entity<TextInput>,
     smart_editor: Option<smart::SmartEditor>,
+    suggestions: Option<suggest::Suggestions>,
+    review: Option<review::ReviewDialog>,
     /// Games in each smart collection, in the order of the settings.
     smart_counts: Vec<usize>,
     more_collections_open: bool,
@@ -189,9 +229,9 @@ pub struct BohcaApp {
     sort_menu_open: bool,
     library_filter_open: bool,
     tags_accordion_open: bool,
-    tag_rename_open: bool,
-    tag_selection_mode: bool,
-    tag_selection: HashSet<String>,
+    selection: edits::Selection,
+    edits: edits::Edits,
+    notes_editor: Option<edits::NotesEditor>,
     bulk_tag_input: Entity<TextInput>,
     tag_old: String,
     tag_new_input: Entity<TextInput>,
@@ -299,6 +339,9 @@ pub struct BohcaApp {
     completion_hours_input: Entity<TextInput>,
     /// The saves of one game, by its id.
     saves: Option<(String, SavesView)>,
+    achievements: achievements::AchievementState,
+    calendar: calendar::CalendarState,
+    gallery: gallery::GalleryState,
     /// The save backup whose deletion was asked for once; a second click deletes it.
     save_delete_armed: Option<String>,
     history_run: Option<i64>,
@@ -430,7 +473,17 @@ impl BohcaApp {
             })
         });
 
-        let bulk_tag_input = cx.new(|cx| TextInput::new(cx, "app.tag_name"));
+        let weak_tag = cx.entity().downgrade();
+        let bulk_tag_input = cx.new(move |cx| {
+            let weak = weak_tag.clone();
+            TextInput::new(cx, "app.tag_name").on_submit(move |_, _, cx| {
+                // The field is still busy with the key that was pressed.
+                let weak = weak.clone();
+                cx.defer(move |cx| {
+                    let _ = weak.update(cx, |app, cx| app.add_typed_tag(cx));
+                });
+            })
+        });
         let tag_new_input = cx.new(|cx| TextInput::new(cx, "app.new_tag_name"));
         let custom_save_dir_input =
             cx.new(|cx| TextInput::new(cx, "app.absolute_path_to_save_folder"));
@@ -649,7 +702,8 @@ impl BohcaApp {
         let weak_close = cx.entity().downgrade();
         window.on_window_should_close(cx, move |_, cx| {
             weak_close
-                .update(cx, |app, _| {
+                .update(cx, |app, cx| {
+                    app.keep_notes(cx);
                     let hidden = app.settings.close_to_tray && app.hide_to_tray();
                     if !hidden {
                         app.tray = None;
@@ -693,10 +747,13 @@ impl BohcaApp {
             palette_input,
             palette: None,
             focus_next: None,
+            keyboard: reach::Keyboard::new(cx),
+            interface_scale: 1.0,
+            was_in_front: false,
+            assists_due: true,
             filters: LibraryFilters::default(),
             preset: Preset::All,
-            sort_by: SortBy::default(),
-            sort_ascending: true,
+            columns_menu_open: false,
             card_density: CardDensity::default(),
             filtered: Vec::new(),
             search_keys: Vec::new(),
@@ -711,6 +768,7 @@ impl BohcaApp {
             selected: None,
             settings_initialized: false,
             library_grid_scroll: UniformListScrollHandle::new(),
+            library_list_scroll: UniformListScrollHandle::new(),
             docked_games_scroll: UniformListScrollHandle::new(),
             last_scroll_row: 0,
             scroll_direction_down: true,
@@ -719,6 +777,8 @@ impl BohcaApp {
             new_collection_input,
             smart_name_input,
             smart_editor: None,
+            suggestions: None,
+            review: None,
             smart_counts: Vec::new(),
             more_collections_open: false,
             saved_views_open: false,
@@ -726,9 +786,9 @@ impl BohcaApp {
             sort_menu_open: false,
             library_filter_open: false,
             tags_accordion_open: false,
-            tag_rename_open: false,
-            tag_selection_mode: false,
-            tag_selection: HashSet::new(),
+            selection: edits::Selection::default(),
+            edits: edits::Edits::default(),
+            notes_editor: None,
             bulk_tag_input,
             tag_old: String::new(),
             tag_new_input,
@@ -822,6 +882,9 @@ impl BohcaApp {
             completion_edit: None,
             completion_hours_input,
             saves: None,
+            achievements: achievements::AchievementState::default(),
+            calendar: calendar::CalendarState::default(),
+            gallery: gallery::GalleryState::default(),
             save_delete_armed: None,
             history_run: None,
             history_after: 0,
@@ -872,6 +935,7 @@ impl BohcaApp {
             match event {
                 TrayEvent::Open => self.leave_tray(window, cx),
                 TrayEvent::Quit => {
+                    self.keep_notes(cx);
                     self.tray = None;
                     cx.quit();
                 }
@@ -950,7 +1014,15 @@ impl BohcaApp {
             appearance,
             &self.system_theme,
         );
-        cx.set_global(tokens);
+        let contrast = self
+            .settings
+            .high_contrast
+            .resolve(self.system_theme.high_contrast);
+        cx.set_global(if contrast {
+            tokens.with_high_contrast()
+        } else {
+            tokens
+        });
     }
 
     fn refilter(&mut self) {
@@ -962,8 +1034,8 @@ impl BohcaApp {
                 query: &self.query,
                 preset: self.preset,
                 filters: &self.filters,
-                sort_by: self.sort_by,
-                sort_ascending: self.sort_ascending,
+                sort_by: self.settings.library_sort,
+                sort_ascending: self.settings.library_sort_ascending,
                 hide_lower_priority_duplicates: self.settings.hide_lower_priority_duplicates,
             },
         );
@@ -975,7 +1047,8 @@ impl BohcaApp {
             .iter()
             .filter_map(|&i| self.data.games.get(i).map(|g| g.id.as_str()))
             .collect();
-        self.tag_selection
+        self.selection
+            .games
             .retain(|id| visible.contains(id.as_str()));
     }
 
@@ -1061,19 +1134,26 @@ impl BohcaApp {
         }
     }
 
+    pub(super) fn fill_edit_dialog(&mut self, cx: &mut Context<Self>) {
+        let selected = self.selected.as_deref();
+        let Some(game) = (self.data.games.iter()).find(|g| Some(g.id.as_str()) == selected) else {
+            return;
+        };
+        let texts = [
+            (&self.edit_title_input, game.title.clone()),
+            (&self.edit_description_input, game.description.clone()),
+            (&self.edit_tags_input, game.tags.join(", ")),
+        ];
+        for (input, text) in texts {
+            input.update(cx, |i, cx| i.set_text(text, cx));
+        }
+    }
+
     pub(super) fn open_edit_game(&mut self, cx: &mut Context<Self>) {
-        if let Some(id) = self.selected.clone()
-            && let Some(game) = self.data.games.iter().find(|g| g.id == id).cloned()
+        if let Some(id) = self.selected.as_deref()
+            && self.data.games.iter().any(|g| g.id == id)
         {
-            let title = game.title;
-            let desc = game.description;
-            let tags = game.tags.join(", ");
-            self.edit_title_input
-                .update(cx, |i, cx| i.set_text(title, cx));
-            self.edit_description_input
-                .update(cx, |i, cx| i.set_text(desc, cx));
-            self.edit_tags_input
-                .update(cx, |i, cx| i.set_text(tags, cx));
+            self.fill_edit_dialog(cx);
             self.edit_merge_query.clear();
             self.edit_merge_query_input
                 .update(cx, |i, cx| i.set_text(String::new(), cx));
@@ -1237,6 +1317,8 @@ impl BohcaApp {
     }
 
     pub(super) fn open_game_details(&mut self, id: String, cx: &mut Context<Self>) {
+        self.keep_notes(cx);
+        self.selection = edits::Selection::default();
         self.stop_inline_video(None);
         self.select_game(id);
         if self.selected.is_some() {
@@ -1265,7 +1347,7 @@ impl BohcaApp {
             }
             if self.surface != Surface::GameDetails {
                 self.details_return = match self.surface {
-                    Surface::Home => Surface::Home,
+                    from @ (Surface::Home | Surface::Achievements | Surface::Gallery) => from,
                     _ => Surface::Library,
                 };
             }
@@ -1275,6 +1357,7 @@ impl BohcaApp {
     }
 
     pub(super) fn close_game_details(&mut self, cx: &mut Context<Self>) {
+        self.keep_notes(cx);
         self.stop_inline_video(None);
         self.detail_lightbox_index = None;
         self.details_desc_expanded = false;
@@ -1334,6 +1417,9 @@ impl BohcaApp {
             || self.metadata_editor.is_some()
             || self.completion_edit.is_some()
             || self.smart_editor.is_some()
+            || self.suggestions.is_some()
+            || self.review.is_some()
+            || self.has_open_capture()
             || self.manual.is_some()
             || self.matches.is_some()
             || self.artwork.is_some()
@@ -1447,6 +1533,9 @@ impl BohcaApp {
                         data.games.iter().filter(|g| g.needs_information()).count();
                     self.images.clear_failed();
                     self.data = data;
+                    self.calendar.asked = false;
+                    self.gallery.outdated = true;
+                    self.refill_edit_dialog(cx);
                     if self
                         .selected
                         .as_ref()
@@ -1479,6 +1568,9 @@ impl BohcaApp {
                         self.status = t!("app.library_ready_offline_first").into();
                     }
                 }
+                Event::Edited { step, made, back } => self.on_edited(step, &made, back, cx),
+                Event::NotEdited { step, changes } => self.on_not_edited(step, changes),
+                Event::LibraryReplaced => self.forget_edits(),
                 Event::Settings(settings) => {
                     let steam_roots = settings
                         .steam_roots
@@ -1504,11 +1596,20 @@ impl BohcaApp {
                     let duplicates_changed = self.settings.hide_lower_priority_duplicates
                         != settings.hide_lower_priority_duplicates;
                     let language_changed = self.settings.language != settings.language;
+                    let sort_changed =
+                        (
+                            self.settings.library_sort,
+                            self.settings.library_sort_ascending,
+                        ) != (settings.library_sort, settings.library_sort_ascending);
                     self.settings = settings;
+                    self.assists_due = true;
                     self.refresh_smart();
                     self.refresh_palette();
                     if language_changed {
                         self.show_language();
+                    }
+                    if sort_changed && self.loaded {
+                        self.refilter();
                     }
                     if duplicates_changed && self.loaded {
                         self.refresh_home();
@@ -1583,6 +1684,14 @@ impl BohcaApp {
                     }
                 }
                 Event::SaveLocationsUpdated => self.look_for_saves(),
+                Event::Achievements { game, sets } => self.on_achievements(game, sets),
+                Event::AchievementOverview(overview) => {
+                    self.achievements.overview = Some(overview);
+                }
+                Event::Captures(found) => self.on_captures(found),
+                Event::Review(picture) => self.on_review(picture),
+                Event::Activity(activity) => self.calendar.activity = Some(activity),
+                Event::AchievementsChanged => self.on_achievements_changed(),
                 Event::Thumbnail { path, result } => {
                     self.images.pending.remove(&path);
                     match result {
@@ -1608,7 +1717,11 @@ impl BohcaApp {
         window.focus(&handle, cx);
     }
 
-    fn on_prev_media(&mut self, _: &PrevMedia, _window: &mut Window, cx: &mut Context<Self>) {
+    fn previous_media(&mut self, cx: &mut Context<Self>) {
+        if self.has_open_capture() {
+            self.step_capture(false, cx);
+            return;
+        }
         if self.surface != Surface::GameDetails {
             return;
         }
@@ -1624,7 +1737,11 @@ impl BohcaApp {
         }
     }
 
-    fn on_next_media(&mut self, _: &NextMedia, _window: &mut Window, cx: &mut Context<Self>) {
+    fn next_media(&mut self, cx: &mut Context<Self>) {
+        if self.has_open_capture() {
+            self.step_capture(true, cx);
+            return;
+        }
         if self.surface != Surface::GameDetails {
             return;
         }
@@ -1649,12 +1766,7 @@ impl BohcaApp {
         }
     }
 
-    fn on_toggle_media_play(
-        &mut self,
-        _: &ToggleMediaPlay,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn toggle_media_play(&mut self, cx: &mut Context<Self>) {
         if self.surface == Surface::GameDetails
             && !self.has_open_modal()
             && let Some(player) = self.inline_video.as_ref()
@@ -1676,8 +1788,9 @@ impl BohcaApp {
         } else if self.context_menu.is_some() {
             self.context_menu = None;
             cx.notify();
-        } else if self.sort_menu_open {
+        } else if self.sort_menu_open || self.columns_menu_open {
             self.sort_menu_open = false;
+            self.columns_menu_open = false;
             cx.notify();
         } else if self.detail_lightbox_index.is_some() {
             self.detail_lightbox_index = None;
@@ -1685,6 +1798,12 @@ impl BohcaApp {
         } else if self.job_details.is_some() {
             self.job_details = None;
             cx.notify();
+        } else if self.suggestions.is_some() {
+            self.close_suggestions(cx);
+        } else if self.has_open_capture() {
+            self.close_capture(cx);
+        } else if self.review.is_some() {
+            self.close_review(cx);
         } else if self.smart_editor.is_some() {
             self.close_smart(cx);
         } else if self.completion_edit.is_some() {
@@ -1725,8 +1844,12 @@ impl BohcaApp {
         } else if self.notifications_open {
             self.notifications_open = false;
             cx.notify();
+        } else if self.notes_editor.is_some() {
+            self.keep_notes(cx);
         } else if self.surface == Surface::GameDetails && !self.has_open_modal() {
             self.close_game_details(cx);
+        } else if self.selection.on {
+            self.leave_selecting(cx);
         } else if self.surface == Surface::Library && self.quick_view.is_some() {
             self.close_quick_view(cx);
         }
@@ -1774,6 +1897,9 @@ impl BohcaApp {
                     self.job_details = None;
                     self.completion_edit = None;
                     self.smart_editor = None;
+                    self.suggestions = None;
+                    self.review = None;
+                    self.close_capture(cx);
                     self.metadata_editor = None;
                     self.hltb_dialog = None;
                     self.artwork = None;
@@ -1787,6 +1913,8 @@ impl BohcaApp {
                     self.notifications_open = false;
                 } else if self.surface == Surface::GameDetails {
                     self.close_game_details(cx);
+                } else if self.selection.on {
+                    self.leave_selecting(cx);
                 } else if !self.query.is_empty() {
                     self.query.clear();
                     self.search_input
@@ -1807,7 +1935,7 @@ impl BohcaApp {
                 {
                     let id = meta.id.clone();
                     let fav = meta.favorite;
-                    self.toggle_favorite(&id, fav);
+                    self.toggle_favorite(&id, fav, cx);
                 }
             }
             GamepadAction::Select => {
@@ -1939,6 +2067,8 @@ impl BohcaApp {
         match surface {
             Surface::Home => Icon::Home,
             Surface::Library | Surface::GameDetails => Icon::Library,
+            Surface::Achievements => Icon::Trophy,
+            Surface::Gallery => Icon::Picture,
             Surface::Stats => Icon::Stats,
             Surface::Sources => Icon::Connections,
             Surface::Health => Icon::Health,
@@ -1999,6 +2129,13 @@ impl Render for BohcaApp {
             self.last_appearance = appearance;
             self.refresh_theme(appearance, cx);
         }
+        // Windows' accessibility options may have changed while another window was in front.
+        if self.assists_due || (in_front && !self.was_in_front) {
+            self.assists_due = false;
+            self.refresh_theme(appearance, cx);
+            self.apply_assists(window, cx);
+        }
+        self.was_in_front = in_front;
         self.images.flush_gpu_drops(window);
         let root = div().id("bohca-root").size_full();
         if hidden {
@@ -2010,9 +2147,11 @@ impl Render for BohcaApp {
         self.images.begin_frame(&self.worker.thumbnails);
         self.poll_gamepad(in_front, cx);
         self.drain_worker_events(Some(window), cx);
+        let was = window.focused(cx);
         if let Some(handle) = self.take_focus_next() {
             window.focus(&handle, cx);
         }
+        self.follow_layers(was, window, cx);
 
         let theme = cx.try_global::<ThemeTokens>().copied().unwrap_or_else(|| {
             ThemeTokens::resolve_with_system(
@@ -2033,6 +2172,8 @@ impl Render for BohcaApp {
             Surface::Home => self.render_home(&shell_theme, window, cx),
             Surface::Library => self.render_library(&theme, window, cx).into_any_element(),
             Surface::GameDetails => self.render_details(&theme, window, cx).into_any_element(),
+            Surface::Achievements => self.render_achievement_hub(&theme, window, cx),
+            Surface::Gallery => self.render_gallery(&theme, window, cx),
             Surface::Stats => self.render_stats(&theme, window, cx).into_any_element(),
             Surface::Sources => self.render_sources(&theme, window, cx).into_any_element(),
             Surface::Health => self.render_health(&theme, cx).into_any_element(),
@@ -2040,7 +2181,12 @@ impl Render for BohcaApp {
         };
         // These surfaces lay themselves out next to the rail and below the title bar.
         let main_el = match self.surface {
-            Surface::Stats | Surface::Sources | Surface::Health | Surface::Settings => div()
+            Surface::Achievements
+            | Surface::Gallery
+            | Surface::Stats
+            | Surface::Sources
+            | Surface::Health
+            | Surface::Settings => div()
                 .flex()
                 .size_full()
                 .pl(px(self.rail_width()))
@@ -2077,6 +2223,7 @@ impl Render for BohcaApp {
             self.stop_inline_video(Some(window));
         }
         let error_toast_el = self.render_error_toast(&theme, cx);
+        let edit_toast_el = self.render_edit_toast(&theme, cx);
         let notifications_el = self
             .render_notifications_popover(&shell_theme, cx)
             .map(IntoElement::into_any_element);
@@ -2101,6 +2248,12 @@ impl Render for BohcaApp {
         let completion_edit_el = self
             .render_completion_edit_modal(&theme, cx)
             .map(IntoElement::into_any_element);
+        let suggest_el = self
+            .render_suggestions(&theme, window.viewport_size().height.into(), cx)
+            .map(IntoElement::into_any_element);
+        let review_el = self
+            .render_review(&theme, window.viewport_size().height.into(), cx)
+            .map(IntoElement::into_any_element);
         let smart_el = self
             .render_smart_editor(&theme, cx)
             .map(IntoElement::into_any_element);
@@ -2122,11 +2275,37 @@ impl Render for BohcaApp {
         let playnite_el = self
             .render_playnite_modal(&theme, cx)
             .map(IntoElement::into_any_element);
+        let capture_el = self
+            .render_capture_viewer(&theme, window, cx)
+            .map(IntoElement::into_any_element);
         let lightbox_el = self
             .render_screenshot_lightbox(&theme, window, cx)
             .map(IntoElement::into_any_element);
 
         let palette_el = self.render_palette(&theme, window, cx);
+        let dialogs = [
+            notifications_el,
+            suggest_el,
+            review_el,
+            edit_game_el,
+            copy_info_el,
+            source_details_el,
+            job_details_el,
+            hltb_el,
+            completion_edit_el,
+            smart_el,
+            metadata_editor_el,
+            manual_el,
+            matches_el,
+            artwork_el,
+            packages_el,
+            playnite_el,
+            lightbox_el,
+            capture_el,
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
 
         root.relative()
             .key_context("BohcaApp")
@@ -2134,9 +2313,37 @@ impl Render for BohcaApp {
             .on_action(cx.listener(Self::on_focus_search))
             .on_action(cx.listener(Self::on_open_palette))
             .on_action(cx.listener(Self::on_dismiss_overlay))
-            .on_action(cx.listener(Self::on_prev_media))
-            .on_action(cx.listener(Self::on_next_media))
-            .on_action(cx.listener(Self::on_toggle_media_play))
+            .on_action(cx.listener(Self::on_left))
+            .on_action(cx.listener(Self::on_right))
+            .on_action(cx.listener(Self::on_up))
+            .on_action(cx.listener(Self::on_down))
+            .on_action(cx.listener(Self::on_page_up))
+            .on_action(cx.listener(Self::on_page_down))
+            .on_action(cx.listener(Self::on_space))
+            .on_action(cx.listener(Self::on_open_ringed))
+            .on_action(cx.listener(Self::on_ringed_menu))
+            .on_action(cx.listener(Self::on_focus_next))
+            .on_action(cx.listener(Self::on_focus_prev))
+            .on_any_mouse_down(
+                cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                    this.after_mouse_down(window, cx)
+                }),
+            )
+            .on_action(cx.listener(|this, _: &UndoEdit, _, cx| {
+                if this.details_edit_open || !this.has_open_modal() {
+                    this.undo_edit(cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &RedoEdit, _, cx| {
+                if this.details_edit_open || !this.has_open_modal() {
+                    this.redo_edit(cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &SelectAllGames, _, cx| {
+                if this.surface == Surface::Library && !this.has_open_modal() {
+                    this.select_all_shown(cx);
+                }
+            }))
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
                 let moved = this.last_pointer_pos.is_some_and(|prev| {
                     let dx: f32 = (event.position.x - prev.x).into();
@@ -2167,22 +2374,10 @@ impl Render for BohcaApp {
             .child(titlebar_el)
             .children(dock_el)
             .children(error_toast_el)
-            .children(notifications_el)
-            .children(edit_game_el)
-            .children(copy_info_el)
-            .children(source_details_el)
-            .children(job_details_el)
-            .children(hltb_el)
-            .children(completion_edit_el)
-            .children(smart_el)
-            .children(metadata_editor_el)
-            .children(manual_el)
-            .children(matches_el)
-            .children(artwork_el)
-            .children(packages_el)
-            .children(playnite_el)
-            .children(lightbox_el)
-            .children(context_menu_el)
+            .children(self.dialog_layer(dialogs))
+            .children(edit_toast_el)
+            .children(self.menu_layer(context_menu_el))
             .children(palette_el)
+            .child(self.focus_ring(theme.focus_ring, cx))
     }
 }

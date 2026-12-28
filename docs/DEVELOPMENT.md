@@ -236,3 +236,7 @@ güncelleme duyurmaz.
 Güncellemeyi yayınlamadan denemek için geliştirme derlemesi, `BOHCA_TEST_UPDATE_SERVER` ve
 `BOHCA_TEST_UPDATE_KEY` değişkenleriyle bir deneme sunucusuna yönlendirilebilir. Sürüm
 derlemesinde bu değişkenler yoktur.
+
+Aynı şekilde `BOHCA_SAMPLE_CAPTURES`, geliştirme derlemesinde galeriye bu bilgisayarın
+klasörleri yerine örnek bir klasör gösterir; içinde `steam` (Steam klasörünün düzeniyle) ve
+`game-bar` bulunur.

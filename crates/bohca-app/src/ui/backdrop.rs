@@ -62,7 +62,7 @@ impl BohcaApp {
     /// Full-size layer with the blurred artwork, or nothing without artwork or ambience.
     pub(super) fn render_backdrop(&mut self, theme: &ThemeTokens) -> Option<Div> {
         let intensity = self.settings.game_ambience.intensity().clamp(0.0, 1.0);
-        if intensity <= 0.01 {
+        if intensity <= 0.01 || theme.contrast {
             return None;
         }
         let source = self.backdrop_source()?;

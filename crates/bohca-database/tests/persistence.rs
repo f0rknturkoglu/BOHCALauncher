@@ -1,4 +1,5 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
+use bohca_core::edits::{Change, Edit, Picture, Status, UserProfile};
 use bohca_core::*;
 use bohca_database::Database;
 
@@ -152,8 +153,8 @@ fn bulk_tags_merge_without_duplicates_and_rollback_when_full() -> Result<()> {
     apply(&mut db, &snapshot(Source::Steam, "10", "First", true))?;
     apply(&mut db, &snapshot(Source::Gog, "20", "Second", true))?;
     let ids: Vec<_> = db.library()?.iter().map(|g| g.id.clone()).collect();
-    db.tag_view(&ids, "Backlog")?;
-    db.tag_view(&ids, "Next")?;
+    db.edit_games(&[tag(&ids, "Backlog")])?;
+    db.edit_games(&[tag(&ids, "Next")])?;
     db.rename_tag("Backlog", Some("Next"))?;
     assert!(db.library()?.iter().all(|g| g.tags == ["Next"]));
     db.rename_tag("Next", None)?;
@@ -162,12 +163,108 @@ fn bulk_tags_merge_without_duplicates_and_rollback_when_full() -> Result<()> {
         &ids[1],
         &(0..32).map(|i| format!("tag{i}")).collect::<Vec<_>>(),
     )?;
-    assert!(db.tag_view(&ids, "Must roll back").is_err());
+    assert!(db.edit_games(&[tag(&ids, "Must roll back")]).is_err());
     assert!(
         db.library()?
             .iter()
             .all(|g| !g.tags.iter().any(|t| t == "Must roll back"))
     );
+    Ok(())
+}
+fn change(games: &[String], edit: Edit) -> Change {
+    Change {
+        games: games.to_vec(),
+        edit,
+    }
+}
+fn tag(games: &[String], tag: &str) -> Change {
+    change(games, Edit::AddTag(tag.into()))
+}
+
+#[test]
+fn edits_of_many_games_are_taken_back_to_how_each_one_was() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut db = Database::open(&dir.path().join("edits.db"))?;
+    for (id, title) in [("10", "Alpha"), ("20", "Beta"), ("30", "Gamma")] {
+        apply(&mut db, &snapshot(Source::Steam, id, title, false))?;
+    }
+    let ids: Vec<_> = db.library()?.iter().map(|g| g.id.clone()).collect();
+    assert_eq!(ids.len(), 3);
+    db.edit_games(&[
+        change(&ids[..1], Edit::Status(Some(Status::Playing))),
+        change(&ids[..1], Edit::Notes("Left at the lighthouse".into())),
+        change(&ids[1..2], Edit::Rating(Some(7))),
+        change(&ids[2..], Edit::Favorite(true)),
+        tag(&ids[..2], "Co-op"),
+    ])?;
+    let before = decisions(&db)?;
+
+    let edits = [
+        Edit::Status(Some(Status::Completed)),
+        Edit::Notes("Done".into()),
+        Edit::Rating(Some(9)),
+        Edit::Favorite(true),
+        Edit::AddTag("Co-op".into()),
+        Edit::AddTag("2026".into()),
+        Edit::Hidden(true),
+    ];
+    let mut gone = ids.clone();
+    gone.push("not in the library".into());
+    let changes: Vec<_> = edits.map(|edit| change(&gone, edit)).to_vec();
+    let back = db.edit_games(&changes)?;
+    assert!(db.library()?.is_empty(), "all of them are hidden");
+    // The game that was a favorite before is not part of what is taken back.
+    let favorites = back.iter().find(|c| c.edit == Edit::Favorite(false));
+    assert_eq!(favorites.map(|c| c.games.len()), Some(2));
+
+    let again = db.edit_games(&back)?;
+    assert_eq!(decisions(&db)?, before);
+    // Taking that back does everything once more, and nothing is left to change.
+    db.edit_games(&again)?;
+    assert!(db.library()?.is_empty());
+    assert!(db.edit_games(&changes)?.is_empty());
+
+    // One edit that cannot be made leaves the others out too.
+    db.edit_games(&back)?;
+    let bad = change(&ids, Edit::Rating(Some(11)));
+    let good = change(&ids, Edit::Status(None));
+    assert!(db.edit_games(&[good, bad]).is_err());
+    assert_eq!(decisions(&db)?, before);
+    Ok(())
+}
+
+type Decisions = (Option<Status>, String, Option<u8>, bool, Vec<String>);
+fn decisions(db: &Database) -> Result<Vec<Decisions>> {
+    Ok(db
+        .library()?
+        .into_iter()
+        .map(|g| (g.status, g.notes.clone(), g.rating(), g.favorite, g.tags))
+        .collect())
+}
+
+#[test]
+fn status_and_notes_survive_export_and_merging() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut db = Database::open(&dir.path().join("notes.db"))?;
+    apply(&mut db, &snapshot(Source::Steam, "10", "First", true))?;
+    apply(&mut db, &snapshot(Source::Gog, "20", "Second", true))?;
+    let ids: Vec<_> = db.library()?.iter().map(|g| g.id.clone()).collect();
+    db.edit_games(&[
+        change(&ids[..1], Edit::Notes("From Steam".into())),
+        change(&ids[1..], Edit::Notes("From GOG".into())),
+        change(&ids[1..], Edit::Status(Some(Status::Dropped))),
+    ])?;
+    let export = dir.path().join("notes.json");
+    db.export_json(&export)?;
+    let mut restored = Database::open(&dir.path().join("restored.db"))?;
+    restored.import_json(&export)?;
+    assert_eq!(decisions(&restored)?, decisions(&db)?);
+
+    db.merge(&ids[0], &ids[1])?;
+    let games = db.library()?;
+    assert_eq!(games.len(), 1);
+    assert_eq!(games[0].notes, "From Steam\n\nFrom GOG");
+    assert_eq!(games[0].status, Some(Status::Dropped));
     Ok(())
 }
 fn snapshot(source: Source, id: &str, title: &str, complete: bool) -> Snapshot {
@@ -340,7 +437,7 @@ fn metadata_locks_and_hidden_state_survive_refresh() -> Result<()> {
         Some(&dir.path().join("chosen"))
     );
     db.enqueue(&id, "steamgriddb")?;
-    db.hide_game(&id)?;
+    db.edit_games(&[change(std::slice::from_ref(&id), Edit::Hidden(true))])?;
     assert!(db.library()?.is_empty());
     assert_eq!(db.jobs()?[0].state, "cancelled");
     apply(
@@ -379,5 +476,173 @@ fn invalid_details_and_hostile_json_roll_back() -> Result<()> {
     drop(corrupt);
     assert!(Database::validate_backup(&backup).is_err());
     assert_eq!(db.library()?.len(), 1);
+    Ok(())
+}
+
+/// Everything stored about the games, in a form that can be compared.
+fn whole(db: &Database) -> Result<Vec<serde_json::Value>> {
+    let mut games = db.library()?;
+    games.sort_by(|a, b| a.id.cmp(&b.id));
+    for game in &mut games {
+        game.records.sort_by(|a, b| a.id.cmp(&b.id));
+        game.profiles.sort_by(|a, b| a.id.cmp(&b.id));
+    }
+    Ok(games
+        .iter()
+        .map(serde_json::to_value)
+        .collect::<Result<_, _>>()?)
+}
+
+#[test]
+fn every_edit_of_the_dialog_is_taken_back_and_done_again() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut db = Database::open(&dir.path().join("dialog.db"))?;
+    apply(&mut db, &snapshot(Source::Steam, "10", "Alpha", false))?;
+    apply(&mut db, &snapshot(Source::Gog, "20", "Beta", false))?;
+    let games = db.library()?;
+    let id = |title: &str| {
+        (games.iter().find(|g| g.title == title))
+            .map(|g| g.id.clone())
+            .context(title.to_owned())
+    };
+    let (alpha, beta) = (id("Alpha")?, id("Beta")?);
+    let picture = |name: &str| -> Result<Picture> {
+        let path = dir.path().join(name);
+        std::fs::write(&path, "picture")?;
+        let path = path.to_string_lossy().into_owned();
+        Ok(Picture {
+            provider: "custom".into(),
+            thumbnail: path.clone(),
+            source_url: path.clone(),
+            path,
+        })
+    };
+    let one = |edit| change(std::slice::from_ref(&alpha), edit);
+    let time = |hours: i64| CompletionTime {
+        style: CompletionStyle::MainStory,
+        seconds: hours * 3600,
+        source: "manual".into(),
+        source_url: None,
+        confidence: "manual".into(),
+        provided_by: "user".into(),
+        updated_at: 1,
+    };
+    let completion = |time| Edit::Completion {
+        style: CompletionStyle::MainStory,
+        time,
+    };
+    let field = |field: &str, value: Option<&str>| Edit::Field {
+        field: field.into(),
+        value: value.map(Into::into),
+    };
+    let art = |picture, locked| Edit::Artwork {
+        kind: ArtworkKind::Grid,
+        picture,
+        locked,
+    };
+    db.edit_games(&[
+        one(Edit::Tags(vec!["Old".into(), "Co-op".into()])),
+        one(Edit::Notes("Mine".into())),
+        one(completion(Some(time(5)))),
+        one(art(Some(picture("old.png")?), true)),
+        change(std::slice::from_ref(&beta), Edit::Notes("Yours".into())),
+        change(std::slice::from_ref(&beta), Edit::Favorite(true)),
+        change(
+            std::slice::from_ref(&beta),
+            Edit::Tags(vec!["Co-op".into(), "Beta".into()]),
+        ),
+        change(
+            std::slice::from_ref(&beta),
+            field("genres", Some("Adventure")),
+        ),
+    ])?;
+    let session = db.start_session(&beta, None, true)?;
+    db.end_session(&session, Some(600), 0)?;
+    let catalog = games
+        .iter()
+        .find(|g| g.id == beta)
+        .and_then(|g| g.records.first())
+        .context("Beta has a copy")?
+        .id
+        .clone();
+    let profile = UserProfile {
+        id: "mine".into(),
+        label: "Mine".into(),
+        target: LaunchTarget::Steam { app_id: 10 },
+    };
+
+    let steps: Vec<Vec<Change>> = vec![
+        vec![
+            one(field("title", Some("Omega"))),
+            one(field("description", Some("About it"))),
+            one(Edit::Tags(vec!["New".into()])),
+        ],
+        vec![one(field("genres", Some("Puzzle")))],
+        vec![one(completion(Some(time(9))))],
+        vec![one(completion(None))],
+        vec![one(Edit::UnlockArtwork(ArtworkKind::Grid))],
+        vec![one(art(Some(picture("new.png")?), true))],
+        vec![
+            one(Edit::AddProfile(profile)),
+            one(Edit::Prefer(Some("mine".into()))),
+        ],
+        vec![one(Edit::Merge(beta.clone()))],
+        vec![one(Edit::Split(catalog))],
+        vec![one(field("title", None))],
+    ];
+    let mut states = vec![whole(&db)?];
+    let mut undo = Vec::new();
+    for step in &steps {
+        undo.push(db.edit_games(step)?);
+        let now = whole(&db)?;
+        assert_ne!(states.last(), Some(&now), "{step:?} changes something");
+        states.push(now);
+    }
+    let played: i64 = db.library()?.iter().map(|g| g.observed_seconds).sum();
+    assert_eq!(played, 600);
+    // Back to the start one by one, then forward again, then back once more.
+    for _ in 0..2 {
+        let mut redo = Vec::new();
+        for (step, before) in undo.iter().zip(&states).rev() {
+            redo.push(db.edit_games(step)?);
+            assert_eq!(&whole(&db)?, before, "after {step:?}");
+        }
+        undo.clear();
+        for (step, after) in redo.iter().rev().zip(&states[1..]) {
+            undo.push(db.edit_games(step)?);
+            assert_eq!(&whole(&db)?, after, "after {step:?}");
+        }
+    }
+    // A picture whose file is gone is not put back.
+    std::fs::remove_file(dir.path().join("old.png"))?;
+    assert!(db.edit_games(&undo[5]).is_err());
+    Ok(())
+}
+
+#[test]
+fn played_time_is_put_on_the_days_it_was_played() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut db = Database::open(&dir.path().join("days.db"))?;
+    apply(&mut db, &snapshot(Source::Steam, "10", "Played", true))?;
+    let game = db.library()?.remove(0);
+    let session = db.start_session(&game.id, None, true)?;
+    db.end_session(&session, Some(1_800), 0)?;
+    let missed = db.start_session(&game.id, None, true)?;
+    db.session_not_observed(&missed)?;
+
+    // It may have become a new day in between, or do so while the session lasts.
+    let today = db.today()?;
+    let activity = db.activity(today - 6, today + 1)?;
+    assert!(activity.today >= today);
+    assert_eq!(activity.seconds(today - 1..=today + 1), 1_800);
+    assert_eq!(activity.sessions.len(), 1);
+    assert_eq!(activity.sessions[0].game, game.id);
+    assert!(db.activity(today - 30, today - 10)?.days.is_empty());
+
+    db.edit_games(&[Change {
+        games: vec![game.id.clone()],
+        edit: Edit::Hidden(true),
+    }])?;
+    assert!(db.activity(today - 6, today + 1)?.days.is_empty());
     Ok(())
 }

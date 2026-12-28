@@ -1,5 +1,6 @@
 //! Home stage: one game in the spotlight, shelves underneath, then the whole library.
 
+use crate::ui::reach::Reach;
 use crate::{
     ui::{
         BohcaApp,
@@ -18,7 +19,7 @@ use bohca_core::t;
 use bohca_core::{ArtworkKind, Game, Preset, ThemePalette};
 use gpui::{
     Animation, AnimationExt, AnyElement, Context, FontWeight, ListState, ObjectFit, RenderImage,
-    SharedString, Window, div, ease_out_quint, img, linear_color_stop, linear_gradient, list,
+    Role, SharedString, Window, div, ease_out_quint, img, linear_color_stop, linear_gradient, list,
     prelude::*, px,
 };
 use std::{sync::Arc, time::Duration};
@@ -336,6 +337,11 @@ impl BohcaApp {
                 ),
             )
             .child(
+                btn_on_art("stage-suggest", "", Icon::Dice, light)
+                    .named(t!("suggest.what_should_i_play"))
+                    .on_click(cx.listener(|this, _, _, cx| this.open_suggestions(cx))),
+            )
+            .child(
                 btn_on_art(
                     "stage-favorite",
                     "",
@@ -346,8 +352,10 @@ impl BohcaApp {
                     },
                     if favorite { theme.heart_pink } else { light },
                 )
+                .named(t!("common.favorite"))
+                .aria_selected(favorite)
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.toggle_favorite(&fav_id, favorite);
+                    this.toggle_favorite(&fav_id, favorite, cx);
                     cx.notify();
                 })),
             );
@@ -406,6 +414,7 @@ impl BohcaApp {
         let ink = theme.accent_text;
         let heading = div()
             .id(("shelf-open", slot))
+            .reach(Role::Button, shelf.title)
             .group(format!("shelf-{slot}"))
             .flex()
             .flex_row()
@@ -426,6 +435,7 @@ impl BohcaApp {
                 .gap(SPACE_2)
                 .child(
                     btn_icon(("shelf-prev", slot), theme, Icon::Back, 32.0, false)
+                        .named(t!("reach.earlier_games"))
                         .when(page == 0, |d| d.opacity(0.35))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.shelf_pages.insert(slot, page.saturating_sub(1));
@@ -434,6 +444,7 @@ impl BohcaApp {
                 )
                 .child(
                     btn_icon(("shelf-next", slot), theme, Icon::Forward, 32.0, false)
+                        .named(t!("reach.more_games"))
                         .when(page + 1 >= pages, |d| d.opacity(0.35))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.shelf_pages.insert(slot, (page + 1).min(pages - 1));
@@ -538,6 +549,7 @@ impl BohcaApp {
                             .on_click(cx.listener(|this, _, _, cx| this.open_setup(cx))),
                         )
                     })
+                    .child(self.suggest_button(theme, cx))
                     .child(
                         btn_standard(
                             "home-add",

@@ -2,6 +2,7 @@ pub mod text_input;
 
 use crate::ui::{
     assets::{Icon, provider_logo_path},
+    reach::Reach,
     theme::{
         RADIUS_CONTROL, RADIUS_MD, RADIUS_PILL, RADIUS_SM, RADIUS_SURFACE, SPACE_2, SPACE_3,
         SPACE_4, SPACE_5, TEXT_BASE, TEXT_LG, TEXT_MD, TEXT_SM, ThemeTokens, font_family, rgba_u8,
@@ -10,8 +11,8 @@ use crate::ui::{
 use bohca_core::Source;
 use gpui::{
     Animation, AnimationExt, AnyElement, AnyView, App, Context, Div, ElementId, FontWeight, Hsla,
-    ObjectFit, Render, SharedString, Stateful, Svg, Transformation, Window, div, img, percentage,
-    prelude::*, px, relative, svg,
+    ObjectFit, Render, Role, SharedString, Stateful, Svg, Toggled, Transformation, Window, div,
+    img, percentage, prelude::*, px, relative, svg,
 };
 use std::time::Duration;
 
@@ -122,6 +123,7 @@ pub fn surface_card(theme: &ThemeTokens) -> Div {
         .flex()
         .flex_col()
         .bg(theme.faint_bg)
+        .when(theme.contrast, |d| d.border_1().border_color(theme.border))
         .rounded(RADIUS_SURFACE)
         .p(SPACE_5)
 }
@@ -161,9 +163,15 @@ pub fn section_group(
     )
 }
 
-fn button_base(id: impl Into<ElementId>, height: f32, pad: f32) -> Stateful<Div> {
+fn button_base(
+    id: impl Into<ElementId>,
+    label: &SharedString,
+    height: f32,
+    pad: f32,
+) -> Stateful<Div> {
     div()
         .id(id)
+        .reach(Role::Button, label.clone())
         .flex()
         .flex_row()
         .items_center()
@@ -188,7 +196,7 @@ fn primary(
         theme.accent_active,
         theme.accent_contrast,
     );
-    button_base(id, height, (height * 0.5).round())
+    button_base(id, &label, height, (height * 0.5).round())
         .gap(SPACE_2)
         .bg(theme.accent)
         .text_color(ink)
@@ -249,7 +257,7 @@ fn neutral(
         theme.glass_hover
     };
     let active_bg = theme.widget_active_bg;
-    button_base(id, height, if height >= 34.0 { 15.0 } else { 12.0 })
+    button_base(id, &label, height, if height >= 34.0 { 15.0 } else { 12.0 })
         .gap(px(6.0))
         .bg(if selected {
             theme.selection_bg
@@ -261,6 +269,14 @@ fn neutral(
         .font_weight(FontWeight::MEDIUM)
         .hover(move |s| s.bg(hover_bg))
         .active(move |s| s.bg(active_bg))
+        .when(theme.contrast, |d| {
+            d.border_1().border_color(if selected {
+                theme.accent_text
+            } else {
+                theme.border
+            })
+        })
+        .aria_selected(selected)
         .when_some(icon, |d, icon| d.child(icon_svg(icon, 14.0, fg)))
         .child(label)
 }
@@ -292,13 +308,14 @@ pub fn btn_danger(
 ) -> Stateful<Div> {
     let fg = theme.error_text;
     let hover_bg = fg.opacity(0.24);
-    button_base(id, 34.0, 15.0)
+    let label = label.into();
+    button_base(id, &label, 34.0, 15.0)
         .bg(theme.error_bg)
         .text_color(fg)
         .text_size(TEXT_BASE)
         .font_weight(FontWeight::MEDIUM)
         .hover(move |s| s.bg(hover_bg))
-        .child(label.into())
+        .child(label)
 }
 
 /// Round icon-only button.
@@ -320,6 +337,8 @@ pub fn btn_icon(
     let active_bg = theme.widget_active_bg;
     div()
         .id(id)
+        .reach(Role::Button, "")
+        .when(theme.contrast, |d| d.border_1().border_color(theme.border))
         .flex()
         .items_center()
         .justify_center()
@@ -348,6 +367,7 @@ pub fn btn_on_art(
     let icon_only = label.is_empty();
     div()
         .id(id)
+        .reach(Role::Button, label.clone())
         .flex()
         .flex_row()
         .items_center()
@@ -399,6 +419,8 @@ pub fn segment(
     };
     div()
         .id(id)
+        .reach(Role::RadioButton, label.clone())
+        .aria_selected(selected)
         .flex()
         .flex_row()
         .items_center()
@@ -427,8 +449,15 @@ pub fn checkbox(
     checked: bool,
 ) -> Stateful<Div> {
     let hover_bg = theme.glass;
+    let label = label.into();
     div()
         .id(id)
+        .reach(Role::Switch, label.clone())
+        .aria_toggled(if checked {
+            Toggled::True
+        } else {
+            Toggled::False
+        })
         .flex()
         .flex_row()
         .items_center()
@@ -464,7 +493,7 @@ pub fn checkbox(
                 .min_w_0()
                 .text_size(TEXT_BASE)
                 .text_color(theme.text)
-                .child(label.into()),
+                .child(label),
         )
 }
 
@@ -474,8 +503,11 @@ pub fn accordion_header(
     title: impl Into<SharedString>,
     open: bool,
 ) -> Stateful<Div> {
+    let title = title.into();
     div()
         .id(id)
+        .reach(Role::Button, title.clone())
+        .aria_expanded(open)
         .flex()
         .flex_row()
         .items_center()
@@ -490,7 +522,7 @@ pub fn accordion_header(
                 .text_size(TEXT_LG)
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme.text)
-                .child(title.into()),
+                .child(title),
         )
         .child(icon_svg(
             if open {

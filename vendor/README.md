@@ -15,6 +15,9 @@ carry a comment that starts with `BOHCA:`.
 - **Hidden windows let go of artwork.** GPUI frees images one frame after they were last
   drawn, but a hidden window gets no more frames. `start_hidden_frames` in `events.rs` draws
   three of them and then trims the renderer.
+- **Interface size.** GPUI only knows the scaling of the monitor. `set_interface_scale` in
+  `gpui_platform_windows.rs` multiplies it, and `apply_interface_scale` in `events.rs` lays
+  the window out again. BOHCA's setting for larger text and controls uses it.
 
 ## gpui_renderer_d3d11
 

@@ -1,11 +1,12 @@
 //! Smart collections: the dialog that writes their rules, and opening them.
 
+use crate::ui::reach::Reach;
 use crate::ui::{
     BohcaApp,
     assets::Icon,
     components::{
         btn_compact, btn_danger, btn_icon, btn_primary_md, icon_svg, modal_backdrop, segment,
-        segmented, surface_elevated, tip,
+        segmented, surface_elevated,
     },
     state::{InstallFilter, LibraryFilters, Surface, unix_now},
     theme::{
@@ -17,6 +18,7 @@ use crate::worker::Command;
 use bohca_core::{
     Preset, Source,
     collections::{Rule, SmartCollection},
+    edits::Status,
     t,
 };
 use gpui::{
@@ -58,6 +60,12 @@ fn rules_of(preset: Preset, filters: &LibraryFilters) -> Vec<Rule> {
         Preset::Recent => vec![Rule::Played { is: true }],
         Preset::Favorites => vec![Rule::Favorite { is: true }],
         Preset::ReadyToPlay => vec![Rule::Installed { is: true }, Rule::Played { is: false }],
+        Preset::Playing | Preset::Backlog | Preset::Completed | Preset::Dropped => {
+            vec![Rule::Status {
+                status: preset.status(),
+                is: true,
+            }]
+        }
         Preset::QuickBites => vec![Rule::TimeToBeat {
             over: false,
             hours: 5,
@@ -118,6 +126,7 @@ fn rule_name(rule: &Rule) -> &'static str {
         Rule::Store { .. } => t!("library.store"),
         Rule::Tag { .. } => t!("library.tag"),
         Rule::Genre { .. } => t!("smart.genre"),
+        Rule::Status { .. } => t!("common.status"),
         Rule::Installed { .. } => t!("smart.installation"),
         Rule::Favorite { .. } => t!("smart.favorite"),
         Rule::Played { .. } => t!("smart.played"),
@@ -132,7 +141,7 @@ fn rule_name(rule: &Rule) -> &'static str {
 /// The two sides of a rule, and which one is chosen.
 fn sides(rule: &Rule) -> Option<(&'static str, &'static str, bool)> {
     Some(match rule {
-        Rule::Store { is, .. } | Rule::Genre { is, .. } => {
+        Rule::Store { is, .. } | Rule::Genre { is, .. } | Rule::Status { is, .. } => {
             (t!("smart.is"), t!("smart.is_not"), *is)
         }
         Rule::Tag { is, .. } => (t!("smart.has"), t!("smart.has_not"), *is),
@@ -152,6 +161,7 @@ fn set_side(rule: &mut Rule, first: bool) {
         Rule::Store { is, .. }
         | Rule::Tag { is, .. }
         | Rule::Genre { is, .. }
+        | Rule::Status { is, .. }
         | Rule::Installed { is }
         | Rule::Favorite { is }
         | Rule::Played { is } => *is = first,
@@ -199,10 +209,15 @@ fn stepped(steps: &[u32], now: u32, up: bool) -> u32 {
     next.copied().unwrap_or(now)
 }
 
+fn status_name(status: Option<Status>) -> &'static str {
+    status.map_or_else(|| t!("edits.no_status_choice"), Status::label)
+}
+
 /// What a rule needs chosen from a list, if anything.
 fn choice(rule: &Rule) -> Option<String> {
     match rule {
         Rule::Store { store, .. } => Some(store.name().to_owned()),
+        Rule::Status { status, .. } => Some(status_name(*status).to_owned()),
         Rule::Tag { tag: name, .. } | Rule::Genre { genre: name, .. } => Some(if name.is_empty() {
             t!("smart.choose").to_owned()
         } else {
@@ -431,6 +446,10 @@ impl BohcaApp {
                 store: first_store.unwrap_or(Source::Steam),
                 is: true,
             },
+            Rule::Status {
+                status: Some(Status::Backlog),
+                is: true,
+            },
             Rule::Installed { is: true },
             Rule::Played { is: false },
             Rule::Playtime {
@@ -607,7 +626,7 @@ impl BohcaApp {
                     )
                     .child(
                         btn_icon("smart-close", theme, Icon::Close, 30.0, false)
-                            .tooltip(tip(t!("common.cancel")))
+                            .named(t!("common.cancel"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.close_smart(cx);
                             })),
@@ -750,7 +769,7 @@ impl BohcaApp {
         }
         line = line.child(div().flex_1()).child(
             btn_icon(("smart-remove", index), theme, Icon::Close, 26.0, false)
-                .tooltip(tip(t!("smart.remove_rule")))
+                .named(t!("smart.remove_rule"))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.change_smart(
                         |e| {
@@ -808,6 +827,16 @@ impl BohcaApp {
                         is: *is,
                     };
                     (option.name().to_owned(), option == *store, rule)
+                })
+                .collect(),
+            Rule::Status { status, is } => (Status::ALL.into_iter().map(Some))
+                .chain([None])
+                .map(|option| {
+                    let rule = Rule::Status {
+                        status: option,
+                        is: *is,
+                    };
+                    (status_name(option).to_owned(), option == *status, rule)
                 })
                 .collect(),
             Rule::Tag { tag, is } => (self.known_tags.iter())

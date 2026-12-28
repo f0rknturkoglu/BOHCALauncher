@@ -12,6 +12,7 @@ use std::{
 };
 pub mod activity;
 pub mod autostart;
+pub mod captures;
 pub mod game_watcher;
 pub mod gamepad;
 pub mod launch_screen;
@@ -399,6 +400,12 @@ pub fn remove_secret(_: &str) -> Result<()> {
 pub struct SystemThemeInfo {
     pub dark_mode: bool,
     pub accent_rgb: Option<[u8; 3]>,
+    /// A contrast theme is on.
+    pub high_contrast: bool,
+    /// "Animation effects" are off.
+    pub reduce_motion: bool,
+    /// "Text size" in percent, 100 to 225.
+    pub text_percent: u32,
 }
 
 #[cfg(windows)]
@@ -420,10 +427,63 @@ pub fn query_system_theme() -> SystemThemeInfo {
             let b = (val & 0xFF) as u8;
             [r, g, b]
         });
+    let text_percent = hkcu
+        .open_subkey("Software\\Microsoft\\Accessibility")
+        .and_then(|key| key.get_value::<u32, _>("TextScaleFactor"))
+        .unwrap_or(100)
+        .clamp(100, 225);
     SystemThemeInfo {
         dark_mode,
         accent_rgb,
+        high_contrast: contrast_theme_on(),
+        reduce_motion: animations_off(),
+        text_percent,
     }
+}
+
+#[cfg(windows)]
+fn contrast_theme_on() -> bool {
+    use windows::Win32::UI::{
+        Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW},
+        WindowsAndMessaging::{
+            SPI_GETHIGHCONTRAST, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
+        },
+    };
+    let size = size_of::<HIGHCONTRASTW>() as u32;
+    let mut info = HIGHCONTRASTW {
+        cbSize: size,
+        ..Default::default()
+    };
+    // SAFETY: Windows writes one HIGHCONTRASTW, whose size it is told, into `info`.
+    unsafe {
+        SystemParametersInfoW(
+            SPI_GETHIGHCONTRAST,
+            size,
+            Some((&raw mut info).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    }
+    .is_ok()
+        && info.dwFlags.contains(HCF_HIGHCONTRASTON)
+}
+
+#[cfg(windows)]
+fn animations_off() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
+    };
+    let mut on: i32 = 1;
+    // SAFETY: Windows writes one BOOL, which is an i32, into `on`.
+    unsafe {
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            Some((&raw mut on).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    }
+    .is_ok()
+        && on == 0
 }
 
 #[cfg(not(windows))]
@@ -431,6 +491,9 @@ pub fn query_system_theme() -> SystemThemeInfo {
     SystemThemeInfo {
         dark_mode: true,
         accent_rgb: None,
+        high_contrast: false,
+        reduce_motion: false,
+        text_percent: 100,
     }
 }
 

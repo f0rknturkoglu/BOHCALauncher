@@ -265,7 +265,10 @@ mod tests {
             assets: vec![],
             metadata: Default::default(),
             metadata_locked: vec![],
+            status: None,
+            notes: String::new(),
             completion_times: vec![],
+            achievements: None,
         }
     }
     fn options() -> Options {

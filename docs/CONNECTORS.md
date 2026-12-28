@@ -408,3 +408,25 @@ authorization from transient availability. Sources, Notifications and Settings
 share retry/reconnect/key-replacement actions. General settings can disable
 startup/15-minute checks; offline mode performs no probes. See
 [metadata and connection health](METADATA-AND-CONNECTION-HEALTH.md).
+
+## Achievements — 2026-12-28
+
+| Source | Read from | Notes |
+| --- | --- | --- |
+| Steam | `appcache/stats/UserGameStatsSchema_<app>.bin` and `UserGameStats_<account>_<app>.bin` | Read-only, no key. Only games that were started on this PC. The account is the SteamID set in BOHCA, otherwise the one that signed in last |
+| Steam, online | `ISteamUserStats` on `api.steampowered.com` | Shares of players without a key, with only the number of the game. The person's own list for other games needs the Web API key and the SteamID, which are sent to Steam alone |
+| GOG, Epic, EA | `galaxy-2.0.db` of GOG Galaxy | Opened read-only. Only for accounts the person connected in Galaxy |
+
+Files are looked at on start, every five minutes, and after a game closes, and are only read
+when they changed. Online questions go out one at a time, and not while offline, paused or
+with automatic metadata turned off.
+
+Not covered: Xbox (the achievements service should accept the existing sign-in, but this
+was not tried; Galaxy numbers Xbox games differently), Epic without Galaxy (its service is
+meant for Epic's own launcher), and Ubisoft Connect (Galaxy uses other numbers).
+
+## Screenshots and clips — 2026-12-28
+
+Read from `userdata/<account>/760/remote/<app>/screenshots` in the Steam folder and from the
+captures folder that Windows has set for the Game Bar. Files are listed and drawn, never
+changed. Small pictures come from Windows' own thumbnails.

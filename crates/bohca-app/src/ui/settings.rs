@@ -1,4 +1,5 @@
 use crate::ui::names::{job_line, job_message, provider_name, state_name};
+use crate::ui::reach::Reach;
 use crate::{
     ui::{
         BohcaApp,
@@ -18,14 +19,15 @@ use crate::{
     worker::Command,
 };
 use bohca_core::{
-    GameAmbienceMode, SavedFilter, Source, ThemeMode, ThemePalette, TrailerAutoplayMode,
+    Assist, GameAmbienceMode, InterfaceSize, SavedFilter, Settings, Source, ThemeMode,
+    ThemePalette, TrailerAutoplayMode,
 };
 use bohca_core::{
     i18n::{LanguageChoice, text},
     t,
 };
 use gpui::{
-    ClipboardItem, Context, FontWeight, SharedString, Window, WindowAppearance, div, img,
+    ClipboardItem, Context, FontWeight, Role, SharedString, Window, WindowAppearance, div, img,
     prelude::*, px,
 };
 use std::{collections::HashMap, path::PathBuf};
@@ -102,6 +104,7 @@ impl BohcaApp {
             let hover_bg = theme.glass;
             let mut item = div()
                 .id(("settings-tab", idx))
+                .reach(Role::Tab, label)
                 .flex()
                 .flex_row()
                 .items_center()
@@ -893,6 +896,12 @@ impl BohcaApp {
         col
     }
 
+    fn keep_assists(&mut self, cx: &mut Context<Self>) {
+        self.assists_due = true;
+        self.send(Command::Settings(self.settings.clone()));
+        cx.notify();
+    }
+
     fn render_settings_general(&self, theme: &ThemeTokens, cx: &mut Context<Self>) -> gpui::Div {
         let mut mode_row = div().flex().flex_row().flex_wrap().gap(SPACE_2);
         for mode in ThemeMode::ALL {
@@ -938,6 +947,7 @@ impl BohcaApp {
             palette_grid = palette_grid.child(
                 div()
                     .id(SharedString::from(format!("palette-{}", palette.label())))
+                    .reach(Role::RadioButton, palette.label())
                     .flex()
                     .flex_row()
                     .items_center()
@@ -1162,6 +1172,105 @@ impl BohcaApp {
                 cx.notify();
             })),
         );
+
+        let mut sizes = div().flex().flex_row().flex_wrap().gap(SPACE_2);
+        for size in InterfaceSize::ALL {
+            let label: SharedString = match size {
+                InterfaceSize::System => t!("core.same_as_windows").into(),
+                _ => t!("settings.percent", percent = size.percent(100)).into(),
+            };
+            sizes = sizes.child(
+                btn_standard(
+                    ("interface-size", size as usize),
+                    theme,
+                    label,
+                    None,
+                    self.settings.interface_size == size,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.settings.interface_size = size;
+                    this.keep_assists(cx);
+                })),
+            );
+        }
+        let assist = |id: &'static str,
+                      chosen: Assist,
+                      set: fn(&mut Settings, Assist),
+                      cx: &mut Context<Self>| {
+            let mut row = div().flex().flex_row().flex_wrap().gap(SPACE_2);
+            for choice in Assist::ALL {
+                row = row.child(
+                    btn_standard(
+                        (id, choice as usize),
+                        theme,
+                        choice.label(),
+                        None,
+                        chosen == choice,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        set(&mut this.settings, choice);
+                        this.keep_assists(cx);
+                    })),
+                );
+            }
+            row
+        };
+        let choice = |title: &'static str, note: &'static str, row: gpui::Div| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.0))
+                        .child(
+                            div()
+                                .text_size(px(13.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme.text)
+                                .child(title),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(12.0))
+                                .text_color(theme.text_muted)
+                                .child(note),
+                        ),
+                )
+                .child(row)
+        };
+        let accessibility = section_group(
+            theme,
+            t!("settings.accessibility"),
+            t!("settings.accessibility_note"),
+        )
+        .child(choice(
+            t!("settings.interface_size"),
+            t!("settings.interface_size_note"),
+            sizes,
+        ))
+        .child(choice(
+            t!("settings.high_contrast"),
+            t!("settings.high_contrast_note"),
+            assist(
+                "high-contrast",
+                self.settings.high_contrast,
+                |settings, choice| settings.high_contrast = choice,
+                cx,
+            ),
+        ))
+        .child(choice(
+            t!("settings.reduce_motion"),
+            t!("settings.reduce_motion_note"),
+            assist(
+                "reduce-motion",
+                self.settings.reduce_motion,
+                |settings, choice| settings.reduce_motion = choice,
+                cx,
+            ),
+        ));
 
         let connectivity = section_group(
             theme,
@@ -1414,6 +1523,7 @@ impl BohcaApp {
             .gap(SPACE_4)
             .child(language)
             .child(appearance)
+            .child(accessibility)
             .child(connectivity)
             .child(self.render_update_settings(theme, cx))
             .child(care)
@@ -2192,6 +2302,7 @@ impl BohcaApp {
                             .child(
                                 div()
                                     .id(("job-game", job_id as usize))
+                                    .reach(Role::Button, t!("common.open_game_page"))
                                     .flex()
                                     .flex_col()
                                     .flex_1()

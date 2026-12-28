@@ -1,9 +1,11 @@
 use crate::worker::LibraryData;
+pub use bohca_core::listing::SortBy;
 use bohca_core::t;
 use bohca_core::{
     ArtworkCandidate, ArtworkKind, CatalogRecord, CompletionStyle, ConnectionHealth,
     ConnectionStatus, Game, LaunchAvailability, Preset, Source,
     collections::SmartCollection,
+    edits::Status,
     search::{Search, SearchKey},
 };
 use bohca_metadata::{ProviderMatch, hltb::HltbMatch};
@@ -21,15 +23,19 @@ pub enum Surface {
     Sources,
     Health,
     Stats,
+    Achievements,
+    Gallery,
     Settings,
 }
 
 impl Surface {
     /// The pages in the rail, each with the name of its text.
-    pub fn nav_items() -> [(Surface, &'static str); 5] {
+    pub fn nav_items() -> [(Surface, &'static str); 7] {
         [
             (Surface::Home, "common.home"),
             (Surface::Library, "common.library"),
+            (Surface::Achievements, "achievements.achievements"),
+            (Surface::Gallery, "gallery.gallery"),
             (Surface::Stats, "common.stats"),
             (Surface::Sources, "common.connections"),
             (Surface::Health, "common.health"),
@@ -146,36 +152,6 @@ pub fn source_install_matches(
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum SortBy {
-    #[default]
-    Title,
-    RecentlyPlayed,
-    MostPlayed,
-    HighestRated,
-    ShortestHltb,
-}
-
-impl SortBy {
-    pub const ALL: [Self; 5] = [
-        Self::Title,
-        Self::RecentlyPlayed,
-        Self::MostPlayed,
-        Self::HighestRated,
-        Self::ShortestHltb,
-    ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Title => t!("common.title"),
-            Self::RecentlyPlayed => t!("common.last_played"),
-            Self::MostPlayed => t!("state.most_played"),
-            Self::HighestRated => t!("state.top_rated"),
-            Self::ShortestHltb => t!("state.shortest_first"),
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum CardDensity {
     Compact,
     #[default]
@@ -210,6 +186,12 @@ pub struct CardMeta {
     pub installed: bool,
     pub installed_sources: Vec<Source>,
     pub favorite: bool,
+    pub status: Option<Status>,
+    pub rating: Option<u8>,
+    /// Seconds the main story takes.
+    pub length: Option<i64>,
+    pub released: Option<u16>,
+    pub genres: String,
     pub launchable: bool,
     pub playtime_minutes: i64,
     pub last_played: Option<i64>,
@@ -263,6 +245,11 @@ impl HomeFeed {
                 t!("state.ready_to_play"),
                 Preset::ReadyToPlay,
                 pick(&|g| Preset::ReadyToPlay.accepts(g)),
+            ),
+            (
+                Preset::Backlog.label(),
+                Preset::Backlog,
+                pick(&|g| Preset::Backlog.accepts(g)),
             ),
             (
                 t!("common.favorites"),
@@ -374,6 +361,10 @@ const fn preset_slot(p: Preset) -> usize {
         Preset::ReadyToPlay => 22,
         Preset::QuickBites => 23,
         Preset::EpicJourneys => 24,
+        Preset::Playing => 25,
+        Preset::Backlog => 26,
+        Preset::Completed => 27,
+        Preset::Dropped => 28,
     }
 }
 
@@ -383,7 +374,7 @@ pub struct LibrarySummary {
     pub failed_jobs: usize,
     pub source_busy: bool,
     pub connection_alerts: usize,
-    pub preset_counts: [usize; 25],
+    pub preset_counts: [usize; 29],
     pub tag_counts: HashMap<String, usize>,
     pub stats: StatsSnapshot,
 }
@@ -394,7 +385,7 @@ impl LibrarySummary {
         candidate_games: &HashSet<String>,
         connection_health: &HashMap<String, ConnectionHealth>,
     ) -> Self {
-        let mut preset_counts = [0usize; 25];
+        let mut preset_counts = [0usize; 29];
         let mut tag_counts: HashMap<String, usize> = HashMap::new();
         let mut store_map: BTreeMap<Source, (usize, usize)> = BTreeMap::new();
 
@@ -676,6 +667,11 @@ pub fn build_card_meta(data: &LibraryData) -> Vec<CardMeta> {
                 .map(|r| r.source)
                 .collect(),
             favorite: g.favorite,
+            status: g.status,
+            rating: g.rating(),
+            length: g.main_story_seconds(),
+            released: g.released().map(|(year, _, _)| year),
+            genres: g.genres().collect::<Vec<_>>().join(", "),
             launchable: g
                 .profiles
                 .iter()
@@ -727,6 +723,15 @@ pub fn game_main_hltb_secs(game: &Game) -> i64 {
     game.main_story_seconds().unwrap_or(i64::MAX)
 }
 
+/// "Recently played" starts with the last one unless another order was chosen.
+pub fn effective_sort(preset: Preset, by: SortBy, ascending: bool) -> (SortBy, bool) {
+    if preset == Preset::Recent && by == SortBy::Title && ascending {
+        (SortBy::LastPlayed, false)
+    } else {
+        (by, ascending)
+    }
+}
+
 pub fn compute_filtered_indices(data: &LibraryData, criteria: &FilterCriteria<'_>) -> FilterResult {
     let search = Search::new(criteria.query, criteria.search_keys.iter());
     let now = unix_now();
@@ -748,28 +753,13 @@ pub fn compute_filtered_indices(data: &LibraryData, criteria: &FilterCriteria<'_
         .map(|(i, _)| i)
         .collect();
 
-    let effective_sort = if criteria.preset == Preset::Recent && criteria.sort_by == SortBy::Title {
-        SortBy::RecentlyPlayed
-    } else {
-        criteria.sort_by
-    };
+    let (sort_by, ascending) =
+        effective_sort(criteria.preset, criteria.sort_by, criteria.sort_ascending);
 
     indices.sort_by(|&a, &b| {
         let ga = &data.games[a];
         let gb = &data.games[b];
-        let ord = match effective_sort {
-            SortBy::Title => ga.sort_title.cmp(&gb.sort_title),
-            SortBy::RecentlyPlayed => gb.last_played.cmp(&ga.last_played),
-            SortBy::MostPlayed => game_playtime(gb).cmp(&game_playtime(ga)),
-            SortBy::HighestRated => gb.rating().cmp(&ga.rating()),
-            SortBy::ShortestHltb => game_main_hltb_secs(ga).cmp(&game_main_hltb_secs(gb)),
-        };
-        let ordered = if criteria.sort_ascending != (effective_sort == SortBy::Title) {
-            ord.reverse()
-        } else {
-            ord
-        };
-        ordered.then_with(|| ga.sort_title.cmp(&gb.sort_title))
+        sort_by.compare(ascending, ga, gb)
     });
 
     let mut hidden_duplicate_ids = HashSet::new();
@@ -938,7 +928,10 @@ mod tests {
             artwork: None,
             metadata: BTreeMap::new(),
             metadata_locked: vec![],
+            status: None,
+            notes: String::new(),
             completion_times: vec![],
+            achievements: None,
         }
     }
 
@@ -1036,7 +1029,7 @@ mod tests {
                 query: "",
                 preset: Preset::All,
                 filters: &LibraryFilters::default(),
-                sort_by: SortBy::RecentlyPlayed,
+                sort_by: SortBy::LastPlayed,
                 sort_ascending: false,
                 hide_lower_priority_duplicates: false,
             },

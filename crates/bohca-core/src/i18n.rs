@@ -27,6 +27,13 @@ pub enum Language {
 impl Language {
     pub const ALL: [Self; 2] = [Self::English, Self::Turkish];
 
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::English => "en",
+            Self::Turkish => "tr",
+        }
+    }
+
     /// The language's name, as its own speakers write it.
     pub fn name(self) -> &'static str {
         match self {
@@ -323,7 +330,7 @@ mod tests {
     };
 
     /// Words that are the same in both languages.
-    const SAME: [&str; 2] = ["modals.logo", "core.kind_logo"];
+    const SAME: [&str; 3] = ["modals.logo", "core.kind_logo", "edits.status"];
 
     fn placeholders(text: &str) -> BTreeSet<&str> {
         text.split('{')

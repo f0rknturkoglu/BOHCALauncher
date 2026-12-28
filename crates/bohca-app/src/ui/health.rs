@@ -16,6 +16,7 @@ use crate::{
     worker::Command,
 };
 use bohca_core::Source;
+use bohca_core::edits::Edit;
 use bohca_core::{i18n::text, t};
 use gpui::{ClipboardItem, Context, FontWeight, SharedString, div, prelude::*, px};
 use std::collections::BTreeMap;
@@ -791,12 +792,9 @@ impl BohcaApp {
                                 .h(px(32.0))
                                 .on_click(cx.listener(
                                     move |this, _, _, cx| {
-                                        this.send(Command::Merge {
-                                            into: into_id.clone(),
-                                            other: other_id.clone(),
-                                        });
                                         this.identity_confirm = false;
-                                        cx.notify();
+                                        let merge = Edit::Merge(other_id.clone());
+                                        this.edit_game(&into_id, merge, cx);
                                     },
                                 )),
                             )

@@ -1,4 +1,5 @@
 use crate::ui::names::{field_name, job_message, provider_name, state_name};
+use crate::ui::reach::Reach;
 use crate::{
     ui::{
         BohcaApp,
@@ -8,15 +9,20 @@ use crate::{
             btn_compact, btn_danger, btn_primary_md, btn_standard, checkbox, modal_backdrop, pill,
             provider_mark, surface_elevated,
         },
+        state::unix_now,
         theme::{RADIUS_MD, RADIUS_SM, SPACE_1, SPACE_2, SPACE_3, ThemeTokens},
     },
     worker::Command,
 };
+use bohca_core::edits::Edit;
 use bohca_core::t;
-use bohca_core::{ArtworkCandidate, ArtworkKind, CompletionStyle, Game, LaunchTarget};
+use bohca_core::{
+    ArtworkCandidate, ArtworkKind, CompletionStyle, CompletionTime, Game, LaunchTarget,
+    METADATA_FIELDS,
+};
 use gpui::{
-    ClipboardItem, Context, FontWeight, MouseButton, ObjectFit, RenderImage, SharedString, div,
-    img, prelude::*, px,
+    ClipboardItem, Context, FontWeight, MouseButton, ObjectFit, RenderImage, Role, SharedString,
+    div, img, prelude::*, px,
 };
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
@@ -44,6 +50,17 @@ fn format_launch_target(target: &LaunchTarget) -> String {
         LaunchTarget::Ea { content_id } => format!("EA App · {content_id}"),
         LaunchTarget::Rockstar { title_id } => format!("Rockstar Games · {title_id}"),
     }
+}
+
+/// Every field about a game except the own rating, which has its own place.
+fn metadata_edits(value: impl Fn(&str) -> Option<String>) -> Vec<Edit> {
+    (METADATA_FIELDS.into_iter())
+        .filter(|field| *field != "user_rating")
+        .map(|field| Edit::Field {
+            field: field.into(),
+            value: value(field),
+        })
+        .collect()
 }
 
 impl BohcaApp {
@@ -74,6 +91,29 @@ impl BohcaApp {
             }
         }
         None
+    }
+
+    /// Estimates the person confirmed. Hours they entered or imported stay.
+    fn use_estimates(&mut self, id: &str, times: &[CompletionTime], cx: &mut Context<Self>) {
+        let kept: Vec<CompletionStyle> = (self.data.games.iter())
+            .filter(|game| game.id == id)
+            .flat_map(|game| &game.completion_times)
+            .filter(|time| time.source != "hltb")
+            .map(|time| time.style)
+            .collect();
+        let edits = (times.iter())
+            .filter(|time| !kept.contains(&time.style))
+            .map(|time| Edit::Completion {
+                style: time.style,
+                time: Some(CompletionTime {
+                    confidence: "confirmed".into(),
+                    updated_at: unix_now(),
+                    ..time.clone()
+                }),
+            })
+            .collect();
+        self.hltb_dialog = None;
+        self.edit_together(id, edits, cx);
     }
 
     pub(super) fn render_edit_game_modal(
@@ -210,10 +250,7 @@ impl BohcaApp {
                     current_rating == score,
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.send(Command::Rate {
-                        game: gid.clone(),
-                        score: Some(score),
-                    });
+                    this.edit_game(&gid, Edit::Rating(Some(score)), cx);
                     cx.notify();
                 })),
             );
@@ -223,10 +260,7 @@ impl BohcaApp {
             rating_row = rating_row.child(
                 btn_compact("edit-rate-clear", theme, t!("modals.clear"), None, false).on_click(
                     cx.listener(move |this, _, _, cx| {
-                        this.send(Command::Rate {
-                            game: gid.clone(),
-                            score: None,
-                        });
+                        this.edit_game(&gid, Edit::Rating(None), cx);
                         cx.notify();
                     }),
                 ),
@@ -282,10 +316,11 @@ impl BohcaApp {
                                     )
                                     .on_click(cx.listener(
                                         move |this, _, _, cx| {
-                                            this.send(Command::UnlockTitle(
-                                                gid_unlock_title.clone(),
-                                            ));
-                                            cx.notify();
+                                            let title = Edit::Field {
+                                                field: "title".into(),
+                                                value: None,
+                                            };
+                                            this.edit_game(&gid_unlock_title, title, cx);
                                         },
                                     )),
                                 )
@@ -323,11 +358,7 @@ impl BohcaApp {
                                             .filter(|t| !t.is_empty())
                                             .map(str::to_owned)
                                             .collect();
-                                        this.send(Command::SetTags {
-                                            game: gid_save_tags.clone(),
-                                            tags,
-                                        });
-                                        cx.notify();
+                                        this.edit_game(&gid_save_tags, Edit::Tags(tags), cx);
                                     },
                                 )),
                             ),
@@ -361,13 +392,16 @@ impl BohcaApp {
                                         .filter(|s| !s.is_empty())
                                         .map(str::to_owned)
                                         .collect();
-                                    this.send(Command::SaveDetails {
-                                        game: gid_save_all.clone(),
-                                        title,
-                                        description,
-                                        tags,
-                                    });
-                                    cx.notify();
+                                    let field = |field: &str, value| Edit::Field {
+                                        field: field.into(),
+                                        value: Some(value),
+                                    };
+                                    let edits = vec![
+                                        field("title", title),
+                                        field("description", description),
+                                        Edit::Tags(tags),
+                                    ];
+                                    this.edit_together(&gid_save_all, edits, cx);
                                 },
                             )),
                         ),
@@ -537,11 +571,8 @@ impl BohcaApp {
                             )
                             .on_click(cx.listener(
                                 move |this, _, _, cx| {
-                                    this.send(Command::UnlockArtwork {
-                                        game: gid_unlock_art.clone(),
-                                        kind: current_kind,
-                                    });
-                                    cx.notify();
+                                    let unlock = Edit::UnlockArtwork(current_kind);
+                                    this.edit_game(&gid_unlock_art, unlock, cx);
                                 },
                             )),
                         ),
@@ -636,10 +667,7 @@ impl BohcaApp {
                             false,
                         )
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.send(Command::UnlockArtwork {
-                                game: gid_restore.clone(),
-                                kind: current_kind,
-                            });
+                            this.edit_game(&gid_restore, Edit::UnlockArtwork(current_kind), cx);
                             this.send(Command::Enqueue {
                                 game: gid_art.clone(),
                                 provider: "steamgriddb".into(),
@@ -695,11 +723,8 @@ impl BohcaApp {
                             )
                             .on_click(cx.listener(
                                 move |this, _, _, cx| {
-                                    this.send(Command::MetadataOverrides {
-                                        game: gid_meta_clr.clone(),
-                                        values: None,
-                                    });
-                                    cx.notify();
+                                    let edits = metadata_edits(|_| None);
+                                    this.edit_together(&gid_meta_clr, edits, cx);
                                 },
                             )),
                         )
@@ -807,11 +832,8 @@ impl BohcaApp {
                                     )
                                     .on_click(cx.listener(
                                         move |this, _, _, cx| {
-                                            this.send(Command::ClearCompletion {
-                                                game: gid_clear.clone(),
-                                                style,
-                                            });
-                                            cx.notify();
+                                            let clear = Edit::Completion { style, time: None };
+                                            this.edit_game(&gid_clear, clear, cx);
                                         },
                                     )),
                                 )
@@ -972,11 +994,8 @@ impl BohcaApp {
                                     )
                                     .on_click(cx.listener(
                                         move |this, _, _, cx| {
-                                            this.send(Command::Prefer {
-                                                game: gid_pref.clone(),
-                                                profile: pid_pref.clone(),
-                                            });
-                                            cx.notify();
+                                            let prefer = Edit::Prefer(Some(pid_pref.clone()));
+                                            this.edit_game(&gid_pref, prefer, cx);
                                         },
                                     )),
                                 )
@@ -1038,6 +1057,7 @@ impl BohcaApp {
         let mut copy_list = div().flex().flex_col().gap(SPACE_1);
         for (idx, record) in game.records.iter().enumerate() {
             let rec_id = record.id.clone();
+            let gid_split = game.id.clone();
             copy_list = copy_list.child(
                 div()
                     .flex()
@@ -1086,8 +1106,7 @@ impl BohcaApp {
                             )
                             .on_click(cx.listener(
                                 move |this, _, _, cx| {
-                                    this.send(Command::Split(rec_id.clone()));
-                                    cx.notify();
+                                    this.edit_game(&gid_split, Edit::Split(rec_id.clone()), cx);
                                 },
                             )),
                         )
@@ -1223,13 +1242,9 @@ impl BohcaApp {
                             .when(!can_merge, |b| b.opacity(0.5))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if this.merge_confirm && !this.merge_target.is_empty() {
-                                    this.send(Command::Merge {
-                                        into: gid_merge.clone(),
-                                        other: this.merge_target.clone(),
-                                    });
+                                    let other = std::mem::take(&mut this.merge_target);
                                     this.merge_confirm = false;
-                                    this.merge_target.clear();
-                                    cx.notify();
+                                    this.edit_game(&gid_merge, Edit::Merge(other), cx);
                                 }
                             })),
                     )
@@ -1240,7 +1255,7 @@ impl BohcaApp {
                             t!("modals.hide_from_library_keep_files_history"),
                         )
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.send(Command::Hide(gid_hide.clone()));
+                            this.edit_game(&gid_hide, Edit::Hidden(true), cx);
                             this.details_edit_open = false;
                             this.selected = None;
                             this.close_game_details(cx);
@@ -1356,12 +1371,7 @@ impl BohcaApp {
                                 .on_click(cx.listener(
                                     move |this, _, _, cx| {
                                         if !apply_times.is_empty() {
-                                            this.send(Command::ApplyHltb {
-                                                game: apply_gid.clone(),
-                                                times: apply_times.clone(),
-                                            });
-                                            this.hltb_dialog = None;
-                                            cx.notify();
+                                            this.use_estimates(&apply_gid, &apply_times, cx);
                                         }
                                     },
                                 )),
@@ -1520,14 +1530,16 @@ impl BohcaApp {
                             Ok(value)
                                 if value.is_finite() && (0.0..=100_000.0).contains(&value) =>
                             {
-                                this.send(Command::SetCompletion {
-                                    game: gid.clone(),
+                                let time = Some(CompletionTime {
                                     style,
                                     seconds: (value * 3600.0).round() as i64,
                                     source: "manual".into(),
-                                    url: None,
+                                    source_url: None,
                                     confidence: "manual".into(),
+                                    provided_by: "user".into(),
+                                    updated_at: unix_now(),
                                 });
+                                this.edit_game(&gid, Edit::Completion { style, time }, cx);
                                 this.completion_edit = None;
                             }
                             _ => {
@@ -1629,12 +1641,9 @@ impl BohcaApp {
                                 .iter()
                                 .map(|(k, input)| (k.clone(), input.read(cx).text().to_owned()))
                                 .collect();
-                            this.send(Command::MetadataOverrides {
-                                game: gid.clone(),
-                                values: Some(values),
-                            });
+                            let edits = metadata_edits(|field| values.get(field).cloned());
                             this.metadata_editor = None;
-                            cx.notify();
+                            this.edit_together(&gid, edits, cx);
                         })),
                 ),
             );
@@ -1910,6 +1919,10 @@ impl BohcaApp {
                     row_div = row_div.child(
                         div()
                             .id(card_id)
+                            .reach(
+                                Role::Button,
+                                t!("reach.artwork", number = row_idx * 3 + col_idx + 1),
+                            )
                             .flex()
                             .flex_col()
                             .w(px(176.0))
@@ -2256,6 +2269,18 @@ impl BohcaApp {
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.playnite_options.tags = !this.playnite_options.tags;
+                    cx.notify();
+                })),
+            )
+            .child(
+                checkbox(
+                    "playnite-opt-status",
+                    theme,
+                    t!("modals.status_and_notes_only_when_empty"),
+                    opts.status,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.playnite_options.status = !this.playnite_options.status;
                     cx.notify();
                 })),
             )

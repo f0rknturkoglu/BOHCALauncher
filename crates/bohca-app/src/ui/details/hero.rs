@@ -1,6 +1,8 @@
 use super::{
     DetailTab, format_compact_count, install_supported, open_store_action, page_card, provenance,
 };
+use crate::ui::edits::status_icon;
+use crate::ui::reach::Reach;
 use crate::{
     ui::{
         BohcaApp,
@@ -8,7 +10,6 @@ use crate::{
         cards::{format_playtime, title_tint},
         components::{
             btn_compact, btn_hero, btn_on_art, display_text, icon_svg, progress_bar, provider_mark,
-            tip,
         },
         home::{STAGE_GAP_LIGHT, fit_box, stage_floor},
         state::{format_relative_time, game_playtime},
@@ -19,11 +20,12 @@ use crate::{
     },
     worker::Command,
 };
+use bohca_core::edits::Edit;
 use bohca_core::t;
 use bohca_core::{ArtworkKind, CompletionStyle, Game, LaunchAvailability, Source};
 use bohca_metadata::GameMediaBundle;
 use gpui::{
-    AnyElement, Context, FontWeight, ObjectFit, SharedString, div, img, linear_color_stop,
+    AnyElement, Context, FontWeight, ObjectFit, Role, SharedString, div, img, linear_color_stop,
     linear_gradient, prelude::*, px,
 };
 use std::collections::HashSet;
@@ -256,7 +258,24 @@ impl BohcaApp {
                                 rgba_u8(255, 255, 255, 130)
                             }))
                             .child(state),
-                    ),
+                    )
+                    .children(game.status.map(|status| {
+                        div()
+                            .flex()
+                            .flex_row()
+                            .flex_shrink_0()
+                            .items_center()
+                            .gap(px(6.0))
+                            .h(px(24.0))
+                            .px(px(10.0))
+                            .rounded(px(5.0))
+                            .bg(rgba_u8(8, 10, 14, 150))
+                            .border_1()
+                            .border_color(rgba_u8(255, 255, 255, 30))
+                            .text_size(TEXT_SM)
+                            .child(icon_svg(status_icon(status), 13.0, light))
+                            .child(status.label())
+                    })),
             )
             .child(self.render_header_actions(game, theme, cx));
 
@@ -328,7 +347,7 @@ impl BohcaApp {
             btn_on_art(id, "", icon, tint)
                 .h(px(40.0))
                 .w(px(40.0))
-                .tooltip(tip(label))
+                .named(label)
         };
         div()
             .flex()
@@ -353,7 +372,7 @@ impl BohcaApp {
                     },
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.toggle_favorite(&fav_id, favorite);
+                    this.toggle_favorite(&fav_id, favorite, cx);
                     cx.notify();
                 })),
             )
@@ -427,22 +446,27 @@ impl BohcaApp {
                 cell = cell.child(
                     div()
                         .id(("rate-half", usize::from(score)))
+                        // Tab stops at whole stars only.
+                        .when(half == 1, |d| {
+                            d.reach(Role::Button, t!("hero.rate_score_10", score = score))
+                        })
                         .absolute()
                         .top_0()
                         .left(px(size * 0.5 * f32::from(half)))
                         .w(px(size * 0.5))
                         .h_full()
                         .cursor_pointer()
-                        .tooltip(tip(if current == Some(score) {
+                        .named(if current == Some(score) {
                             t!("hero.10_click_to_clear", score = score)
                         } else {
                             t!("hero.rate_score_10", score = score)
-                        }))
+                        })
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.send(Command::Rate {
-                                game: id.clone(),
-                                score: (current != Some(score)).then_some(score),
-                            });
+                            this.edit_game(
+                                &id,
+                                Edit::Rating((current != Some(score)).then_some(score)),
+                                cx,
+                            );
                             cx.notify();
                         })),
                 );
@@ -472,6 +496,7 @@ impl BohcaApp {
             row = row.child(
                 div()
                     .id(SharedString::from(format!("hero-store-{}", source.name())))
+                    .reach(Role::Button, source.name())
                     .flex()
                     .flex_row()
                     .items_center()
@@ -485,7 +510,7 @@ impl BohcaApp {
                     .text_color(rgba_u8(255, 255, 255, 235))
                     .cursor_pointer()
                     .hover(|s| s.bg(rgba_u8(10, 12, 16, 220)))
-                    .tooltip(tip(provenance(game, source)))
+                    .named(provenance(game, source))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.copy_info = Some(record_id.clone());
                         cx.notify();
@@ -603,7 +628,7 @@ impl BohcaApp {
                 target.is_some(),
             )
             .id("hltb-value")
-            .when_some(origin, |d, origin| d.tooltip(tip(origin.to_string()))),
+            .when_some(origin, |d, origin| d.named(origin.to_string())),
         )
         .when_some(target.filter(|_| played > 0), |d, seconds| {
             d.child(progress_bar(theme, played as f32 / seconds as f32, 4.0))

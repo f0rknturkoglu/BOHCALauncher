@@ -1,10 +1,11 @@
+use crate::ui::reach::field_mark;
 use crate::ui::theme::{RADIUS_MD, ThemeTokens};
 use bohca_core::{ThemeMode, ThemePalette};
 use gpui::{
     App, Bounds, ClipboardItem, Context, CursorStyle, Element, ElementId, ElementInputHandler,
     Entity, EntityInputHandler, FocusHandle, Focusable, GlobalElementId, Hsla, KeyBinding,
     LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
-    ShapedLine, SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window,
+    Role, ShapedLine, SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window,
     WindowAppearance, actions, div, fill, hsla, point, prelude::*, px, relative, size,
 };
 use std::ops::Range;
@@ -83,7 +84,7 @@ pub struct TextInput {
 impl TextInput {
     pub fn new(cx: &mut Context<Self>, placeholder: &'static str) -> Self {
         Self {
-            focus_handle: cx.focus_handle(),
+            focus_handle: cx.focus_handle().tab_stop(true),
             content: String::new(),
             placeholder,
             masked: false,
@@ -1121,6 +1122,14 @@ impl Render for TextInput {
             .flex()
             .items_center()
             .w_full()
+            .id(("text-field", cx.entity_id()))
+            .role(if self.masked {
+                Role::PasswordInput
+            } else {
+                Role::TextInput
+            })
+            .aria_label(bohca_core::i18n::text(self.placeholder))
+            .when(!self.masked, |d| d.aria_value(self.content.clone()))
             .key_context("TextInput")
             .track_focus(&self.focus_handle(cx))
             .cursor(CursorStyle::IBeam)
@@ -1163,6 +1172,7 @@ impl Render for TextInput {
             .line_height(px(19.0))
             .text_color(theme.text)
             .overflow_hidden()
+            .when(focused, |d| d.child(field_mark()))
             .child(TextElement {
                 input: cx.entity(),
                 accent: theme.accent,

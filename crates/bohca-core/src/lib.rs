@@ -7,13 +7,19 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 pub use uuid::Uuid;
+pub mod achievements;
+pub mod activity;
+pub mod captures;
 pub mod collections;
 pub mod display;
+pub mod edits;
 pub mod i18n;
 pub mod identity;
+pub mod listing;
 pub mod playnite;
 pub mod saves;
 pub mod search;
+pub mod suggest;
 
 pub fn now() -> i64 {
     SystemTime::now()
@@ -330,7 +336,7 @@ impl EntitlementObservation {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Game {
     pub id: String,
     pub title: String,
@@ -349,6 +355,10 @@ pub struct Game {
     pub last_played: Option<i64>,
     pub title_locked: bool,
     #[serde(default)]
+    pub status: Option<edits::Status>,
+    #[serde(default)]
+    pub notes: String,
+    #[serde(default)]
     pub assets: Vec<ArtworkAsset>,
     #[serde(default)]
     pub metadata: BTreeMap<String, String>,
@@ -356,6 +366,9 @@ pub struct Game {
     pub metadata_locked: Vec<String>,
     #[serde(default)]
     pub completion_times: Vec<CompletionTime>,
+    /// Of the copy that is furthest.
+    #[serde(default)]
+    pub achievements: Option<achievements::Progress>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq, Hash)]
@@ -459,7 +472,7 @@ impl CompletionStyle {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CompletionTime {
     pub style: CompletionStyle,
     pub seconds: i64,
@@ -803,9 +816,13 @@ pub enum Preset {
     ReadyToPlay,
     QuickBites,
     EpicJourneys,
+    Playing,
+    Backlog,
+    Completed,
+    Dropped,
 }
 impl Preset {
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 29] = [
         Self::All,
         Self::Installed,
         Self::NotInstalled,
@@ -831,7 +848,25 @@ impl Preset {
         Self::ReadyToPlay,
         Self::QuickBites,
         Self::EpicJourneys,
+        Self::Playing,
+        Self::Backlog,
+        Self::Completed,
+        Self::Dropped,
     ];
+    /// The games with this status.
+    pub fn of_status(status: edits::Status) -> Self {
+        match status {
+            edits::Status::Playing => Self::Playing,
+            edits::Status::Backlog => Self::Backlog,
+            edits::Status::Completed => Self::Completed,
+            edits::Status::Dropped => Self::Dropped,
+        }
+    }
+    pub fn status(self) -> Option<edits::Status> {
+        edits::Status::ALL
+            .into_iter()
+            .find(|status| Self::of_status(*status) == self)
+    }
     pub fn label(self) -> &'static str {
         i18n::text(self.label_key())
     }
@@ -863,6 +898,10 @@ impl Preset {
             Self::ReadyToPlay => "core.ready_to_play_installed_backlog",
             Self::QuickBites => "core.quick_bites_5_hours",
             Self::EpicJourneys => "core.epic_journeys_30_hours",
+            Self::Playing => edits::Status::Playing.label_key(),
+            Self::Backlog => edits::Status::Backlog.label_key(),
+            Self::Completed => edits::Status::Completed.label_key(),
+            Self::Dropped => edits::Status::Dropped.label_key(),
         }
     }
     pub fn accepts(self, g: &Game) -> bool {
@@ -879,6 +918,7 @@ impl Preset {
             }
             Self::ReadyToPlay => {
                 g.installed()
+                    && !g.status.is_some_and(edits::Status::is_over)
                     && g.last_played.is_none()
                     && !g
                         .records
@@ -929,6 +969,9 @@ impl Preset {
             Self::RockstarLibrary => g.records.iter().any(|r| r.source == Source::Rockstar),
             Self::OwnedUninstalled => !g.installed() && g.records.iter().any(|r| r.active_owned),
             Self::Subscription => g.records.iter().any(|r| r.subscription),
+            Self::Playing | Self::Backlog | Self::Completed | Self::Dropped => {
+                g.status == self.status()
+            }
             // UI intersects with its already computed indexed candidate set.
             Self::DuplicateCandidates => true,
         }
@@ -1043,6 +1086,62 @@ impl TrailerAutoplayMode {
     }
 }
 
+/// For what Windows also has a switch: follow that one, or decide for BOHCA alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum Assist {
+    #[default]
+    System,
+    On,
+    Off,
+}
+impl Assist {
+    pub const ALL: [Self; 3] = [Self::System, Self::On, Self::Off];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::System => t!("core.same_as_windows"),
+            Self::On => t!("core.on"),
+            Self::Off => t!("core.off"),
+        }
+    }
+    pub fn resolve(self, windows: bool) -> bool {
+        match self {
+            Self::System => windows,
+            Self::On => true,
+            Self::Off => false,
+        }
+    }
+}
+
+/// How large everything in the window is drawn, on top of the monitor's own scaling.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum InterfaceSize {
+    #[default]
+    System,
+    Normal,
+    Large,
+    Larger,
+    Largest,
+}
+impl InterfaceSize {
+    pub const ALL: [Self; 5] = [
+        Self::System,
+        Self::Normal,
+        Self::Large,
+        Self::Larger,
+        Self::Largest,
+    ];
+    /// `windows` is the text size set in Windows, in percent.
+    pub fn percent(self, windows: u32) -> u32 {
+        match self {
+            Self::System => windows.clamp(100, 150),
+            Self::Normal => 100,
+            Self::Large => 115,
+            Self::Larger => 130,
+            Self::Largest => 150,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -1056,7 +1155,14 @@ pub struct Settings {
     pub theme_palette: ThemePalette,
     pub game_ambience: GameAmbienceMode,
     pub trailer_autoplay: TrailerAutoplayMode,
+    pub interface_size: InterfaceSize,
+    pub high_contrast: Assist,
+    pub reduce_motion: Assist,
     pub grid: bool,
+    pub library_sort: listing::SortBy,
+    pub library_sort_ascending: bool,
+    /// The columns of the list view, in their order.
+    pub list_columns: Vec<listing::Column>,
     pub steam_roots: Vec<PathBuf>,
     pub sync_on_start: bool,
     /// Count playtime of library games that were not started from BOHCA.
@@ -1091,7 +1197,13 @@ impl Default for Settings {
             theme_palette: ThemePalette::Default,
             game_ambience: GameAmbienceMode::default(),
             trailer_autoplay: TrailerAutoplayMode::default(),
+            interface_size: InterfaceSize::default(),
+            high_contrast: Assist::default(),
+            reduce_motion: Assist::default(),
             grid: true,
+            library_sort: listing::SortBy::Title,
+            library_sort_ascending: true,
+            list_columns: listing::Column::USUAL.to_vec(),
             steam_roots: vec![],
             sync_on_start: false,
             track_outside_games: true,

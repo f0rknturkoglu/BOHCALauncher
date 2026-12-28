@@ -13,6 +13,7 @@
 //! selecting that folder is the supported path.
 use anyhow::{Context, Result, ensure};
 use bohca_core::Source;
+use bohca_core::edits::{LONGEST_NOTES, Status};
 use bohca_core::t;
 use serde::Deserialize;
 use serde_json::Value;
@@ -71,6 +72,10 @@ struct RawGame {
     hidden: bool,
     #[serde(default)]
     description: Option<String>,
+    #[serde(default)]
+    notes: Option<String>,
+    #[serde(default)]
+    completion_status_id: Option<String>,
     #[serde(default)]
     release_date: Option<RawReleaseDate>,
     #[serde(default)]
@@ -203,6 +208,16 @@ fn names(ids: &[String], lookups: &BTreeMap<String, String>) -> Vec<String> {
     values.dedup();
     values
 }
+/// Playnite's own statuses. "Played" and "Not Played" say no more than the playtime does.
+fn map_status(name: &str) -> Option<Status> {
+    match name.trim().to_lowercase().as_str() {
+        "playing" => Some(Status::Playing),
+        "plan to play" | "on hold" => Some(Status::Backlog),
+        "beaten" | "completed" => Some(Status::Completed),
+        "abandoned" => Some(Status::Dropped),
+        _ => None,
+    }
+}
 fn release(value: &Option<RawReleaseDate>) -> Option<String> {
     let date = value.as_ref()?;
     let year = date.year?;
@@ -298,6 +313,14 @@ fn game_from(
         description: value
             .description
             .filter(|v| !v.trim().is_empty() && v.len() <= 65536),
+        status: value
+            .completion_status_id
+            .and_then(|id| lookups.get(&id))
+            .and_then(|name| map_status(name)),
+        notes: value
+            .notes
+            .map(|notes| notes.trim().to_owned())
+            .filter(|notes| !notes.is_empty() && notes.len() <= LONGEST_NOTES),
         release_date: release(&value.release_date),
         developers: names(&value.developer_ids, lookups),
         publishers: names(&value.publisher_ids, lookups),
@@ -495,11 +518,15 @@ mod tests {
             &dir.path().join("tags.json"),
             serde_json::json!([{"Id":"t1","Name":"Roguelike"}]),
         )?;
+        write(
+            &dir.path().join("completionstatuses.json"),
+            serde_json::json!([{"Id":"c1","Name":"Plan to Play"}]),
+        )?;
         let games = dir.path().join("games");
         std::fs::create_dir(&games)?;
         write(
             &games.join("one.json"),
-            serde_json::json!({"Id":"id-1","Name":"Folder Game","SourceId":"s1","GenreIds":["g1","g2"],"TagIds":["t1"]}),
+            serde_json::json!({"Id":"id-1","Name":"Folder Game","SourceId":"s1","GenreIds":["g1","g2"],"TagIds":["t1"],"CompletionStatusId":"c1","Notes":" Ask Ada "}),
         )?;
         // A non-game JSON file is ignored without aborting the import.
         write(
@@ -513,6 +540,8 @@ mod tests {
         assert_eq!(game.source_name.as_deref(), Some("GOG"));
         assert_eq!(game.genres, ["Action", "RPG"]);
         assert_eq!(game.tags, ["Roguelike"]);
+        assert_eq!(game.status, Some(Status::Backlog));
+        assert_eq!(game.notes.as_deref(), Some("Ask Ada"));
         Ok(())
     }
     #[test]

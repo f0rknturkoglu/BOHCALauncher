@@ -11,6 +11,7 @@ use std::{
     time::Duration,
 };
 use tokio::sync::Mutex;
+mod achievements;
 pub mod cache;
 pub mod hltb;
 pub mod save_locations;
@@ -492,6 +493,9 @@ pub fn asset_url(input: &str) -> Result<Url> {
                     | "images-3.gog-statics.com"
                     | "images-4.gog-statics.com"
                     | "i.ytimg.com"
+                    | "shared.steamstatic.com"
+                    | "steamcdn-a.akamaihd.net"
+                    | "images.gog.com"
             )
         ),
         t!("metadata.artwork_host_is_not_an_approved")
@@ -608,6 +612,19 @@ pub fn decode_detail_bounded(path: &Path) -> Result<(usize, usize, Vec<u8>)> {
         (440, 660)
     };
     decode_capped(&bytes, w, h)
+}
+/// A picture of the person's own, made to fit.
+pub fn decode_picture(path: &Path, max_w: u32, max_h: u32) -> Result<(usize, usize, Vec<u8>)> {
+    const MOST: u64 = 80 * 1024 * 1024;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?
+        .take(MOST + 1)
+        .read_to_end(&mut bytes)?;
+    ensure!(
+        bytes.len() as u64 <= MOST,
+        t!("metadata.artwork_exceeds_disk_limit")
+    );
+    decode_capped(&bytes, max_w, max_h)
 }
 // Repair only BOHCA's paired local cache files; never fetch a missing thumbnail.
 pub fn repair_thumbnail(path: &Path) -> Result<()> {

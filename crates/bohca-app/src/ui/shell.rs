@@ -1,11 +1,13 @@
 //! Window chrome shared by every surface: navigation rail, floating title bar,
 //! background activity dock and error toast.
 
+use crate::ui::edits::Selection;
+use crate::ui::reach::Reach;
 use crate::{
     ui::{
         BohcaApp,
         assets::Icon,
-        components::{btn_compact, btn_icon, icon_svg, spinner, surface_elevated, tip},
+        components::{btn_compact, btn_icon, icon_svg, spinner, surface_elevated},
         state::Surface,
         theme::{
             RADIUS_CONTROL, RADIUS_MD, RADIUS_PILL, RADIUS_SM, RADIUS_SURFACE, RAIL_WIDTH,
@@ -17,7 +19,7 @@ use crate::{
 };
 use bohca_core::t;
 use gpui::{
-    AnyElement, Context, FontWeight, Hsla, MouseButton, ObjectFit, SharedString, Window,
+    AnyElement, Context, FontWeight, Hsla, MouseButton, ObjectFit, Role, SharedString, Window,
     WindowControlArea, div, img, linear_color_stop, linear_gradient, prelude::*, px,
 };
 
@@ -43,6 +45,9 @@ impl BohcaApp {
         if self.surface == Surface::GameDetails {
             self.close_game_details(cx);
         }
+        if target != Surface::Library {
+            self.selection = Selection::default();
+        }
         self.surface = target;
         self.sort_menu_open = false;
         cx.notify();
@@ -66,6 +71,7 @@ impl BohcaApp {
         };
         div()
             .id(("rail", target as usize))
+            .reach(Role::Button, label)
             .relative()
             .flex()
             .flex_row()
@@ -79,7 +85,7 @@ impl BohcaApp {
                 if open {
                     d.w_full().px(px(12.0))
                 } else {
-                    d.w(px(44.0)).justify_center().tooltip(tip(label))
+                    d.w(px(44.0)).justify_center().named(label)
                 }
             })
             .map(|d| {
@@ -187,6 +193,14 @@ impl BohcaApp {
             .child(
                 div()
                     .id("rail-toggle")
+                    .reach(
+                        Role::Button,
+                        if open {
+                            t!("shell.collapse")
+                        } else {
+                            t!("shell.expand")
+                        },
+                    )
                     .flex()
                     .flex_row()
                     .items_center()
@@ -199,9 +213,7 @@ impl BohcaApp {
                         if open {
                             d.w_full().px(px(12.0))
                         } else {
-                            d.w(px(44.0))
-                                .justify_center()
-                                .tooltip(tip(t!("shell.expand")))
+                            d.w(px(44.0)).justify_center().named(t!("shell.expand"))
                         }
                     })
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -306,6 +318,7 @@ impl BohcaApp {
             col = col.child(
                 div()
                     .id(("rail-pin", slot))
+                    .reach(Role::Button, meta.title.clone())
                     .flex()
                     .flex_row()
                     .items_center()
@@ -314,7 +327,7 @@ impl BohcaApp {
                     .rounded(RADIUS_MD)
                     .cursor_pointer()
                     .hover(move |s| s.bg(hover_bg))
-                    .when(!open, |d| d.tooltip(tip(meta.title.clone())))
+                    .when(!open, |d| d.named(meta.title.clone()))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.open_game_details(id.clone(), cx);
                     }))
@@ -334,7 +347,7 @@ impl BohcaApp {
         Some(col.into_any_element())
     }
 
-    fn is_busy(&self) -> bool {
+    pub(super) fn is_busy(&self) -> bool {
         self.summary.source_busy
             || self.metadata_busy
             || !self.account_busy.is_empty()
@@ -372,6 +385,7 @@ impl BohcaApp {
                 d.child(
                     div()
                         .id("global-search-palette")
+                        .reach(Role::Button, t!("reach.open_palette"))
                         .flex_shrink_0()
                         .px(px(6.0))
                         .py(px(3.0))
@@ -388,6 +402,7 @@ impl BohcaApp {
                 d.child(
                     div()
                         .id("global-search-clear")
+                        .reach(Role::Button, t!("reach.clear_search"))
                         .flex()
                         .items_center()
                         .justify_center()
@@ -434,7 +449,7 @@ impl BohcaApp {
                     38.0,
                     self.notifications_open,
                 )
-                .tooltip(tip(t!("common.activity")))
+                .named(t!("common.activity"))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.notifications_open = !this.notifications_open;
                     if this.notifications_open {
@@ -656,12 +671,12 @@ impl BohcaApp {
                         ),
                 )
                 .child(
-                    btn_icon("dismiss-error", theme, Icon::Close, 28.0, false).on_click(
-                        cx.listener(|this, _, _, cx| {
+                    btn_icon("dismiss-error", theme, Icon::Close, 28.0, false)
+                        .named(t!("common.close"))
+                        .on_click(cx.listener(|this, _, _, cx| {
                             this.error = None;
                             cx.notify();
-                        }),
-                    ),
+                        })),
                 )
                 .into_any_element(),
         )

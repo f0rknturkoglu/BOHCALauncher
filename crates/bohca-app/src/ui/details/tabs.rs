@@ -1,6 +1,7 @@
 //! Pill tabs under the game header and the content behind each of them.
 
 use super::{install_supported, open_store_action, page_card};
+use crate::ui::reach::Reach;
 use crate::{
     ui::{
         BohcaApp,
@@ -19,11 +20,11 @@ use crate::{
         saves::{SavesView, Work},
     },
 };
-use bohca_core::{Game, LaunchAvailability};
+use bohca_core::{Game, LaunchAvailability, edits::Edit};
 use bohca_core::{i18n::text, t};
 use bohca_metadata::GameMediaBundle;
 use bohca_platform_windows::{FoundBy, format_size};
-use gpui::{Context, FontWeight, SharedString, div, prelude::*, px};
+use gpui::{Context, FontWeight, Role, SharedString, div, prelude::*, px};
 use std::path::PathBuf;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -33,20 +34,40 @@ pub(in crate::ui) enum DetailTab {
     Requirements,
     Launch,
     Saves,
+    Achievements,
+    Gallery,
 }
 
 impl DetailTab {
     /// Each tab with the name of its text.
-    const ALL: [(Self, &'static str, Icon); 4] = [
+    const ALL: [(Self, &'static str, Icon); 6] = [
         (Self::Overview, "tabs.overview", Icon::Grid),
+        (
+            Self::Achievements,
+            "achievements.achievements",
+            Icon::Trophy,
+        ),
+        (Self::Gallery, "gallery.gallery", Icon::Picture),
         (Self::Launch, "tabs.install_launch", Icon::Filter),
         (Self::Saves, "common.saves", Icon::Save),
         (Self::Requirements, "tabs.requirements", Icon::Requirements),
     ];
 }
 
-pub(super) fn has_requirements(media: Option<&GameMediaBundle>) -> bool {
-    media.is_some_and(|m| m.pc_min_requirements.is_some() || m.pc_rec_requirements.is_some())
+/// Whether there is anything to see on a tab.
+pub(super) fn has_tab(
+    tab: DetailTab,
+    game: &Game,
+    media: Option<&GameMediaBundle>,
+    captures: usize,
+) -> bool {
+    match tab {
+        DetailTab::Requirements => media
+            .is_some_and(|m| m.pc_min_requirements.is_some() || m.pc_rec_requirements.is_some()),
+        DetailTab::Achievements => game.achievements.is_some(),
+        DetailTab::Gallery => captures > 0,
+        DetailTab::Overview | DetailTab::Launch | DetailTab::Saves => true,
+    }
 }
 
 impl BohcaApp {
@@ -77,6 +98,7 @@ impl BohcaApp {
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let saves = self.save_snapshot_count(game);
+        let captures = self.capture_count(&game.id);
         let mut bar = div()
             .flex()
             .flex_row()
@@ -90,7 +112,7 @@ impl BohcaApp {
             .border_color(theme.border_subtle);
         for (tab, label, icon) in DetailTab::ALL {
             let label = text(label);
-            if tab == DetailTab::Requirements && !has_requirements(media) {
+            if !has_tab(tab, game, media, captures) {
                 continue;
             }
             let selected = tab == active;
@@ -100,14 +122,18 @@ impl BohcaApp {
                 theme.text_muted
             };
             let hover_fg = theme.text;
-            let label: SharedString = if tab == DetailTab::Saves && saves > 0 {
-                format!("{label} · {saves}").into()
-            } else {
-                label.into()
+            let label: SharedString = match (tab, game.achievements) {
+                (DetailTab::Saves, _) if saves > 0 => format!("{label} · {saves}").into(),
+                (DetailTab::Gallery, _) => format!("{label} · {captures}").into(),
+                (DetailTab::Achievements, Some(done)) => {
+                    format!("{label} · {}/{}", done.unlocked, done.total).into()
+                }
+                _ => label.into(),
             };
             bar = bar.child(
                 div()
                     .id(("detail-tab", tab as usize))
+                    .reach(Role::Tab, label.clone())
                     .flex()
                     .flex_row()
                     .items_center()
@@ -368,6 +394,7 @@ impl BohcaApp {
                                     26.0,
                                     false,
                                 )
+                                .named(t!("reach.copy_details"))
                                 .on_click(cx.listener(
                                     move |this, _, _, cx| {
                                         this.copy_info = Some(rec_id.clone());
@@ -485,11 +512,8 @@ impl BohcaApp {
                                 )
                                 .on_click(cx.listener(
                                     move |this, _, _, cx| {
-                                        this.send(Command::Prefer {
-                                            game: gid_pref.clone(),
-                                            profile: pid_pref.clone(),
-                                        });
-                                        cx.notify();
+                                        let prefer = Edit::Prefer(Some(pid_pref.clone()));
+                                        this.edit_game(&gid_pref, prefer, cx);
                                     },
                                 )),
                             )
@@ -502,6 +526,7 @@ impl BohcaApp {
                                         28.0,
                                         false,
                                     )
+                                    .named(t!("common.play"))
                                     .on_click(cx.listener(
                                         move |this, _, _, cx| {
                                             this.send(Command::Launch {

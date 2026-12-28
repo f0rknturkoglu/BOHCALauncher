@@ -2,7 +2,8 @@ use crate::ui::{
     BohcaApp,
     assets::Icon,
     components::{
-        btn_primary, display_text, page_header, progress_bar, provider_mark, section_title,
+        btn_primary, btn_standard, display_text, page_header, progress_bar, provider_mark,
+        section_title,
     },
     state::StatsSnapshot,
     theme::{
@@ -15,13 +16,15 @@ use gpui::{Context, FontWeight, Hsla, Window, div, prelude::*, px, relative};
 
 impl BohcaApp {
     pub(super) fn render_stats(
-        &self,
+        &mut self,
         theme: &ThemeTokens,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let stats = &self.summary.stats;
         let viewport_w: f32 = window.viewport_size().width.into();
+        let content_w = (viewport_w - self.rail_width()).min(1280.0) - 2.0 * GUTTER;
+        let calendar = self.render_calendar(content_w, theme, cx);
+        let stats = &self.summary.stats;
         let wide = viewport_w - self.rail_width() >= 1000.0;
 
         let body = if stats.total_games == 0 {
@@ -44,6 +47,7 @@ impl BohcaApp {
                 .w_full()
                 .gap(px(52.0))
                 .child(headline(theme, stats))
+                .child(calendar)
                 .child(columns)
                 .child(self.coverage_section(theme, stats, cx))
         };
@@ -64,7 +68,18 @@ impl BohcaApp {
                     .px(px(GUTTER))
                     .pb(px(64.0))
                     .gap(px(40.0))
-                    .child(page_header(theme, t!("common.stats"), ""))
+                    .child(
+                        page_header(theme, t!("common.stats"), "").child(
+                            btn_standard(
+                                "stats-review",
+                                theme,
+                                t!("review.look_back"),
+                                Some(Icon::Star),
+                                false,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| this.open_review(None, cx))),
+                        ),
+                    )
                     .child(body),
             )
     }
@@ -171,11 +186,10 @@ fn hours(seconds: i64) -> String {
     t!("stats.hours_total", hours = out)
 }
 
-/// Four numbers set large, straight on the canvas.
 fn headline(theme: &ThemeTokens, stats: &StatsSnapshot) -> gpui::Div {
     let installed_pct =
         (stats.installed_games as f32 / stats.total_games.max(1) as f32 * 100.0).round() as u32;
-    let figures: [(&'static str, String, String); 4] = [
+    let figures_of_library: [Figure; 4] = [
         (
             t!("common.games"),
             stats.total_games.to_string(),
@@ -204,6 +218,20 @@ fn headline(theme: &ThemeTokens, stats: &StatsSnapshot) -> gpui::Div {
             ),
         ),
     ];
+    figures(theme, LARGE_FIGURES, figures_of_library)
+}
+
+pub(super) const LARGE_FIGURES: f32 = 46.0;
+
+/// A label, the number and what it means.
+pub(super) type Figure = (&'static str, String, String);
+
+/// Numbers set large, straight on the canvas.
+pub(super) fn figures<const N: usize>(
+    theme: &ThemeTokens,
+    size: f32,
+    figures: [Figure; N],
+) -> gpui::Div {
     let mut row = div()
         .flex()
         .flex_row()
@@ -225,7 +253,7 @@ fn headline(theme: &ThemeTokens, stats: &StatsSnapshot) -> gpui::Div {
                         .text_color(theme.text_muted)
                         .child(label),
                 )
-                .child(display_text(46.0, theme.text, value))
+                .child(display_text(size, theme.text, value))
                 .child(
                     div()
                         .text_size(TEXT_BASE)

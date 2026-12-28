@@ -6,6 +6,7 @@ mod tabs;
 
 pub(super) use tabs::DetailTab;
 
+use crate::ui::reach::Reach;
 use crate::{
     ui::{
         BohcaApp,
@@ -21,11 +22,12 @@ use crate::{
     },
     worker::Command,
 };
+use bohca_core::edits::Edit;
 use bohca_core::t;
 use bohca_core::{ArtworkKind, CatalogRecord, Game, LaunchAvailability, LaunchProfile, Source};
 use bohca_metadata::{GameMediaBundle, GameScreenshot, GameTrailer};
 use gpui::{
-    Context, FontWeight, ObjectFit, RenderImage, Window, div, img, linear_color_stop,
+    Context, FontWeight, ObjectFit, RenderImage, Role, Window, div, img, linear_color_stop,
     linear_gradient, prelude::*, px,
 };
 use std::{path::PathBuf, sync::Arc};
@@ -122,18 +124,8 @@ impl BohcaApp {
             .is_some_and(|p| self.can_launch(game, p))
     }
 
-    pub(super) fn toggle_favorite(&mut self, id: &str, was_favorite: bool) {
-        if let Some(g) = self.data.games.iter_mut().find(|g| g.id == id) {
-            g.favorite = !was_favorite;
-        }
-        if let Some(m) = self.card_meta.iter_mut().find(|m| m.id == id) {
-            m.favorite = !was_favorite;
-        }
-        self.refresh_summary();
-        self.send(Command::Favorite {
-            game: id.into(),
-            value: !was_favorite,
-        });
+    pub(super) fn toggle_favorite(&mut self, id: &str, was_favorite: bool, cx: &mut Context<Self>) {
+        self.edit_game(id, Edit::Favorite(!was_favorite), cx);
     }
 
     pub(super) fn usability(&self, game: &Game) -> String {
@@ -179,10 +171,21 @@ impl BohcaApp {
         max_w: u32,
         max_h: u32,
     ) -> Option<Arc<RenderImage>> {
+        self.remote_image(&format!("detail-media-{tag}-"), url, max_w, max_h)
+    }
+
+    /// `prefix` says which pictures are kept and freed together.
+    pub(super) fn remote_image(
+        &mut self,
+        prefix: &str,
+        url: &str,
+        max_w: u32,
+        max_h: u32,
+    ) -> Option<Arc<RenderImage>> {
         if url.trim().is_empty() {
             return None;
         }
-        let key = PathBuf::from(format!("detail-media-{tag}-{:016x}", fnv1a_64(url)));
+        let key = PathBuf::from(format!("{prefix}{:016x}", fnv1a_64(url)));
         if let Some(img_arc) = self.images.get_cached(&key) {
             return Some(img_arc);
         }
@@ -385,13 +388,13 @@ impl BohcaApp {
             nav,
             cx,
         );
-        // Requirements arrive with store data, so another game may not have that tab.
-        let tab = if self.detail_tab == DetailTab::Requirements
-            && !tabs::has_requirements(media.as_ref())
-        {
-            DetailTab::Overview
-        } else {
+        // Another game may not have the tab that was open.
+        self.look_for_captures();
+        let captures = self.capture_count(&game.id);
+        let tab = if tabs::has_tab(self.detail_tab, &game, media.as_ref(), captures) {
             self.detail_tab
+        } else {
+            DetailTab::Overview
         };
         let stats = self.render_stat_strip(&game, media.as_ref(), theme, cx);
         let backdrop = self.render_backdrop(theme);
@@ -410,6 +413,7 @@ impl BohcaApp {
                     ))
                     .child(self.render_about_card(&game, media.as_ref(), theme, cx));
                 let side = column()
+                    .child(self.render_own_card(page_card(theme), &game, theme, cx))
                     .child(self.render_setup_card(&game, theme, cx))
                     .child(self.render_facts_card(&game, media.as_ref(), theme, cx));
                 if two_column {
@@ -447,6 +451,12 @@ impl BohcaApp {
                 }
             }
             DetailTab::Saves => div().child(self.render_saves_card(&game, theme, cx)),
+            DetailTab::Gallery => {
+                div().child(self.render_captures_card(&game, theme, content_w, cx))
+            }
+            DetailTab::Achievements => {
+                div().child(self.render_achievements_card(&game, theme, content_w, cx))
+            }
         };
 
         let scroll_y: f32 = self.details_scroll_handle.offset().y.into();
@@ -539,9 +549,10 @@ impl BohcaApp {
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let light = rgba_u8(255, 255, 255, 240);
-        let chip = |id: &'static str| {
+        let chip = |id: &'static str, label: &'static str| {
             div()
                 .id(id)
+                .reach(Role::Button, label)
                 .flex()
                 .flex_row()
                 .items_center()
@@ -557,17 +568,20 @@ impl BohcaApp {
                 .cursor_pointer()
                 .hover(|s| s.bg(rgba_u8(10, 12, 16, 200)))
         };
-        let step =
-            |id: &'static str, icon: Icon, target: Option<String>, cx: &mut Context<Self>| {
-                chip(id)
-                    .when(target.is_none(), |d| d.opacity(0.4))
-                    .when_some(target, |d, game| {
-                        d.on_click(cx.listener(move |this, _, _, cx| {
-                            this.open_game_details(game.clone(), cx);
-                        }))
-                    })
-                    .child(icon_svg(icon, 14.0, light))
-            };
+        let step = |id: &'static str,
+                    label: &'static str,
+                    icon: Icon,
+                    target: Option<String>,
+                    cx: &mut Context<Self>| {
+            chip(id, label)
+                .when(target.is_none(), |d| d.opacity(0.4))
+                .when_some(target, |d, game| {
+                    d.on_click(cx.listener(move |this, _, _, cx| {
+                        this.open_game_details(game.clone(), cx);
+                    }))
+                })
+                .child(icon_svg(icon, 14.0, light))
+        };
         div()
             .flex()
             .flex_row()
@@ -575,15 +589,16 @@ impl BohcaApp {
             .justify_between()
             .w_full()
             .child(
-                chip("details-back")
+                chip("details-back", t!("reach.back"))
                     .pl(px(12.0))
                     .pr(px(16.0))
                     .on_click(cx.listener(|this, _, _, cx| this.close_game_details(cx)))
                     .child(icon_svg(Icon::Back, 14.0, light))
-                    .child(if self.details_return == Surface::Home {
-                        t!("common.home")
-                    } else {
-                        t!("common.library")
+                    .child(match self.details_return {
+                        Surface::Home => t!("common.home"),
+                        Surface::Achievements => t!("achievements.achievements"),
+                        Surface::Gallery => t!("gallery.gallery"),
+                        _ => t!("common.library"),
                     }),
             )
             .child(
@@ -606,8 +621,20 @@ impl BohcaApp {
                                 )),
                         )
                     })
-                    .child(step("details-prev", Icon::Back, previous, cx))
-                    .child(step("details-next", Icon::Forward, next, cx)),
+                    .child(step(
+                        "details-prev",
+                        t!("reach.previous_game"),
+                        Icon::Back,
+                        previous,
+                        cx,
+                    ))
+                    .child(step(
+                        "details-next",
+                        t!("reach.next_game"),
+                        Icon::Forward,
+                        next,
+                        cx,
+                    )),
             )
     }
 
@@ -644,6 +671,7 @@ impl BohcaApp {
             .shadow_xl()
             .child(
                 btn_icon("sticky-back", theme, Icon::Back, 38.0, false)
+                    .named(t!("reach.back"))
                     .on_click(cx.listener(|this, _, _, cx| this.close_game_details(cx))),
             )
             .when_some(cover, |d, image| {
@@ -667,13 +695,13 @@ impl BohcaApp {
                     .child(game.title.clone()),
             )
             .child(
-                btn_icon("sticky-top", theme, Icon::ArrowUp, 38.0, false).on_click(cx.listener(
-                    |this, _, _, cx| {
+                btn_icon("sticky-top", theme, Icon::ArrowUp, 38.0, false)
+                    .named(t!("reach.to_the_top"))
+                    .on_click(cx.listener(|this, _, _, cx| {
                         this.details_scroll_handle
                             .set_offset(gpui::point(px(0.0), px(0.0)));
                         cx.notify();
-                    },
-                )),
+                    })),
             )
             .when(ready, |d| {
                 d.child(

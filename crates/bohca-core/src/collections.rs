@@ -1,6 +1,6 @@
 //! Collections that fill themselves with every game their rules fit.
 
-use crate::{CompletionStyle, Game, Source};
+use crate::{CompletionStyle, Game, Source, edits::Status};
 use serde::{Deserialize, Serialize};
 
 const HOUR: i64 = 3600;
@@ -21,6 +21,11 @@ pub enum Rule {
     },
     Genre {
         genre: String,
+        is: bool,
+    },
+    /// `None` asks for games without a status.
+    Status {
+        status: Option<Status>,
         is: bool,
     },
     Installed {
@@ -62,6 +67,7 @@ impl Rule {
             Self::Store { store, is } => game.records.iter().any(|r| r.source == *store) == *is,
             Self::Tag { tag, is } => game.tags.contains(tag) == *is,
             Self::Genre { genre, is } => game.genres().any(|g| same_word(g, genre)) == *is,
+            Self::Status { status, is } => (game.status == *status) == *is,
             Self::Installed { is } => game.installed() == *is,
             Self::Favorite { is } => game.favorite == *is,
             Self::Played { is } => {
@@ -195,7 +201,7 @@ mod tests {
                 "records":[{"id":"r","source":"steam","source_id":"1","title":"A",
                     "installed":true,"owned":true,"subscription":false,
                     "imported_playtime_seconds":36000}],
-                "profiles":[],"description":"","observed_seconds":7200,"title_locked":false,
+                "profiles":[],"description":"","observed_seconds":7200,"title_locked":false,"status":"backlog",
                 "metadata":{"genres":"Action, RPG","user_rating":"8"},
                 "completion_times":[{"style":"main_story","seconds":43200,"source":"hltb",
                     "confidence":"confirmed","provided_by":"","updated_at":0}]}"#,
@@ -216,6 +222,7 @@ mod tests {
             is,
         };
         let store = |store, is| Rule::Store { store, is };
+        let status = |status, is| Rule::Status { status, is };
         for (rule, fits) in [
             (store(Source::Steam, true), true),
             (store(Source::Steam, false), false),
@@ -226,6 +233,10 @@ mod tests {
             (genre("rpg", true), true),
             (genre("RPG", false), false),
             (genre("Act", true), false),
+            (status(Some(Status::Backlog), true), true),
+            (status(Some(Status::Backlog), false), false),
+            (status(Some(Status::Dropped), false), true),
+            (status(None, true), false),
             (Rule::Installed { is: true }, true),
             (Rule::Installed { is: false }, false),
             (Rule::Favorite { is: false }, true),

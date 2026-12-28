@@ -1,11 +1,13 @@
 //! Collections panel beside the library grid, and the docked game list used in list mode.
 
+use crate::ui::edits::status_icon;
+use crate::ui::reach::Reach;
 use crate::ui::{
     BohcaApp,
     assets::Icon,
     cards::title_tint,
     components::{
-        accordion_header, btn_compact, btn_icon, btn_standard, icon_svg, segment, segmented, tip,
+        accordion_header, btn_compact, btn_icon, btn_standard, icon_svg, segment, segmented,
     },
     state::Surface,
     theme::{
@@ -14,9 +16,11 @@ use crate::ui::{
     },
 };
 use bohca_core::Preset;
+use bohca_core::edits::Status;
 use bohca_core::t;
 use gpui::{
-    Context, Focusable, FontWeight, ObjectFit, SharedString, div, img, prelude::*, px, uniform_list,
+    Context, Focusable, FontWeight, ObjectFit, Role, SharedString, div, img, prelude::*, px,
+    uniform_list,
 };
 
 pub(super) const COLLECTIONS_WIDTH: f32 = 236.0;
@@ -57,6 +61,26 @@ impl BohcaApp {
             panel = panel.child(self.preset_row(theme, preset, icon, cx));
         }
 
+        let statuses: Vec<_> = (Status::ALL.into_iter())
+            .filter(|status| {
+                let preset = Preset::of_status(*status);
+                self.summary.preset_count(preset) > 0 || self.preset == preset
+            })
+            .collect();
+        if !statuses.is_empty() {
+            panel = panel.child(
+                div()
+                    .pt(px(22.0))
+                    .pb(px(6.0))
+                    .pl(SPACE_3)
+                    .child(panel_heading(theme, t!("common.status"))),
+            );
+            for status in statuses {
+                let preset = Preset::of_status(status);
+                panel = panel.child(self.preset_row(theme, preset, status_icon(status), cx));
+            }
+        }
+
         panel = panel.child(
             div()
                 .flex()
@@ -79,6 +103,7 @@ impl BohcaApp {
                         28.0,
                         self.show_new_collection,
                     )
+                    .named(t!("reach.new_collection"))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.show_new_collection = !this.show_new_collection;
                         if this.show_new_collection {
@@ -140,7 +165,7 @@ impl BohcaApp {
                 .child(panel_heading(theme, t!("smart.smart_collections")))
                 .child(
                     btn_icon("smart-new", theme, Icon::Plus, 28.0, false)
-                        .tooltip(tip(t!("smart.new_smart_collection")))
+                        .named(t!("smart.new_smart_collection"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.new_smart(Vec::new(), cx);
                         })),
@@ -172,7 +197,7 @@ impl BohcaApp {
                 .when(selected, |d| {
                     d.child(
                         btn_icon("smart-edit", theme, Icon::Edit, 26.0, false)
-                            .tooltip(tip(t!("smart.edit_rules")))
+                            .named(t!("smart.edit_rules"))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
                                 this.edit_smart_by_id(id, cx);
@@ -417,9 +442,11 @@ impl BohcaApp {
                                 )
                             })
                             .child(
-                                btn_icon("dock-to-grid", theme, Icon::Grid, 30.0, false).on_click(
-                                    cx.listener(|this, _, _, cx| this.set_library_view(true, cx)),
-                                ),
+                                btn_icon("dock-to-grid", theme, Icon::Grid, 30.0, false)
+                                    .named(t!("reach.back_to_covers"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.set_library_view(true, cx)
+                                    })),
                             ),
                     ),
             )
@@ -451,16 +478,13 @@ impl BohcaApp {
         let icon = self
             .images
             .get_or_request(meta.icon.as_deref(), &self.worker.thumbnails, 0);
-        let selected = if self.tag_selection_mode {
-            self.tag_selection.contains(&meta.id)
-        } else {
-            self.selected.as_deref() == Some(meta.id.as_str())
-        };
+        let selected = self.selected.as_deref() == Some(meta.id.as_str());
         let hover_bg = theme.glass;
         let id = meta.id.clone();
         Some(
             div()
                 .id(("docked-game", row))
+                .reach(Role::Button, meta.title.clone())
                 .flex()
                 .flex_row()
                 .items_center()
@@ -478,7 +502,7 @@ impl BohcaApp {
                     }
                 })
                 .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
-                    this.card_click(&id, event.click_count(), cx);
+                    this.card_click(&id, event, cx);
                 }))
                 .child(match icon {
                     Some(image) => img(image)
@@ -540,8 +564,10 @@ fn panel_row(
     selected: bool,
 ) -> gpui::Stateful<gpui::Div> {
     let hover_bg = theme.glass;
+    let label = label.into();
     div()
         .id(id)
+        .reach(Role::Button, label.clone())
         .flex()
         .flex_row()
         .flex_shrink_0()
@@ -580,7 +606,7 @@ fn panel_row(
                     FontWeight::NORMAL
                 })
                 .text_color(theme.text)
-                .child(label.into()),
+                .child(label),
         )
         .when_some(count.filter(|&c| c > 0), |d, count| {
             d.child(

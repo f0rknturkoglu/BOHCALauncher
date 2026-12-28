@@ -1,29 +1,30 @@
+use crate::ui::reach::Reach;
 use crate::{
     ui::{
         BohcaApp,
         assets::Icon,
-        cards::{COVER_CAPTION_HEIGHT, CoverSlot, format_playtime, title_tint},
+        cards::{COVER_CAPTION_HEIGHT, CoverSlot},
         collections::COLLECTIONS_WIDTH,
         components::{
             accordion_header, btn_compact, btn_danger, btn_icon, btn_primary, btn_standard,
-            checkbox, icon_svg, provider_mark, segment, segmented, spinner, surface_card,
-            surface_elevated, tip,
+            checkbox, icon_svg, segment, segmented, spinner, surface_card, surface_elevated,
         },
         home::grid_metrics,
         quick_view::{QUICK_VIEW_WIDTH, library_content_width, quick_view_fits},
         state::{CardDensity, InstallFilter, SortBy, Surface},
         theme::{
-            GUTTER, RADIUS_MD, RADIUS_SM, SPACE_1, SPACE_2, SPACE_3, SPACE_4, TEXT_BASE, TEXT_LG,
-            TEXT_MD, TEXT_SM, TEXT_XS, TITLEBAR_HEIGHT, ThemeTokens,
+            GUTTER, RADIUS_SM, SPACE_1, SPACE_2, SPACE_3, SPACE_4, TEXT_BASE, TEXT_LG, TEXT_MD,
+            TEXT_SM, TEXT_XS, TITLEBAR_HEIGHT, ThemeTokens,
         },
     },
     worker::Command,
 };
+use bohca_core::edits::Edit;
 use bohca_core::t;
 use bohca_core::{ArtworkKind, Preset, Source};
 use gpui::{
-    AnyElement, Context, FontWeight, MouseButton, MouseDownEvent, ObjectFit, ScrollStrategy,
-    SharedString, Window, deferred, div, img, prelude::*, px, uniform_list,
+    AnyElement, Context, FontWeight, MouseButton, ObjectFit, Role, ScrollStrategy, SharedString,
+    Window, deferred, div, img, prelude::*, px, uniform_list,
 };
 
 const GRID_GAP: f32 = 20.0;
@@ -52,6 +53,20 @@ impl BohcaApp {
             self.close_game_details(cx);
         }
         self.surface = Surface::Library;
+        self.send(Command::Settings(self.settings.clone()));
+        cx.notify();
+    }
+
+    /// Orders the library; choosing the current order again reverses it.
+    pub(super) fn sort_library(&mut self, by: SortBy, cx: &mut Context<Self>) {
+        let settings = &mut self.settings;
+        settings.library_sort_ascending = if settings.library_sort == by {
+            !settings.library_sort_ascending
+        } else {
+            by.starts_ascending()
+        };
+        settings.library_sort = by;
+        self.refilter();
         self.send(Command::Settings(self.settings.clone()));
         cx.notify();
     }
@@ -119,13 +134,16 @@ impl BohcaApp {
         } else if self.filtered.is_empty() {
             centered(self.render_no_matches(theme, cx))
         } else if self.settings.grid {
-            self.render_cover_grid(theme, avail, cx).into_any_element()
+            let grid = self.render_cover_grid(theme, avail, cx);
+            self.games_box(grid)
         } else {
-            self.render_list_rows(theme, cx).into_any_element()
+            let list = self.render_list(theme, avail, cx);
+            self.games_box(list)
         };
         let filters = self
             .library_filter_open
             .then(|| self.render_filter_panel(theme, cx).into_any_element());
+        let selection_bar = self.render_selection_bar(theme, cx);
         let collections =
             show_collections.then(|| self.render_collections(theme, cx).into_any_element());
 
@@ -153,7 +171,8 @@ impl BohcaApp {
                     .children(recent)
                     .child(header)
                     .children(filters)
-                    .child(content),
+                    .child(content)
+                    .children(selection_bar),
             )
             .children(quick_view)
     }
@@ -186,7 +205,7 @@ impl BohcaApp {
             .when(filtering, |d| {
                 d.child(
                     btn_icon("lib-reset", theme, Icon::Close, 36.0, false)
-                        .tooltip(tip(t!("library.clear_filters")))
+                        .named(t!("library.clear_filters"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.filters.reset();
                             this.refilter();
@@ -202,7 +221,7 @@ impl BohcaApp {
                     36.0,
                     self.collections_open,
                 )
-                .tooltip(tip(t!("library.all_collections")))
+                .named(t!("library.all_collections"))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.collections_open = !this.collections_open;
                     cx.notify();
@@ -216,7 +235,7 @@ impl BohcaApp {
                     36.0,
                     self.library_filter_open || filtering,
                 )
-                .tooltip(tip(t!("library.filter_by_store_state_rating_and")))
+                .named(t!("library.filter_by_store_state_rating_and"))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.library_filter_open = !this.library_filter_open;
                     cx.notify();
@@ -225,7 +244,7 @@ impl BohcaApp {
             .child(self.render_view_menu(theme, cx))
             .child(
                 btn_icon("lib-sync", theme, Icon::Refresh, 36.0, false)
-                    .tooltip(tip(t!("common.sync_stores")))
+                    .named(t!("common.sync_stores"))
                     .on_click(cx.listener(|this, _, _, cx| this.sync_all_stores(cx))),
             )
             .child(
@@ -236,7 +255,7 @@ impl BohcaApp {
                     Some(Icon::Plus),
                     false,
                 )
-                .tooltip(tip(t!("library.add_a_game_yourself")))
+                .named(t!("library.add_a_game_yourself"))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.send(Command::PickExecutable(None));
                     cx.notify();
@@ -296,6 +315,7 @@ impl BohcaApp {
             let row = |id: gpui::ElementId, label: &'static str, icon: Option<Icon>| {
                 div()
                     .id(id)
+                    .reach(Role::MenuItem, label)
                     .flex()
                     .flex_row()
                     .items_center()
@@ -337,26 +357,16 @@ impl BohcaApp {
                         .child(t!("library.sort_by")),
                 );
             for (index, option) in SortBy::ALL.into_iter().enumerate() {
-                let direction = (self.sort_by == option).then_some(if self.sort_ascending {
-                    Icon::ArrowUp
-                } else {
-                    Icon::ArrowDown
-                });
-                // Choosing the current order again reverses it.
+                let direction = (self.settings.library_sort == option).then_some(
+                    if self.settings.library_sort_ascending {
+                        Icon::ArrowUp
+                    } else {
+                        Icon::ArrowDown
+                    },
+                );
                 list = list.child(
-                    row(("sort-option", index).into(), option.label(), direction).on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            if this.sort_by == option {
-                                this.sort_ascending = !this.sort_ascending;
-                            } else {
-                                this.sort_by = option;
-                                this.sort_ascending =
-                                    matches!(option, SortBy::Title | SortBy::ShortestHltb);
-                            }
-                            this.refilter();
-                            cx.notify();
-                        }),
-                    ),
+                    row(("sort-option", index).into(), option.label(), direction)
+                        .on_click(cx.listener(move |this, _, _, cx| this.sort_library(option, cx))),
                 );
             }
             deferred(list).with_priority(1)
@@ -724,193 +734,131 @@ impl BohcaApp {
             panel = panel.child(tags_row);
         }
 
-        // Tags management accordion (Bulk tag + Rename/remove)
+        if self.known_tags.is_empty() {
+            return panel;
+        }
+        // Rename or remove a tag everywhere
         panel = panel.child(
             accordion_header(
                 "flt-tags-accordion",
                 theme,
-                t!("library.manage_tags"),
+                t!("library.rename_or_remove_a_library_tag"),
                 self.tags_accordion_open,
             )
             .on_click(cx.listener(|this, _, _, cx| {
                 this.tags_accordion_open = !this.tags_accordion_open;
+                if this.tag_old.is_empty()
+                    && let Some(first) = this.known_tags.first()
+                {
+                    this.tag_old = first.clone();
+                }
                 cx.notify();
             })),
         );
 
         if self.tags_accordion_open {
-            let sel_count = self.tag_selection.len();
             let mut tag_mgmt = div().flex().flex_col().gap(SPACE_2).p(SPACE_2);
-
-            tag_mgmt = tag_mgmt.child(
+            let mut picker = div().flex().flex_row().flex_wrap().gap(SPACE_1);
+            for tag in self.known_tags.clone() {
+                let active = self.tag_old == tag;
+                let tag_val = tag.clone();
+                picker = picker.child(
+                    btn_compact(
+                        SharedString::from(format!("rename-src-{tag}")),
+                        theme,
+                        tag,
+                        None,
+                        active,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.tag_old = tag_val.clone();
+                        this.tag_confirm = false;
+                        cx.notify();
+                    })),
+                );
+            }
+            tag_mgmt = tag_mgmt.child(picker).child(
                 div()
                     .flex()
                     .flex_row()
                     .flex_wrap()
                     .items_center()
                     .gap(SPACE_2)
+                    .child(div().w(px(200.0)).child(self.tag_new_input.clone()))
                     .child(
                         btn_standard(
-                            "flt-tag-select-mode",
+                            "flt-tag-rename-btn",
                             theme,
-                            if self.tag_selection_mode {
-                                t!("library.finish_selecting")
-                            } else {
-                                t!("library.select_games")
-                            },
-                            None,
-                            self.tag_selection_mode,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.tag_selection_mode = !this.tag_selection_mode;
-                            if !this.tag_selection_mode {
-                                this.tag_selection.clear();
-                            }
-                            cx.notify();
-                        })),
-                    )
-                    .child(div().w(px(200.0)).child(self.bulk_tag_input.clone()))
-                    .child(
-                        btn_standard(
-                            "flt-apply-bulk-tag",
-                            theme,
-                            t!("library.apply_to_selected_games", count = sel_count),
+                            t!("library.rename_merge"),
                             None,
                             false,
                         )
                         .on_click(cx.listener(|this, _, window, cx| {
-                            let tag = this.bulk_tag_input.read(cx).text().trim().to_string();
-                            if !tag.is_empty() && !this.tag_selection.is_empty() {
-                                let games: Vec<String> =
-                                    this.tag_selection.iter().cloned().collect();
-                                this.send(Command::TagView { games, tag });
-                                this.bulk_tag_input
+                            let new_name = this.tag_new_input.read(cx).text().trim().to_string();
+                            if !this.tag_old.is_empty() && !new_name.is_empty() {
+                                let old = this.tag_old.clone();
+                                this.rename_tag_in_smart(&old, &new_name);
+                                this.send(Command::RenameTag {
+                                    old: this.tag_old.clone(),
+                                    new: Some(new_name),
+                                });
+                                this.tag_new_input
                                     .update(cx, |input, cx| input.clear(window, cx));
-                                this.tag_selection.clear();
-                                this.tag_selection_mode = false;
+                                this.tag_confirm = false;
                                 cx.notify();
                             }
                         })),
-                    ),
-            );
-
-            if !self.known_tags.is_empty() {
-                tag_mgmt = tag_mgmt.child(
-                    accordion_header(
-                        "flt-tag-rename-acc",
-                        theme,
-                        t!("library.rename_or_remove_a_library_tag"),
-                        self.tag_rename_open,
                     )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.tag_rename_open = !this.tag_rename_open;
-                        if this.tag_old.is_empty()
-                            && let Some(first) = this.known_tags.first()
-                        {
-                            this.tag_old = first.clone();
-                        }
-                        cx.notify();
-                    })),
-                );
-
-                if self.tag_rename_open {
-                    let mut picker = div().flex().flex_row().flex_wrap().gap(SPACE_1);
-                    for tag in self.known_tags.clone() {
-                        let active = self.tag_old == tag;
-                        let tag_val = tag.clone();
-                        picker = picker.child(
-                            btn_compact(
-                                SharedString::from(format!("rename-src-{tag}")),
+                    .child(
+                        checkbox(
+                            "flt-tag-confirm-rm",
+                            theme,
+                            t!("library.confirm_removal"),
+                            self.tag_confirm,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.tag_confirm = !this.tag_confirm;
+                            cx.notify();
+                        })),
+                    )
+                    .when(self.tag_confirm && !self.tag_old.is_empty(), |d| {
+                        d.child(
+                            btn_danger(
+                                "flt-tag-remove-btn",
                                 theme,
-                                tag,
-                                None,
-                                active,
+                                t!("library.remove_from_all_games"),
                             )
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    this.tag_old = tag_val.clone();
-                                    this.tag_confirm = false;
-                                    cx.notify();
-                                },
-                            )),
-                        );
-                    }
-                    tag_mgmt = tag_mgmt.child(picker).child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .flex_wrap()
-                            .items_center()
-                            .gap(SPACE_2)
-                            .child(div().w(px(200.0)).child(self.tag_new_input.clone()))
-                            .child(
-                                btn_standard(
-                                    "flt-tag-rename-btn",
-                                    theme,
-                                    t!("library.rename_merge"),
-                                    None,
-                                    false,
-                                )
-                                .on_click(cx.listener(
-                                    |this, _, window, cx| {
-                                        let new_name =
-                                            this.tag_new_input.read(cx).text().trim().to_string();
-                                        if !this.tag_old.is_empty() && !new_name.is_empty() {
-                                            let old = this.tag_old.clone();
-                                            this.rename_tag_in_smart(&old, &new_name);
-                                            this.send(Command::RenameTag {
-                                                old: this.tag_old.clone(),
-                                                new: Some(new_name),
-                                            });
-                                            this.tag_new_input
-                                                .update(cx, |input, cx| input.clear(window, cx));
-                                            this.tag_confirm = false;
-                                            cx.notify();
-                                        }
-                                    },
-                                )),
-                            )
-                            .child(
-                                checkbox(
-                                    "flt-tag-confirm-rm",
-                                    theme,
-                                    t!("library.confirm_removal"),
-                                    self.tag_confirm,
-                                )
-                                .on_click(cx.listener(
-                                    |this, _, _, cx| {
-                                        this.tag_confirm = !this.tag_confirm;
-                                        cx.notify();
-                                    },
-                                )),
-                            )
-                            .when(self.tag_confirm && !self.tag_old.is_empty(), |d| {
-                                d.child(
-                                    btn_danger(
-                                        "flt-tag-remove-btn",
-                                        theme,
-                                        t!("library.remove_from_all_games"),
-                                    )
-                                    .on_click(cx.listener(
-                                        |this, _, _, cx| {
-                                            this.send(Command::RenameTag {
-                                                old: this.tag_old.clone(),
-                                                new: None,
-                                            });
-                                            this.tag_confirm = false;
-                                            cx.notify();
-                                        },
-                                    )),
-                                )
-                            }),
-                    );
-                }
-            }
-
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.send(Command::RenameTag {
+                                    old: this.tag_old.clone(),
+                                    new: None,
+                                });
+                                this.tag_confirm = false;
+                                cx.notify();
+                            })),
+                        )
+                    }),
+            );
             panel = panel.child(tag_mgmt);
         }
 
         panel
+    }
+
+    /// One stop for Tab, in which the arrow keys choose a game.
+    fn games_box(&self, games: impl IntoElement) -> AnyElement {
+        div()
+            .id("games")
+            .role(Role::List)
+            .aria_label(t!("reach.games"))
+            .track_focus(&self.keyboard.games)
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .child(games)
+            .into_any_element()
     }
 
     fn render_cover_grid(
@@ -1014,183 +962,6 @@ impl BohcaApp {
         }
     }
 
-    fn render_list_rows(
-        &mut self,
-        theme: &ThemeTokens,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let tokens = *theme;
-        uniform_list(
-            "library-list",
-            self.filtered.len(),
-            cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
-                range
-                    .filter_map(|row| this.list_row(row, &tokens, cx))
-                    .collect::<Vec<_>>()
-            }),
-        )
-        .flex_1()
-        .min_h_0()
-        .w_full()
-    }
-
-    fn list_row(
-        &mut self,
-        row: usize,
-        theme: &ThemeTokens,
-        cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement + use<>> {
-        let game = *self.filtered.get(row)?;
-        let meta = self.card_meta.get(game)?.clone();
-        let cover =
-            self.images
-                .get_or_request(meta.thumbnail.as_deref(), &self.worker.thumbnails, 0);
-        let installed = meta.installed_for(self.filters.source);
-        let launchable = installed && meta.launchable;
-        let selected = if self.tag_selection_mode {
-            self.tag_selection.contains(&meta.id)
-        } else {
-            self.quick_view.as_deref() == Some(meta.id.as_str())
-        };
-        let favorite = meta.favorite;
-        let hover_bg = theme.glass;
-        let (click_id, menu_id, play_id, fav_id) = (
-            meta.id.clone(),
-            meta.id.clone(),
-            meta.id.clone(),
-            meta.id.clone(),
-        );
-        let mut stores = div().flex().flex_row().items_center().gap(px(5.0));
-        for (source, _) in meta.source_marks.iter().take(4) {
-            stores = stores.child(provider_mark(*source, 14.0, theme.text_muted));
-        }
-
-        Some(
-            div()
-                .id(("lib-list-row", row))
-                .flex()
-                .flex_row()
-                .items_center()
-                .w_full()
-                .h(px(72.0))
-                .px(SPACE_3)
-                .gap(SPACE_4)
-                .rounded(RADIUS_MD)
-                .cursor_pointer()
-                .when(selected, |d| d.bg(theme.selection_bg))
-                .hover(move |s| s.bg(hover_bg))
-                .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
-                    this.card_click(&click_id, event.click_count(), cx);
-                }))
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                        this.context_menu = Some((menu_id.clone(), event.position));
-                        cx.notify();
-                    }),
-                )
-                .child(match cover {
-                    Some(image) => img(image)
-                        .w(px(40.0))
-                        .h(px(56.0))
-                        .rounded(px(5.0))
-                        .object_fit(ObjectFit::Cover)
-                        .flex_shrink_0()
-                        .into_any_element(),
-                    None => div()
-                        .w(px(40.0))
-                        .h(px(56.0))
-                        .rounded(px(5.0))
-                        .flex_shrink_0()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .bg(title_tint(&meta.title))
-                        .text_size(TEXT_XS)
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(gpui::white())
-                        .child(meta.initials.clone())
-                        .into_any_element(),
-                })
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w_0()
-                        .gap(px(5.0))
-                        .child(
-                            div()
-                                .truncate()
-                                .text_size(px(15.0))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.text)
-                                .child(meta.title.clone()),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap(SPACE_2)
-                                .child(stores)
-                                .child(
-                                    div().text_size(TEXT_SM).text_color(theme.text_muted).child(
-                                        if installed {
-                                            t!("common.installed")
-                                        } else {
-                                            t!("common.not_installed")
-                                        },
-                                    ),
-                                ),
-                        ),
-                )
-                .when_some(format_playtime(meta.playtime_minutes), |d, played| {
-                    d.child(
-                        div()
-                            .flex_shrink_0()
-                            .text_size(TEXT_BASE)
-                            .text_color(theme.text_muted)
-                            .child(played),
-                    )
-                })
-                .when(launchable, |d| {
-                    d.child(
-                        btn_standard(
-                            ("list-play", row),
-                            theme,
-                            t!("common.play"),
-                            Some(Icon::Play),
-                            false,
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.launch_game(&play_id);
-                            cx.notify();
-                        })),
-                    )
-                })
-                .child(
-                    btn_icon(
-                        ("list-fav", row),
-                        theme,
-                        if favorite {
-                            Icon::HeartFilled
-                        } else {
-                            Icon::Heart
-                        },
-                        36.0,
-                        false,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.toggle_favorite(&fav_id, favorite);
-                        cx.notify();
-                    })),
-                ),
-        )
-    }
-
     pub(super) fn render_context_menu(
         &self,
         theme: &ThemeTokens,
@@ -1208,12 +979,13 @@ impl BohcaApp {
         let vh: f32 = vp.height.into();
         let px_x: f32 = pos.x.into();
         let px_y: f32 = pos.y.into();
-        let clamped_x = px_x.clamp(8.0, (vw - 246.0).max(8.0));
-        let clamped_y = px_y.clamp(8.0, (vh - 180.0).max(8.0));
+        let clamped_x = px_x.clamp(8.0, (vw - 286.0).max(8.0));
+        let clamped_y = px_y.clamp(8.0, (vh - 350.0).max(8.0));
 
         let item = |id: &'static str, label: &'static str, icon: Icon| {
             div()
                 .id(id)
+                .reach(Role::MenuItem, label)
                 .flex()
                 .flex_row()
                 .items_center()
@@ -1234,6 +1006,8 @@ impl BohcaApp {
         let gid_launch = game_id.clone();
         let gid_fav = game_id.clone();
         let gid_art = game_id.clone();
+        let (gid_select, gid_hide) = (game_id.clone(), game_id.clone());
+        let several = self.selection.contains(&game_id) && self.selection.games.len() > 1;
 
         Some(
             div()
@@ -1260,10 +1034,23 @@ impl BohcaApp {
                         .absolute()
                         .left(px(clamped_x))
                         .top(px(clamped_y))
-                        .w(px(236.0))
+                        .w(px(276.0))
                         .p(px(6.0))
                         .gap(px(2.0))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .when(several, |d| {
+                            d.child(
+                                div()
+                                    .px(SPACE_3)
+                                    .py(px(6.0))
+                                    .text_size(TEXT_SM)
+                                    .text_color(theme.text_muted)
+                                    .child(t!(
+                                        "edits.count_chosen",
+                                        count = self.selection.games.len()
+                                    )),
+                            )
+                        })
                         .child(
                             item("ctx-open", t!("common.open_game_page"), Icon::Info).on_click(
                                 cx.listener(move |this, _, _, cx| {
@@ -1305,10 +1092,28 @@ impl BohcaApp {
                             .on_click(cx.listener(
                                 move |this, _, _, cx| {
                                     this.context_menu = None;
-                                    this.toggle_favorite(&gid_fav, is_fav);
-                                    cx.notify();
+                                    let games = this.games_meant(&gid_fav);
+                                    this.edit_games(games, Edit::Favorite(!is_fav), cx);
                                 },
                             )),
+                        )
+                        .child(
+                            div()
+                                .px(px(6.0))
+                                .py(px(6.0))
+                                .child(self.render_status_choice("ctx-status", game, theme, cx)),
+                        )
+                        .when(
+                            self.surface == Surface::Library && !self.selection.on,
+                            |d| {
+                                d.child(
+                                    item("ctx-select", t!("edits.choose_several"), Icon::Check)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.context_menu = None;
+                                            this.start_selecting(Some(&gid_select), cx);
+                                        })),
+                                )
+                            },
                         )
                         .child(
                             item("ctx-artwork", t!("common.search_artwork"), Icon::Search)
@@ -1321,7 +1126,17 @@ impl BohcaApp {
                                     });
                                     cx.notify();
                                 })),
-                        ),
+                        )
+                        .child(item("ctx-hide", t!("edits.hide"), Icon::Close).on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                this.context_menu = None;
+                                let games = this.games_meant(&gid_hide);
+                                if this.surface == Surface::GameDetails {
+                                    this.close_game_details(cx);
+                                }
+                                this.edit_games(games, Edit::Hidden(true), cx);
+                            }),
+                        )),
                 ),
         )
     }

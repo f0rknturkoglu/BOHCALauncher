@@ -13,6 +13,9 @@ use std::{
 };
 
 pub const MAX_GRID_TEXTURES: usize = 192;
+/// Up to this size a picture is an icon, of which a page may show hundreds. Only their
+/// bytes are limited.
+const ICON_BYTES: usize = 64 * 64 * 4;
 pub const MAX_TEXTURE_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_DETAIL_MEDIA_TEXTURES: usize = 32;
 pub const MAX_DETAIL_MEDIA_BYTES: usize = 48 * 1024 * 1024;
@@ -44,6 +47,8 @@ const EMBEDDED: &[(&str, &[u8])] = embedded![
     "icons/arrows-clockwise.svg",
     "icons/bell-bold.svg",
     "icons/bell.svg",
+    "icons/bookmark-simple-bold.svg",
+    "icons/bookmark-simple.svg",
     "icons/caret-down-bold.svg",
     "icons/caret-down.svg",
     "icons/caret-right-bold.svg",
@@ -59,6 +64,8 @@ const EMBEDDED: &[(&str, &[u8])] = embedded![
     "icons/clock.svg",
     "icons/cpu-bold.svg",
     "icons/cpu.svg",
+    "icons/dice-five-bold.svg",
+    "icons/dice-five.svg",
     "icons/dots-three-bold.svg",
     "icons/dots-three.svg",
     "icons/download-simple-bold.svg",
@@ -84,10 +91,15 @@ const EMBEDDED: &[(&str, &[u8])] = embedded![
     "icons/house-bold.svg",
     "icons/house-fill.svg",
     "icons/house.svg",
+    "icons/image-bold.svg",
+    "icons/image-fill.svg",
+    "icons/image.svg",
     "icons/info-bold.svg",
     "icons/info.svg",
     "icons/list-bold.svg",
     "icons/list.svg",
+    "icons/lock-simple-bold.svg",
+    "icons/lock-simple.svg",
     "icons/magnifying-glass-bold.svg",
     "icons/magnifying-glass.svg",
     "icons/pause-fill.svg",
@@ -110,6 +122,9 @@ const EMBEDDED: &[(&str, &[u8])] = embedded![
     "icons/star-bold.svg",
     "icons/star-fill.svg",
     "icons/star.svg",
+    "icons/trophy-bold.svg",
+    "icons/trophy-fill.svg",
+    "icons/trophy.svg",
     "icons/window-close.svg",
     "icons/window-maximize.svg",
     "icons/window-minimize.svg",
@@ -199,6 +214,8 @@ icons! {
     ArrowUp => "arrow-up", "arrow-up-bold";
     ArrowDown => "arrow-down", "arrow-down-bold";
     Plus => "plus", "plus-bold";
+    Dice => "dice-five", "dice-five-bold";
+    Bookmark => "bookmark-simple", "bookmark-simple-bold";
     Close => "x", "x-bold";
     Collapse => "sidebar-simple", "sidebar-simple-bold";
     Expand => "sidebar-simple", "sidebar-simple-bold";
@@ -231,6 +248,9 @@ icons! {
     More => "dots-three", "dots-three-bold";
     Goal => "flag-checkered", "flag-checkered-bold";
     Requirements => "cpu", "cpu-bold";
+    Trophy => "trophy", "trophy-bold";
+    Lock => "lock-simple", "lock-simple-bold";
+    Picture => "image", "image-bold";
     WindowMinimize => "window-minimize", "window-minimize";
     WindowMaximize => "window-maximize", "window-maximize";
     WindowRestore => "window-restore", "window-restore";
@@ -247,6 +267,8 @@ impl Icon {
             Self::Health => "icons/heartbeat-fill.svg",
             Self::Stats => "icons/chart-bar-fill.svg",
             Self::Home => "icons/house-fill.svg",
+            Self::Trophy => "icons/trophy-fill.svg",
+            Self::Picture => "icons/image-fill.svg",
             other => other.path(f32::MAX),
         }
     }
@@ -282,6 +304,7 @@ pub struct ImageCache {
     total_bytes: usize,
     detail_media_bytes: usize,
     detail_media_count: usize,
+    icon_count: usize,
     pending_gpu_drops: Vec<Arc<RenderImage>>,
     pub pending: HashSet<PathBuf>,
     pub failed: HashSet<PathBuf>,
@@ -302,6 +325,18 @@ impl ImageCache {
         }
     }
 
+    fn uncount(&mut self, entry: &CachedImage) {
+        if entry.is_detail_media {
+            self.detail_media_bytes = self.detail_media_bytes.saturating_sub(entry.bytes);
+            self.detail_media_count = self.detail_media_count.saturating_sub(1);
+        } else {
+            self.total_bytes = self.total_bytes.saturating_sub(entry.bytes);
+            if entry.bytes <= ICON_BYTES {
+                self.icon_count = self.icon_count.saturating_sub(1);
+            }
+        }
+    }
+
     /// Frees an image that is no longer drawn, with the next frame.
     pub fn retire(&mut self, image: Arc<RenderImage>) {
         self.pending_gpu_drops.push(image);
@@ -318,6 +353,7 @@ impl ImageCache {
         self.total_bytes = 0;
         self.detail_media_bytes = 0;
         self.detail_media_count = 0;
+        self.icon_count = 0;
         self.pending.clear();
         for img in images {
             self.drop_or_defer(img, window.as_deref_mut());
@@ -333,12 +369,7 @@ impl ImageCache {
             .collect();
         for path in targets {
             if let Some(entry) = self.entries.remove(&path) {
-                if entry.is_detail_media {
-                    self.detail_media_bytes = self.detail_media_bytes.saturating_sub(entry.bytes);
-                    self.detail_media_count = self.detail_media_count.saturating_sub(1);
-                } else {
-                    self.total_bytes = self.total_bytes.saturating_sub(entry.bytes);
-                }
+                self.uncount(&entry);
                 self.evictions += 1;
                 self.drop_or_defer(entry.image, window.as_deref_mut());
             }
@@ -367,12 +398,7 @@ impl ImageCache {
             .collect();
         for path in targets {
             if let Some(entry) = self.entries.remove(&path) {
-                if entry.is_detail_media {
-                    self.detail_media_bytes = self.detail_media_bytes.saturating_sub(entry.bytes);
-                    self.detail_media_count = self.detail_media_count.saturating_sub(1);
-                } else {
-                    self.total_bytes = self.total_bytes.saturating_sub(entry.bytes);
-                }
+                self.uncount(&entry);
                 self.evictions += 1;
                 self.drop_or_defer(entry.image, window.as_deref_mut());
             }
@@ -469,12 +495,7 @@ impl ImageCache {
                 is_detail_media,
             },
         ) {
-            if previous.is_detail_media {
-                self.detail_media_bytes = self.detail_media_bytes.saturating_sub(previous.bytes);
-                self.detail_media_count = self.detail_media_count.saturating_sub(1);
-            } else {
-                self.total_bytes = self.total_bytes.saturating_sub(previous.bytes);
-            }
+            self.uncount(&previous);
             self.drop_or_defer(previous.image, window);
         }
         if is_detail_media {
@@ -482,6 +503,7 @@ impl ImageCache {
             self.detail_media_count += 1;
         } else {
             self.total_bytes += bytes;
+            self.icon_count += usize::from(bytes <= ICON_BYTES);
         }
         self.uploads += 1;
     }
@@ -504,14 +526,14 @@ impl ImageCache {
                 break;
             };
             if let Some(entry) = self.entries.remove(&victim) {
-                self.detail_media_bytes = self.detail_media_bytes.saturating_sub(entry.bytes);
-                self.detail_media_count = self.detail_media_count.saturating_sub(1);
+                self.uncount(&entry);
                 self.evictions += 1;
                 self.drop_or_defer(entry.image, window.as_deref_mut());
             }
         }
 
-        while (self.entries.len().saturating_sub(self.detail_media_count)) > MAX_GRID_TEXTURES
+        while (self.entries.len()).saturating_sub(self.detail_media_count + self.icon_count)
+            > MAX_GRID_TEXTURES
             || self.total_bytes > MAX_TEXTURE_BYTES
         {
             let Some(victim) = self
@@ -526,7 +548,7 @@ impl ImageCache {
                 break;
             };
             if let Some(entry) = self.entries.remove(&victim) {
-                self.total_bytes = self.total_bytes.saturating_sub(entry.bytes);
+                self.uncount(&entry);
                 self.evictions += 1;
                 self.drop_or_defer(entry.image, window.as_deref_mut());
             }

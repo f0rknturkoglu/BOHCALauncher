@@ -1,5 +1,6 @@
 //! One database owner, bounded UI channels, cancellable scans and at most two metadata jobs.
 use anyhow::{Context, Result, ensure};
+use bohca_core::edits::{Change, Edit, Picture, UserProfile};
 use bohca_core::t;
 use bohca_core::*;
 use bohca_database::{Database, health};
@@ -19,10 +20,13 @@ use tokio::{
     sync::{Semaphore, mpsc as async_mpsc},
     task::{AbortHandle, JoinSet},
 };
+pub mod achievements;
 mod auto_metadata;
 mod automatic_metadata;
+mod captures;
 mod connection_health;
 mod outside_play;
+pub mod review;
 pub mod saves;
 mod sessions;
 mod smart_metadata;
@@ -64,6 +68,19 @@ pub enum Event {
         fields: Vec<(i64, SyncFieldChange)>,
     },
     Library(LibraryData),
+    /// Changes were stored. `back` takes them back.
+    Edited {
+        step: EditStep,
+        made: Vec<Change>,
+        back: Vec<Change>,
+    },
+    /// Taking something back or doing it again did not work this time.
+    NotEdited {
+        step: EditStep,
+        changes: Vec<Change>,
+    },
+    /// Another library took the place of this one.
+    LibraryReplaced,
     Settings(Settings),
     Credentials(Vec<(String, bool)>),
     Cache(bohca_metadata::cache::CacheReport),
@@ -94,6 +111,20 @@ pub enum Event {
         game: String,
         view: saves::SavesView,
     },
+    /// The lists of a game, one for each copy that has any.
+    Achievements {
+        game: String,
+        sets: Vec<bohca_core::achievements::AchievementSet>,
+    },
+    AchievementOverview(bohca_core::achievements::Overview),
+    /// Every screenshot and clip there is.
+    Captures(Vec<bohca_core::captures::Capture>),
+    /// The picture of a year, or nothing if it could not be made.
+    Review(Option<review::Picture>),
+    /// The past year.
+    Activity(bohca_core::activity::Activity),
+    /// Something was unlocked, or lists were read for the first time.
+    AchievementsChanged,
     /// The list of save locations arrived; saves may be found now that were not before.
     SaveLocationsUpdated,
     GameMedia {
@@ -101,6 +132,14 @@ pub enum Event {
         media: Result<bohca_metadata::GameMediaBundle, String>,
     },
 }
+/// Which way an edit goes. Taking back and doing again bring along what they are called.
+#[derive(Clone, Debug)]
+pub enum EditStep {
+    New,
+    Undo(String),
+    Redo(String),
+}
+
 pub enum Command {
     StartWithWindows(bool),
     CheckForUpdates,
@@ -109,6 +148,20 @@ pub enum Command {
         game: Box<Game>,
         work: saves::Work,
     },
+    /// The lists of one game, or what the whole library has.
+    Achievements(Option<String>),
+    /// Looks for screenshots and clips.
+    Captures,
+    OpenCapture(PathBuf),
+    ShowCapture(PathBuf),
+    /// The picture of this year, or of a chosen one.
+    Review(Option<i32>),
+    SaveReview {
+        year: i32,
+        png: Arc<Vec<u8>>,
+    },
+    /// What was played in the past year.
+    Activity,
     CheckConnections(Option<String>),
     OpenDesktopLibrary,
     AutoMetadata,
@@ -121,10 +174,6 @@ pub enum Command {
     SearchHltb {
         game: String,
         title: String,
-    },
-    ApplyHltb {
-        game: String,
-        times: Vec<CompletionTime>,
     },
     NativeAccount {
         source: Source,
@@ -159,14 +208,6 @@ pub enum Command {
         right: String,
         decision: Option<String>,
     },
-    UnlockArtwork {
-        game: String,
-        kind: ArtworkKind,
-    },
-    MetadataOverrides {
-        game: String,
-        values: Option<std::collections::BTreeMap<String, String>>,
-    },
     PauseJobs(bool),
     ResumeJobs(Option<String>),
     CancelGame(String),
@@ -200,7 +241,6 @@ pub enum Command {
         youtube_id: Option<String>,
         poster_url: Option<String>,
     },
-    Hide(String),
     RestoreHidden,
     Reload,
     Scan(Source),
@@ -211,50 +251,23 @@ pub enum Command {
         title: String,
         target: LaunchTarget,
     },
-    SaveDetails {
-        game: String,
-        title: String,
-        description: String,
-        tags: Vec<String>,
-    },
-    Rate {
-        game: String,
-        score: Option<u8>,
-    },
-    SetTags {
-        game: String,
-        tags: Vec<String>,
-    },
-    TagView {
-        games: Vec<String>,
-        tag: String,
-    },
     RenameTag {
         old: String,
         new: Option<String>,
     },
-    UnlockTitle(String),
-    Favorite {
-        game: String,
-        value: bool,
+    /// Everything a person decides about games, in a way that can be taken back.
+    Edit {
+        changes: Vec<Change>,
+        step: EditStep,
     },
     Profile {
         game: String,
         target: LaunchTarget,
     },
-    Prefer {
-        game: String,
-        profile: String,
-    },
     Launch {
         game: String,
         profile: String,
     },
-    Merge {
-        into: String,
-        other: String,
-    },
-    Split(String),
     Settings(Settings),
     Secret {
         slot: String,
@@ -291,18 +304,6 @@ pub enum Command {
     ImportJson,
     Backup,
     Restore,
-    SetCompletion {
-        game: String,
-        style: CompletionStyle,
-        seconds: i64,
-        source: String,
-        url: Option<String>,
-        confidence: String,
-    },
-    ClearCompletion {
-        game: String,
-        style: CompletionStyle,
-    },
     ImportPlayniteFile,
     ImportPlayniteFolder,
     ApplyPlaynite(bohca_core::playnite::PlayniteImportOptions),
@@ -517,7 +518,9 @@ impl Worker {
                 .spawn(move || {
                     while let Some(req) = queue.pop_next() {
                         let decode_start = Instant::now();
-                        let result = if req.path.extension().is_some_and(|e| e == "original") {
+                        let result = if let Some(decoded) = captures::picture(&req.path) {
+                            decoded
+                        } else if req.path.extension().is_some_and(|e| e == "original") {
                             bohca_metadata::decode_detail_bounded(&req.path)
                         } else if req
                             .path
@@ -767,6 +770,60 @@ fn refresh(
     );
     Ok(())
 }
+/// Makes the changes and tells what takes them back.
+fn make_edits(
+    db: &mut Database,
+    events: &SyncSender<Event>,
+    ctx: &Wakeup,
+    changes: Vec<Change>,
+    step: EditStep,
+) -> Result<()> {
+    match db.edit_games(&changes) {
+        Ok(back) => {
+            let made = changes;
+            emit(events, ctx, Event::Edited { step, made, back });
+            Ok(())
+        }
+        Err(error) => {
+            give_back(events, ctx, step, changes);
+            Err(error)
+        }
+    }
+}
+/// A step that could not be taken back stays there for another try.
+fn give_back(events: &SyncSender<Event>, ctx: &Wakeup, step: EditStep, changes: Vec<Change>) {
+    if !matches!(step, EditStep::New) {
+        emit(events, ctx, Event::NotEdited { step, changes });
+    }
+}
+/// Stores a picture the person chose, which can be taken back like any other edit.
+fn choose_picture(
+    db: &mut Database,
+    events: &SyncSender<Event>,
+    ctx: &Wakeup,
+    game: &str,
+    mut result: MetadataResult,
+    kind: ArtworkKind,
+) -> Result<()> {
+    let picture = result.artwork.take();
+    let provider = result.provider.clone();
+    db.apply_metadata_kind(game, &result, false, kind)?;
+    let Some((path, thumbnail, source_url)) = picture else {
+        return Ok(());
+    };
+    let edit = Edit::Artwork {
+        kind,
+        picture: Some(Picture {
+            provider,
+            path: path.to_string_lossy().into_owned(),
+            thumbnail: thumbnail.to_string_lossy().into_owned(),
+            source_url,
+        }),
+        locked: true,
+    };
+    let games = vec![game.to_owned()];
+    make_edits(db, events, ctx, vec![Change { games, edit }], EditStep::New)
+}
 fn credentials(events: &SyncSender<Event>, ctx: &Wakeup) {
     emit(
         events,
@@ -893,6 +950,12 @@ enum Task {
         result: Result<saves::Outcome>,
     },
     SaveLocations(Result<()>),
+    Achievements(achievements::Looked),
+    Captures(Vec<bohca_core::captures::Capture>),
+    CaptureOpened(Result<()>),
+    Review(Result<review::Picture>),
+    ReviewSaved(Result<Option<PathBuf>>),
+    AchievementAnswer(Result<achievements::Answer>),
     UploadArtwork {
         game: String,
         kind: ArtworkKind,
@@ -935,6 +998,7 @@ async fn run(
     let mut sessions = sessions::Sessions::default();
     let mut saves = saves::Saves::new(&paths.root, &paths.backups);
     let mut outside = outside_play::Watch::default();
+    let mut achievements = achievements::Achievements::new();
     let mut updates = updates::Watch::new(&paths.root, custom_data_dir)?;
     let mut tasks = JoinSet::new();
     let mut health_pending = connection_health::State::default();
@@ -1000,6 +1064,40 @@ async fn run(
                         let result=(||->Result<bool>{
                             if settings.offline && matches!(&command, Command::QueueMissing{..} | Command::SearchHltb{..} | Command::AutoMetadata | Command::ConnectAccount{..} | Command::SteamOwned | Command::Search{..} | Command::ApproveMatch{..} | Command::Preview{..} | Command::OpenTrailer{..}) { anyhow::bail!(t!("worker.offline_mode_disable_it_in_settings")); }
                             match command {
+                                Command::Achievements(game)=>{
+                                    emit(&events,&ctx,match game {
+                                        Some(game)=>Event::Achievements{sets:db.achievements(&game)?,game},
+                                        None=>Event::AchievementOverview(db.achievement_overview()?),
+                                    });
+                                    return Ok(false);
+                                },
+                                Command::Captures=>{
+                                    let owners=bohca_core::captures::Owners::new(&db.library()?,&db.hidden_copies()?);
+                                    tasks.spawn_blocking(move||Task::Captures(captures::find(&owners)));
+                                    return Ok(false);
+                                },
+                                Command::OpenCapture(path)=>{
+                                    tasks.spawn_blocking(move||Task::CaptureOpened(bohca_platform_windows::captures::open(&path)));
+                                    return Ok(false);
+                                },
+                                Command::ShowCapture(path)=>{
+                                    tasks.spawn_blocking(move||Task::CaptureOpened(bohca_platform_windows::captures::show_in_folder(&path)));
+                                    return Ok(false);
+                                },
+                                Command::Review(year)=>{
+                                    let facts=review::facts(&db,year)?;
+                                    tasks.spawn_blocking(move||Task::Review(review::draw(&facts)));
+                                    return Ok(false);
+                                },
+                                Command::SaveReview{year,png}=>{
+                                    tasks.spawn_blocking(move||Task::ReviewSaved(review::save(year,&png)));
+                                    return Ok(false);
+                                },
+                                Command::Activity=>{
+                                    let (first,last)=crate::ui::calendar::calendar_days(db.today()?);
+                                    emit(&events,&ctx,Event::Activity(db.activity(first,last)?));
+                                    return Ok(false);
+                                },
                                 Command::CheckConnections(only)=>{
                                     connection_health::start((&paths,&settings),&db,&mut tasks,&mut scans,(&providers,&events,&ctx),&mut health_pending,connection_health::Request::Manual(only.as_deref()))?;
                                     last_health=Instant::now();return Ok(false);
@@ -1131,7 +1229,6 @@ async fn run(
                                     return Ok(false);
                                 },
                                 Command::OpenTrailer{title,video_url,youtube_id,poster_url}=>{platform::open_trailer_player(paths.root.join("media_webview"),title,video_url,youtube_id,poster_url)?;return Ok(false);},
-                                Command::Hide(game)=>db.hide_game(&game)?,
                                 Command::RestoreHidden=>db.restore_hidden_games()?,
                                 Command::OpenDesktopLibrary=>{platform::open_desktop_library()?;return Ok(false);},
                                 Command::Reload=>{platform::clear_launch_cache();},
@@ -1151,7 +1248,6 @@ async fn run(
                                     tasks.spawn(async move {let _permit=permit.acquire_owned().await;Task::Hltb{game,result:client.search_hltb(&title).await}});
                                     return Ok(false);
                                 },
-                                Command::ApplyHltb{game,mut times}=>{for time in &mut times {time.confidence="confirmed".into();}db.apply_hltb_times(&game,&times,true)?;},
                                 Command::AutoMetadata=>{
                                     ensure!(metadata_plan.is_none(),t!("worker.metadata_matching_is_already_running"));
                                     let artwork=platform::read_secret("steamgriddb")?.is_some();
@@ -1208,13 +1304,14 @@ async fn run(
                                     return Ok(false);
                                 },
                                 Command::AddManual{title,target}=>{db.add_manual(&title,target)?;emit(&events,&ctx,Event::Notice(t!("worker.game_added_to_your_local_library").into()));},
-                                Command::SaveDetails{game,title,description,tags}=>db.save_details(&game,&title,&description,&tags)?,
-                                Command::UnlockTitle(game)=>db.set_override(&game,"title",None)?,
-                        Command::UnlockArtwork{game,kind}=>db.unlock_artwork(&game,kind)?,
-                                Command::MetadataOverrides{game,values}=>db.set_metadata_overrides(&game,values.as_ref())?,
-                                Command::Favorite{game,value}=>db.set_favorite(&game,value)?,
-                                Command::Rate{game,score}=>db.set_user_rating(&game,score)?,
-                                Command::SetTags{game,tags}=>db.set_tags(&game,&tags)?,
+                                Command::Edit{changes,step}=>{
+                                    let regroups=changes.iter().any(|c|matches!(c.edit,Edit::Merge(_)|Edit::Unmerge(_)|Edit::Split(_)));
+                                    if regroups && !jobs.is_empty() {
+                                        give_back(&events,&ctx,step,changes);
+                                        anyhow::bail!(t!("worker.wait_for_metadata_work_or_cancel"));
+                                    }
+                                    make_edits(&mut db,&events,&ctx,changes,step)?;
+                                },
                                 Command::CheckForUpdates=>{
                                     ensure!(!settings.offline,t!("worker.offline_mode_disable_it_to_look"));
                                     if let Some(state)=updates.check(&mut tasks){emit(&events,&ctx,Event::Update(state));}
@@ -1232,10 +1329,13 @@ async fn run(
                                     changed?;
                                     return Ok(false);
                                 },
-                                Command::TagView{games,tag}=>db.tag_view(&games,&tag)?,
                                 Command::RenameTag{old,new}=>db.rename_tag(&old,new.as_deref())?,
-                                Command::Profile{game,target}=>db.set_profile(&game,t!("worker.custom_executable"),&target)?,
-                                Command::Prefer{game,profile}=>db.prefer_profile(&game,&profile)?,
+                                Command::Profile{game,target}=>{
+                                    let id=Uuid::new_v4().to_string();
+                                    let profile=UserProfile{id:id.clone(),label:t!("worker.custom_executable").into(),target};
+                                    let changes=[Edit::AddProfile(profile),Edit::Prefer(Some(id))].map(|edit|Change{games:vec![game.clone()],edit}).to_vec();
+                                    make_edits(&mut db,&events,&ctx,changes,EditStep::New)?;
+                                },
                                 Command::Launch{game,profile}=>{
                                     let game=find_game(&db,&game)?;let profile=game.profiles.iter().find(|p|p.id==profile).context(t!("worker.launch_profile_not_found"))?;ensure!(game.launchable(profile),t!("worker.store_copy_is_not_observed_installed"));
                                     let availability=platform::launch_availability(&game,profile); ensure!(availability==LaunchAvailability::Ready,"{}",availability.label());
@@ -1272,12 +1372,13 @@ async fn run(
                                     saves.start(game, work, &mut tasks)?;
                                     return Ok(false);
                                 },
-                                Command::Merge{into,other}=>{
-                                    ensure!(jobs.is_empty(),t!("worker.wait_for_metadata_work_or_cancel"));db.merge(&into,&other)?;
-                                },
-                                Command::Split(catalog)=>{ensure!(jobs.is_empty(),t!("worker.wait_for_metadata_work_or_cancel_2"));db.split(&catalog)?;},
                                 Command::Settings(value)=>{
-                                    if value.steam_id!=settings.steam_id{health_pending.invalidate("steam_key");}
+                                    if value.steam_id!=settings.steam_id{
+                                        health_pending.invalidate("steam_key");
+                                        // Another person's achievements are not kept as this one's.
+                                        if !settings.steam_id.is_empty() {db.forget_achievements(Source::Steam)?;}
+                                    }
+                                    if (value.language,&value.steam_id,&value.steam_roots)!=(settings.language,&settings.steam_id,&settings.steam_roots) {achievements.start_over();}
                                     if value.offline {metadata_plan=None;health_pending.suspend();emit(&events,&ctx,Event::MetadataActivity(false));}
                                     if value.offline && !settings.offline {for source in [Source::Steam,Source::Epic,Source::Gog,Source::Amazon,Source::Xbox,Source::Itch] {if let Some(cancel)=scans.get(&source){cancel.store(true,Ordering::Relaxed);}}}db.save_settings(&value)?;if (value.jobs_paused && !settings.jobs_paused) || (value.offline && !settings.offline){abort_jobs(&mut jobs,None);db.pause_jobs()?;}settings=value;bohca_core::i18n::set_language(settings.language);emit(&events,&ctx,Event::Notice(t!("worker.settings_saved").into()));},
                                 Command::Secret{slot,value}=>{
@@ -1286,6 +1387,7 @@ async fn run(
                                     if matches!(slot.as_str(),"steamgriddb"|"igdb_client_id"|"igdb_token"){retry_failed_before=Some(now());}
                                     let id=if slot.starts_with("igdb_"){"igdb"}else{slot.as_str()};
                                     health_pending.invalidate(id);
+                                    if id=="steam_key" {achievements.start_over();}
                                     emit(&events,&ctx,Event::ConnectionHealth(ConnectionHealth{id:id.into(),source:None,label:id.into(),status:ConnectionStatus::Unchecked,message:t!("worker.saved_online_verification_pending").into(),checked_at:now()}));
                                     connection_health::start((&paths,&settings),&db,&mut tasks,&mut scans,(&providers,&events,&ctx),&mut health_pending,connection_health::Request::Manual(Some(id)))?;
                                     emit(&events,&ctx,Event::Notice(t!("worker.credential_saved_verifying_provider").into()));return Ok(false);
@@ -1326,11 +1428,6 @@ async fn run(
                                     let run=db.begin_sync(Source::Amazon,SnapshotScope::CachedAccount)?;let cancel=Arc::new(AtomicBool::new(false));scans.insert(Source::Amazon,cancel.clone());
                                     tasks.spawn_blocking(move||Task::Scan{run,source:Source::Amazon,allow_large_removals:false,steam_id:None,result:amazon.cached_library(&cancel)});
                                 },
-                                Command::SetCompletion{game,style,seconds,source,url,confidence}=>{
-                                    let entry=CompletionTime{style,seconds,source,source_url:url,confidence,provided_by:"user".into(),updated_at:now()};
-                                    db.set_completion_time(&game,&entry)?;
-                                },
-                                Command::ClearCompletion{game,style}=>db.clear_completion_time(&game,style)?,
                                 Command::ImportPlayniteFile=>{
                                     ensure!(!scans.contains_key(&Source::Manual),t!("worker.wait_for_the_local_scan_before"));
                                     tasks.spawn_blocking(move||Task::Playnite((||->Result<Option<bohca_core::playnite::PlayniteLibrary>>{
@@ -1470,9 +1567,13 @@ async fn run(
         }
         if !db.job_current(&job)?{return Ok(false);}let result=result.and_then(|result|match result {
             smart_metadata::Output::Metadata(result)=>{
-                db.apply_metadata_kind(&job.game_id,&result,job.selected_url.is_some(),job.asset_kind)?;
-                if result.artwork.is_some(){db.resolve_metadata_failures(&job.game_id,"artwork",job.asset_kind,&result.provider)?;}
-                if result.description.is_some(){db.resolve_metadata_failures(&job.game_id,"information",ArtworkKind::Grid,&result.provider)?;}
+                let has_artwork=result.artwork.is_some();
+                let has_description=result.description.is_some();
+                let provider=result.provider.clone();
+                if job.selected_url.is_some() {choose_picture(&mut db,&events,&ctx,&job.game_id,result,job.asset_kind)?;}
+                else {db.apply_metadata_kind(&job.game_id,&result,false,job.asset_kind)?;}
+                if has_artwork{db.resolve_metadata_failures(&job.game_id,"artwork",job.asset_kind,&provider)?;}
+                if has_description{db.resolve_metadata_failures(&job.game_id,"information",ArtworkKind::Grid,&provider)?;}
                 Ok(())
             },
             smart_metadata::Output::MetadataBatch(results)=>{
@@ -1529,8 +1630,7 @@ async fn run(
                             Task::UploadArtwork{game,kind,result}=>{
                                 match result {
                                     Ok(Some(meta))=>{
-                                        db.apply_metadata_kind(&game,&meta,true,kind)?;
-                                        emit(&events,&ctx,Event::Notice(t!("worker.custom_applied_and_locked", key = kind.label())));
+                                        choose_picture(&mut db,&events,&ctx,&game,meta,kind)?;
                                     }
                                     Ok(None)=>return Ok(false),
                                     Err(e)=>{
@@ -1548,6 +1648,32 @@ async fn run(
                             },
                             Task::UpdateChecked(result)=>{emit(&events,&ctx,Event::Update(updates.checked(result)));return Ok(false);},
                             Task::UpdateStopped(error)=>{emit(&events,&ctx,Event::Update(updates.stopped(&error)));return Ok(false);},
+                            Task::Achievements(looked)=>{
+                                let changed=achievements.looked(&mut db,looked)?;
+                                if changed {emit(&events,&ctx,Event::AchievementsChanged);}
+                                return Ok(changed);
+                            },
+                            Task::Captures(mut found)=>{
+                                let times:Vec<_>=found.iter().map(|capture|Some(capture.taken_at)).collect();
+                                for (capture,local) in found.iter_mut().zip(db.on_the_clock(&times)?) {capture.taken_local=local;}
+                                emit(&events,&ctx,Event::Captures(found));
+                                return Ok(false);
+                            },
+                            Task::CaptureOpened(done)=>return done.map(|()|false),
+                            Task::Review(picture)=>{
+                                let (picture,error)=match picture {Ok(picture)=>(Some(picture),None),Err(error)=>(None,Some(error))};
+                                emit(&events,&ctx,Event::Review(picture));
+                                return error.map_or(Ok(false),Err);
+                            },
+                            Task::ReviewSaved(path)=>{
+                                if let Some(path)=path? {emit(&events,&ctx,Event::Notice(t!("worker.picture_saved", path = path.display())));}
+                                return Ok(false);
+                            },
+                            Task::AchievementAnswer(answer)=>{
+                                let changed=achievements.answered(&mut db,answer)?;
+                                if changed {emit(&events,&ctx,Event::AchievementsChanged);}
+                                return Ok(changed);
+                            },
                             Task::SaveLocations(result)=>{
                                 match result {
                                     Ok(())=>emit(&events,&ctx,Event::SaveLocationsUpdated),
@@ -1556,12 +1682,12 @@ async fn run(
                                 }
                                 return Ok(false);
                             },
-                            Task::Session{game,session,outside,result}=>if sessions.finish(&db,&game,&session,outside,result)? {
+                            Task::Session{game,session,outside,result}=>{achievements.soon();if sessions.finish(&db,&game,&session,outside,result)? {
                                 emit(&events,&ctx,Event::Notice(t!("worker.the_game_was_not_seen_running").into()));
-                            },
+                            }},
                             Task::Thumbnail{path,result}=>{emit(&events,&ctx,Event::Thumbnail{path,result:result.map(|(w,h,rgba)|decode_with_ambient(w,h,rgba,false)).map_err(|e|format!("{e:#}"))});return Ok(false);},
                             Task::GameMedia{game,result}=>{if let Ok(bundle)=&result{media_cache.insert(game.clone(),bundle.clone());}emit(&events,&ctx,Event::GameMedia{game,media:result.map_err(|e|format!("{e:#}"))});return Ok(false);},
-                            Task::File{action,path}=>{cached_identity = None; if let Some(path)=path {if matches!(action,FileAction::Import|FileAction::Restore){metadata_plan=None;emit(&events,&ctx,Event::MetadataActivity(false));ensure!(!cache_running,t!("worker.wait_for_cache_maintenance_before"));}match action{FileAction::Export=>db.export_json(&path)?,FileAction::Import=>{db.import_json(&path)?;},FileAction::Backup=>db.backup(&path)?,FileAction::Restore=>{ensure!(jobs.is_empty()&&scans.is_empty(),t!("worker.cancel_active_operations_before"));let recovery=paths.backups.join(format!("before-restore-{}-{}.sqlite3",now(),Uuid::new_v4()));db.restore(&path,&recovery)?;settings=db.settings()?;bohca_core::i18n::set_language(settings.language);emit(&events,&ctx,Event::Settings(settings.clone()));}}emit(&events,&ctx,Event::Notice(t!("worker.completed", path = path.display())));}},
+                            Task::File{action,path}=>{cached_identity = None; if let Some(path)=path {if matches!(action,FileAction::Import|FileAction::Restore){metadata_plan=None;emit(&events,&ctx,Event::MetadataActivity(false));ensure!(!cache_running,t!("worker.wait_for_cache_maintenance_before"));}match action{FileAction::Export=>db.export_json(&path)?,FileAction::Import=>{db.import_json(&path)?;emit(&events,&ctx,Event::LibraryReplaced);},FileAction::Backup=>db.backup(&path)?,FileAction::Restore=>{ensure!(jobs.is_empty()&&scans.is_empty(),t!("worker.cancel_active_operations_before"));let recovery=paths.backups.join(format!("before-restore-{}-{}.sqlite3",now(),Uuid::new_v4()));db.restore(&path,&recovery)?;settings=db.settings()?;bohca_core::i18n::set_language(settings.language);achievements.start_over();emit(&events,&ctx,Event::LibraryReplaced);emit(&events,&ctx,Event::Settings(settings.clone()));}}emit(&events,&ctx,Event::Notice(t!("worker.completed", path = path.display())));}},
                         }Ok(true)})();
                         match result {Ok(true)=>{if let Err(e)=refresh(&db,&events,&ctx,&mut cached_identity){emit(&events,&ctx,Event::Error(format!("{e:#}")));}},Ok(false)=>{},Err(e)=>emit(&events,&ctx,Event::Error(format!("{e:#}")))}
                     },
@@ -1590,6 +1716,16 @@ async fn run(
                         if !cfg!(test) && settings.check_for_updates && !settings.offline && updates.is_due()
                             && let Some(state)=updates.check(&mut tasks) {
                                 emit(&events,&ctx,Event::Update(state));
+                        }
+                        // Tests never read the files of the person's own launchers.
+                        if !cfg!(test) {
+                            if let Err(error)=achievements.look_if_due(&db,&settings,&mut tasks) {
+                                tracing::warn!(error=%error,"Looking for achievements failed");
+                            }
+                            if settings.automatic_metadata && !settings.offline && !settings.jobs_paused
+                                && let Err(error)=achievements.ask_if_due(&db,&settings,&providers,&mut tasks) {
+                                tracing::warn!(error=%error,"Asking about achievements failed");
+                            }
                         }
                         if settings.track_outside_games {
                             match outside.start_sessions(&db,&mut sessions,&mut tasks) {
@@ -1971,16 +2107,21 @@ mod tests {
                 .first()
                 .is_some_and(|c| c.decision.is_none())
         })?;
-        worker.sender.blocking_send(Command::Merge {
-            into: c.left.game_id.clone(),
-            other: c.right.game_id.clone(),
-        })?;
+        let edit = |game: &str, edit| Command::Edit {
+            changes: vec![Change {
+                games: vec![game.to_owned()],
+                edit,
+            }],
+            step: EditStep::New,
+        };
+        let merge = Edit::Merge(c.right.game_id.clone());
+        worker.sender.blocking_send(edit(&c.left.game_id, merge))?;
         library_until(&worker, |d| {
             d.games.len() == 1 && d.identity.candidates.is_empty()
         })?;
         worker
             .sender
-            .blocking_send(Command::Split(c.right.catalog_id))?;
+            .blocking_send(edit(&c.left.game_id, Edit::Split(c.right.catalog_id)))?;
         library_until(&worker, |d| d.games.len() == 2)?;
         drop(worker);
         let db = wait_closed(&paths.database)?;

@@ -22,6 +22,8 @@ use crate::graphics::GraphicsSession;
 use crate::*;
 use gpui::*;
 
+/// BOHCA: `set_interface_scale` chose another size. Windows drops a posted `WM_DPICHANGED`.
+pub(crate) const WM_BOHCA_INTERFACE_SCALE: u32 = WM_USER + 100;
 pub(crate) const WM_GPUI_CURSOR_STYLE_CHANGED: u32 = WM_USER + 1;
 pub(crate) const WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD: u32 = WM_GPUI_CURSOR_STYLE_CHANGED + 1;
 pub(crate) const WM_GPUI_DOCK_MENU_ACTION: u32 = WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD + 1;
@@ -108,6 +110,7 @@ impl WindowsWindowInner {
             WM_TIMER => self.handle_timer_msg(handle, wparam),
             WM_NCCALCSIZE => self.handle_calc_client_size(handle, wparam, lparam),
             WM_DPICHANGED => self.handle_dpi_changed_msg(handle, wparam, lparam),
+            WM_BOHCA_INTERFACE_SCALE => self.apply_interface_scale(handle),
             WM_DISPLAYCHANGE => self.handle_display_change_msg(handle),
             WM_NCHITTEST => self.handle_hit_test_msg(handle, lparam),
             WM_PAINT => self.handle_paint_msg(handle),
@@ -889,7 +892,9 @@ impl WindowsWindowInner {
         let new_dpi = wparam.loword() as f32;
 
         let is_maximized = self.state.is_maximized();
-        let new_scale_factor = new_dpi / USER_DEFAULT_SCREEN_DPI as f32;
+        // BOHCA: the size chosen for the interface comes on top of the monitor's.
+        let new_scale_factor =
+            new_dpi / USER_DEFAULT_SCREEN_DPI as f32 * crate::interface_scale();
         self.state.scale_factor.set(new_scale_factor);
         self.state.border_offset.update(handle).log_err();
 
@@ -951,6 +956,60 @@ impl WindowsWindowInner {
             }
         }
 
+        Some(0)
+    }
+
+    /// BOHCA: lays the window out again after `set_interface_scale`, and enlarges it when its
+    /// content no longer fits.
+    fn apply_interface_scale(&self, handle: HWND) -> Option<isize> {
+        let dpi = unsafe { GetDpiForWindow(handle) } as f32;
+        let scale_factor = dpi / USER_DEFAULT_SCREEN_DPI as f32 * crate::interface_scale();
+        self.state.scale_factor.set(scale_factor);
+        self.state
+            .direct_manipulation
+            .set_scale_factor(scale_factor);
+
+        if let Some(min_size) = self.state.min_size
+            && !self.state.is_maximized()
+            && !self.state.is_fullscreen()
+            && !unsafe { IsIconic(handle) }.as_bool()
+        {
+            let mut rect = RECT::default();
+            if unsafe { GetWindowRect(handle, &mut rect) }.log_err().is_some() {
+                let offset = &self.state.border_offset;
+                let (width, height) = (rect.right - rect.left, rect.bottom - rect.top);
+                let wanted_width = width.max(
+                    min_size.width.scale(scale_factor).as_f32() as i32 + offset.width_offset.get(),
+                );
+                let wanted_height = height.max(
+                    min_size.height.scale(scale_factor).as_f32() as i32
+                        + offset.height_offset.get(),
+                );
+                if (wanted_width, wanted_height) != (width, height) {
+                    unsafe {
+                        SetWindowPos(
+                            handle,
+                            None,
+                            rect.left,
+                            rect.top,
+                            wanted_width,
+                            wanted_height,
+                            SWP_NOZORDER | SWP_NOACTIVATE,
+                        )
+                    }
+                    .context("unable to enlarge the window for a larger interface")
+                    .log_err();
+                }
+            }
+        }
+        let mut client = RECT::default();
+        if unsafe { GetClientRect(handle, &mut client) }.log_err().is_some()
+            && client.right > 0
+            && client.bottom > 0
+        {
+            let device_size = size(DevicePixels(client.right), DevicePixels(client.bottom));
+            self.handle_size_change(device_size, scale_factor, true);
+        }
         Some(0)
     }
 

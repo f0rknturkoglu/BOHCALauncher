@@ -42,6 +42,12 @@ gpui_renderer_d3d11 = { path = "vendor/gpui_renderer_d3d11" }
 [profile.dev.package.image]
 opt-level = 2
 
+[profile.dev.package.resvg]
+opt-level = 2
+
+[profile.dev.package.tiny-skia]
+opt-level = 2
+
 [profile.dev.package.png]
 opt-level = 2
 

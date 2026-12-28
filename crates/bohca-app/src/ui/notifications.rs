@@ -1,3 +1,4 @@
+use crate::ui::reach::Reach;
 use crate::{
     ui::{
         BohcaApp,
@@ -280,12 +281,12 @@ impl BohcaApp {
                             .child(t!("common.activity")),
                     )
                     .child(
-                        btn_icon("notif-close", theme, Icon::Close, 32.0, false).on_click(
-                            cx.listener(|this, _, _, cx| {
+                        btn_icon("notif-close", theme, Icon::Close, 32.0, false)
+                            .named(t!("common.close"))
+                            .on_click(cx.listener(|this, _, _, cx| {
                                 this.notifications_open = false;
                                 cx.notify();
-                            }),
-                        ),
+                            })),
                     ),
             )
             .child(body);

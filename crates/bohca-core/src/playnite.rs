@@ -1,8 +1,8 @@
 //! Parsed Playnite import DTOs, shared by the read-only parser and the
 //! transactional database importer. No credential or authentication data is
 //! represented here.
-use crate::Source;
 use crate::t;
+use crate::{Source, edits::Status};
 use std::path::PathBuf;
 
 #[derive(Clone, Debug, Default)]
@@ -26,6 +26,8 @@ pub struct PlayniteGame {
     pub genres: Vec<String>,
     pub tags: Vec<String>,
     pub categories: Vec<String>,
+    pub status: Option<Status>,
+    pub notes: Option<String>,
     pub cover: Option<PathBuf>,
     pub background: Option<PathBuf>,
     pub icon: Option<PathBuf>,
@@ -86,6 +88,8 @@ pub struct PlayniteImportOptions {
     pub artwork: bool,
     pub description: bool,
     pub tags: bool,
+    /// Completion status and notes, where BOHCA has none yet.
+    pub status: bool,
     pub custom_executables: bool,
     pub hidden: bool,
 }
@@ -98,6 +102,7 @@ impl Default for PlayniteImportOptions {
             artwork: true,
             description: true,
             tags: true,
+            status: true,
             custom_executables: true,
             hidden: false,
         }

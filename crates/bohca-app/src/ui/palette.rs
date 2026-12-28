@@ -1,5 +1,7 @@
 //! Ctrl+K: every game, page and action in one list that needs no mouse.
 
+use crate::ui::details::DetailTab;
+use crate::ui::edits::status_icon;
 use crate::{
     ui::{
         BohcaApp, OpenPalette, PaletteDown, PaletteOpenPage, PaletteUp,
@@ -15,6 +17,7 @@ use crate::{
     },
     worker::Command,
 };
+use bohca_core::edits::{Edit, Status};
 use bohca_core::t;
 use bohca_core::{
     Preset, ThemeMode,
@@ -22,7 +25,7 @@ use bohca_core::{
     search::{Fit, Search, SearchKey},
 };
 use gpui::{
-    AnyElement, Context, FocusHandle, Focusable, FontWeight, MouseButton, MouseMoveEvent,
+    AnyElement, Context, FocusHandle, Focusable, FontWeight, MouseButton, MouseMoveEvent, Role,
     ScrollHandle, SharedString, Window, div, prelude::*, px,
 };
 use std::cmp::Reverse;
@@ -46,6 +49,12 @@ enum Group {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Action {
     Favorite,
+    /// The bool says whether the game already has it; then it is cleared.
+    Status(Status, bool),
+    Notes,
+    Undo,
+    SelectGames,
+    Suggest,
     EditDetails,
     AddGame,
     AddWindowsApps,
@@ -434,6 +443,29 @@ impl BohcaApp {
                 "",
                 say("palette.favourite_like"),
             );
+            for status in Status::ALL {
+                let has = game.status == Some(status);
+                add(
+                    here,
+                    Target::Do(Action::Status(status, has)),
+                    if has {
+                        Icon::Check
+                    } else {
+                        status_icon(status)
+                    },
+                    say(status.label_key()).into(),
+                    say("common.status"),
+                    say("palette.status_mark_progress"),
+                );
+            }
+            add(
+                here,
+                Target::Do(Action::Notes),
+                Icon::Edit,
+                say("palette.write_a_note").into(),
+                "",
+                say("palette.notes_remember"),
+            );
             let edit = Target::Do(Action::EditDetails);
             let also = say("palette.change_rename_title_artwork_cover_tags");
             add(
@@ -450,6 +482,8 @@ impl BohcaApp {
             let also = match surface {
                 Surface::Home => say("palette.home_start"),
                 Surface::Library => say("palette.all_games"),
+                Surface::Achievements => say("palette.trophies_unlocked"),
+                Surface::Gallery => say("palette.your_screenshots"),
                 Surface::Stats => say("palette.statistics_playtime_hours"),
                 Surface::Sources => say("palette.stores_accounts_steam_epic_gog_xbox"),
                 Surface::Health => say("palette.problems_storage_repair"),
@@ -469,6 +503,10 @@ impl BohcaApp {
             (Preset::Favorites, Icon::Heart),
             (Preset::Recent, Icon::Clock),
             (Preset::Unplayed, Icon::Star),
+            (Preset::Playing, status_icon(Status::Playing)),
+            (Preset::Backlog, status_icon(Status::Backlog)),
+            (Preset::Completed, status_icon(Status::Completed)),
+            (Preset::Dropped, status_icon(Status::Dropped)),
         ] {
             let also = match preset {
                 Preset::Favorites => say("palette.favourites_liked"),
@@ -534,6 +572,26 @@ impl BohcaApp {
                 also,
             );
         };
+        if self.can_undo() {
+            act(
+                Action::Undo,
+                Icon::Back,
+                say("palette.undo_the_last_change"),
+                "ctrl z",
+            );
+        }
+        act(
+            Action::Suggest,
+            Icon::Dice,
+            say("suggest.what_should_i_play"),
+            say("palette.random_surprise_suggest"),
+        );
+        act(
+            Action::SelectGames,
+            Icon::Check,
+            say("edits.choose_several"),
+            say("palette.select_bulk_edit_multiple"),
+        );
         act(
             Action::AddGame,
             Icon::Plus,
@@ -685,8 +743,25 @@ impl BohcaApp {
                     && let Some(game) = self.data.games.iter().find(|g| g.id == id)
                 {
                     let was = game.favorite;
-                    self.toggle_favorite(&id, was);
+                    self.toggle_favorite(&id, was, cx);
                 }
+            }
+            Action::Status(status, has) => {
+                if let Some(id) = self.selected.clone() {
+                    self.edit_game(&id, Edit::Status((!has).then_some(status)), cx);
+                }
+            }
+            Action::Notes => {
+                if let Some(id) = self.selected.clone() {
+                    self.show_detail_tab(DetailTab::Overview, cx);
+                    self.edit_notes(&id, cx);
+                }
+            }
+            Action::Undo => self.undo_edit(cx),
+            Action::Suggest => self.open_suggestions(cx),
+            Action::SelectGames => {
+                self.go_to(Surface::Library, cx);
+                self.start_selecting(None, cx);
             }
             Action::EditDetails => self.open_edit_game(cx),
             Action::AddGame => self.send(Command::PickExecutable(None)),
@@ -714,6 +789,7 @@ impl BohcaApp {
             Action::Language(language) => self.choose_language(language.into(), cx),
             Action::Activity => self.notifications_open = true,
             Action::Quit => {
+                self.keep_notes(cx);
                 self.tray = None;
                 cx.quit();
             }
@@ -935,6 +1011,10 @@ impl BohcaApp {
             .map(|(source, _)| provider_mark(*source, 15.0, theme.text_muted));
         div()
             .id(("palette-row", at))
+            .role(Role::ListBoxOption)
+            .aria_label(label.clone())
+            .aria_selected(selected)
+            .when(selected, |d| d.aria_active_descendant())
             .flex()
             .flex_row()
             .flex_shrink_0()

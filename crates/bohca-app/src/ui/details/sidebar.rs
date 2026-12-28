@@ -1,11 +1,12 @@
 //! Side column of the overview tab: how the game is installed, and what it is.
 
 use super::{DetailTab, hero::metadata_or, page_card};
+use crate::ui::reach::Reach;
 use crate::{
     ui::{
         BohcaApp,
         assets::Icon,
-        components::{btn_compact, btn_icon, icon_svg, pill, section_title, tip},
+        components::{btn_compact, btn_icon, icon_svg, pill, section_title},
         state::Surface,
         theme::{RADIUS_MD, SPACE_2, SPACE_3, TEXT_BASE, TEXT_SM, ThemeTokens},
     },
@@ -14,7 +15,9 @@ use crate::{
 use bohca_core::t;
 use bohca_core::{Game, LaunchTarget};
 use bohca_metadata::GameMediaBundle;
-use gpui::{AnyElement, ClipboardItem, Context, FontWeight, SharedString, div, prelude::*, px};
+use gpui::{
+    AnyElement, ClipboardItem, Context, FontWeight, Role, SharedString, div, prelude::*, px,
+};
 use std::path::{Path, PathBuf};
 
 impl BohcaApp {
@@ -59,13 +62,14 @@ impl BohcaApp {
                     t!("sidebar.location"),
                     div()
                         .id("setup-location")
+                        .reach(Role::Button, full.clone())
                         .flex()
                         .flex_row()
                         .items_center()
                         .gap(px(6.0))
                         .min_w_0()
                         .cursor_pointer()
-                        .tooltip(tip(t!("sidebar.click_to_copy", full = full)))
+                        .named(t!("sidebar.click_to_copy", full = full))
                         .on_click(cx.listener(move |_, _, _, cx| {
                             cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
                         }))
@@ -183,7 +187,7 @@ impl BohcaApp {
                 .child(section_title(theme, t!("common.details")))
                 .child(
                     btn_icon("facts-edit", theme, Icon::Edit, 28.0, false)
-                        .tooltip(tip(t!("sidebar.edit_information")))
+                        .named(t!("sidebar.edit_information"))
                         .on_click(cx.listener(|this, _, _, cx| this.open_edit_game(cx))),
                 ),
         );

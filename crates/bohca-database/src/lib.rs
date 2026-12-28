@@ -1,5 +1,6 @@
 //! SQLite repository, accessed exclusively from a background worker.
 use anyhow::{Context, Result, ensure};
+use bohca_core::edits::{Change, Edit, Status, UserProfile};
 use bohca_core::t;
 use bohca_core::*;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -12,10 +13,13 @@ use std::{
 };
 
 mod accounts;
+pub mod achievements;
+mod activity;
+mod edits;
 mod identity;
 mod playnite;
 mod sync;
-const VERSION: i64 = 10;
+const VERSION: i64 = 11;
 /// Closes sessions whose game cannot be followed any more, keeping the time saved so far.
 const CLOSE_SESSIONS: &str = "UPDATE play_sessions SET state=CASE WHEN duration_seconds>0 THEN 'complete' ELSE 'interrupted' END,ended_at=seen_at WHERE state='running'";
 const APP_ID: i64 = 0x424F4843;
@@ -39,6 +43,8 @@ const EXPORT_TABLES: &[&str] = &[
     "identity_overrides",
     "identity_decisions",
     "completion_times",
+    "achievement_sets",
+    "achievements",
     "settings",
 ];
 
@@ -69,6 +75,44 @@ pub struct Database {
     // Keep the OS lock until after SQLite closes; crash recovery must have one owner.
     _instance_lock: std::fs::File,
 }
+fn store_completion_time(
+    conn: &Connection,
+    game: &str,
+    entry: &CompletionTime,
+    updated_at: i64,
+) -> Result<()> {
+    ensure!(
+        (0..=100_000 * 3600).contains(&entry.seconds),
+        t!("database.completion_estimate_is_out_of_range")
+    );
+    ensure!(
+        matches!(entry.source.as_str(), "hltb" | "manual" | "import"),
+        t!("database.unknown_completion_source")
+    );
+    ensure!(
+        matches!(
+            entry.confidence.as_str(),
+            "confirmed" | "manual" | "unverified"
+        ),
+        t!("database.unknown_completion_confidence")
+    );
+    ensure!(
+        !entry.provided_by.is_empty()
+            && entry.provided_by.len() <= 64
+            && !entry.provided_by.chars().any(char::is_control),
+        t!("database.invalid_completion_author")
+    );
+    ensure!(
+        entry
+            .source_url
+            .as_ref()
+            .is_none_or(|url| url.len() <= 4096 && !url.chars().any(char::is_control)),
+        t!("database.invalid_completion_source_url")
+    );
+    conn.execute("INSERT INTO completion_times(game_id,style,seconds,source,source_url,confidence,provided_by,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8) ON CONFLICT(game_id,style) DO UPDATE SET seconds=excluded.seconds,source=excluded.source,source_url=excluded.source_url,confidence=excluded.confidence,provided_by=excluded.provided_by,updated_at=excluded.updated_at",params![game,entry.style.key(),entry.seconds,entry.source,entry.source_url,entry.confidence,entry.provided_by,updated_at])?;
+    Ok(())
+}
+
 impl Database {
     pub fn open(path: &Path) -> Result<Self> {
         if let Some(parent) = path.parent() {
@@ -113,6 +157,7 @@ impl Database {
             tx.execute_batch(include_str!("migrate_v8.sql"))?;
             tx.execute_batch(include_str!("migrate_v9.sql"))?;
             tx.execute_batch(include_str!("migrate_v10.sql"))?;
+            tx.execute_batch(include_str!("migrate_v11.sql"))?;
             tx.pragma_update(None, "user_version", VERSION)?;
             tx.pragma_update(None, "application_id", APP_ID)?;
             tx.commit()?;
@@ -172,6 +217,12 @@ impl Database {
                 path.with_file_name(format!("before-schema-10-{}.sqlite3", Uuid::new_v4()));
             conn.backup(rusqlite::MAIN_DB, &recovery, None)?;
             migrate_v10(&mut conn)?;
+        }
+        if (1..11).contains(&version) {
+            let recovery =
+                path.with_file_name(format!("before-schema-11-{}.sqlite3", Uuid::new_v4()));
+            conn.backup(rusqlite::MAIN_DB, &recovery, None)?;
+            migrate_v11(&mut conn)?;
         }
         conn.execute("UPDATE store_accounts SET state='NeedsUserAction' WHERE connection_mode IN('legendary','gog_web','epic_native','amazon_native','xbox_store','itch_api') AND state IN('Connected','Connecting','Refreshing')",[])?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
@@ -294,6 +345,8 @@ impl Database {
                     idle_seconds: r.get(7)?,
                     last_played: r.get(5)?,
                     title_locked: r.get(6)?,
+                    status: None,
+                    notes: String::new(),
                     tags: vec![],
                     records: vec![],
                     profiles: vec![],
@@ -303,6 +356,7 @@ impl Database {
                     metadata: BTreeMap::new(),
                     metadata_locked: vec![],
                     completion_times: vec![],
+                    achievements: None,
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -404,6 +458,10 @@ impl Database {
             if let Some(&(gi, ri)) = catalog_indices.get(&id) {
                 games[gi].records[ri].identities.insert(key, value);
             }
+        }
+        let mut achievements = self.achievement_progress(false)?;
+        for game in &mut games {
+            game.achievements = achievements.remove(&game.id);
         }
         let account_keys: HashMap<_, _> = self
             .store_accounts()?
@@ -539,6 +597,10 @@ impl Database {
                     games[i].metadata.insert(field, value);
                 } else if field == "description" {
                     games[i].metadata_locked.push(field);
+                } else if field == "status" {
+                    games[i].status = Status::parse(&value);
+                } else if field == "notes" {
+                    games[i].notes = value;
                 }
             }
         }
@@ -587,37 +649,6 @@ impl Database {
         );
         self.set_override(game, "user_rating", score.map(|v| v.to_string()).as_deref())
     }
-    pub fn tag_view(&mut self, games: &[String], tag: &str) -> Result<()> {
-        let tag = tag.trim();
-        ensure!(
-            !tag.is_empty() && tag.len() <= 64 && !tag.chars().any(char::is_control),
-            t!("database.tag_must_be_1_64_bytes")
-        );
-        ensure!(games.len() <= 100_000, t!("database.too_many_games"));
-        let tx = self.conn.transaction()?;
-        tx.execute(
-            "INSERT OR IGNORE INTO tags VALUES(?1,?2)",
-            params![Uuid::new_v4().to_string(), tag],
-        )?;
-        for game in games {
-            let count: i64 = tx.query_row(
-                "SELECT COUNT(*) FROM game_tags WHERE game_id=?1",
-                [game],
-                |r| r.get(0),
-            )?;
-            let exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM game_tags gt JOIN tags t ON t.id=gt.tag_id WHERE gt.game_id=?1 AND t.name=?2)",params![game,tag],|r|r.get(0))?;
-            ensure!(
-                count < 32 || exists,
-                t!("database.a_game_already_has_32_tags")
-            );
-            tx.execute(
-                "INSERT OR IGNORE INTO game_tags SELECT ?1,id FROM tags WHERE name=?2",
-                params![game, tag],
-            )?;
-        }
-        tx.commit()?;
-        Ok(())
-    }
     pub fn rename_tag(&mut self, old: &str, new: Option<&str>) -> Result<()> {
         let tx = self.conn.transaction()?;
         if let Some(new) = new {
@@ -643,11 +674,21 @@ impl Database {
         tx.commit()?;
         Ok(())
     }
-    pub fn hide_game(&self, id: &str) -> Result<()> {
-        self.conn.execute("INSERT INTO user_overrides VALUES(?1,'hidden','true',1) ON CONFLICT(game_id,field) DO UPDATE SET value='true'",[id])?;
-        self.cancel_jobs(Some(id))?;
-        Ok(())
+    /// Every copy of the hidden games: the source, its number and the title.
+    pub fn hidden_copies(&self) -> Result<Vec<(Source, String, String)>> {
+        let mut query = self.conn.prepare_cached("SELECT c.source,c.source_id,c.title FROM catalog_entries c JOIN user_overrides h ON h.game_id=c.game_id AND h.field='hidden'")?;
+        let mut rows = query.query([])?;
+        let mut copies = Vec::new();
+        while let Some(row) = rows.next()? {
+            copies.push((
+                Source::parse(&row.get::<_, String>(0)?)?,
+                row.get(1)?,
+                row.get(2)?,
+            ));
+        }
+        Ok(copies)
     }
+
     pub fn restore_hidden_games(&self) -> Result<()> {
         self.conn
             .execute("DELETE FROM user_overrides WHERE field='hidden'", [])?;
@@ -677,66 +718,35 @@ impl Database {
         game: &str,
         fields: Option<&BTreeMap<String, String>>,
     ) -> Result<()> {
-        if let Some(fields) = fields {
-            ensure!(
-                fields.len() <= METADATA_FIELDS.len()
-                    && fields
-                        .iter()
-                        .all(|(k, v)| METADATA_FIELDS.contains(&k.as_str()) && v.len() <= 65536),
-                t!("database.invalid_structured_metadata_overrides")
-            );
-        }
-        let tx = self.conn.transaction()?;
-        for field in METADATA_FIELDS {
-            if field == "user_rating" {
-                continue;
-            }
-            if let Some(value) = fields.and_then(|m| m.get(field)) {
-                tx.execute("INSERT INTO user_overrides VALUES(?1,?2,?3,1) ON CONFLICT(game_id,field) DO UPDATE SET value=excluded.value",params![game,field,value])?;
-            } else {
-                tx.execute(
-                    "DELETE FROM user_overrides WHERE game_id=?1 AND field=?2",
-                    params![game, field],
-                )?;
-            }
-        }
-        tx.commit()?;
+        ensure!(
+            (fields.iter().flat_map(|f| f.keys())).all(|k| METADATA_FIELDS.contains(&k.as_str())),
+            t!("database.invalid_structured_metadata_overrides")
+        );
+        let edits = METADATA_FIELDS
+            .into_iter()
+            .filter(|field| *field != "user_rating")
+            .map(|field| Edit::Field {
+                field: field.into(),
+                value: fields.and_then(|f| f.get(field)).cloned(),
+            });
+        self.edit(game, edits)
+    }
+    /// Edits one game without a way back.
+    fn edit(&mut self, game: &str, edits: impl IntoIterator<Item = Edit>) -> Result<()> {
+        let changes: Vec<_> = (edits.into_iter())
+            .map(|edit| Change {
+                games: vec![game.to_owned()],
+                edit,
+            })
+            .collect();
+        self.edit_games(&changes)?;
         Ok(())
     }
     /// Store a completion estimate. Values are only ever written from an
     /// explicit user action, a user-confirmed provider match or an imported
     /// export; `source` records which. Replaces the same style in place.
     pub fn set_completion_time(&self, game: &str, entry: &CompletionTime) -> Result<()> {
-        ensure!(
-            (0..=100_000 * 3600).contains(&entry.seconds),
-            t!("database.completion_estimate_is_out_of_range")
-        );
-        ensure!(
-            matches!(entry.source.as_str(), "hltb" | "manual" | "import"),
-            t!("database.unknown_completion_source")
-        );
-        ensure!(
-            matches!(
-                entry.confidence.as_str(),
-                "confirmed" | "manual" | "unverified"
-            ),
-            t!("database.unknown_completion_confidence")
-        );
-        ensure!(
-            !entry.provided_by.is_empty()
-                && entry.provided_by.len() <= 64
-                && !entry.provided_by.chars().any(char::is_control),
-            t!("database.invalid_completion_author")
-        );
-        ensure!(
-            entry
-                .source_url
-                .as_ref()
-                .is_none_or(|url| url.len() <= 4096 && !url.chars().any(char::is_control)),
-            t!("database.invalid_completion_source_url")
-        );
-        self.conn.execute("INSERT INTO completion_times(game_id,style,seconds,source,source_url,confidence,provided_by,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8) ON CONFLICT(game_id,style) DO UPDATE SET seconds=excluded.seconds,source=excluded.source,source_url=excluded.source_url,confidence=excluded.confidence,provided_by=excluded.provided_by,updated_at=excluded.updated_at",params![game,entry.style.key(),entry.seconds,entry.source,entry.source_url,entry.confidence,entry.provided_by,now()])?;
-        Ok(())
+        store_completion_time(&self.conn, game, entry, now())
     }
     /// One transaction; automated estimates never replace manual/imported values.
     pub fn apply_hltb_times(
@@ -774,24 +784,7 @@ impl Database {
         Ok(())
     }
     pub fn set_tags(&mut self, id: &str, tags: &[String]) -> Result<()> {
-        ensure!(
-            tags.len() <= 32 && tags.iter().all(|t| !t.trim().is_empty() && t.len() <= 64),
-            t!("database.use_up_to_32_tags_each")
-        );
-        let tx = self.conn.transaction()?;
-        tx.execute("DELETE FROM game_tags WHERE game_id=?1", [id])?;
-        for tag in tags {
-            tx.execute(
-                "INSERT OR IGNORE INTO tags VALUES(?1,?2)",
-                params![Uuid::new_v4().to_string(), tag.trim()],
-            )?;
-            tx.execute(
-                "INSERT OR IGNORE INTO game_tags SELECT ?1,id FROM tags WHERE name=?2",
-                params![id, tag.trim()],
-            )?;
-        }
-        tx.commit()?;
-        Ok(())
+        self.edit(id, [Edit::Tags(tags.to_vec())])
     }
     pub fn save_details(
         &mut self,
@@ -800,133 +793,38 @@ impl Database {
         description: &str,
         tags: &[String],
     ) -> Result<()> {
-        ensure!(
-            !title.trim().is_empty() && title.len() <= 2048 && description.len() <= 65536,
-            t!("database.invalid_game_details")
-        );
-        ensure!(
-            tags.len() <= 32 && tags.iter().all(|t| !t.trim().is_empty() && t.len() <= 64),
-            t!("database.use_up_to_32_tags_each")
-        );
-        let tx = self.conn.transaction()?;
-        for (field, value) in [("title", title), ("description", description)] {
-            tx.execute("INSERT INTO user_overrides VALUES(?1,?2,?3,1) ON CONFLICT(game_id,field) DO UPDATE SET value=excluded.value",params![id,field,value])?;
-        }
-        tx.execute("DELETE FROM game_tags WHERE game_id=?1", [id])?;
-        for tag in tags {
-            tx.execute(
-                "INSERT OR IGNORE INTO tags VALUES(?1,?2)",
-                params![Uuid::new_v4().to_string(), tag.trim()],
-            )?;
-            tx.execute(
-                "INSERT OR IGNORE INTO game_tags SELECT ?1,id FROM tags WHERE name=?2",
-                params![id, tag.trim()],
-            )?;
-        }
-        tx.commit()?;
-        Ok(())
+        let field = |field: &str, value: &str| Edit::Field {
+            field: field.into(),
+            value: Some(value.into()),
+        };
+        self.edit(
+            id,
+            [
+                field("title", title),
+                field("description", description),
+                Edit::Tags(tags.to_vec()),
+            ],
+        )
     }
     pub fn set_profile(&mut self, game: &str, label: &str, target: &LaunchTarget) -> Result<()> {
-        target.validate()?;
-        let tx = self.conn.transaction()?;
-        tx.execute(
-            "UPDATE launch_profiles SET preferred=0 WHERE game_id=?1",
-            [game],
-        )?;
-        tx.execute("INSERT INTO launch_profiles(id,game_id,label,target_json,preferred,origin) VALUES(?1,?2,?3,?4,1,'user')",params![Uuid::new_v4().to_string(),game,label,serde_json::to_string(target)?])?;
-        tx.commit()?;
-        Ok(())
-    }
-    pub fn prefer_profile(&mut self, game: &str, profile: &str) -> Result<()> {
-        let tx = self.conn.transaction()?;
-        tx.execute(
-            "UPDATE launch_profiles SET preferred=(id=?2) WHERE game_id=?1",
-            params![game, profile],
-        )?;
-        tx.commit()?;
-        Ok(())
+        let id = Uuid::new_v4().to_string();
+        let profile = UserProfile {
+            id: id.clone(),
+            label: label.into(),
+            target: target.clone(),
+        };
+        self.edit(game, [Edit::AddProfile(profile), Edit::Prefer(Some(id))])
     }
     pub fn merge(&mut self, into: &str, other: &str) -> Result<()> {
-        ensure!(into != other, t!("database.choose_two_different_games"));
-        let tx = self.conn.transaction()?;
-        let count: i64 = tx.query_row(
-            "SELECT count(*) FROM games WHERE id IN(?1,?2)",
-            params![into, other],
-            |r| r.get(0),
-        )?;
-        ensure!(count == 2, t!("common.game_no_longer_exists"));
-        let running: i64 = tx.query_row(
-            "SELECT count(*) FROM play_sessions WHERE game_id IN(?1,?2) AND state='running'",
-            params![into, other],
-            |r| r.get(0),
-        )?;
-        ensure!(
-            running == 0,
-            t!("database.finish_directly_tracked_play_sessions")
-        );
-        tx.execute(
-            "UPDATE jobs SET state='cancelled' WHERE game_id=?1 AND state IN('pending','running')",
-            [other],
-        )?;
-        tx.execute("INSERT OR REPLACE INTO identity_overrides SELECT id,?1,?3 FROM catalog_entries WHERE game_id=?2",params![into,other,now()])?;
-        for table in ["catalog_entries", "launch_profiles", "play_sessions"] {
-            tx.execute(
-                &format!("UPDATE {table} SET game_id=?1 WHERE game_id=?2"),
-                params![into, other],
-            )?;
-        }
-        for (table, columns) in [
-            ("game_tags", "tag_id"),
-            ("metadata_values", "field,provider,value,fetched_at"),
-            ("user_overrides", "field,value,locked"),
-            ("external_ids", "provider,external_id,user_approved"),
-            (
-                "artwork_assets",
-                "kind,provider,path,thumbnail,source_url,selected_at",
-            ),
-        ] {
-            tx.execute(&format!("INSERT OR IGNORE INTO {table}(game_id,{columns}) SELECT ?1,{columns} FROM {table} WHERE game_id=?2"),params![into,other])?;
-        }
-        // Original canonical record remains as a historical metadata container if it has conflicts.
-        tx.execute("UPDATE games SET favorite=MAX(favorite,(SELECT favorite FROM games WHERE id=?2)) WHERE id=?1",params![into,other])?;
-        tx.execute(
-            "INSERT OR IGNORE INTO game_tags SELECT ?1,tag_id FROM game_tags WHERE game_id=?2",
-            params![into, other],
-        )?;
-        // Hide empty canonical records through library() instead of deleting user data.
-        tx.commit()?;
-        Ok(())
+        self.edit(into, [Edit::Merge(other.into())])
     }
     pub fn split(&mut self, catalog: &str) -> Result<()> {
-        let tx = self.conn.transaction()?;
-        let (old, title): (String, String) = tx.query_row(
-            "SELECT game_id,title FROM catalog_entries WHERE id=?1",
+        let game: String = self.conn.query_row(
+            "SELECT game_id FROM catalog_entries WHERE id=?1",
             [catalog],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| r.get(0),
         )?;
-        let game = Uuid::new_v4().to_string();
-        tx.execute(
-            "INSERT INTO games VALUES(?1,?2,?3,0,?4)",
-            params![game, title, normalize(&title), now()],
-        )?;
-        tx.execute(
-            "UPDATE catalog_entries SET game_id=?2 WHERE id=?1",
-            params![catalog, game],
-        )?;
-        tx.execute(
-            "UPDATE launch_profiles SET game_id=?2 WHERE catalog_id=?1",
-            params![catalog, game],
-        )?;
-        tx.execute(
-            "INSERT OR REPLACE INTO identity_overrides VALUES(?1,?2,?3)",
-            params![catalog, game, now()],
-        )?;
-        tx.execute(
-            "INSERT OR IGNORE INTO game_tags SELECT ?1,tag_id FROM game_tags WHERE game_id=?2",
-            params![game, old],
-        )?;
-        tx.commit()?;
-        Ok(())
+        self.edit(&game, [Edit::Split(catalog.into())])
     }
 
     pub fn start_session(
@@ -1272,13 +1170,6 @@ impl Database {
             |r| r.get(0),
         )?)
     }
-    pub fn unlock_artwork(&self, game: &str, kind: ArtworkKind) -> Result<()> {
-        self.conn.execute(
-            "DELETE FROM user_overrides WHERE game_id=?1 AND field=?2",
-            params![game, format!("artwork.{}", kind.key())],
-        )?;
-        Ok(())
-    }
     pub fn artwork_references(&self) -> Result<HashSet<std::path::PathBuf>> {
         let mut q = self
             .conn
@@ -1451,6 +1342,9 @@ impl Database {
             }
             if conn.pragma_query_value::<i64, _>(None, "user_version", |r| r.get(0))? == 9 {
                 migrate_v10(&mut conn)?;
+            }
+            if conn.pragma_query_value::<i64, _>(None, "user_version", |r| r.get(0))? == 10 {
+                migrate_v11(&mut conn)?;
             }
         }
         self.conn
@@ -1681,6 +1575,8 @@ impl Database {
                         serde_json::Value::Number(n) => {
                             if let Some(i) = n.as_i64() {
                                 rusqlite::types::Value::Integer(i)
+                            } else if let Some(real) = n.as_f64().filter(|_| n.is_f64()) {
+                                rusqlite::types::Value::Real(real)
                             } else {
                                 bail_import_number()?
                             }
@@ -2006,6 +1902,12 @@ fn migrate_v8(conn: &mut Connection) -> Result<()> {
 fn migrate_v9(conn: &mut Connection) -> Result<()> {
     let tx = conn.transaction()?;
     tx.execute_batch(include_str!("migrate_v9.sql"))?;
+    tx.commit()?;
+    Ok(())
+}
+fn migrate_v11(conn: &mut Connection) -> Result<()> {
+    let tx = conn.transaction()?;
+    tx.execute_batch(include_str!("migrate_v11.sql"))?;
     tx.commit()?;
     Ok(())
 }

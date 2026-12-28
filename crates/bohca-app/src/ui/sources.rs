@@ -1,4 +1,5 @@
 use crate::ui::names::{field_name, provider_name, scope_name, state_name};
+use crate::ui::reach::Reach;
 use crate::{
     ui::{
         BohcaApp,
@@ -870,6 +871,7 @@ impl BohcaApp {
                     27.0,
                     false,
                 )
+                .named(t!("reach.check_again"))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if !this.settings.offline {
                         this.send(Command::CheckConnections(Some(
