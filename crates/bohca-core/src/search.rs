@@ -60,19 +60,25 @@ fn fold(c: char, out: &mut String) {
     }
 }
 
+/// Small letters without accents, and spaces instead of anything that only separates words.
+pub fn plain_words(name: &str) -> String {
+    let mut folded = String::with_capacity(name.len());
+    for c in name.chars() {
+        match c {
+            // "Assassin's" is one word, and marks are not part of a name.
+            '\'' | '’' | '™' | '®' | '©' => {}
+            c if c.is_alphanumeric() || ('\u{300}'..='\u{36f}').contains(&c) => {
+                fold(c, &mut folded);
+            }
+            _ => folded.push(' '),
+        }
+    }
+    folded
+}
+
 impl SearchKey {
     pub fn new(name: &str) -> Self {
-        let mut folded = String::with_capacity(name.len());
-        for c in name.chars() {
-            match c {
-                // "Assassin's" is one word, and marks are not part of a name.
-                '\'' | '’' | '™' | '®' | '©' => {}
-                c if c.is_alphanumeric() || ('\u{300}'..='\u{36f}').contains(&c) => {
-                    fold(c, &mut folded);
-                }
-                _ => folded.push(' '),
-            }
-        }
+        let folded = plain_words(name);
         let words: Vec<&str> = folded.split_whitespace().collect();
         let initials = words
             .iter()

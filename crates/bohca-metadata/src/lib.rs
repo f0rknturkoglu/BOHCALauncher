@@ -14,6 +14,7 @@ use tokio::sync::Mutex;
 mod achievements;
 pub mod animated;
 pub mod cache;
+mod consoles;
 pub mod fetch;
 pub mod hltb;
 pub mod save_locations;
@@ -74,6 +75,7 @@ pub struct Providers {
     client: Client,
     gate: Arc<Mutex<tokio::time::Instant>>,
     hltb_auth: Arc<Mutex<Option<hltb::SearchAuth>>>,
+    console_lists: consoles::Lists,
 }
 impl Providers {
     pub fn new() -> Result<Self> {
@@ -87,6 +89,7 @@ impl Providers {
                 .build()?,
             gate: Arc::new(Mutex::new(tokio::time::Instant::now())),
             hltb_auth: Arc::new(Mutex::new(None)),
+            console_lists: Default::default(),
         })
     }
     async fn throttle(&self) {
@@ -113,6 +116,10 @@ impl Providers {
         serde_json::from_slice(&bytes).context(t!("metadata.provider_returned_an_invalid_response"))
     }
     pub async fn search_sgdb(&self, key: &str, title: &str) -> Result<Vec<ProviderMatch>> {
+        let games = self.sgdb_games(key, title).await?;
+        Ok(games.into_iter().map(SgGame::into_match).collect())
+    }
+    async fn sgdb_games(&self, key: &str, title: &str) -> Result<Vec<SgGame>> {
         ensure!(title.len() <= 512, t!("metadata.search_title_is_too_long"));
         self.throttle().await;
         let mut url = Url::parse("https://www.steamgriddb.com/api/v2/search/autocomplete/")?;
@@ -131,14 +138,7 @@ impl Providers {
             )
             .await?;
         ensure!(data.success, t!("metadata.steamgriddb_rejected_the_search"));
-        Ok(data
-            .data
-            .into_iter()
-            .map(|g| ProviderMatch {
-                id: g.id,
-                title: g.name,
-            })
-            .collect())
+        Ok(data.data)
     }
     pub async fn sgdb_artwork(
         &self,
@@ -238,10 +238,19 @@ impl Providers {
         token: &str,
         title: &str,
     ) -> Result<Vec<ProviderMatch>> {
+        self.search_igdb_where(client_id, token, title, "").await
+    }
+    async fn search_igdb_where(
+        &self,
+        client_id: &str,
+        token: &str,
+        title: &str,
+        only: &str,
+    ) -> Result<Vec<ProviderMatch>> {
         ensure!(title.len() <= 512, t!("metadata.search_title_is_too_long"));
         // JSON string escaping prevents quotes/control characters from changing the query.
         let query = format!(
-            "search {}; fields name; limit 20;",
+            "search {}; fields name;{only} limit 20;",
             serde_json::to_string(title)?
         );
         let rows: Vec<IgGame> = self.igdb_request(client_id, token, query).await?;
@@ -783,6 +792,16 @@ struct Envelope<T> {
 struct SgGame {
     id: u64,
     name: String,
+    #[serde(default)]
+    release_date: Option<i64>,
+}
+impl SgGame {
+    fn into_match(self) -> ProviderMatch {
+        ProviderMatch {
+            id: self.id,
+            title: self.name,
+        }
+    }
 }
 #[derive(Deserialize)]
 struct Grid {

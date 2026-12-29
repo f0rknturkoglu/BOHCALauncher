@@ -22,6 +22,7 @@ pub mod game_watcher;
 pub mod gamepad;
 pub mod launch_screen;
 pub mod process_monitor;
+pub mod retroarch;
 pub mod save_backup;
 pub mod save_places;
 mod setup;

@@ -146,6 +146,7 @@ fn plan(
             .records
             .iter()
             .any(|record| record.source == Source::Gog);
+        let console = game.only_console().is_some();
         for field in Field::ORDER {
             if pending.get(&field).copied().unwrap_or_default() >= MAX_PENDING_PER_FIELD {
                 continue;
@@ -198,7 +199,7 @@ fn plan(
                     ArtworkKind::Grid => true,
                     ArtworkKind::Icon => sgdb || gog,
                     ArtworkKind::Hero => sgdb || steam || gog,
-                    ArtworkKind::Logo => sgdb || steam,
+                    ArtworkKind::Logo => sgdb || steam || console,
                 };
                 provider_available
                     && !game.assets.iter().any(|asset| {

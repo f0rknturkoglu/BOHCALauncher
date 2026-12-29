@@ -1,6 +1,6 @@
 //! Collections that fill themselves with every game their rules fit.
 
-use crate::{CompletionStyle, Game, Source, edits::Status};
+use crate::{CompletionStyle, Game, Source, edits::Status, emulation::Platform};
 use serde::{Deserialize, Serialize};
 
 const HOUR: i64 = 3600;
@@ -13,6 +13,10 @@ const DAY: i64 = 24 * HOUR;
 pub enum Rule {
     Store {
         store: Source,
+        is: bool,
+    },
+    Console {
+        console: Platform,
         is: bool,
     },
     Tag {
@@ -65,6 +69,7 @@ impl Rule {
     pub fn accepts(&self, game: &Game, now: i64) -> bool {
         match self {
             Self::Store { store, is } => game.records.iter().any(|r| r.source == *store) == *is,
+            Self::Console { console, is } => (game.console() == Some(*console)) == *is,
             Self::Tag { tag, is } => game.tags.contains(tag) == *is,
             Self::Genre { genre, is } => game.genres().any(|g| same_word(g, genre)) == *is,
             Self::Status { status, is } => (game.status == *status) == *is,
@@ -222,12 +227,18 @@ mod tests {
             is,
         };
         let store = |store, is| Rule::Store { store, is };
+        let console = |is| Rule::Console {
+            console: Platform::Snes,
+            is,
+        };
         let status = |status, is| Rule::Status { status, is };
         for (rule, fits) in [
             (store(Source::Steam, true), true),
             (store(Source::Steam, false), false),
             (store(Source::Gog, true), false),
             (store(Source::Gog, false), true),
+            (console(true), false),
+            (console(false), true),
             (tag("Co-op", true), true),
             (tag("Backlog", false), true),
             (genre("rpg", true), true),

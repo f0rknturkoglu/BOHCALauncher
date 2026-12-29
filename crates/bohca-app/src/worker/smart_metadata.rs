@@ -1,5 +1,5 @@
 use super::*;
-use bohca_core::t;
+use bohca_core::{emulation::Platform, t};
 
 pub(super) enum Output {
     Metadata(MetadataResult),
@@ -305,6 +305,30 @@ pub(super) fn queue(
     db.enqueue_metadata_tasks(&requests)
 }
 
+pub(super) async fn search_igdb(
+    client: &Providers,
+    id: &str,
+    token: &str,
+    title: &str,
+    console: Option<Platform>,
+) -> Result<Vec<ProviderMatch>> {
+    match console {
+        Some(console) => client.search_igdb_for(id, token, title, console).await,
+        None => client.search_igdb(id, token, title).await,
+    }
+}
+pub(super) async fn search_sgdb(
+    client: &Providers,
+    key: &str,
+    title: &str,
+    console: Option<Platform>,
+) -> Result<Vec<ProviderMatch>> {
+    match console {
+        Some(console) => client.search_sgdb_for(key, title, console).await,
+        None => client.search_sgdb(key, title).await,
+    }
+}
+
 pub(super) async fn process(
     client: &Providers,
     job: &Job,
@@ -342,6 +366,8 @@ pub(super) async fn process(
         .iter()
         .find(|r| r.source == Source::Gog)
         .map(|r| r.source_id.as_str());
+    // A store only knows the game of this name for the computer.
+    let console = game.only_console();
     let mut errors = Vec::new();
     let mut igdb_id = inputs.igdb_id;
     let mut sgdb_id = inputs.sgdb_id;
@@ -358,7 +384,7 @@ pub(super) async fn process(
             || game.metadata_locked.iter().any(|key| key == "description");
         if let (Some(id), Some(token)) = (&inputs.igdb_client, &inputs.igdb_token) {
             if igdb_id.is_none() {
-                match client.search_igdb(id, token, &game.title).await {
+                match search_igdb(client, id, token, &game.title, console).await {
                     Ok(rows) => igdb_id = best_match(&game.title, &rows).map(|id| id.to_string()),
                     Err(error) => errors.push(format!("IGDB: {error:#}")),
                 }
@@ -388,7 +414,7 @@ pub(super) async fn process(
                 Err(error) => errors.push(format!("GOG: {error:#}")),
             }
         }
-        if !information_complete(description, &fields) && steam.is_none() {
+        if !information_complete(description, &fields) && steam.is_none() && console.is_none() {
             match client
                 .search_steam_store(&clean_search_title(&game.title))
                 .await
@@ -436,9 +462,25 @@ pub(super) async fn process(
         }
         return Ok(Output::Metadata(empty("automatic")));
     }
+    if let Some(console) = console {
+        let record = game.records.first();
+        let file = (record.and_then(|record| record.installations.first()))
+            .and_then(|file| file.file_stem())
+            .map(|name| name.to_string_lossy())
+            .unwrap_or_default();
+        let title = record.map_or(game.title.as_str(), |record| record.title.as_str());
+        match client
+            .console_artwork(console, &file, title, job.asset_kind, root, &game.id)
+            .await
+        {
+            Ok(Some(data)) => return Ok(Output::Metadata(data)),
+            Ok(None) => {}
+            Err(error) => errors.push(format!("libretro: {error:#}")),
+        }
+    }
     if let Some(key) = &inputs.sgdb_key {
         if sgdb_id.is_none() && steam.is_none() {
-            match client.search_sgdb(key, &game.title).await {
+            match search_sgdb(client, key, &game.title, console).await {
                 Ok(rows) => sgdb_id = best_match(&game.title, &rows).map(|id| id.to_string()),
                 Err(e) => errors.push(format!("SteamGridDB: {e:#}")),
             }
@@ -493,7 +535,7 @@ pub(super) async fn process(
         && let (Some(id), Some(token)) = (&inputs.igdb_client, &inputs.igdb_token)
     {
         if igdb_id.is_none() {
-            match client.search_igdb(id, token, &game.title).await {
+            match search_igdb(client, id, token, &game.title, console).await {
                 Ok(rows) => igdb_id = best_match(&game.title, &rows).map(|id| id.to_string()),
                 Err(e) => errors.push(format!("IGDB: {e:#}")),
             }
@@ -508,7 +550,7 @@ pub(super) async fn process(
             }
         }
     }
-    if job.asset_kind == ArtworkKind::Grid {
+    if job.asset_kind == ArtworkKind::Grid && console.is_none() {
         let search_title = clean_search_title(&game.title);
         match client.search_steam_store(&search_title).await {
             Ok(matches) => {

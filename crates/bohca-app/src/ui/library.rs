@@ -21,11 +21,12 @@ use crate::{
 };
 use bohca_core::edits::Edit;
 use bohca_core::t;
-use bohca_core::{ArtworkKind, Preset, Source};
+use bohca_core::{ArtworkKind, Preset, Source, emulation::Platform};
 use gpui::{
     AnyElement, Context, FontWeight, MouseButton, ObjectFit, Role, ScrollStrategy, SharedString,
     Window, deferred, div, img, prelude::*, px, uniform_list,
 };
+use std::collections::BTreeMap;
 
 const GRID_GAP: f32 = 20.0;
 const GRID_BLEED: f32 = 6.0;
@@ -561,6 +562,9 @@ impl BohcaApp {
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.filters.source = if selected { None } else { Some(source) };
+                    if source != Source::Emulated {
+                        this.filters.console = None;
+                    }
                     if matches!(
                         this.preset,
                         Preset::SteamOwned
@@ -582,6 +586,54 @@ impl BohcaApp {
             );
         }
         panel = panel.child(services_row);
+
+        let mut consoles: BTreeMap<Platform, usize> = BTreeMap::new();
+        for console in self.card_meta.iter().filter_map(|meta| meta.console) {
+            *consoles.entry(console).or_default() += 1;
+        }
+        if !consoles.is_empty() || self.filters.console.is_some() {
+            let mut row = div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap(SPACE_1)
+                .child(filter_label(theme, t!("library.console")))
+                .child(
+                    btn_compact(
+                        "flt-console-all",
+                        theme,
+                        t!("common.all"),
+                        None,
+                        self.filters.console.is_none(),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.filters.console = None;
+                        this.refilter();
+                        cx.notify();
+                    })),
+                );
+            for (console, count) in consoles {
+                let selected = self.filters.console == Some(console);
+                row = row.child(
+                    btn_compact(
+                        ("flt-console", console as usize),
+                        theme,
+                        format!("{} · {count}", console.name()),
+                        None,
+                        selected,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.filters.console = (!selected).then_some(console);
+                        // Shops have no console games.
+                        this.filters.source = None;
+                        this.refilter();
+                        cx.notify();
+                    })),
+                );
+            }
+            panel = panel.child(row);
+        }
 
         // Install, Rating, Favorites, Reset row
         let min_rating = self.filters.minimum_rating;

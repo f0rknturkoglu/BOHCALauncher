@@ -586,7 +586,8 @@ Not covered: Battle.net and Riot (no common list, only profiles of single games)
 
 ## Emulators and console games — 2026-12-29
 
-Everything here is read from this PC. Nothing is asked from the internet.
+The games and emulators are read from this PC. Only pictures and details are asked from the
+internet, as described below.
 
 | Emulator | Recognised by | Started with |
 | --- | --- | --- |
@@ -609,6 +610,22 @@ system; Saturn, Dreamcast, Mega-CD and Mega Drive), then the name of the folder.
 A game is known by its console and the name of its file, so it stays the same when its folder
 moves. **No emulator was installed on the PC used for development:** recognising, the command
 lines and counting time were tested with stand-in programs, not with a running game.
+
+From RetroArch's own files, read only:
+
+- **Times:** `.lrtl` files in `playlists/logs/<core>`, or in the folders that `retroarch.cfg`
+  names. They are used like the times that a store reports.
+- **Names of arcade games:** `database/rdb/FBNeo - Arcade Games.rdb`, `MAME 2003-Plus.rdb` and
+  `MAME.rdb`. BIOS sets in the arcade folder are left out.
+
+**Pictures** come from `thumbnails.libretro.com`. BOHCA asks for the list of names of a console
+and then for one picture; the names of your files are compared on this PC and only the address of
+the picture that fits is asked for. A picture must have the same name as the file or the same
+title; a similar one is not taken. The servers in between can report a listed picture as missing
+for weeks after it was added; it is then asked for once more as `?listed`. If there is none,
+IGDB is asked for games of that console and SteamGridDB for games that are not newer than the
+console, each only with your own key. Steam is never searched for console games, since it only
+has the version for the computer.
 
 ## Screenshots and clips — 2026-12-28
 

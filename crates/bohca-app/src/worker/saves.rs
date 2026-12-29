@@ -151,7 +151,13 @@ fn look(game: &Game, index: &Path, backups: &Path) -> Result<SavesView> {
             None
         });
     let backups = platform::list_backups(&game.id, backups)?;
-    let mut found = platform::find_saves(game, known.as_ref());
+    // Emulators keep saves in their own way. Another game of the same name on this PC may have
+    // some, which are not from here.
+    let mut found = if game.only_console().is_some() {
+        platform::FoundSaves::default()
+    } else {
+        platform::find_saves(game, known.as_ref())
+    };
     // A folder the user picked before is better than a guess, but not than a known place.
     if found.by != FoundBy::KnownLocation
         && let Some(folder) = backups

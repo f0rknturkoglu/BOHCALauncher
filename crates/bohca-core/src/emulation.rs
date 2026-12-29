@@ -1,12 +1,14 @@
 //! Consoles whose games BOHCA lists, and the emulators that play them.
 //! Only names and rules are here; files are looked at elsewhere.
+use crate::{Game, Source};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 macro_rules! platforms {
     ($($name:ident $key:literal $label:literal
        folders [$($folder:literal),*] files [$($file:literal),*]
-       also [$($also:literal),*] cores [$($core:literal),*];)*) => {
+       also [$($also:literal),*] cores [$($core:literal),*]
+       until $year:literal igdb [$($igdb:literal),*] pictures [$($pictures:literal),*];)*) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
         pub enum Platform {
             $(#[serde(rename = $key)] $name,)*
@@ -36,6 +38,19 @@ macro_rules! platforms {
             pub fn cores(self) -> &'static [&'static str] {
                 match self { $(Self::$name => &[$($core),*],)* }
             }
+            /// The last year in which games for it were sold. A later one of the same name is a
+            /// new version for something else.
+            pub fn last_year(self) -> i32 {
+                match self { $(Self::$name => $year,)* }
+            }
+            /// Its numbers at IGDB, where some consoles have another entry for Japan or for discs.
+            pub fn igdb(self) -> &'static [u32] {
+                match self { $(Self::$name => &[$($igdb),*],)* }
+            }
+            /// Folders of libretro's collection of pictures.
+            pub fn pictures(self) -> &'static [&'static str] {
+                match self { $(Self::$name => &[$($pictures),*],)* }
+            }
         }
     };
 }
@@ -43,99 +58,153 @@ platforms! {
     Nes "nes" "NES"
         folders ["nes", "famicom", "fc", "entertainmentsystem", "nintendoentertainmentsystem"]
         files ["nes", "unf", "unif", "fds"] also ["zip", "7z"]
-        cores ["mesen", "nestopia", "fceumm", "quicknes"];
+        cores ["mesen", "nestopia", "fceumm", "quicknes"]
+        until 1995 igdb [18, 99]
+        pictures ["Nintendo - Nintendo Entertainment System", "Nintendo - Family Computer Disk System"];
     Snes "snes" "SNES"
         folders ["snes", "superfamicom", "sfc", "supernintendo", "superentertainmentsystem", "supernintendoentertainmentsystem"]
         files ["sfc", "smc"] also ["zip", "7z"]
-        cores ["snes9x", "bsnes", "mesen-s", "bsnes_mercury_balanced"];
+        cores ["snes9x", "bsnes", "mesen-s", "bsnes_mercury_balanced"]
+        until 2000 igdb [19, 58]
+        pictures ["Nintendo - Super Nintendo Entertainment System"];
     N64 "n64" "Nintendo 64"
         folders ["n64", "64"]
         files ["n64", "z64", "v64"] also ["zip", "7z"]
-        cores ["mupen64plus_next", "parallel_n64"];
+        cores ["mupen64plus_next", "parallel_n64"]
+        until 2002 igdb [4]
+        pictures ["Nintendo - Nintendo 64"];
     GameCube "gamecube" "GameCube"
         folders ["gamecube", "gc", "ngc"]
         files ["gcm"] also ["iso", "rvz", "wia", "gcz", "ciso", "m3u"]
-        cores ["dolphin"];
+        cores ["dolphin"]
+        until 2007 igdb [21]
+        pictures ["Nintendo - GameCube"];
     Wii "wii" "Wii"
         folders ["wii"]
         files ["wbfs", "wad"] also ["iso", "rvz", "wia", "gcz", "ciso"]
-        cores ["dolphin"];
+        cores ["dolphin"]
+        until 2020 igdb [5]
+        pictures ["Nintendo - Wii"];
     GameBoy "gb" "Game Boy"
         folders ["gb", "gameboy"]
         files ["gb"] also ["zip", "7z"]
-        cores ["gambatte", "sameboy", "mgba", "gearboy"];
+        cores ["gambatte", "sameboy", "mgba", "gearboy"]
+        until 2001 igdb [33]
+        pictures ["Nintendo - Game Boy"];
     GameBoyColor "gbc" "Game Boy Color"
         folders ["gbc", "gameboycolor"]
         files ["gbc"] also ["zip", "7z"]
-        cores ["gambatte", "sameboy", "mgba", "gearboy"];
+        cores ["gambatte", "sameboy", "mgba", "gearboy"]
+        until 2003 igdb [22]
+        pictures ["Nintendo - Game Boy Color"];
     GameBoyAdvance "gba" "Game Boy Advance"
         folders ["gba", "gameboyadvance"]
         files ["gba"] also ["zip", "7z"]
-        cores ["mgba", "vba_next", "vbam", "gpsp"];
+        cores ["mgba", "vba_next", "vbam", "gpsp"]
+        until 2008 igdb [24]
+        pictures ["Nintendo - Game Boy Advance"];
     Ds "nds" "Nintendo DS"
         folders ["nds", "ds"]
         files ["nds"] also ["zip", "7z"]
-        cores ["melondsds", "melonds", "desmume"];
+        cores ["melondsds", "melonds", "desmume"]
+        until 2014 igdb [20]
+        pictures ["Nintendo - Nintendo DS"];
     MasterSystem "mastersystem" "Master System"
         folders ["mastersystem", "sms", "mastersystemmarkiii"]
         files ["sms"] also ["zip", "7z"]
-        cores ["genesis_plus_gx", "picodrive", "gearsystem"];
+        cores ["genesis_plus_gx", "picodrive", "gearsystem"]
+        until 1998 igdb [64]
+        pictures ["Sega - Master System - Mark III"];
     GameGear "gamegear" "Game Gear"
         folders ["gamegear", "gg"]
         files ["gg"] also ["zip", "7z"]
-        cores ["genesis_plus_gx", "gearsystem"];
+        cores ["genesis_plus_gx", "gearsystem"]
+        until 2001 igdb [35]
+        pictures ["Sega - Game Gear"];
     MegaDrive "megadrive" "Mega Drive"
         folders ["megadrive", "genesis", "md", "megadrivegenesis"]
         files ["gen", "smd"] also ["md", "bin", "zip", "7z"]
-        cores ["genesis_plus_gx", "picodrive", "blastem"];
+        cores ["genesis_plus_gx", "picodrive", "blastem"]
+        until 2002 igdb [29]
+        pictures ["Sega - Mega Drive - Genesis"];
     SegaCd "segacd" "Mega-CD"
         folders ["segacd", "megacd", "scd", "megacdsegacd"]
         files [] also ["cue", "chd", "iso", "bin", "m3u"]
-        cores ["genesis_plus_gx", "picodrive"];
+        cores ["genesis_plus_gx", "picodrive"]
+        until 1996 igdb [78]
+        pictures ["Sega - Mega-CD - Sega CD"];
     Saturn "saturn" "Saturn"
         folders ["saturn"]
         files [] also ["cue", "chd", "ccd", "mds", "iso", "bin", "m3u"]
-        cores ["mednafen_saturn", "kronos", "yabasanshiro", "yabause"];
+        cores ["mednafen_saturn", "kronos", "yabasanshiro", "yabause"]
+        until 2000 igdb [32]
+        pictures ["Sega - Saturn"];
     Dreamcast "dreamcast" "Dreamcast"
         folders ["dreamcast", "dc"]
         files ["gdi", "cdi"] also ["cue", "chd", "m3u"]
-        cores ["flycast"];
+        cores ["flycast"]
+        until 2007 igdb [23]
+        pictures ["Sega - Dreamcast"];
     PlayStation "ps1" "PlayStation"
         folders ["ps1", "psx", "psone", "playstation", "playstation1"]
         files ["ecm"] also ["cue", "chd", "bin", "img", "iso", "pbp", "ccd", "mds", "m3u"]
-        cores ["swanstation", "mednafen_psx_hw", "mednafen_psx", "pcsx_rearmed"];
+        cores ["swanstation", "mednafen_psx_hw", "mednafen_psx", "pcsx_rearmed"]
+        until 2006 igdb [7]
+        pictures ["Sony - PlayStation"];
     PlayStation2 "ps2" "PlayStation 2"
         folders ["ps2", "playstation2"]
         files [] also ["iso", "chd", "cso", "zso", "gz", "bin", "cue", "img", "mdf"]
-        cores ["pcsx2"];
+        cores ["pcsx2"]
+        until 2014 igdb [8]
+        pictures ["Sony - PlayStation 2"];
     Psp "psp" "PSP"
         folders ["psp", "playstationportable"]
         files [] also ["iso", "cso", "chd", "pbp"]
-        cores ["ppsspp"];
+        cores ["ppsspp"]
+        until 2016 igdb [38]
+        pictures ["Sony - PlayStation Portable"];
     PcEngine "pcengine" "PC Engine"
         folders ["pcengine", "tg16", "turbografx16", "turbografx", "pcengineturbografx16"]
         files ["pce"] also ["cue", "chd", "ccd", "m3u", "zip", "7z"]
-        cores ["mednafen_pce", "mednafen_pce_fast", "geargrafx"];
+        cores ["mednafen_pce", "mednafen_pce_fast", "geargrafx"]
+        until 1999 igdb [86, 150, 128]
+        pictures ["NEC - PC Engine - TurboGrafx 16", "NEC - PC Engine CD - TurboGrafx-CD", "NEC - PC Engine SuperGrafx"];
     NeoGeoPocket "ngp" "Neo Geo Pocket"
         folders ["ngp", "ngpc", "neogeopocket", "neogeopocketcolor"]
         files ["ngp", "ngc"] also ["zip", "7z"]
-        cores ["mednafen_ngp", "race"];
+        cores ["mednafen_ngp", "race"]
+        until 2002 igdb [119, 120]
+        pictures ["SNK - Neo Geo Pocket Color", "SNK - Neo Geo Pocket"];
     WonderSwan "wonderswan" "WonderSwan"
         folders ["wonderswan", "wonderswancolor", "ws", "wsc"]
         files ["ws", "wsc"] also ["zip", "7z"]
-        cores ["mednafen_wswan"];
+        cores ["mednafen_wswan"]
+        until 2004 igdb [57, 123]
+        pictures ["Bandai - WonderSwan", "Bandai - WonderSwan Color"];
     Atari2600 "atari2600" "Atari 2600"
         folders ["atari2600", "2600"]
         files ["a26"] also ["bin", "zip", "7z"]
-        cores ["stella", "stella2014"];
+        cores ["stella", "stella2014"]
+        until 1992 igdb [59]
+        pictures ["Atari - 2600"];
     Atari7800 "atari7800" "Atari 7800"
         folders ["atari7800", "7800"]
         files ["a78"] also ["bin", "zip", "7z"]
-        cores ["prosystem"];
+        cores ["prosystem"]
+        until 1992 igdb [60]
+        pictures ["Atari - 7800"];
     Lynx "lynx" "Atari Lynx"
         folders ["lynx", "atarilynx"]
         files ["lnx"] also ["zip", "7z"]
-        cores ["handy", "mednafen_lynx"];
+        cores ["handy", "mednafen_lynx"]
+        until 1996 igdb [61]
+        pictures ["Atari - Lynx"];
+    Arcade "arcade" "Arcade"
+        folders ["arcade", "mame", "mame2003", "mame2003plus", "mame2010", "fbneo", "fba", "fbalpha", "finalburnneo", "neogeo", "cps", "cps1", "cps2", "cps3"]
+        files [] also ["zip", "7z"]
+        cores ["fbneo", "mame2003_plus", "mame", "mame2010", "mame2003"]
+        until 2015 igdb [52, 79]
+        pictures ["FBNeo - Arcade Games", "MAME"];
 }
 
 /// Makers that collections put before the name of a console, as in "Sony - PlayStation".
@@ -302,6 +371,25 @@ pub fn chosen_way(ways: Vec<Way>, choice: Option<&String>) -> Option<Way> {
     ways.into_iter().nth(at.unwrap_or(0))
 }
 
+impl Game {
+    /// The console of a game from the person's own files.
+    pub fn console(&self) -> Option<Platform> {
+        (self.records.iter())
+            .filter(|record| record.source == Source::Emulated)
+            .find_map(|record| Platform::parse(record.identities.get("platform")?))
+    }
+    /// The console of a game that is there for nothing else. What stores say about one of the same
+    /// name is about another version of it.
+    pub fn only_console(&self) -> Option<Platform> {
+        (self
+            .records
+            .iter()
+            .all(|record| record.source == Source::Emulated))
+        .then(|| self.console())
+        .flatten()
+    }
+}
+
 /// A folder with the person's own games.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RomFolder {
@@ -422,6 +510,7 @@ mod tests {
             ),
             ("Nintendo - GameCube", Some(Platform::GameCube)),
             ("Atari - 2600", Some(Platform::Atari2600)),
+            ("MAME 2003-Plus", Some(Platform::Arcade)),
             ("Games", None),
             ("Sony", None),
         ] {

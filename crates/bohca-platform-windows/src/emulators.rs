@@ -1,4 +1,5 @@
 //! Finds the emulators on this PC. Only looks for programs, never runs or changes them.
+use crate::retroarch::RetroArch;
 use bohca_core::emulation::{Emulator, Installed};
 use std::{
     collections::HashSet,
@@ -37,7 +38,7 @@ fn sort_out(programs: Vec<PathBuf>) -> Vec<Installed> {
             continue;
         };
         let cores = if emulator == Emulator::RetroArch {
-            cores(&program)
+            RetroArch::of(&program).map_or_else(Vec::new, |retroarch| retroarch.cores())
         } else {
             Vec::new()
         };
@@ -84,39 +85,6 @@ fn within(place: &Path) -> Vec<PathBuf> {
     }
     programs.sort();
     programs
-}
-
-/// Where RetroArch keeps its cores: beside itself, or where its settings say.
-fn cores(program: &Path) -> Vec<(String, PathBuf)> {
-    let Some(home) = program.parent() else {
-        return Vec::new();
-    };
-    let mut folder = home.join("cores");
-    if let Ok(settings) = fs::read_to_string(home.join("retroarch.cfg")) {
-        let said = (settings.lines())
-            .filter_map(|line| line.split_once('='))
-            .find(|(key, _)| key.trim() == "libretro_directory")
-            .map(|(_, value)| value.trim().trim_matches('"').to_owned());
-        if let Some(said) = said {
-            // A colon stands for the folder of the program.
-            let said = match said.strip_prefix(':') {
-                Some(rest) => home.join(rest.trim_start_matches(['\\', '/'])),
-                None => said.into(),
-            };
-            if said.is_absolute() && said.is_dir() {
-                folder = said;
-            }
-        }
-    }
-    let mut cores: Vec<_> = (fs::read_dir(folder).into_iter().flatten().flatten())
-        .filter_map(|entry| {
-            let name = entry.file_name().to_str()?.to_ascii_lowercase();
-            let name = name.strip_suffix("_libretro.dll")?.to_owned();
-            Some((name, entry.path()))
-        })
-        .collect();
-    cores.sort();
-    cores
 }
 
 fn places() -> Vec<PathBuf> {
@@ -245,10 +213,11 @@ mod tests {
         let program = temp.path().join("retroarch.exe");
         put(&program)?;
         put(&temp.path().join(r"own\mgba_libretro.dll"))?;
-        assert!(cores(&program).is_empty());
+        let cores = || RetroArch::of(&program).map_or_else(Vec::new, |r| r.cores());
+        assert!(cores().is_empty());
         let settings = temp.path().join("retroarch.cfg");
         fs::write(&settings, "a = \"b\"\nlibretro_directory = \":\\own\"\n")?;
-        assert_eq!(cores(&program).len(), 1);
+        assert_eq!(cores().len(), 1);
         // The copy with cores wins over the one that comes first.
         let empty = temp.path().join(r"empty\retroarch.exe");
         put(&empty)?;

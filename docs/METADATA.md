@@ -54,7 +54,7 @@ The grid picker can replace a previous manual choice. Original provider field
 values remain in metadata_values for provenance.
 
 Artwork accepts HTTPS only, no credentials/custom ports/redirects and only the
-approved SteamGridDB CDN hosts. API bodies are limited to 8 MiB, originals 20 MiB,
+approved CDN hosts of the providers. API bodies are limited to 8 MiB, originals 20 MiB,
 previews 4 MiB. Image decoding is format-sniffed, bounded to 8192 pixels per
 dimension and 64 MiB allocation. Disk writes use temporary files and no-clobber
 commit. Rendering loads thumbnails lazily into a bounded memory-aware GPU cache

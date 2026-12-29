@@ -126,6 +126,30 @@ pub fn lots(places: Vec<Place>) -> Vec<Lot> {
 }
 
 impl Lot {
+    /// A game of single files, such as one for a console, which lies among others. The first
+    /// file is the game itself.
+    pub fn of_files(place: Place, files: &[PathBuf]) -> Option<(Self, Usage)> {
+        let folder = real(&place.folder)?;
+        let drive = root_of(&folder)?;
+        let mut usage = Usage::default();
+        for file in files {
+            if let Ok(about) = fs::metadata(file)
+                && about.is_file()
+            {
+                usage.size += about.len();
+                usage.files += 1;
+            }
+        }
+        let lot = Self {
+            places: vec![place],
+            folder,
+            drive,
+            also: Vec::new(),
+            without: Vec::new(),
+        };
+        (usage.files > 0).then_some((lot, usage))
+    }
+
     /// Adds up all files, or gives up when told to stop. Links are not followed.
     pub fn measure(&self, stop: &AtomicBool) -> Option<Usage> {
         let mut usage = Usage::default();
@@ -266,6 +290,25 @@ mod tests {
         // An id that is no number never becomes part of a path.
         let odd = place("one", "../71", apps.join("common/One"));
         assert!(kept_beside(&odd).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_game_of_files_does_not_count_its_neighbours() -> Result<()> {
+        let disk = tempfile::tempdir()?;
+        let [game, disc, other] =
+            ["Game.cue", "Game.bin", "Other.iso"].map(|name| disk.path().join(name));
+        file(&game, 10)?;
+        file(&disc, 2000)?;
+        file(&other, 9999)?;
+        let gone = disk.path().join("Gone.bin");
+        let (lot, usage) =
+            Lot::of_files(place("one", "x", game.clone()), &[game.clone(), disc, gone])
+                .context("not found")?;
+        assert_eq!((usage.size, usage.files), (2010, 2));
+        assert_eq!(lot.folder.file_name(), game.file_name());
+        let gone = disk.path().join("Gone.iso");
+        assert!(Lot::of_files(place("two", "y", gone.clone()), &[gone]).is_none());
         Ok(())
     }
 

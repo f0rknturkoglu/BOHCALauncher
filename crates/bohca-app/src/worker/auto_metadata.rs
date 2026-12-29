@@ -5,6 +5,7 @@ pub(super) struct MatchRequest {
     pub game: String,
     pub title: String,
     pub provider: String,
+    pub console: Option<bohca_core::emulation::Platform>,
 }
 pub(super) struct Plan {
     pub generation: String,
@@ -49,6 +50,7 @@ pub(super) fn prepare(
                     game: game.id.clone(),
                     title: game.title.clone(),
                     provider: provider.into(),
+                    console: game.only_console(),
                 });
             }
         }

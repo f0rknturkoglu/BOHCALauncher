@@ -21,6 +21,10 @@ Pause/cancel/offline mode and generation checks remain in effect.
 | Background | SteamGridDB → Steam → GOG |
 | Transparent logo | SteamGridDB → Steam |
 
+A game that is only there for a console is asked for that console: cover and logo from
+libretro's collection first, then IGDB (`platforms`) and SteamGridDB (nothing newer than the
+console); information from IGDB only. See `CONNECTORS.md`.
+
 Direct Steam/GOG requests use existing source product IDs; a public Steam title
 search provides an additional cover/information fallback. Provider matching uses
 the best sufficiently similar title; unrelated names

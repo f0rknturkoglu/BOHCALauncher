@@ -1296,11 +1296,17 @@ impl BohcaApp {
                     })
             });
         let trailer_url = game.metadata.get("trailer_url").cloned();
+        // The shop only has the game of this name for the computer.
+        let title = match game.only_console() {
+            Some(_) if trailer_url.is_none() => return,
+            Some(_) => String::new(),
+            None => game.title.clone(),
+        };
         self.game_media_loading.insert(game.id.clone());
         self.send(Command::LoadGameMedia {
             game: game.id.clone(),
             steam_app_id,
-            title: game.title.clone(),
+            title,
             trailer_url,
         });
     }

@@ -16,9 +16,10 @@ use crate::ui::{
 };
 use crate::worker::Command;
 use bohca_core::{
-    Preset, Source,
+    Game, Preset, Source,
     collections::{Rule, SmartCollection},
     edits::Status,
+    emulation::Platform,
     t,
 };
 use gpui::{
@@ -47,6 +48,7 @@ pub(super) struct SmartEditor {
     /// Games that fit, in title order.
     fitting: Vec<usize>,
     stores: Vec<Source>,
+    consoles: Vec<Platform>,
     genres: Vec<String>,
 }
 
@@ -89,6 +91,9 @@ fn rules_of(preset: Preset, filters: &LibraryFilters) -> Vec<Rule> {
     if let Some(smart) = filters.smart.as_ref().filter(|smart| !smart.any) {
         rules.extend(smart.rules.iter().cloned());
     }
+    if let Some(console) = filters.console {
+        rules.push(Rule::Console { console, is: true });
+    }
     if let Some(store) = filters.source {
         rules.push(Rule::Store { store, is: true });
     }
@@ -124,6 +129,7 @@ fn rules_of(preset: Preset, filters: &LibraryFilters) -> Vec<Rule> {
 fn rule_name(rule: &Rule) -> &'static str {
     match rule {
         Rule::Store { .. } => t!("library.store"),
+        Rule::Console { .. } => t!("library.console"),
         Rule::Tag { .. } => t!("library.tag"),
         Rule::Genre { .. } => t!("smart.genre"),
         Rule::Status { .. } => t!("common.status"),
@@ -141,9 +147,10 @@ fn rule_name(rule: &Rule) -> &'static str {
 /// The two sides of a rule, and which one is chosen.
 fn sides(rule: &Rule) -> Option<(&'static str, &'static str, bool)> {
     Some(match rule {
-        Rule::Store { is, .. } | Rule::Genre { is, .. } | Rule::Status { is, .. } => {
-            (t!("smart.is"), t!("smart.is_not"), *is)
-        }
+        Rule::Store { is, .. }
+        | Rule::Console { is, .. }
+        | Rule::Genre { is, .. }
+        | Rule::Status { is, .. } => (t!("smart.is"), t!("smart.is_not"), *is),
         Rule::Tag { is, .. } => (t!("smart.has"), t!("smart.has_not"), *is),
         Rule::Installed { is } => (t!("common.installed"), t!("common.not_installed"), *is),
         Rule::Favorite { is } => (t!("smart.yes"), t!("smart.no"), *is),
@@ -159,6 +166,7 @@ fn sides(rule: &Rule) -> Option<(&'static str, &'static str, bool)> {
 fn set_side(rule: &mut Rule, first: bool) {
     match rule {
         Rule::Store { is, .. }
+        | Rule::Console { is, .. }
         | Rule::Tag { is, .. }
         | Rule::Genre { is, .. }
         | Rule::Status { is, .. }
@@ -217,6 +225,7 @@ fn status_name(status: Option<Status>) -> &'static str {
 fn choice(rule: &Rule) -> Option<String> {
     match rule {
         Rule::Store { store, .. } => Some(store.name().to_owned()),
+        Rule::Console { console, .. } => Some(console.name().to_owned()),
         Rule::Status { status, .. } => Some(status_name(*status).to_owned()),
         Rule::Tag { tag: name, .. } | Rule::Genre { genre: name, .. } => Some(if name.is_empty() {
             t!("smart.choose").to_owned()
@@ -293,6 +302,9 @@ impl BohcaApp {
                 *genres.entry(genre).or_default() += 1;
             }
         }
+        let mut consoles: Vec<_> = self.data.games.iter().filter_map(Game::console).collect();
+        consoles.sort();
+        consoles.dedup();
         let mut stores: Vec<_> = stores.into_iter().collect();
         stores.sort_by_key(|(store, count)| (Reverse(*count), *store));
         let mut genres: Vec<_> = genres.into_iter().collect();
@@ -308,6 +320,7 @@ impl BohcaApp {
             problem: None,
             fitting: Vec::new(),
             stores: stores.into_iter().map(|(store, _)| store).collect(),
+            consoles,
             genres: genres.into_iter().map(|(g, _)| g.to_owned()).collect(),
         });
         self.find_fitting();
@@ -465,6 +478,9 @@ impl BohcaApp {
                 hours: 10,
             },
         ];
+        if let Some(&console) = editor.and_then(|e| e.consoles.first()) {
+            rules.push(Rule::Console { console, is: true });
+        }
         if editor.is_some_and(|e| !e.genres.is_empty()) {
             rules.push(Rule::Genre {
                 genre: String::new(),
@@ -829,6 +845,15 @@ impl BohcaApp {
                     (option.name().to_owned(), option == *store, rule)
                 })
                 .collect(),
+            Rule::Console { console, is } => (editor.consoles.iter())
+                .map(|&option| {
+                    let rule = Rule::Console {
+                        console: option,
+                        is: *is,
+                    };
+                    (option.name().to_owned(), option == *console, rule)
+                })
+                .collect(),
             Rule::Status { status, is } => (Status::ALL.into_iter().map(Some))
                 .chain([None])
                 .map(|option| {
@@ -979,5 +1004,16 @@ mod tests {
             ]
         );
         assert!(rules_of(Preset::All, &LibraryFilters::default()).is_empty());
+        let filters = LibraryFilters {
+            console: Some(Platform::Snes),
+            ..LibraryFilters::default()
+        };
+        assert_eq!(
+            rules_of(Preset::All, &filters),
+            [Rule::Console {
+                console: Platform::Snes,
+                is: true
+            }]
+        );
     }
 }

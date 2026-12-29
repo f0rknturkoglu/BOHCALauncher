@@ -6,6 +6,7 @@ use bohca_core::{
     ConnectionStatus, Game, LaunchAvailability, Preset, Source,
     collections::SmartCollection,
     edits::Status,
+    emulation::Platform,
     search::{Search, SearchKey},
 };
 use bohca_metadata::{ProviderMatch, hltb::HltbMatch};
@@ -91,6 +92,7 @@ impl InstallFilter {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LibraryFilters {
     pub source: Option<Source>,
+    pub console: Option<Platform>,
     pub installed: InstallFilter,
     pub tag: String,
     pub favorite: bool,
@@ -102,6 +104,7 @@ pub struct LibraryFilters {
 impl LibraryFilters {
     pub fn is_active(&self) -> bool {
         self.source.is_some()
+            || self.console.is_some()
             || self.installed != InstallFilter::Any
             || !self.tag.is_empty()
             || self.favorite
@@ -121,6 +124,7 @@ impl LibraryFilters {
 
     pub fn accepts(&self, game: &Game, now: i64) -> bool {
         source_install_matches(game, self.source, self.installed)
+            && (self.console.is_none() || game.console() == self.console)
             && (self.tag.is_empty() || game.tags.contains(&self.tag))
             && (!self.favorite || game.favorite)
             && (self.minimum_rating == 0 || game.rating().is_some_and(|v| v >= self.minimum_rating))
@@ -187,6 +191,7 @@ pub struct CardMeta {
     pub title: String,
     pub initials: String,
     pub source_marks: Vec<(Source, String)>,
+    pub console: Option<Platform>,
     pub installed: bool,
     pub installed_sources: Vec<Source>,
     pub favorite: bool,
@@ -560,6 +565,13 @@ impl LibrarySummary {
 }
 
 impl CardMeta {
+    /// The console says more about a game than that an emulator plays it.
+    pub fn store_name(&self) -> Option<&'static str> {
+        let (source, _) = self.source_marks.first()?;
+        let console = self.console.filter(|_| *source == Source::Emulated);
+        Some(console.map_or_else(|| source.name(), Platform::name))
+    }
+
     pub fn installed_for(&self, source: Option<Source>) -> bool {
         source.map_or(self.installed, |s| self.installed_sources.contains(&s))
     }
@@ -663,6 +675,7 @@ pub fn build_card_meta(data: &LibraryData) -> Vec<CardMeta> {
                     })
                     .collect()
             },
+            console: g.console(),
             installed: g.installed(),
             installed_sources: g
                 .records
@@ -969,6 +982,28 @@ mod tests {
             assert_eq!(summary.preset_count(preset), listed, "{}", preset.label());
         }
         assert_eq!(summary.preset_count(Preset::Unplayed), 1);
+    }
+
+    #[test]
+    fn console_games_are_filtered_and_named_by_their_console() {
+        let mut snes = sample_game("1", "Zelda", Source::Emulated, true, false, None);
+        let platform = |name: &str| BTreeMap::from([("platform".to_owned(), name.to_owned())]);
+        snes.records[0].identities = platform("snes");
+        let mut arcade = sample_game("2", "Pang", Source::Emulated, true, false, None);
+        arcade.records[0].identities = platform("arcade");
+        let steam = sample_game("3", "Portal", Source::Steam, true, false, None);
+        let filters = LibraryFilters {
+            console: Some(Platform::Snes),
+            ..LibraryFilters::default()
+        };
+        assert!(filters.is_active());
+        assert_eq!(
+            [&snes, &arcade, &steam].map(|game| filters.accepts(game, 0)),
+            [true, false, false]
+        );
+        let cards = build_card_meta(&sample_library(vec![snes, arcade, steam]));
+        let names: Vec<_> = cards.iter().map(CardMeta::store_name).collect();
+        assert_eq!(names, [Some("SNES"), Some("Arcade"), Some("Steam")]);
     }
 
     #[test]

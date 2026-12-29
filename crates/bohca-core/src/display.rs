@@ -13,11 +13,8 @@ pub fn hidden_lower_priority_duplicates<'a>(
             .filter(|c| c.is_alphanumeric())
             .collect::<String>();
         // The same name on a console is another game, or at least another version of it.
-        let console = (game.records.iter())
-            .all(|r| r.source == Source::Emulated)
-            .then(|| game.records.first()?.identities.get("platform"))
-            .flatten();
-        let key = console.map_or(key.clone(), |platform| format!("{platform}:{key}"));
+        let console = game.only_console();
+        let key = console.map_or(key.clone(), |console| format!("{}:{key}", console.key()));
         if !key.is_empty() {
             groups.entry(key).or_default().push(game);
         }

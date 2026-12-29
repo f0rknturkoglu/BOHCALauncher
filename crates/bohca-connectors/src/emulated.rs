@@ -3,8 +3,9 @@
 mod disc;
 use super::*;
 use bohca_core::emulation::{
-    Installed, Platform, RomFolder, chosen_way, title_of, ways, without_disc,
+    Emulator, Installed, Platform, RomFolder, chosen_way, title_of, ways, without_disc,
 };
+use bohca_platform_windows::retroarch::{RetroArch, played};
 use std::{
     collections::{BTreeMap, HashMap},
     fs,
@@ -35,6 +36,42 @@ const NOT_GAMES: [&str; 14] = [
     "covers",
     "media",
     "downloadedmedia",
+];
+
+/// Parts of arcade machines, which others need but nobody plays.
+const NOT_ARCADE_GAMES: [&str; 32] = [
+    "acpsx",
+    "aleck64",
+    "atpsx",
+    "awbios",
+    "bubsys",
+    "cpzn1",
+    "cpzn2",
+    "cvs",
+    "decocass",
+    "f355bios",
+    "hng64",
+    "hod2bios",
+    "isgsm",
+    "konamigx",
+    "megaplay",
+    "megatech",
+    "midssio",
+    "naomi",
+    "naomi2",
+    "neocdz",
+    "neogeo",
+    "nmk004",
+    "nss",
+    "pgm",
+    "playch10",
+    "qsound",
+    "qsound_hle",
+    "skns",
+    "stvbios",
+    "sys573",
+    "taitofx1",
+    "ym2608",
 ];
 
 pub struct Emulated {
@@ -115,6 +152,18 @@ impl Connector for Emulated {
                 }
             }
         }
+        let retroarch = (self.installed.iter())
+            .find(|installed| installed.emulator == Emulator::RetroArch)
+            .and_then(|installed| RetroArch::of(&installed.program));
+        // Arcade games are files with short names, such as "sf2".
+        let short: HashSet<String> = (games.values())
+            .filter(|found| found.platform == Platform::Arcade)
+            .map(|found| found.name.to_lowercase())
+            .collect();
+        let names = (retroarch.as_ref())
+            .filter(|_| !short.is_empty())
+            .map_or_else(HashMap::new, |retroarch| retroarch.arcade_names(&short));
+        let mut logs = HashMap::new();
         let mut chosen = HashMap::new();
         for (source_id, found) in games {
             let way = chosen.entry(found.platform).or_insert_with(|| {
@@ -129,16 +178,27 @@ impl Connector for Emulated {
                 core: way.core.as_ref().map(|(_, core)| core.clone()),
                 file: found.file.clone(),
             });
+            let name = (names.get(&found.name.to_lowercase()))
+                .filter(|_| found.platform == Platform::Arcade)
+                .unwrap_or(&found.name);
+            if found.platform == Platform::Arcade && name.ends_with("BIOS") {
+                continue;
+            }
+            // RetroArch counts too, also when BOHCA is not running.
+            let logs = logs.entry(found.platform).or_insert_with(|| {
+                let cores = found.platform.cores();
+                (retroarch.as_ref()).map_or_else(Vec::new, |retroarch| retroarch.logs(cores))
+            });
             snapshot.games.push(DiscoveredGame {
+                imported_playtime_seconds: played(logs, &found.file),
                 identities: BTreeMap::from([("platform".into(), found.platform.key().into())]),
                 source_id,
-                title: title_of(&found.name),
+                title: title_of(name),
                 install_path: Some(found.file),
                 executable: None,
                 launch: launch.filter(|target| target.validate().is_ok()),
                 owned: false,
                 subscription: false,
-                imported_playtime_seconds: None,
             });
         }
         Ok(snapshot)
@@ -240,9 +300,17 @@ fn sort_files(
             })
             // Nearly all discs that were made smaller in this way are for the PSP.
             .or_else(|| (ending == "cso").then_some(Platform::Psp));
+        let of_arcade = said.or(usual) == Some(Platform::Arcade);
+        if platform == Some(Platform::Arcade)
+            && NOT_ARCADE_GAMES.contains(&name.to_ascii_lowercase().as_str())
+        {
+            continue;
+        }
         let Some(platform) = platform else {
-            // Lists of music and single `.bin` files are too often something else.
-            if DISCS.contains(&ending.as_str()) && !["m3u", "bin", "img"].contains(&ending.as_str())
+            // Arcade games may have a hard disk beside them. Lists of music and single `.bin` files are too often something else.
+            if DISCS.contains(&ending.as_str())
+                && !["m3u", "bin", "img"].contains(&ending.as_str())
+                && !of_arcade
             {
                 look.unknown.push(file);
             }
@@ -264,6 +332,49 @@ fn sort_files(
         });
     }
     Ok(())
+}
+
+/// Everything that belongs to each of these games: other discs, their parts and what else lies
+/// beside them with the same name.
+pub fn belongings(games: &[PathBuf]) -> Vec<Vec<PathBuf>> {
+    let name_of = |file: &Path| {
+        let name = file.file_stem()?.to_string_lossy().to_lowercase();
+        Some(without_disc(&name).0)
+    };
+    let mut folders: HashMap<&Path, HashMap<String, Vec<PathBuf>>> = HashMap::new();
+    let mut all = Vec::new();
+    let known: HashSet<&PathBuf> = games.iter().collect();
+    for game in games {
+        let mut files = vec![game.clone()];
+        if let (Some(folder), Some(name)) = (game.parent(), name_of(game)) {
+            let beside = folders.entry(folder).or_insert_with(|| {
+                let mut names: HashMap<String, Vec<PathBuf>> = HashMap::new();
+                for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+                    let file = entry.path();
+                    if entry.file_type().is_ok_and(|kind| kind.is_file())
+                        && let Some(name) = name_of(&file)
+                    {
+                        names.entry(name).or_default().push(file);
+                    }
+                }
+                names
+            });
+            files.extend(beside.get(&name).into_iter().flatten().cloned());
+        }
+        let mut at = 0;
+        while at < files.len() {
+            files.extend(listed_in(&files[at]));
+            let mut seen = HashSet::new();
+            files.retain(|file| {
+                let first = seen.insert(file.to_string_lossy().to_lowercase());
+                // The same name on another console is another game.
+                first && (file == game || !known.contains(file))
+            });
+            at += 1;
+        }
+        all.push(files);
+    }
+    all
 }
 
 fn ending(file: &Path) -> String {
@@ -339,7 +450,6 @@ fn listed_in(file: &Path) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bohca_core::emulation::Emulator;
 
     fn put(path: PathBuf, bytes: &[u8]) -> Result<()> {
         if let Some(folder) = path.parent() {
@@ -436,6 +546,80 @@ mod tests {
         assert_eq!(found(&snapshot), [row("ps1", "Example", "Example.m3u")]);
         // The game stays the same one for the library.
         assert_eq!(snapshot.games[0].source_id, "ps1:example");
+        Ok(())
+    }
+
+    #[test]
+    fn a_game_has_all_its_files() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let at = |path: &str| temp.path().join(path);
+        for number in [1, 2] {
+            let cue = format!("FILE \"tracks/{number}.bin\" BINARY\n");
+            put(at(&format!("Example (Disc {number}).cue")), cue.as_bytes())?;
+            put(at(&format!("tracks/{number}.bin")), b"x")?;
+        }
+        for name in ["Same.gb", "Same.nes", "Same.png", "Other.gb"] {
+            put(at(name), b"x")?;
+        }
+        let games = ["Example (Disc 1).cue", "Same.gb", "Same.nes"].map(at);
+        let names: Vec<Vec<String>> = (belongings(&games).iter())
+            .map(|files| {
+                let mut names: Vec<String> = (files.iter())
+                    .filter_map(|file| Some(file.file_name()?.to_string_lossy().into_owned()))
+                    .collect();
+                names.sort();
+                names
+            })
+            .collect();
+        assert_eq!(
+            names,
+            [
+                vec![
+                    "1.bin",
+                    "2.bin",
+                    "Example (Disc 1).cue",
+                    "Example (Disc 2).cue"
+                ],
+                vec!["Same.gb", "Same.png"],
+                vec!["Same.nes", "Same.png"],
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn arcade_games_leave_out_what_only_machines_need() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let at = |path: &str| temp.path().join(path);
+        for name in ["exf2.zip", "neogeo.zip", "exf2/disk.chd", "notes.txt"] {
+            put(at(&format!("MAME/{name}")), b"x")?;
+        }
+        let mut list = b"RARCHDB\0\0\0\0\0\0\0\0\x01\x82\xa4name".to_vec();
+        list.extend(b"\xbeExample Fighter (World 910522)\xa8rom_name\xa8exf2.zip\xc0");
+        put(at("retroarch/database/rdb/MAME.rdb"), &list)?;
+        let mut look = Emulated {
+            folders: vec![RomFolder {
+                path: at("MAME"),
+                platform: None,
+            }],
+            installed: vec![],
+            ways: BTreeMap::new(),
+        };
+        let snapshot = look.discover(&AtomicBool::new(false))?;
+        assert_eq!(found(&snapshot), [row("arcade", "exf2", "exf2.zip")]);
+        assert!(snapshot.warnings.is_empty(), "{:?}", snapshot.warnings);
+        look.installed = vec![Installed {
+            emulator: Emulator::RetroArch,
+            program: at("retroarch/retroarch.exe"),
+            cores: vec![],
+        }];
+        let named = look.discover(&AtomicBool::new(false))?;
+        assert_eq!(
+            found(&named),
+            [row("arcade", "Example Fighter", "exf2.zip")]
+        );
+        // It stays the same game when its name becomes known.
+        assert_eq!(named.games[0].source_id, snapshot.games[0].source_id);
         Ok(())
     }
 

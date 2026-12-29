@@ -250,7 +250,7 @@ Decided on 2026-12-29: `PRODUCT-CONTRACT.md` now allows it, with its limits.
 | # | Step | Size | Notes |
 | --- | --- | :-: | --- |
 | 6.1 | ✅ Detect installed emulators, scan ROM folders | L | RetroArch, Dolphin, PCSX2, DuckStation and PPSSPP; 24 consoles, told by the ending, the disc itself or the folder. Games of several discs are one entry. **Tested with stand-in programs only**, because no emulator was installed |
-| 6.2 | Platforms, artwork and playtime | M | ROMs behave like any other game: filter by console, pictures and details for the right console, room on the drives. Arcade names |
+| 6.2 | ✅ Platforms, artwork and playtime | M | Filter by console and smart collection rule; covers and logos of the right console without a key; details from IGDB for that console only; room on the drives; times that RetroArch has counted. Arcade games with their real names from RetroArch's own lists |
 | 6.3 | RetroAchievements | M | Uses the Phase 3 model |
 | 6.4 | Install and update emulators, with rollback | M | Official sources only. No ROMs, BIOS files or keys |
 

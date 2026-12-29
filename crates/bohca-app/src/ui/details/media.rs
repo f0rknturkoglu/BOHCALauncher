@@ -69,6 +69,8 @@ impl BohcaApp {
                 t!("media.offline_mode_is_enabled_disable")
             } else if media_loading {
                 t!("media.loading_trailers_and_screenshots_from")
+            } else if game.only_console().is_some() {
+                t!("media.no_trailers_for_consoles")
             } else {
                 t!("media.no_storefront_trailers_or_screenshots")
             };

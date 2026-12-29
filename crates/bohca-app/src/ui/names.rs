@@ -44,6 +44,7 @@ pub(super) fn provider_name(provider: &str) -> &str {
     match provider {
         "steamgriddb" => "SteamGridDB",
         "igdb" => "IGDB",
+        "libretro" => "libretro",
         "hltb" => "HowLongToBeat",
         "playnite" => "Playnite",
         "information" => t!("names.information"),

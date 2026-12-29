@@ -2138,7 +2138,7 @@ async fn run(
                                     plan.handle=Some(tasks.spawn(async move {
                                         let result=async {
                                             let (first,second)=keys?;let _permit=permit.acquire_owned().await;
-                                            if request.provider=="steamgriddb"{client.search_sgdb(&first,&request.title).await}else{client.search_igdb(&first,&second,&request.title).await}
+                                            if request.provider=="steamgriddb"{smart_metadata::search_sgdb(&client,&first,&request.title,request.console).await}else{smart_metadata::search_igdb(&client,&first,&second,&request.title,request.console).await}
                                         }.await;
                                         Task::AutoMatch{generation,request,result}
                                     }));

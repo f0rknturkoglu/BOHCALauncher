@@ -193,7 +193,10 @@ impl BohcaApp {
         );
         let mut any = false;
         for (key, label, fallback) in facts {
-            let Some(value) = metadata_or(game, key, fallback) else {
+            // Others list everything that the game was ever made for.
+            let console = game.only_console().filter(|_| key == "platforms");
+            let value = console.map(|console| console.name().to_owned());
+            let Some(value) = value.or_else(|| metadata_or(game, key, fallback)) else {
                 continue;
             };
             any = true;

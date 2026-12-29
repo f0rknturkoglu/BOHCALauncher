@@ -421,6 +421,10 @@ impl BohcaApp {
                             .items_center()
                             .gap(SPACE_2)
                             .child(stores)
+                            .children(meta.console.map(|console| {
+                                (div().text_size(TEXT_SM).text_color(theme.text_muted))
+                                    .child(console.name())
+                            }))
                             .child(div().text_size(TEXT_SM).text_color(theme.text_muted).child(
                                 if installed {
                                     t!("common.installed")
@@ -505,7 +509,7 @@ fn cell(meta: &CardMeta, column: Column, theme: &ThemeTokens) -> AnyElement {
             None
         }
         Column::Release => meta.released.map(|year| year.to_string().into()),
-        Column::Store => (meta.source_marks.first()).map(|(source, _)| source.name().into()),
+        Column::Store => meta.store_name().map(Into::into),
         Column::Genres => {
             (!meta.genres.is_empty()).then(|| SharedString::from(meta.genres.clone()))
         }

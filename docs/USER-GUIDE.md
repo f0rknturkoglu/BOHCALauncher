@@ -512,8 +512,25 @@ If a folder cannot be found, for example because its drive is unplugged, its gam
 are. If you remove a folder from the list, its games leave the library, except those that you
 have played: they stay as not installed and keep their time.
 
-Time is only counted for games that you start from BOHCA. If BOHCA is closed completely while a
-game runs, counting stops there. Arcade games are not covered yet.
+Time is counted for games that you start from BOHCA. If BOHCA is closed completely while a
+game runs, counting stops there. For RetroArch, BOHCA also takes over the time that RetroArch
+itself has counted, if that is switched on there.
+
+**In the library**, console games show their console. **Filter → Console** shows the games of
+one console, and a smart collection can use the console as a rule. The storage map counts all
+files of a game, such as every disc. BOHCA does not delete them; use **Open folder** for that.
+
+**Pictures and details:** covers and logos come from the collection that RetroArch uses too, and
+no key is needed. They are found best if your files have their full names, such as
+`Example Game (Europe).sfc`. Wide boxes are shown whole on a blurred ground. Descriptions need
+your IGDB key, and only games for the same console are considered. A game that is not found keeps
+its name on a plain cover. A few pictures in the collection belong to another game; you can always
+choose a picture yourself.
+
+**Arcade games** have short file names such as `pang.zip`. BOHCA reads the real names from the
+lists that come with RetroArch (**Online Updater → Update Databases** there). Without them, the
+file name is shown. The folder must be named `Arcade`, `MAME`, `FBNeo` or `Neo Geo`, or be set to
+Arcade.
 
 ## Tray and starting with Windows
 

@@ -514,10 +514,12 @@ impl BohcaApp {
         let labelled = sources.len() <= 2;
         let mut row = div().flex().flex_row().items_center().gap(px(6.0));
         for (source, record_id) in sources {
+            let console = game.console().filter(|_| source == Source::Emulated);
+            let name = console.map_or(source.name(), |console| console.name());
             row = row.child(
                 div()
                     .id(SharedString::from(format!("hero-store-{}", source.name())))
-                    .reach(Role::Button, source.name())
+                    .reach(Role::Button, name)
                     .flex()
                     .flex_row()
                     .items_center()
@@ -537,7 +539,7 @@ impl BohcaApp {
                         cx.notify();
                     }))
                     .child(provider_mark(source, 15.0, theme.cinema_muted))
-                    .when(labelled, |d| d.child(source.name())),
+                    .when(labelled, |d| d.child(name)),
             );
         }
         row

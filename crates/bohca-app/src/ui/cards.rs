@@ -477,6 +477,14 @@ impl BohcaApp {
                     .items_center()
                     .gap(SPACE_2)
                     .child(stores)
+                    .children(meta.console.map(|console| {
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(TEXT_SM)
+                            .text_color(theme.text_muted)
+                            .child(console.name())
+                    }))
                     .children(meta.status.map(|status| {
                         div()
                             .id((SharedString::from(format!("{group}-status")), position))

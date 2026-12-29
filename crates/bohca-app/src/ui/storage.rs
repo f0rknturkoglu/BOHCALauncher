@@ -14,6 +14,7 @@ use super::{
     },
 };
 use crate::worker::Command;
+use bohca_connectors::emulated::belongings;
 use bohca_core::{
     LaunchTarget, Source, now,
     storage::{map, worth_showing},
@@ -29,6 +30,7 @@ use gpui::{
     Window, div, img, linear_color_stop, linear_gradient, prelude::*, px, relative,
 };
 use std::{
+    collections::HashMap,
     path::PathBuf,
     sync::{
         Arc,
@@ -145,10 +147,7 @@ impl BohcaApp {
     fn game_places(&self) -> Vec<Place> {
         let mut places = Vec::new();
         for game in &self.data.games {
-            // Console games are single files, often many in one folder.
-            let installed = (game.records.iter())
-                .filter(|record| record.installed && record.source != Source::Emulated);
-            for record in installed {
+            for record in game.records.iter().filter(|record| record.installed) {
                 let mut folders = record.installations.clone();
                 if record.source == Source::Manual {
                     // An added program can lie anywhere; only a folder of its own counts.
@@ -197,18 +196,38 @@ impl BohcaApp {
             let found = cx
                 .background_executor()
                 .spawn(async move {
-                    let lots = disk::lots(places);
-                    let drives = disk::drives(&lots);
-                    (lots, drives)
+                    // Console games are single files, often many in one folder.
+                    let (files, folders): (Vec<_>, Vec<_>) =
+                        (places.into_iter()).partition(|place| place.source == Source::Emulated);
+                    let lots = disk::lots(folders);
+                    let paths: Vec<_> = files.iter().map(|place| place.folder.clone()).collect();
+                    let measured: Vec<_> = (files.into_iter())
+                        .zip(belongings(&paths))
+                        .filter_map(|(place, files)| Lot::of_files(place, &files))
+                        .collect();
+                    let all: Vec<_> = (lots.iter())
+                        .chain(measured.iter().map(|(lot, _)| lot))
+                        .cloned()
+                        .collect();
+                    let drives = disk::drives(&all);
+                    (lots, measured, drives)
                 })
                 .await;
-            let _ = this.update(cx, |app, cx| app.measure_games(found.0, found.1, cx));
+            let _ = this.update(cx, |app, cx| {
+                app.measure_games(found.0, found.1, found.2, cx);
+            });
         });
         self.storage.tasks = vec![look];
         cx.notify();
     }
 
-    fn measure_games(&mut self, lots: Vec<Lot>, drives: Vec<Drive>, cx: &mut Context<Self>) {
+    fn measure_games(
+        &mut self,
+        lots: Vec<Lot>,
+        measured: Vec<(Lot, Usage)>,
+        drives: Vec<Drive>,
+        cx: &mut Context<Self>,
+    ) {
         let known = std::mem::take(&mut self.storage.games);
         let is_new = known.is_empty();
         let started = Instant::now();
@@ -272,6 +291,10 @@ impl BohcaApp {
                 usage: usage_of(&lot),
                 lot,
             })
+            .chain((measured.into_iter()).map(|(lot, usage)| Measured {
+                usage: Some(usage),
+                lot,
+            }))
             .collect();
         if (self.storage.drive.as_ref()).is_some_and(|at| !drives.iter().any(|d| d.root == *at)) {
             self.storage.drive = None;
@@ -308,6 +331,9 @@ impl BohcaApp {
 
     /// The measured games of the chosen drive, largest first.
     fn storage_rows(&self) -> Vec<Row> {
+        let known: HashMap<&str, &CardMeta> = (self.card_meta.iter())
+            .map(|meta| (meta.id.as_str(), meta))
+            .collect();
         let mut rows: Vec<Row> = (self.storage.games.iter())
             .filter(|game| {
                 (self.storage.drive.as_ref()).is_none_or(|drive| game.lot.drive == *drive)
@@ -316,10 +342,9 @@ impl BohcaApp {
                 let mut ids: Vec<&str> = game.lot.places.iter().map(|p| p.game.as_str()).collect();
                 ids.sort_unstable();
                 ids.dedup();
-                let meta = (self.card_meta.iter())
-                    .find(|meta| (game.lot.places.iter()).any(|place| place.game == meta.id));
+                let meta = ids.iter().find_map(|id| known.get(id));
                 Some(Row {
-                    meta: meta.cloned(),
+                    meta: meta.copied().cloned(),
                     others: ids.len().saturating_sub(1),
                     lot: game.lot.clone(),
                     usage: game.usage?,
@@ -790,14 +815,22 @@ impl BohcaApp {
         let way = place.and_then(|place| way(place.source, placed.is_some()));
         let mut line = Vec::new();
         if let Some(place) = place {
-            line.push(place.source.name().to_owned());
+            let name = (row.meta.as_ref())
+                .and_then(CardMeta::store_name)
+                .filter(|_| place.source == Source::Emulated)
+                .unwrap_or(place.source.name());
+            line.push(name.to_owned());
         }
         line.push(row.played());
         if row.usage.closed > 0 {
             line.push(t!("storage.not_all_readable").into());
         }
         line.push(row.lot.folder.display().to_string());
-        let folder = row.lot.folder.clone();
+        // Of a console game, the folder that its file is in.
+        let is_file = place.is_some_and(|place| place.source == Source::Emulated);
+        let folder = (row.lot.folder.parent().filter(|_| is_file))
+            .unwrap_or(&row.lot.folder)
+            .to_path_buf();
         let game = row.meta.as_ref().map(|meta| meta.id.clone());
         let mut buttons = div()
             .flex()
