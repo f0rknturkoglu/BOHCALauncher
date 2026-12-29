@@ -563,6 +563,8 @@ dependencies = [
  "bohca-database",
  "bohca-platform-windows",
  "crc32fast",
+ "flate2",
+ "md-5",
  "reqwest",
  "rusqlite",
  "serde",

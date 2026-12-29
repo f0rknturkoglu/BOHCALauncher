@@ -895,6 +895,7 @@ fn credentials(events: &SyncSender<Event>, ctx: &Wakeup) {
                 "igdb_token",
                 "steam_key",
                 "itch_key",
+                "retro_key",
             ]
             .into_iter()
             .map(|slot| {
@@ -1092,7 +1093,7 @@ async fn run(
     let mut sessions = sessions::Sessions::default();
     let mut saves = saves::Saves::new(&paths.root, &paths.backups);
     let mut outside = outside_play::Watch::default();
-    let mut achievements = achievements::Achievements::new();
+    let mut achievements = achievements::Achievements::new(paths.root.join("retro-achievements"));
     let mut achievement_accounts = achievements::Accounts::new(paths.root.join("auth"));
     emit(
         &events,
@@ -1596,7 +1597,12 @@ async fn run(
                                         // Another person's achievements are not kept as this one's.
                                         if !settings.steam_id.is_empty() {db.forget_achievements(Source::Steam)?;}
                                     }
-                                    if (value.language,&value.steam_id,&value.steam_roots)!=(settings.language,&settings.steam_id,&settings.steam_roots) {achievements.start_over();achievement_accounts.start_over();}
+                                    if value.retro_name!=settings.retro_name {
+                                        health_pending.invalidate("retro_key");
+                                        // As above.
+                                        if !settings.retro_name.is_empty() {db.forget_achievements(Source::Emulated)?;}
+                                    }
+                                    if (value.language,&value.steam_id,&value.steam_roots,&value.retro_name)!=(settings.language,&settings.steam_id,&settings.steam_roots,&settings.retro_name) {achievements.start_over();achievement_accounts.start_over();}
                                     if value.offline {metadata_plan=None;health_pending.suspend();emit(&events,&ctx,Event::MetadataActivity(false));}
                                     if value.offline && !settings.offline {for source in [Source::Steam,Source::Epic,Source::Gog,Source::Amazon,Source::Xbox,Source::Itch] {if let Some(cancel)=scans.get(&source){cancel.store(true,Ordering::Relaxed);}}}db.save_settings(&value)?;if (value.jobs_paused && !settings.jobs_paused) || (value.offline && !settings.offline){abort_jobs(&mut jobs,None);db.pause_jobs()?;}let emulation_changed=(&value.rom_folders,&value.emulator_programs,&value.emulator_ways)!=(&settings.rom_folders,&settings.emulator_programs,&settings.emulator_ways);
                                     settings=value;bohca_core::i18n::set_language(settings.language);emit(&events,&ctx,Event::Notice(t!("worker.settings_saved").into()));
@@ -1608,7 +1614,7 @@ async fn run(
                                     if matches!(slot.as_str(),"steamgriddb"|"igdb_client_id"|"igdb_token"){retry_failed_before=Some(now());}
                                     let id=if slot.starts_with("igdb_"){"igdb"}else{slot.as_str()};
                                     health_pending.invalidate(id);
-                                    if id=="steam_key" {achievements.start_over();}
+                                    if matches!(id,"steam_key"|"retro_key") {achievements.start_over();}
                                     emit(&events,&ctx,Event::ConnectionHealth(ConnectionHealth{id:id.into(),source:None,label:id.into(),status:ConnectionStatus::Unchecked,message:t!("worker.saved_online_verification_pending").into(),checked_at:now()}));
                                     connection_health::start((&paths,&settings),&db,&mut tasks,&mut scans,(&providers,&events,&ctx),&mut health_pending,connection_health::Request::Manual(Some(id)))?;
                                     emit(&events,&ctx,Event::Notice(t!("worker.credential_saved_verifying_provider").into()));return Ok(false);

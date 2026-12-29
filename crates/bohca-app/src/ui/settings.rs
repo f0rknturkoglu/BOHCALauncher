@@ -46,7 +46,7 @@ pub(super) const EMULATORS_TAB: usize = 6;
 /// The order in which they are shown.
 const SHOWN_TABS: [usize; 7] = [0, 1, 2, EMULATORS_TAB, 3, 4, 5];
 
-const CREDENTIAL_SLOTS: [(&str, &str, &str); 5] = [
+const CREDENTIAL_SLOTS: [(&str, &str, &str); 6] = [
     (
         "steamgriddb",
         "settings.steamgriddb_api_key",
@@ -71,6 +71,11 @@ const CREDENTIAL_SLOTS: [(&str, &str, &str); 5] = [
         "itch_key",
         "settings.itch_io_personal_api_key",
         "https://itch.io/user/settings/api-keys",
+    ),
+    (
+        "retro_key",
+        "settings.retro_achievements_key",
+        "https://retroachievements.org/controlpanel.php",
     ),
 ];
 
@@ -1817,6 +1822,39 @@ impl BohcaApp {
                         ),
                 ),
             )
+            .child(self.render_retro_name(theme, cx))
+    }
+
+    /// The key alone does not tell whose achievements are meant.
+    fn render_retro_name(&self, theme: &ThemeTokens, cx: &mut Context<Self>) -> gpui::Div {
+        section_group(
+            theme,
+            "RetroAchievements",
+            t!("settings.retro_achievements_needs_your_name"),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(SPACE_2)
+                .child(div().w(px(300.0)).child(self.retro_name_input.clone()))
+                .child(
+                    btn_standard(
+                        "retro-save-name",
+                        theme,
+                        t!("settings.save_name"),
+                        None,
+                        false,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.settings.retro_name =
+                            this.retro_name_input.read(cx).text().trim().to_owned();
+                        this.send(Command::Settings(this.settings.clone()));
+                        cx.notify();
+                    })),
+                ),
+        )
     }
 
     fn render_settings_storage(&self, theme: &ThemeTokens, cx: &mut Context<Self>) -> gpui::Div {

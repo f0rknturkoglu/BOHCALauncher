@@ -195,7 +195,7 @@ fn decoded(link: &str) -> Option<String> {
 
 /// The words of a title in the order of the title, so that small differences in writing do not
 /// matter but another number does.
-fn words(title: &str) -> Vec<String> {
+pub(crate) fn words(title: &str) -> Vec<String> {
     (plain_words(title).split_whitespace())
         .filter(|word| *word != "and")
         .map(|word| match word {

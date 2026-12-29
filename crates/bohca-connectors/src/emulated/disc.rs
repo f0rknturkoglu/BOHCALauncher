@@ -96,7 +96,23 @@ fn cd(disc: &mut Disc) -> Option<Platform> {
         return None;
     }
     // Both consoles name themselves alike. The file that says what to start tells them apart.
-    let folder = disc.extent(volume.get(156..)?)?;
+    let second = (disc.find("SYSTEM.CNF"))
+        .and_then(|entry| disc.extent(&entry))
+        .is_some_and(|text| text.windows(5).any(|part| part == b"BOOT2"));
+    Some(if second {
+        Platform::PlayStation2
+    } else {
+        Platform::PlayStation
+    })
+}
+
+pub(super) fn number(bytes: &[u8], at: usize) -> Option<u32> {
+    let part = bytes.get(at..at.checked_add(4)?)?;
+    Some(u32::from_le_bytes(part.try_into().ok()?))
+}
+
+/// The entry of this name in the list that a folder is.
+fn entry_in<'a>(folder: &'a [u8], name: &[u8]) -> Option<&'a [u8]> {
     let mut at = 0;
     while at < folder.len() {
         let length = usize::from(folder[at]);
@@ -107,33 +123,25 @@ fn cd(disc: &mut Disc) -> Option<Platform> {
         }
         let entry = folder.get(at..at + length)?;
         let named = usize::from(*entry.get(32)?);
-        if (entry.get(33..33 + named)?).starts_with(b"SYSTEM.CNF") {
-            let text = disc.extent(entry)?;
-            let second = text.windows(5).any(|part| part == b"BOOT2");
-            return Some(if second {
-                Platform::PlayStation2
-            } else {
-                Platform::PlayStation
-            });
+        let own = entry.get(33..33 + named)?;
+        // Files have the number of their version behind them.
+        let own = own.split(|b| *b == b';').next().unwrap_or(own);
+        if own.eq_ignore_ascii_case(name) {
+            return Some(entry);
         }
         at += length;
     }
-    Some(Platform::PlayStation)
+    None
 }
 
-fn number(bytes: &[u8], at: usize) -> Option<u32> {
-    let part = bytes.get(at..at.checked_add(4)?)?;
-    Some(u32::from_le_bytes(part.try_into().ok()?))
-}
-
-struct Disc {
+pub(super) struct Disc {
     file: File,
     /// Size of a sector, and where its data begins.
     sector: (u64, u64),
 }
 
 impl Disc {
-    fn open(path: &Path) -> Option<Self> {
+    pub(super) fn open(path: &Path) -> Option<Self> {
         let mut disc = Self {
             file: File::open(path).ok()?,
             sector: (SECTOR, 0),
@@ -157,13 +165,31 @@ impl Disc {
         (!bytes.is_empty()).then_some(bytes)
     }
 
-    fn sector(&mut self, number: u64) -> Option<Vec<u8>> {
+    pub(super) fn sector(&mut self, number: u64) -> Option<Vec<u8>> {
         let (size, data) = self.sector;
         self.read(number * size + data, SECTOR as usize)
     }
 
+    /// The entry of a file, whose place is written like `FOLDER\\FILE.EXT`.
+    pub(super) fn find(&mut self, path: &str) -> Option<Vec<u8>> {
+        let volume = self.sector(16)?;
+        if volume.get(1..6) != Some(b"CD001") {
+            return None;
+        }
+        let mut entry = volume.get(156..)?.to_vec();
+        for name in path.split('\\') {
+            let mut folder = self.extent(&entry)?;
+            if folder.is_empty() {
+                // Not every tool writes how long a folder is.
+                folder = self.sector(u64::from(number(&entry, 2)?))?;
+            }
+            entry = entry_in(&folder, name.as_bytes())?.to_vec();
+        }
+        Some(entry)
+    }
+
     /// The contents that an entry of a folder points to.
-    fn extent(&mut self, entry: &[u8]) -> Option<Vec<u8>> {
+    pub(super) fn extent(&mut self, entry: &[u8]) -> Option<Vec<u8>> {
         let (from, length) = (u64::from(number(entry, 2)?), number(entry, 10)? as usize);
         let length = length.min(MOST);
         let mut bytes = Vec::with_capacity(length);

@@ -243,6 +243,12 @@ mod tests {
                 .iter()
                 .all(|a| !a.icon.is_empty() && a.rarity.is_some())
         );
+        // Their pictures may be loaded.
+        for a in &set.items {
+            for url in [&a.icon, &a.icon_locked] {
+                assert!(crate::asset_url(url).is_ok(), "{url}");
+            }
+        }
         Ok(())
     }
 }

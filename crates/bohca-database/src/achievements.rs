@@ -5,9 +5,10 @@ use bohca_core::{
     achievements::{
         Achievement, AchievementSet, Origin, Overview, Progress, RARE, Unlocked, replaces,
     },
+    emulation::Platform,
 };
 use rusqlite::{OptionalExtension, Row, params};
-use std::collections::HashMap;
+use std::{collections::HashMap, path::PathBuf};
 
 const LONGEST_TEXT: usize = 2048;
 /// How many achievements the lists of the overview show.
@@ -43,15 +44,20 @@ pub struct Copy {
     pub namespace: Option<String>,
     /// When a session that BOHCA counted ended last.
     pub last_played: Option<i64>,
+    /// The console and the file of a game for an emulator.
+    pub console: Option<(Platform, PathBuf)>,
 }
 
 impl Database {
     pub fn copies_with_achievements(&self) -> Result<Vec<Copy>> {
         // What was played most is looked up first.
-        let mut query = self.conn.prepare_cached("SELECT c.id,c.source,c.source_id,c.imported_playtime_seconds,c.title,(SELECT i.value FROM catalog_identity i WHERE i.catalog_id=c.id AND i.field='namespace'),(SELECT max(p.ended_at) FROM play_sessions p WHERE p.game_id=c.game_id) FROM catalog_entries c WHERE c.source IN('steam','gog','epic','ea','xbox','ubisoft') AND NOT EXISTS(SELECT 1 FROM catalog_identity i WHERE i.catalog_id=c.id AND i.field='content_type' AND i.value='dlc') ORDER BY c.imported_playtime_seconds DESC,c.id")?;
+        let mut query = self.conn.prepare_cached("SELECT c.id,c.source,c.source_id,c.imported_playtime_seconds,c.title,(SELECT i.value FROM catalog_identity i WHERE i.catalog_id=c.id AND i.field='namespace'),(SELECT max(p.ended_at) FROM play_sessions p WHERE p.game_id=c.game_id),(SELECT i.value FROM catalog_identity i WHERE i.catalog_id=c.id AND i.field='platform'),(SELECT n.path FROM installations n WHERE n.catalog_id=c.id AND n.present=1) FROM catalog_entries c WHERE c.source IN('steam','gog','epic','ea','xbox','ubisoft','emulated') AND NOT EXISTS(SELECT 1 FROM catalog_identity i WHERE i.catalog_id=c.id AND i.field='content_type' AND i.value='dlc') ORDER BY c.imported_playtime_seconds DESC,c.id")?;
         let mut rows = query.query([])?;
         let mut copies = Vec::new();
         while let Some(r) = rows.next()? {
+            let platform: Option<String> = r.get(7)?;
+            let file: Option<String> = r.get(8)?;
+            let platform = platform.and_then(|key| Platform::parse(&key));
             copies.push(Copy {
                 id: r.get(0)?,
                 source: Source::parse(&r.get::<_, String>(1)?)?,
@@ -60,6 +66,7 @@ impl Database {
                 title: r.get(4)?,
                 namespace: r.get(5)?,
                 last_played: r.get(6)?,
+                console: platform.zip(file.map(PathBuf::from)),
             });
         }
         Ok(copies)

@@ -11,7 +11,7 @@ use std::{
     time::Duration,
 };
 use tokio::sync::Mutex;
-mod achievements;
+pub mod achievements;
 pub mod animated;
 pub mod cache;
 mod consoles;
@@ -549,6 +549,11 @@ pub fn asset_url(input: &str) -> Result<Url> {
                     | "shared.steamstatic.com"
                     | "steamcdn-a.akamaihd.net"
                     | "images.gog.com"
+                    // Pictures of achievements.
+                    | "media.retroachievements.org"
+                    | "shared-static-prod.epicgames.com"
+                    | "images-eds-ssl.xboxlive.com"
+                    | "ubiservices.cdn.ubi.com"
             )
         ),
         t!("metadata.artwork_host_is_not_an_approved")
@@ -879,6 +884,7 @@ mod tests {
             assert!(asset_url(url).is_err());
         }
         assert!(asset_url("https://cdn2.steamgriddb.com/grid/a.png").is_ok());
+        assert!(asset_url("https://media.retroachievements.org/Badge/1.png").is_ok());
     }
     #[test]
     fn original_and_thumbnail_are_atomic_and_decodable() -> Result<()> {

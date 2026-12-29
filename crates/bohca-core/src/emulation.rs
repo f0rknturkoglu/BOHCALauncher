@@ -8,7 +8,8 @@ macro_rules! platforms {
     ($($name:ident $key:literal $label:literal
        folders [$($folder:literal),*] files [$($file:literal),*]
        also [$($also:literal),*] cores [$($core:literal),*]
-       until $year:literal igdb [$($igdb:literal),*] pictures [$($pictures:literal),*];)*) => {
+       until $year:literal igdb [$($igdb:literal),*] retro [$($retro:literal),*]
+       pictures [$($pictures:literal),*];)*) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
         pub enum Platform {
             $(#[serde(rename = $key)] $name,)*
@@ -47,6 +48,10 @@ macro_rules! platforms {
             pub fn igdb(self) -> &'static [u32] {
                 match self { $(Self::$name => &[$($igdb),*],)* }
             }
+            /// Its numbers at RetroAchievements, where discs may have another one.
+            pub fn retro(self) -> &'static [u32] {
+                match self { $(Self::$name => &[$($retro),*],)* }
+            }
             /// Folders of libretro's collection of pictures.
             pub fn pictures(self) -> &'static [&'static str] {
                 match self { $(Self::$name => &[$($pictures),*],)* }
@@ -59,151 +64,151 @@ platforms! {
         folders ["nes", "famicom", "fc", "entertainmentsystem", "nintendoentertainmentsystem"]
         files ["nes", "unf", "unif", "fds"] also ["zip", "7z"]
         cores ["mesen", "nestopia", "fceumm", "quicknes"]
-        until 1995 igdb [18, 99]
+        until 1995 igdb [18, 99] retro [7, 81]
         pictures ["Nintendo - Nintendo Entertainment System", "Nintendo - Family Computer Disk System"];
     Snes "snes" "SNES"
         folders ["snes", "superfamicom", "sfc", "supernintendo", "superentertainmentsystem", "supernintendoentertainmentsystem"]
         files ["sfc", "smc"] also ["zip", "7z"]
         cores ["snes9x", "bsnes", "mesen-s", "bsnes_mercury_balanced"]
-        until 2000 igdb [19, 58]
+        until 2000 igdb [19, 58] retro [3]
         pictures ["Nintendo - Super Nintendo Entertainment System"];
     N64 "n64" "Nintendo 64"
         folders ["n64", "64"]
         files ["n64", "z64", "v64"] also ["zip", "7z"]
         cores ["mupen64plus_next", "parallel_n64"]
-        until 2002 igdb [4]
+        until 2002 igdb [4] retro [2]
         pictures ["Nintendo - Nintendo 64"];
     GameCube "gamecube" "GameCube"
         folders ["gamecube", "gc", "ngc"]
         files ["gcm"] also ["iso", "rvz", "wia", "gcz", "ciso", "m3u"]
         cores ["dolphin"]
-        until 2007 igdb [21]
+        until 2007 igdb [21] retro [16]
         pictures ["Nintendo - GameCube"];
     Wii "wii" "Wii"
         folders ["wii"]
         files ["wbfs", "wad"] also ["iso", "rvz", "wia", "gcz", "ciso"]
         cores ["dolphin"]
-        until 2020 igdb [5]
+        until 2020 igdb [5] retro [19]
         pictures ["Nintendo - Wii"];
     GameBoy "gb" "Game Boy"
         folders ["gb", "gameboy"]
         files ["gb"] also ["zip", "7z"]
         cores ["gambatte", "sameboy", "mgba", "gearboy"]
-        until 2001 igdb [33]
+        until 2001 igdb [33] retro [4]
         pictures ["Nintendo - Game Boy"];
     GameBoyColor "gbc" "Game Boy Color"
         folders ["gbc", "gameboycolor"]
         files ["gbc"] also ["zip", "7z"]
         cores ["gambatte", "sameboy", "mgba", "gearboy"]
-        until 2003 igdb [22]
+        until 2003 igdb [22] retro [6]
         pictures ["Nintendo - Game Boy Color"];
     GameBoyAdvance "gba" "Game Boy Advance"
         folders ["gba", "gameboyadvance"]
         files ["gba"] also ["zip", "7z"]
         cores ["mgba", "vba_next", "vbam", "gpsp"]
-        until 2008 igdb [24]
+        until 2008 igdb [24] retro [5]
         pictures ["Nintendo - Game Boy Advance"];
     Ds "nds" "Nintendo DS"
         folders ["nds", "ds"]
         files ["nds"] also ["zip", "7z"]
         cores ["melondsds", "melonds", "desmume"]
-        until 2014 igdb [20]
+        until 2014 igdb [20] retro [18]
         pictures ["Nintendo - Nintendo DS"];
     MasterSystem "mastersystem" "Master System"
         folders ["mastersystem", "sms", "mastersystemmarkiii"]
         files ["sms"] also ["zip", "7z"]
         cores ["genesis_plus_gx", "picodrive", "gearsystem"]
-        until 1998 igdb [64]
+        until 1998 igdb [64] retro [11]
         pictures ["Sega - Master System - Mark III"];
     GameGear "gamegear" "Game Gear"
         folders ["gamegear", "gg"]
         files ["gg"] also ["zip", "7z"]
         cores ["genesis_plus_gx", "gearsystem"]
-        until 2001 igdb [35]
+        until 2001 igdb [35] retro [15]
         pictures ["Sega - Game Gear"];
     MegaDrive "megadrive" "Mega Drive"
         folders ["megadrive", "genesis", "md", "megadrivegenesis"]
         files ["gen", "smd"] also ["md", "bin", "zip", "7z"]
         cores ["genesis_plus_gx", "picodrive", "blastem"]
-        until 2002 igdb [29]
+        until 2002 igdb [29] retro [1]
         pictures ["Sega - Mega Drive - Genesis"];
     SegaCd "segacd" "Mega-CD"
         folders ["segacd", "megacd", "scd", "megacdsegacd"]
         files [] also ["cue", "chd", "iso", "bin", "m3u"]
         cores ["genesis_plus_gx", "picodrive"]
-        until 1996 igdb [78]
+        until 1996 igdb [78] retro [9]
         pictures ["Sega - Mega-CD - Sega CD"];
     Saturn "saturn" "Saturn"
         folders ["saturn"]
         files [] also ["cue", "chd", "ccd", "mds", "iso", "bin", "m3u"]
         cores ["mednafen_saturn", "kronos", "yabasanshiro", "yabause"]
-        until 2000 igdb [32]
+        until 2000 igdb [32] retro [39]
         pictures ["Sega - Saturn"];
     Dreamcast "dreamcast" "Dreamcast"
         folders ["dreamcast", "dc"]
         files ["gdi", "cdi"] also ["cue", "chd", "m3u"]
         cores ["flycast"]
-        until 2007 igdb [23]
+        until 2007 igdb [23] retro [40]
         pictures ["Sega - Dreamcast"];
     PlayStation "ps1" "PlayStation"
         folders ["ps1", "psx", "psone", "playstation", "playstation1"]
         files ["ecm"] also ["cue", "chd", "bin", "img", "iso", "pbp", "ccd", "mds", "m3u"]
         cores ["swanstation", "mednafen_psx_hw", "mednafen_psx", "pcsx_rearmed"]
-        until 2006 igdb [7]
+        until 2006 igdb [7] retro [12]
         pictures ["Sony - PlayStation"];
     PlayStation2 "ps2" "PlayStation 2"
         folders ["ps2", "playstation2"]
         files [] also ["iso", "chd", "cso", "zso", "gz", "bin", "cue", "img", "mdf"]
         cores ["pcsx2"]
-        until 2014 igdb [8]
+        until 2014 igdb [8] retro [21]
         pictures ["Sony - PlayStation 2"];
     Psp "psp" "PSP"
         folders ["psp", "playstationportable"]
         files [] also ["iso", "cso", "chd", "pbp"]
         cores ["ppsspp"]
-        until 2016 igdb [38]
+        until 2016 igdb [38] retro [41]
         pictures ["Sony - PlayStation Portable"];
     PcEngine "pcengine" "PC Engine"
         folders ["pcengine", "tg16", "turbografx16", "turbografx", "pcengineturbografx16"]
         files ["pce"] also ["cue", "chd", "ccd", "m3u", "zip", "7z"]
         cores ["mednafen_pce", "mednafen_pce_fast", "geargrafx"]
-        until 1999 igdb [86, 150, 128]
+        until 1999 igdb [86, 150, 128] retro [8, 76]
         pictures ["NEC - PC Engine - TurboGrafx 16", "NEC - PC Engine CD - TurboGrafx-CD", "NEC - PC Engine SuperGrafx"];
     NeoGeoPocket "ngp" "Neo Geo Pocket"
         folders ["ngp", "ngpc", "neogeopocket", "neogeopocketcolor"]
         files ["ngp", "ngc"] also ["zip", "7z"]
         cores ["mednafen_ngp", "race"]
-        until 2002 igdb [119, 120]
+        until 2002 igdb [119, 120] retro [14]
         pictures ["SNK - Neo Geo Pocket Color", "SNK - Neo Geo Pocket"];
     WonderSwan "wonderswan" "WonderSwan"
         folders ["wonderswan", "wonderswancolor", "ws", "wsc"]
         files ["ws", "wsc"] also ["zip", "7z"]
         cores ["mednafen_wswan"]
-        until 2004 igdb [57, 123]
+        until 2004 igdb [57, 123] retro [53]
         pictures ["Bandai - WonderSwan", "Bandai - WonderSwan Color"];
     Atari2600 "atari2600" "Atari 2600"
         folders ["atari2600", "2600"]
         files ["a26"] also ["bin", "zip", "7z"]
         cores ["stella", "stella2014"]
-        until 1992 igdb [59]
+        until 1992 igdb [59] retro [25]
         pictures ["Atari - 2600"];
     Atari7800 "atari7800" "Atari 7800"
         folders ["atari7800", "7800"]
         files ["a78"] also ["bin", "zip", "7z"]
         cores ["prosystem"]
-        until 1992 igdb [60]
+        until 1992 igdb [60] retro [51]
         pictures ["Atari - 7800"];
     Lynx "lynx" "Atari Lynx"
         folders ["lynx", "atarilynx"]
         files ["lnx"] also ["zip", "7z"]
         cores ["handy", "mednafen_lynx"]
-        until 1996 igdb [61]
+        until 1996 igdb [61] retro [13]
         pictures ["Atari - Lynx"];
     Arcade "arcade" "Arcade"
         folders ["arcade", "mame", "mame2003", "mame2003plus", "mame2010", "fbneo", "fba", "fbalpha", "finalburnneo", "neogeo", "cps", "cps1", "cps2", "cps3"]
         files [] also ["zip", "7z"]
         cores ["fbneo", "mame2003_plus", "mame", "mame2010", "mame2003"]
-        until 2015 igdb [52, 79]
+        until 2015 igdb [52, 79] retro [27]
         pictures ["FBNeo - Arcade Games", "MAME"];
 }
 

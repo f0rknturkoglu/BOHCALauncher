@@ -554,6 +554,7 @@ startup/15-minute checks; offline mode performs no probes. See
 | GOG, online | `www.gog.com/u/<name>/game/<id>` | The person's public profile page, without a sign-in. Needs the connected GOG account for the name. Texts are in English only |
 | Xbox | `titlehub.xboxlive.com`, `achievements.xboxlive.com` | A Microsoft sign-in of its own that is used only for this, with the same public client and the same steps as the library's. Only titles that changed are read. Games are matched through Microsoft's public catalog, which gets their numbers and no sign-in |
 | EA | `accounts.ea.com`, `service-aggregation-layer.juno.ea.com` | Sign-in on EA's own page. The token comes from EA's page for its own website |
+| RetroAchievements | `retroachievements.org/API` | Console games. The official web API with the person's own key and name; see below. Texts are in English only |
 | Ubisoft Connect | `connect.ubisoft.com`, `public-ubiservices.ubi.com`, `api-ubiservices.ubi.com` | Sign-in on Ubisoft's own page, with the public application number of Ubisoft Connect |
 
 Files are looked at on start, every five minutes, and after a game closes, and are only read
@@ -575,7 +576,7 @@ stay in memory and are never written or logged; their own session cookies are in
 profile. Signing out removes the credential and, for EA and Ubisoft, the browser profile's
 data. No client secret is used.
 
-All of these except Steam's Web API are unofficial and may change without notice. The user
+All of these except Steam's Web API and RetroAchievements are unofficial and may change without notice. The user
 asked on 2026-12-28 for achievements from every store that has them. The parts without a
 sign-in were tried against the real services, and the three sign-in pages open. **Reading the
 achievements of a real Epic, GOG, Xbox, EA or Ubisoft account was not tried**, because the
@@ -583,6 +584,36 @@ accounts belong to the user; only the answer formats are covered by tests.
 
 Not covered: Battle.net and Riot (no common list, only profiles of single games), Rockstar
 (no usable way was found), Amazon Games and itch.io (they have no achievements).
+
+Pictures of achievements are only loaded from known servers. Until 2026-12-29 those of Epic,
+Xbox and Ubisoft were missing in that list, so a trophy was shown instead. Epic's and
+RetroAchievements' were checked; Ubisoft's (`ubiservices.cdn.ubi.com`) is an assumption.
+
+### RetroAchievements — 2026-12-29
+
+BOHCA only reads what was unlocked; unlocking is done by the emulator. The person enters their
+name and web API key in **Settings → Metadata & keys**. The key is kept in Windows Credential
+Manager and is only sent to `retroachievements.org`, with the name, the number of the console
+and the number of the game. No file name and no checksum is sent.
+
+Which game a file is gets decided on this PC. `API_GetGameList` gives all games of a console
+with the checksums of their files; the lists are kept below `retro-achievements` in the data
+folder for thirty days, as RetroAchievements asks. The checksum follows the published rules of
+the library that emulators use (`rcheevos`, whose code was read but not copied):
+
+- **Cartridges**, also in `.zip` files: the contents without the head that copiers add; for the
+  DS the head, the code and the title.
+- **Arcade:** the name of the file.
+- **PlayStation, PlayStation 2, PSP, GameCube, Saturn, Sega CD** as `iso`, `bin`, `img`, `mdf`
+  or `gcm`: the program that the disc starts, or the head of the disc.
+- **Everything else** (`chd`, `rvz`, `cso`, `7z`, Dreamcast, Wii, PC Engine CD) is not read.
+  There the game is the one with the same name in the list, whole words only.
+
+A file that was read but is not in the list gets no achievements, because the emulator would
+not give any for it either. A file is only read again when its size or date changed. The
+result was compared with 17 expected values from the tests of `rcheevos`, for cartridges and
+for all disc kinds above except Sega CD, and was equal. **No real account and no real game were
+used:** the answers of the service are covered by tests with made-up answers only.
 
 ## Emulators and console games — 2026-12-29
 

@@ -12,15 +12,18 @@ use crate::worker::{
 use bohca_core::{Source, t};
 use gpui::{Context, Div, FontWeight, div, prelude::*, px};
 
-/// In the order of the page. The last three have a sign-in of their own.
-const STORES: [Source; 6] = [
+/// In the order of the page. Some have a sign-in of their own, console games a key.
+const STORES: [Source; 7] = [
     Source::Steam,
     Source::Epic,
     Source::Gog,
     Source::Xbox,
     Source::Ea,
     Source::Ubisoft,
+    Source::Emulated,
 ];
+/// The tab of the settings with all keys.
+const KEYS_TAB: usize = 2;
 
 impl BohcaApp {
     fn achievement_account(&self, source: Source) -> Option<&Account> {
@@ -47,6 +50,12 @@ impl BohcaApp {
                 Some(account) => t!("achievements.gog_connected", name = account.label),
                 None => t!("achievements.gog_not_connected").to_owned(),
             },
+            (Source::Emulated, _) => match self.settings.retro_name.as_str() {
+                name if !name.is_empty() && self.has_retro_key() => {
+                    t!("achievements.retro_achievements_of", name = name)
+                }
+                _ => t!("achievements.retro_achievements_needs_a_key").to_owned(),
+            },
             (_, Some(account)) if account.busy => t!("achievements.store_is_asked").to_owned(),
             (_, Some(account)) if account.expired => {
                 return (t!("achievements.sign_in_again").to_owned(), true);
@@ -67,6 +76,10 @@ impl BohcaApp {
         (text, false)
     }
 
+    fn has_retro_key(&self) -> bool {
+        self.credentials.get("retro_key").copied().unwrap_or(false)
+    }
+
     fn achievement_source_buttons(
         &self,
         theme: &ThemeTokens,
@@ -74,6 +87,21 @@ impl BohcaApp {
         cx: &mut Context<Self>,
     ) -> Div {
         let row = div().flex().flex_shrink_0().gap(SPACE_2);
+        if source == Source::Emulated {
+            return row.child(
+                btn_compact(
+                    "achievements-retro",
+                    theme,
+                    t!("sources.set_up"),
+                    Some(Icon::Settings),
+                    false,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.secret_slot = "retro_key".into();
+                    this.open_settings_tab(KEYS_TAB, cx);
+                })),
+            );
+        }
         let Some(account) = self
             .achievement_account(source)
             .filter(|_| matches!(source, Source::Xbox | Source::Ea | Source::Ubisoft))
@@ -173,7 +201,10 @@ impl BohcaApp {
                                 div()
                                     .text_size(TEXT_BASE)
                                     .font_weight(FontWeight::MEDIUM)
-                                    .child(source.name()),
+                                    .child(match source {
+                                        Source::Emulated => "RetroAchievements",
+                                        _ => source.name(),
+                                    }),
                             )
                             .child(
                                 div()

@@ -294,6 +294,7 @@ pub struct BohcaApp {
     secret_slot: String,
     secret_value_input: Entity<TextInput>,
     steam_id_input: Entity<TextInput>,
+    retro_name_input: Entity<TextInput>,
     steam_roots_input: Entity<TextInput>,
     itch_client_id_input: Entity<TextInput>,
     store_market_input: Entity<TextInput>,
@@ -516,6 +517,8 @@ impl BohcaApp {
         let secret_value_input =
             cx.new(|cx| TextInput::new(cx, "app.paste_api_key_or_token").masked(true));
         let steam_id_input = cx.new(|cx| TextInput::new(cx, "app.your_17_digit_steamid64"));
+        let retro_name_input =
+            cx.new(|cx| TextInput::new(cx, "app.your_name_at_retro_achievements"));
         let steam_roots_input = cx.new(|cx| {
             TextInput::new(cx, "app.additional_steam_library_folders_one").multiline(true, 3)
         });
@@ -866,6 +869,7 @@ impl BohcaApp {
             secret_slot: "steamgriddb".into(),
             secret_value_input,
             steam_id_input,
+            retro_name_input,
             steam_roots_input,
             itch_client_id_input,
             store_market_input,
@@ -1663,6 +1667,9 @@ impl BohcaApp {
                     let market = settings.store_market.clone();
                     self.steam_id_input
                         .update(cx, |i, cx| i.set_text(steam_id, cx));
+                    let retro_name = settings.retro_name.clone();
+                    self.retro_name_input
+                        .update(cx, |i, cx| i.set_text(retro_name, cx));
                     self.steam_roots_input
                         .update(cx, |i, cx| i.set_text(steam_roots, cx));
                     self.itch_client_id_input

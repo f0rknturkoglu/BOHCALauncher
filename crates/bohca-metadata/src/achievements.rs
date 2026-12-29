@@ -13,6 +13,8 @@ use std::collections::HashMap;
 
 mod epic;
 mod gog;
+mod retro;
+pub use retro::{ConsoleFile, retro_set};
 
 const API: &str = "https://api.steampowered.com/ISteamUserStats";
 

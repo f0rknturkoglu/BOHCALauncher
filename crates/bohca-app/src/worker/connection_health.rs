@@ -132,6 +132,7 @@ enum Probe {
     Igdb(String, String),
     Steam(String, String),
     Itch(String),
+    Retro(String, String),
     Account(Source, PathBuf, String),
     Configuration(&'static str),
     SecretUnavailable,
@@ -209,6 +210,21 @@ pub(super) fn start(
         "itch.io",
         Some(Source::Itch),
         platform::read_secret("itch_key").map(|v| v.map(Probe::Itch)),
+    );
+    key_probe(
+        &mut probes,
+        "retro_key",
+        "RetroAchievements",
+        None,
+        platform::read_secret("retro_key").map(|v| {
+            v.map(|key| {
+                if settings.retro_name.is_empty() {
+                    Probe::Configuration(t!("worker.add_your_retro_achievements_name"))
+                } else {
+                    Probe::Retro(key, settings.retro_name.clone())
+                }
+            })
+        }),
     );
     for account in db.store_accounts()? {
         if matches!(
@@ -322,6 +338,7 @@ pub(super) fn start(
                             Probe::Igdb(id, token) => client.search_igdb(&id, &token, "Portal").await.map(|_| ()),
                             Probe::Steam(key, id) => client.check_steam_key(&key, &id).await,
                             Probe::Itch(key) => client.check_itch_key(&key).await,
+                            Probe::Retro(key, name) => client.check_retro_key(&key, &name).await,
                             Probe::SecretUnavailable => Err(anyhow::anyhow!(t!("worker.saved_credential_is_unavailable"))),
                             Probe::Configuration(_) | Probe::Account(..) => {
                                 Err(anyhow::anyhow!(t!("worker.connection_check_is_unavailable")))

@@ -217,9 +217,11 @@ separately and never merged into a single "owned" claim.
   and the texts are in English.
 - **Xbox, EA and Ubisoft Connect:** select **Sign in** next to the store and sign in on its
   own page. BOHCA never sees your password. **Sign out** removes the sign-in from this PC.
+- **RetroAchievements,** for console games: enter your name there and your own web API key in
+  **Settings → Metadata & keys**. See below.
 - **GOG Galaxy,** if it is installed, is read as well, for the accounts connected in it.
 
-Except for Steam's, these are not official services for other programs. If a store changes
+Except for Steam's and RetroAchievements', these are not official services for other programs. If a store changes
 something, its list may stop being updated; what BOHCA already read stays. Battle.net, Riot
 and Rockstar offer no usable list, and Amazon Games and itch.io have no achievements.
 
@@ -227,6 +229,14 @@ The **Achievements** page shows what you unlocked last, your rarest ones, and th
 are complete or nearly so. On the page of a game, the tab lists all of them. Hidden
 achievements keep their secret until you click them. After you close a game, new ones appear
 within seconds from Steam and within a few minutes from other stores.
+
+**Console games:** your emulator unlocks the achievements, so sign in to RetroAchievements
+there too; BOHCA shows them. It finds out on this PC which game a file is, in the same way as
+the emulator, and sends no file names. A changed or unusual copy of a game may not be known, and
+then has no achievements in the emulator either. Discs packed as `.chd`, `.rvz` or `.cso`, `.7z`
+files, and games for the Dreamcast, the Wii and the PC Engine CD are found by their name, so the file
+should be named after the game. With many games the first round takes a while: BOHCA asks for
+one game every two seconds.
 
 How many players have an achievement on Steam is asked with the number of the game only.
 Offline mode, paused downloads or turning off automatic metadata stops all online questions.

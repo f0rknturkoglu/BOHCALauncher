@@ -217,3 +217,38 @@ fn copies_tell_what_stores_ask_for_and_leave_out_extra_content() -> Result<()> {
     assert_eq!(db.copies_of(&game.id)?, [(epic.id.clone(), Source::Epic)]);
     Ok(())
 }
+
+#[test]
+fn a_console_game_comes_with_its_console_and_file() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let (mut db, _) = library(&dir.path().join("a.db"))?;
+    let game = DiscoveredGame {
+        identities: [("platform".to_owned(), "snes".to_owned())].into(),
+        source_id: "snes:example".into(),
+        title: "Example".into(),
+        install_path: Some("C:/Games/Example.sfc".into()),
+        executable: None,
+        launch: None,
+        owned: false,
+        subscription: false,
+        imported_playtime_seconds: None,
+    };
+    let run = db.begin_sync(Source::Emulated, SnapshotScope::Local)?;
+    db.apply_snapshot(
+        run,
+        &Snapshot {
+            source: Source::Emulated,
+            scope: SnapshotScope::Local,
+            complete: true,
+            warnings: vec![],
+            games: vec![game],
+        },
+    )?;
+    let copies = db.copies_with_achievements()?;
+    let copy = (copies.iter().find(|c| c.source == Source::Emulated)).context("copy")?;
+    let (platform, file) = copy.console.clone().context("console")?;
+    assert_eq!(platform, bohca_core::emulation::Platform::Snes);
+    assert!(file.ends_with("Example.sfc"));
+    assert!((copies.iter()).all(|c| c.console.is_none() || c.source == Source::Emulated));
+    Ok(())
+}

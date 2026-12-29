@@ -21,12 +21,14 @@ pub enum Origin {
     Ea,
     /// Ubisoft Connect, with a sign-in of its own.
     Ubisoft,
+    /// RetroAchievements, with the person's own key.
+    RetroAchievements,
     /// The database that GOG Galaxy keeps on this PC, for every store connected there.
     Galaxy,
 }
 
 impl Origin {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::SteamClient,
         Self::SteamWeb,
         Self::EpicStore,
@@ -34,6 +36,7 @@ impl Origin {
         Self::Xbox,
         Self::Ea,
         Self::Ubisoft,
+        Self::RetroAchievements,
         Self::Galaxy,
     ];
 
@@ -46,6 +49,7 @@ impl Origin {
             Self::Xbox => "xbox",
             Self::Ea => "ea",
             Self::Ubisoft => "ubisoft",
+            Self::RetroAchievements => "retro_achievements",
             Self::Galaxy => "galaxy",
         }
     }
@@ -63,6 +67,7 @@ impl Origin {
             Self::Xbox => "Xbox",
             Self::Ea => "EA",
             Self::Ubisoft => "Ubisoft Connect",
+            Self::RetroAchievements => "RetroAchievements",
             Self::Galaxy => t!("achievements.from_galaxy"),
         }
     }

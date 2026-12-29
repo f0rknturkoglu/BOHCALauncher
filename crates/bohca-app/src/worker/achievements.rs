@@ -7,14 +7,22 @@ use super::{
     Database, Duration, HashMap, HashSet, Instant, JoinSet, Path, Result, Task, now, secret,
 };
 pub use accounts::{Account, Accounts, Action, Visited};
-use bohca_connectors::achievements::{Galaxy, SteamFiles};
+use bohca_connectors::{
+    achievements::{Galaxy, SteamFiles},
+    emulated::identity::identity,
+};
 use bohca_core::{
     Settings, Source,
     achievements::{AchievementSet, Origin},
+    emulation::{Platform, title_of},
     i18n::{Language, language},
 };
 use bohca_database::achievements::{Copy, KnownSet};
-use bohca_metadata::Providers;
+use bohca_metadata::{
+    Providers,
+    achievements::{ConsoleFile, retro_set},
+};
+use std::{path::PathBuf, time::UNIX_EPOCH};
 
 /// Looking only compares dates of files unless something changed.
 const LOOK_EVERY: Duration = Duration::from_secs(5 * 60);
@@ -26,6 +34,7 @@ const SHARES_AGE: i64 = 14 * 24 * 3600;
 const LIST_AGE: i64 = 7 * 24 * 3600;
 /// Games seldom get achievements later.
 const NONE_AGE: i64 = 30 * 24 * 3600;
+const BETWEEN_CONSOLE_GAMES: Duration = Duration::from_secs(2);
 
 pub struct Achievements {
     next_look: Instant,
@@ -41,6 +50,8 @@ pub struct Achievements {
     people: HashMap<Source, String>,
     /// Stores that did not answer: until when they are left alone, and why.
     trouble: HashMap<Source, (Instant, String)>,
+    /// Where the lists of all games of a console are kept.
+    lists: PathBuf,
 }
 
 /// A list that was read, for one store copy.
@@ -72,7 +83,7 @@ pub struct Asked {
 }
 
 impl Achievements {
-    pub fn new() -> Self {
+    pub fn new(lists: PathBuf) -> Self {
         Self {
             next_look: Instant::now(),
             looking: false,
@@ -83,6 +94,7 @@ impl Achievements {
             failed: Vec::new(),
             people: HashMap::new(),
             trouble: HashMap::new(),
+            lists,
         }
     }
 
@@ -97,7 +109,7 @@ impl Achievements {
     /// The sign-ins, and the stores that are asked without one and do not answer.
     pub fn with_trouble(&self, accounts: &Accounts) -> Vec<Account> {
         let mut list = accounts.list();
-        for source in [Source::Epic, Source::Gog] {
+        for source in [Source::Epic, Source::Gog, Source::Emulated] {
             if let Some((_, why)) = self.trouble.get(&source) {
                 list.push(Account {
                     source,
@@ -215,16 +227,33 @@ impl Achievements {
         let key = (!settings.steam_id.is_empty())
             .then(|| secret("steam_key").ok())
             .flatten();
+        // Without the name nobody's achievements can be asked for.
+        let retro_key = (!settings.retro_name.is_empty())
+            .then(|| secret("retro_key").ok())
+            .flatten();
         let next = (db.copies_with_achievements()?.into_iter())
             .filter(|copy| !self.trouble.contains_key(&copy.source))
             .find_map(|copy| {
                 let known = known.get(&copy.id);
                 let question = match copy.source {
                     Source::Steam => question(&copy, known, key.is_some())?,
+                    Source::Emulated => {
+                        let key = retro_key.clone()?;
+                        let (platform, file) = copy.console.clone()?;
+                        if !is_due(&copy, known, language(), now()) {
+                            return None;
+                        }
+                        Question::Retro {
+                            key,
+                            platform,
+                            file,
+                            before: known.map(|known| known.stamp.clone()),
+                        }
+                    }
                     _ => people.question(&copy, known, language(), now())?,
                 };
                 let read_at = known.map_or(0, |known| known.read_at);
-                let name = format!("{question:?} {read_at} {}", copy.id);
+                let name = format!("{} {read_at} {}", question.name(), copy.id);
                 (self.asked.insert(name.clone())).then_some((copy, question, name))
             });
         let Some((copy, question, name)) = next else {
@@ -238,6 +267,11 @@ impl Achievements {
         let (client, steam_id, language) =
             (providers.clone(), settings.steam_id.clone(), language());
         let source = copy.source;
+        let (person, lists) = (settings.retro_name.clone(), self.lists.clone());
+        if source == Source::Emulated {
+            // There may be many of them, and nobody waits for them.
+            self.next_question = Instant::now() + BETWEEN_CONSOLE_GAMES;
+        }
         tasks.spawn(async move {
             let answer = async {
                 Ok(match question {
@@ -262,6 +296,34 @@ impl Achievements {
                             copy: copy.id,
                             language,
                             set,
+                        }))
+                    }
+                    Question::Retro {
+                        key,
+                        platform,
+                        file,
+                        before,
+                    } => {
+                        let name = (file.file_stem())
+                            .map(|name| title_of(&name.to_string_lossy()))
+                            .unwrap_or_default();
+                        let stamp =
+                            tokio::task::spawn_blocking(move || of_file(platform, &file, before))
+                                .await?;
+                        let game = ConsoleFile {
+                            platform,
+                            identity: sum_in(&stamp),
+                            names: [&name, &copy.title],
+                        };
+                        let items = match client.retro_game(&key, &lists, &game).await? {
+                            Some(game) => client.retro_achievements(&key, &person, game).await?,
+                            None => Vec::new(),
+                        };
+                        Answer::List(Box::new(Found {
+                            set: retro_set(&copy.source_id, items, now()),
+                            copy: copy.id,
+                            language,
+                            stamp,
                         }))
                     }
                     Question::Shares => Answer::Shares {
@@ -335,6 +397,44 @@ enum Question {
         person: String,
         name: String,
     },
+    Retro {
+        key: String,
+        platform: Platform,
+        file: PathBuf,
+        /// The stamp of the list that is there.
+        before: Option<String>,
+    },
+}
+
+impl Question {
+    /// Tells questions apart. No key is in it.
+    fn name(&self) -> String {
+        match self {
+            Self::Retro { .. } => "Retro".into(),
+            other => format!("{other:?}"),
+        }
+    }
+}
+
+/// The size, the date and the sum of a file, which is only read again when it changed.
+fn of_file(platform: Platform, file: &Path, before: Option<String>) -> String {
+    let about = file.metadata().ok();
+    let date = (about.as_ref())
+        .and_then(|about| about.modified().ok()?.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |date| date.as_secs());
+    let start = format!("{} {date} ", about.map_or(0, |about| about.len()));
+    if let Some(before) = before.filter(|before| before.starts_with(&start)) {
+        return before;
+    }
+    let sum = identity(platform, file).map_or("-".into(), |sum| {
+        sum.iter().map(|b| format!("{b:02x}")).collect::<String>()
+    });
+    start + &sum
+}
+
+/// The sum in the text of `of_file`.
+fn sum_in(stamp: &str) -> Option<&str> {
+    stamp.rsplit(' ').next().filter(|sum| sum.len() == 32)
 }
 
 #[derive(Default)]
@@ -516,6 +616,7 @@ mod tests {
             title: "Fixture".into(),
             namespace: namespace.map(Into::into),
             last_played,
+            console: None,
         }
     }
 
@@ -581,10 +682,39 @@ mod tests {
     }
 
     #[test]
+    fn a_console_game_is_only_read_again_when_its_file_changed() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join("a.gb");
+        std::fs::write(&file, "abc")?;
+        let first = of_file(Platform::GameBoy, &file, None);
+        assert_eq!(sum_in(&first), Some("900150983cd24fb0d6963f7d28e17f72"));
+        // What is known is believed as long as the file looks the same.
+        let marked = first.replace("9001", "0000");
+        assert_eq!(
+            of_file(Platform::GameBoy, &file, Some(marked.clone())),
+            marked
+        );
+        std::fs::write(&file, "abcd")?;
+        let next = of_file(Platform::GameBoy, &file, Some(marked));
+        assert!(sum_in(&next).is_some() && !next.contains("0000501509"));
+        // Without a sum the name has to do.
+        let packed = of_file(Platform::GameBoy, &dir.path().join("a.7z"), None);
+        assert_eq!(sum_in(&packed), None);
+        let question = Question::Retro {
+            key: "private".into(),
+            platform: Platform::GameBoy,
+            file,
+            before: None,
+        };
+        assert!(!question.name().contains("private"));
+        Ok(())
+    }
+
+    #[test]
     fn one_store_without_an_answer_does_not_stop_the_others() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let mut db = Database::open(&dir.path().join("a.db"))?;
-        let mut all = Achievements::new();
+        let mut all = Achievements::new(dir.path().join("lists"));
         let asked = Asked {
             source: Source::Gog,
             question: "q".into(),

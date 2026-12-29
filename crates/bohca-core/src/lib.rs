@@ -1241,6 +1241,8 @@ pub struct Settings {
     pub automatic_hltb: bool,
     pub hide_lower_priority_duplicates: bool,
     pub steam_id: String,
+    /// The name at RetroAchievements.
+    pub retro_name: String,
     pub itch_client_id: String,
     pub saved_filters: Vec<SavedFilter>,
     pub smart_collections: Vec<collections::SmartCollection>,
@@ -1288,6 +1290,7 @@ impl Default for Settings {
             automatic_hltb: true,
             hide_lower_priority_duplicates: true,
             steam_id: String::new(),
+            retro_name: String::new(),
             itch_client_id: String::new(),
             saved_filters: vec![],
             smart_collections: vec![],

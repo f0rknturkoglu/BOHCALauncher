@@ -17,6 +17,7 @@ fn target(name: &str) -> Result<Vec<u16>> {
             "igdb_token",
             "steam_key",
             "itch_key",
+            "retro_key",
         ]
         .contains(&name)
             || ["epic_refresh_", "native_refresh_", "achievements_"]

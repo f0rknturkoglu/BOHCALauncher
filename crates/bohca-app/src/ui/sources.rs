@@ -30,6 +30,14 @@ pub(super) fn key_id(slot: &str) -> &str {
     }
 }
 
+/// What is connected with a key instead of a sign-in.
+fn has_key(id: &str) -> bool {
+    matches!(
+        id,
+        "steamgriddb" | "igdb" | "steam_key" | "itch_key" | "retro_key"
+    )
+}
+
 pub(super) fn source_health_id(source: Source) -> &'static str {
     match source {
         Source::Steam => "steam_key",
@@ -90,7 +98,7 @@ impl BohcaApp {
     }
 
     pub(super) fn connection_repair(&mut self, id: &str, source: Option<Source>) {
-        if matches!(id, "steamgriddb" | "igdb" | "steam_key" | "itch_key") {
+        if has_key(id) {
             self.surface = Surface::Settings;
             self.settings_section = 2;
             self.notifications_open = false;
@@ -259,10 +267,7 @@ impl BohcaApp {
                             .flex_row()
                             .gap(SPACE_1)
                             .when(needs_repair, |d| {
-                                let label = if matches!(
-                                    hid.as_str(),
-                                    "steamgriddb" | "igdb" | "steam_key" | "itch_key"
-                                ) {
+                                let label = if has_key(&hid) {
                                     t!("sources.update_key")
                                 } else {
                                     t!("sources.reconnect")

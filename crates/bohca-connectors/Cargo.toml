@@ -18,6 +18,8 @@ tokio.workspace = true
 sha2.workspace = true
 url = "2.5.8"
 crc32fast = "1.5.2"
+flate2 = "1.1.10"
+md-5 = "0.11.0"
 time = { version = "0.3.55", features = ["parsing"] }
 
 [dev-dependencies]

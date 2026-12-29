@@ -133,6 +133,8 @@ fn achievements(answer: &Value) -> Vec<Achievement> {
 /// The pictures are as large as a screen unless a size is asked for.
 fn small(url: &str) -> String {
     let url = url.replacen("http://", "https://", 1);
+    // The other name of the server has no certificate of its own.
+    let url = url.replacen("//images-eds.", "//images-eds-ssl.", 1);
     let known = Url::parse(&url).is_ok_and(|u| {
         u.scheme() == "https" && u.host_str().is_some_and(|h| h.ends_with(".xboxlive.com"))
     });
@@ -306,7 +308,7 @@ mod tests {
         assert_eq!(items[0].unlocked_at, Some(1_709_287_200));
         assert_eq!(
             items[0].icon,
-            "https://images-eds.xboxlive.com/image?url=a&w=128&h=128"
+            "https://images-eds-ssl.xboxlive.com/image?url=a&w=128&h=128"
         );
         assert_eq!(items[0].description, "Done");
         assert_eq!(
