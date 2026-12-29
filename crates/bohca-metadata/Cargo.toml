@@ -13,6 +13,7 @@ reqwest.workspace = true
 tokio.workspace = true
 image.workspace = true
 tempfile.workspace = true
+tracing.workspace = true
 time = { version = "0.3.55", features = ["parsing"] }
 saphyr-parser = "0.5.0"
 # Reads the feeds of news. GPUI already brings this version for its icons.

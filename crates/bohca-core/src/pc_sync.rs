@@ -36,6 +36,8 @@ pub const TAG: &str = "tag:";
 pub const TIME: &str = "time:";
 pub const COLLECTION: &str = "collection:";
 pub const FILTER: &str = "filter:";
+/// A game on the wish list, with the shop and its number there.
+pub const WISH: &str = "wish:";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pc {
@@ -102,7 +104,9 @@ impl Value {
     /// Whether this is something this version understands and can use.
     pub fn is_sound(&self) -> bool {
         let known = if self.copy.is_empty() {
-            named(&self.field, COLLECTION) || named(&self.field, FILTER)
+            [COLLECTION, FILTER, WISH]
+                .iter()
+                .any(|kind| named(&self.field, kind))
         } else {
             self.field == FAVORITE
                 || OVERRIDES.contains(&self.field.as_str())

@@ -21,7 +21,8 @@ mod identity;
 mod pc_sync;
 mod playnite;
 mod sync;
-const VERSION: i64 = 13;
+mod wishes;
+const VERSION: i64 = 14;
 /// Closes sessions whose game cannot be followed any more, keeping the time saved so far.
 const CLOSE_SESSIONS: &str = "UPDATE play_sessions SET state=CASE WHEN duration_seconds>0 THEN 'complete' ELSE 'interrupted' END,ended_at=seen_at WHERE state='running'";
 const APP_ID: i64 = 0x424F4843;
@@ -47,6 +48,7 @@ const EXPORT_TABLES: &[&str] = &[
     "completion_times",
     "achievement_sets",
     "achievements",
+    "wishes",
     "settings",
 ];
 
@@ -162,6 +164,7 @@ impl Database {
             tx.execute_batch(include_str!("migrate_v11.sql"))?;
             tx.execute_batch(include_str!("migrate_v12.sql"))?;
             tx.execute_batch(include_str!("migrate_v13.sql"))?;
+            tx.execute_batch(include_str!("migrate_v14.sql"))?;
             tx.pragma_update(None, "user_version", VERSION)?;
             tx.pragma_update(None, "application_id", APP_ID)?;
             tx.commit()?;
@@ -239,6 +242,12 @@ impl Database {
                 path.with_file_name(format!("before-schema-13-{}.sqlite3", Uuid::new_v4()));
             conn.backup(rusqlite::MAIN_DB, &recovery, None)?;
             migrate_v13(&mut conn)?;
+        }
+        if (1..14).contains(&version) {
+            let recovery =
+                path.with_file_name(format!("before-schema-14-{}.sqlite3", Uuid::new_v4()));
+            conn.backup(rusqlite::MAIN_DB, &recovery, None)?;
+            migrate_v14(&mut conn)?;
         }
         conn.execute("UPDATE store_accounts SET state='NeedsUserAction' WHERE connection_mode IN('legendary','gog_web','epic_native','amazon_native','xbox_store','itch_api') AND state IN('Connected','Connecting','Refreshing')",[])?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
@@ -1370,6 +1379,9 @@ impl Database {
             if conn.pragma_query_value::<i64, _>(None, "user_version", |r| r.get(0))? == 12 {
                 migrate_v13(&mut conn)?;
             }
+            if conn.pragma_query_value::<i64, _>(None, "user_version", |r| r.get(0))? == 13 {
+                migrate_v14(&mut conn)?;
+            }
         }
         self.conn
             .restore(
@@ -1926,6 +1938,12 @@ fn migrate_v8(conn: &mut Connection) -> Result<()> {
 fn migrate_v9(conn: &mut Connection) -> Result<()> {
     let tx = conn.transaction()?;
     tx.execute_batch(include_str!("migrate_v9.sql"))?;
+    tx.commit()?;
+    Ok(())
+}
+fn migrate_v14(conn: &mut Connection) -> Result<()> {
+    let tx = conn.transaction()?;
+    tx.execute_batch(include_str!("migrate_v14.sql"))?;
     tx.commit()?;
     Ok(())
 }

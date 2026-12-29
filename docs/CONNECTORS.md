@@ -764,6 +764,43 @@ also after redirects. No account, no key; the user agent is `BOHCA`.
 Not covered: games with other loaders (MelonLoader, Lovely, …), Epic and Xbox copies, and
 installing from a file.
 
+## Prices and wish list — 2026-12-29
+
+Public pages of the shops, over HTTPS, without an account or a key. The user agent is `BOHCA`.
+Sent are the numbers or names of the games, the country and the language, and for the wish list at
+Steam the person's Steam number, only if they switched that on.
+
+| What | Where |
+| --- | --- |
+| Prices, names and pictures at Steam | `api.steampowered.com/IStoreBrowseService/GetItems/v1/` |
+| The money of the country | `store.steampowered.com/api/appdetails?filters=price_overview` |
+| Search at Steam | `store.steampowered.com/api/storesearch/` |
+| Wish list at Steam | `api.steampowered.com/IWishlistService/GetWishlist/v1/` |
+| Prices at GOG | `api.gog.com/products/prices` |
+| Search and sales at GOG | `catalog.gog.com/v1/catalog` |
+| Sales at Steam | `api.steampowered.com/IStoreQueryService/Query/v1/` |
+| Search, prices and sales at Epic | `store.epicgames.com/graphql` |
+| What Epic gives away | `store-site-backend-static.ak.epicgames.com/freeGamesPromotions` |
+
+- Read by itself every twelve hours, but only if something is on the list. The free games are only
+  read when the page is opened. Offline mode asks nothing. After trouble BOHCA waits an hour.
+- Amounts are whole hundredths, also for money without them, such as yen. GOG's price is taken in
+  the same money as Steam's where GOG has it; prices in different money are never compared.
+- Epic's address is that of its own shop page and answers plain questions. If it refuses, BOHCA
+  leaves Epic's prices out; it does not pretend to be a browser and solves no puzzles. Epic uses
+  the money of the country more often, so its prices stand apart.
+- Sales are only read when the person opens them, 24 games at a time, in the order of Steam's most
+  bought and GOG's trending games. Epic tells no such order; there the more expensive come first.
+  Steam's games with sexual content only for adults are left out.
+- A game is the same in two shops only if the title, without signs and spaces, and one of the
+  makers agree. Ten games at a time are looked for, and again after two weeks.
+- A private wish list looks like an empty one. An empty answer therefore removes nothing.
+- The list is kept in the table `wishes` and goes along in backups and exports. The sync between PCs
+  shares the games, limits and what was taken off, never prices, and not what is only there
+  because of the list at Steam.
+
+Not covered: services that collect prices, which need a key. These addresses are public but mostly not documented, so they may change.
+
 ## Screenshots and clips — 2026-12-28
 
 Read from `userdata/<account>/760/remote/<app>/screenshots` in the Steam folder and from the

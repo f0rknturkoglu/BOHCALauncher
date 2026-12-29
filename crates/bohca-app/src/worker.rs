@@ -43,6 +43,7 @@ pub mod saves;
 mod sessions;
 mod smart_metadata;
 pub mod updates;
+pub mod wishes;
 
 pub struct LibraryData {
     #[allow(dead_code)]
@@ -86,6 +87,7 @@ pub enum Event {
     /// Those that BOHCA installed, and what is being done with them.
     OwnEmulators(emulators::State),
     Mods(Box<mods::State>),
+    Wishes(Box<wishes::State>),
     /// All mods of the game that is open.
     ModShelf(Arc<bohca_core::mods::Shelf>, Arc<bohca_core::mods::ModList>),
     /// What is being done with one of them.
@@ -281,6 +283,7 @@ pub enum Command {
     Emulator(Emulator, emulators::Act),
     StopEmulator,
     Mods(mods::Ask),
+    Wishes(wishes::Ask),
     UploadArtwork {
         game: String,
         kind: ArtworkKind,
@@ -985,6 +988,25 @@ enum Task {
     Emulators(Vec<Installed>, BTreeMap<Emulator, emulators::Own>),
     EmulatorsTidied(Result<()>),
     ModList(Result<bohca_core::mods::ModList>),
+    WishesRead {
+        round: usize,
+        answers: Box<wishes::Answers>,
+    },
+    WishesMatched {
+        round: usize,
+        matches: Vec<wishes::Match>,
+        trouble: Option<anyhow::Error>,
+    },
+    WishesOnSale {
+        round: usize,
+        shop: bohca_core::wishes::Shop,
+        page: usize,
+        result: Result<Vec<bohca_core::wishes::Item>>,
+    },
+    WishesFound {
+        number: usize,
+        result: Result<Vec<Vec<bohca_core::wishes::Item>>>,
+    },
     ModShelf {
         game: String,
         result: Result<Option<(i64, Arc<bohca_core::mods::Shelf>)>>,
@@ -1183,6 +1205,7 @@ async fn run(
     let mut own_emulators = emulators::Emulators::new(&paths.root, &mut tasks);
     let mut known_emulators: Option<Vec<Installed>> = None;
     let mut own_mods = mods::Mods::new(&paths.root);
+    let mut wished = wishes::Wishes::load(&db, &settings);
     let mut mods_game = String::new();
     let mut told_mods = mods::State::default();
     let mut told_emulators = emulators::State::default();
@@ -1405,6 +1428,7 @@ async fn run(
                                     return Ok(false);
                                 },
                                 Command::StopEmulator=>{own_emulators.stop();return Ok(false);},
+                                Command::Wishes(ask)=>{wished.ask(ask,&settings,&mut db,&mut tasks)?;return Ok(false);},
                                 Command::Mods(ask)=>{
                                     if let mods::Ask::Open(game)=&ask {mods_game.clone_from(&game.id);}
                                     let runs=sessions.is_followed(&mods_game);
@@ -1717,7 +1741,7 @@ async fn run(
                                     if (value.language,&value.steam_id,&value.steam_roots,&value.retro_name)!=(settings.language,&settings.steam_id,&settings.steam_roots,&settings.retro_name) {achievements.start_over();achievement_accounts.start_over();}
                                     if value.offline {metadata_plan=None;health_pending.suspend();emit(&events,&ctx,Event::MetadataActivity(false));}
                                     if value.offline && !settings.offline {for source in [Source::Steam,Source::Epic,Source::Gog,Source::Amazon,Source::Xbox,Source::Itch] {if let Some(cancel)=scans.get(&source){cancel.store(true,Ordering::Relaxed);}}}db.save_settings(&value)?;if (value.jobs_paused && !settings.jobs_paused) || (value.offline && !settings.offline){abort_jobs(&mut jobs,None);db.pause_jobs()?;}let emulation_changed=(&value.rom_folders,&value.emulator_programs,&value.emulator_ways)!=(&settings.rom_folders,&settings.emulator_programs,&settings.emulator_ways);
-                                    settings=value;bohca_core::i18n::set_language(settings.language);emit(&events,&ctx,Event::Notice(t!("worker.settings_saved").into()));
+                                    let before=std::mem::replace(&mut settings,value);bohca_core::i18n::set_language(settings.language);wished.settings_changed(&before,&settings,&mut db,&mut tasks)?;emit(&events,&ctx,Event::Notice(t!("worker.settings_saved").into()));
                                     if emulation_changed {scan_emulated(&settings,&mut db,&mut scans,&mut tasks,&mut emulated_again)?;}
                                 },
                                 Command::Secret{slot,value}=>{
@@ -2000,6 +2024,14 @@ async fn run(
                                 if first && !settings.offline {own_emulators.look(false,&mut tasks);}
                                 return Ok(false);
                             },
+                            Task::WishesRead{round,answers}=>{
+                                let deals=wished.answered(round,*answers,&mut db)?;
+                                if !deals.is_empty() && let Some(text)=wishes::tell(&deals,&db.library()?) {emit(&events,&ctx,Event::Told(text));}
+                                return Ok(false);
+                            },
+                            Task::WishesMatched{round,matches,trouble}=>{wished.matched(round,matches,trouble,&mut db)?;return Ok(false);},
+                            Task::WishesOnSale{round,shop,page,result}=>{wished.on_sale(round,shop,page,result);return Ok(false);},
+                            Task::WishesFound{number,result}=>{wished.found(number,result);return Ok(false);},
                             Task::ModList(list)=>{
                                 own_mods.listed(list,settings.offline,&mut tasks)?;
                                 return Ok(false);
@@ -2154,6 +2186,7 @@ async fn run(
                                     settings=db.settings()?;
                                     emit(&events,&ctx,Event::Settings(settings.clone()));
                                 }
+                                if effect.wishes_changed {wished.load_again(&db,&settings);}
                                 if !effect.games_changed {return Ok(false);}
                                 cached_identity=None;
                             },
@@ -2221,7 +2254,7 @@ async fn run(
                                 return Ok(false);
                             }
                             Task::GameMedia{game,result}=>{if let Ok(bundle)=&result{media_cache.insert(game.clone(),bundle.clone());}emit(&events,&ctx,Event::GameMedia{game,media:result.map_err(|e|format!("{e:#}"))});return Ok(false);},
-                            Task::File{action,path}=>{cached_identity = None; if let Some(path)=path {if matches!(action,FileAction::Import|FileAction::Restore){metadata_plan=None;emit(&events,&ctx,Event::MetadataActivity(false));ensure!(!cache_running,t!("worker.wait_for_cache_maintenance_before"));}match action{FileAction::Export=>db.export_json(&path)?,FileAction::Import=>{db.import_json(&path)?;emit(&events,&ctx,Event::LibraryReplaced);},FileAction::Backup=>db.backup(&path)?,FileAction::Restore=>{ensure!(jobs.is_empty()&&scans.is_empty(),t!("worker.cancel_active_operations_before"));let recovery=paths.backups.join(format!("before-restore-{}-{}.sqlite3",now(),Uuid::new_v4()));db.restore(&path,&recovery)?;downloads.save(&mut db)?;settings=db.settings()?;bohca_core::i18n::set_language(settings.language);achievements.start_over();achievement_accounts.start_over();emit(&events,&ctx,Event::LibraryReplaced);emit(&events,&ctx,Event::Settings(settings.clone()));}}emit(&events,&ctx,Event::Notice(t!("worker.completed", path = path.display())));}},
+                            Task::File{action,path}=>{cached_identity = None; if let Some(path)=path {if matches!(action,FileAction::Import|FileAction::Restore){metadata_plan=None;emit(&events,&ctx,Event::MetadataActivity(false));ensure!(!cache_running,t!("worker.wait_for_cache_maintenance_before"));}match action{FileAction::Export=>db.export_json(&path)?,FileAction::Import=>{db.import_json(&path)?;wished.load_again(&db,&settings);emit(&events,&ctx,Event::LibraryReplaced);},FileAction::Backup=>db.backup(&path)?,FileAction::Restore=>{ensure!(jobs.is_empty()&&scans.is_empty(),t!("worker.cancel_active_operations_before"));let recovery=paths.backups.join(format!("before-restore-{}-{}.sqlite3",now(),Uuid::new_v4()));db.restore(&path,&recovery)?;downloads.save(&mut db)?;settings=db.settings()?;bohca_core::i18n::set_language(settings.language);wished.load_again(&db,&settings);achievements.start_over();achievement_accounts.start_over();emit(&events,&ctx,Event::LibraryReplaced);emit(&events,&ctx,Event::Settings(settings.clone()));}}emit(&events,&ctx,Event::Notice(t!("worker.completed", path = path.display())));}},
                         }Ok(true)})();
                         match result {Ok(true)=>{if let Err(e)=refresh(&db,&events,&ctx,&mut cached_identity){emit(&events,&ctx,Event::Error(format!("{e:#}")));}},Ok(false)=>{},Err(e)=>emit(&events,&ctx,Event::Error(format!("{e:#}")))}
                     },
@@ -2258,6 +2291,10 @@ async fn run(
                         }
                         if let Some(state)=own_mods.news(&mut told_mods) {
                             emit(&events,&ctx,Event::Mods(Box::new(state)));
+                        }
+                        wished.turn(&settings,&mut tasks);
+                        if let Some(state)=wished.news() {
+                            emit(&events,&ctx,Event::Wishes(Box::new(state)));
                         }
                         pcs.turn(db.writes(),sessions.any(),&mut tasks);
                         if let Some(state)=pcs.news() {

@@ -37,6 +37,7 @@ mod storage;
 mod suggest;
 pub mod theme;
 mod updates;
+mod wishes;
 
 pub use assets::BohcaAssets;
 pub use state::SmokeOptions;
@@ -341,6 +342,7 @@ pub struct BohcaApp {
     emulators: emulators::Emulators,
     pc_sync: pc_sync::PcSync,
     mods: details::ModsPage,
+    wishes: wishes::WishPage,
     news: news::News,
     care_dialog: Option<care::CareDialog>,
     downloads: downloads::Downloads,
@@ -915,6 +917,7 @@ impl BohcaApp {
             emulators: emulators::Emulators::default(),
             pc_sync: pc_sync::PcSync::new(cx),
             mods: details::ModsPage::new(cx),
+            wishes: wishes::WishPage::new(cx),
             news: news::News::default(),
             care_dialog: None,
             downloads: downloads::Downloads::default(),
@@ -1421,7 +1424,8 @@ impl BohcaApp {
                     | Surface::Achievements
                     | Surface::Gallery
                     | Surface::Downloads
-                    | Surface::Storage) => from,
+                    | Surface::Storage
+                    | Surface::Wishes) => from,
                     _ => Surface::Library,
                 };
             }
@@ -1564,6 +1568,7 @@ impl BohcaApp {
                 Event::Emulators(found) => self.emulators.found = Some(found),
                 Event::OwnEmulators(state) => self.emulators.own = state,
                 Event::Mods(state) => self.told_mods(*state, cx),
+                Event::Wishes(state) => self.wishes.told(*state),
                 Event::ModShelf(shelf, list) => self.told_all_mods(shelf, list, cx),
                 Event::PcSync(state) => {
                     let wrote = state.others != self.pc_sync.state.others;
@@ -1616,6 +1621,7 @@ impl BohcaApp {
                         .collect();
                     self.known_tags.sort();
                     self.known_tags.dedup();
+                    self.wishes.library_changed(&data.games);
                     self.search_keys = data
                         .games
                         .iter()
@@ -1689,6 +1695,8 @@ impl BohcaApp {
                         .update(cx, |i, cx| i.set_text(steam_roots, cx));
                     self.itch_client_id_input
                         .update(cx, |i, cx| i.set_text(itch_id, cx));
+                    let country = settings.price_country.clone();
+                    (self.wishes.country).update(cx, |i, cx| i.set_text(country, cx));
                     self.store_market_input
                         .update(cx, |i, cx| i.set_text(market, cx));
                     if !self.settings_initialized {
@@ -2223,6 +2231,7 @@ impl BohcaApp {
             Surface::Gallery => Icon::Picture,
             Surface::Downloads => Icon::Download,
             Surface::Storage => Icon::Storage,
+            Surface::Wishes => Icon::Wishes,
             Surface::Stats => Icon::Stats,
             Surface::Sources => Icon::Connections,
             Surface::Health => Icon::Health,
@@ -2340,6 +2349,7 @@ impl Render for BohcaApp {
             Surface::Gallery => self.render_gallery(&theme, window, cx),
             Surface::Downloads => self.render_downloads(&theme, cx),
             Surface::Storage => self.render_storage(&theme, window, cx),
+            Surface::Wishes => self.render_wishes(&theme, window, cx),
             Surface::Stats => self.render_stats(&theme, window, cx).into_any_element(),
             Surface::Sources => self.render_sources(&theme, window, cx).into_any_element(),
             Surface::Health => self.render_health(&theme, cx).into_any_element(),
@@ -2351,6 +2361,7 @@ impl Render for BohcaApp {
             | Surface::Gallery
             | Surface::Downloads
             | Surface::Storage
+            | Surface::Wishes
             | Surface::Stats
             | Surface::Sources
             | Surface::Health

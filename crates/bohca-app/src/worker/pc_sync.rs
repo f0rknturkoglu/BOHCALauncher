@@ -79,6 +79,7 @@ pub enum Done {
 pub struct Effect {
     pub games_changed: bool,
     pub settings_changed: bool,
+    pub wishes_changed: bool,
     pub notice: Option<String>,
 }
 
@@ -398,6 +399,7 @@ impl PcSync {
         self.compared = Some(db.writes());
         effect.games_changed = exchanged.games_changed;
         effect.settings_changed = exchanged.settings_changed;
+        effect.wishes_changed = exchanged.wishes_changed;
         if let Some(error) = exchanged.trouble {
             tracing::warn!(error = %format!("{error:#}"), "Something from another PC does not fit");
         }

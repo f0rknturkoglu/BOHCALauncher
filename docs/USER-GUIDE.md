@@ -378,8 +378,8 @@ recover it. If it is lost, your libraries are still there: turn syncing off and 
 with another folder.
 
 Synced are favorites, status, ratings, notes, tags, your own titles and details, times you
-entered yourself, hidden games, smart collections, saved filters and the playtime BOHCA
-counted. BOHCA looks for changes of the others every minute, and every ten minutes while you
+entered yourself, hidden games, smart collections, saved filters, your wish list and the
+playtime BOHCA counted. BOHCA looks for changes of the others every minute, and every ten minutes while you
 play. If you change the same thing on two PCs, the later change counts. Notes that were on both
 PCs before they knew each other are put one below the other.
 
@@ -647,6 +647,35 @@ game; on the home page only Steam copies are counted. What was read once stays r
 
 BOHCA asks for the home page at most every six hours. Turn it off under **Settings → General →
 Automatic library care → Show news of my games on the home page**.
+
+## Wish list and prices
+
+Open **Wish list** on the left. Type the name of a game and press Enter: BOHCA looks at Steam,
+GOG and Epic Games and shows their prices. **Add to the list** keeps the game there.
+
+- A click on a price opens the page of the game in that shop, in your browser. BOHCA sells
+  nothing and earns nothing from it.
+- You are told once when a game on the list is discounted. With the flag on the right of a game
+  you set a price of your own instead; you then hear of it only at that price or below.
+- *Lowest that BOHCA saw* begins on the day you add the game. It is not the lowest price ever.
+- *In your library* marks games that you have already.
+- **On sale** at the top shows what each shop sells for less now, with what many people buy
+  first. The plus puts a game on your list. You can leave out games you have, and small discounts.
+- **Free at Epic Games** shows what Epic gives away now or next. Take it in Epic's own shop.
+- **Show my wish list at Steam here too** brings in the games from Steam. It needs your Steam
+  account connected and your game details at Steam set to public. A game you take off here stays
+  on the list at Steam. If you buy it or take it off there, it goes away here too.
+- Prices are those of the country Windows is set to. Another one can be set at the bottom of the
+  page, with two letters.
+
+Prices are read twice a day, and on opening the page when they are older than half an hour.
+Several prices are shown for a game only if its name and its maker are the same in the shops.
+Epic may ask for the money of your country where Steam and GOG ask for dollars; BOHCA then shows
+both, but does not say which is cheaper.
+
+If you [share your library between PCs](#sync-between-your-pcs), your wish list with your
+own prices goes along. Games that are only there because they are on your list at Steam do not:
+switch that on at each PC.
 
 ## Automatic metadata and manual corrections
 

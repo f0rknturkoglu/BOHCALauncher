@@ -20,6 +20,7 @@ pub mod fetch;
 pub mod hltb;
 pub mod news;
 pub mod save_locations;
+pub mod shops;
 mod storefront;
 pub mod thunderstore;
 pub mod updates;
@@ -557,6 +558,9 @@ pub fn asset_url(input: &str) -> Result<Url> {
                     | "clan.steamstatic.com"
                     | "steamcdn-a.akamaihd.net"
                     | "images.gog.com"
+                    | "images.gog-statics.com"
+                    // Games that Epic gives away.
+                    | "cdn1.epicgames.com"
                     // Pictures of achievements.
                     | "media.retroachievements.org"
                     | "shared-static-prod.epicgames.com"

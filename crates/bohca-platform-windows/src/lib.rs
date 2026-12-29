@@ -34,7 +34,7 @@ pub use activity::{awake_ms, return_unused_memory};
 pub use autostart::{set_start_with_windows, starts_with_windows};
 pub use game_watcher::GameWatcher;
 pub use gamepad::{GamepadAction, GamepadNavigator, NavDirection, PadFamily};
-pub use language::system_language;
+pub use language::{system_country, system_language};
 pub use launch_screen::{LaunchScreen, wake_graphics};
 pub use process_monitor::{PlayProgress, observe_game, place_of_executable, runs_since};
 pub use save_backup::{

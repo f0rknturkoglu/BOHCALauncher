@@ -5,6 +5,7 @@ use bohca_core::{
     collections::{Rule, SmartCollection},
     edits::{Change, Edit, Status},
     pc_sync::{Pc, Shared},
+    wishes::{Item, Money, Shop, Wish},
 };
 use bohca_database::Database;
 use tempfile::TempDir;
@@ -81,7 +82,7 @@ impl Computer {
         let result = self.db.exchange(&self.pc, &others, now)?;
         assert!(result.trouble.is_none(), "{:?}", result.trouble);
         self.file = result.shared;
-        Ok(result.games_changed || result.settings_changed)
+        Ok(result.games_changed || result.settings_changed || result.wishes_changed)
     }
 }
 
@@ -251,5 +252,67 @@ fn what_does_not_fit_is_left_out_and_told() -> Result<()> {
     assert!(game.favorite);
     assert_eq!(game.tags.len(), 32);
     assert_eq!(game.status, None);
+    Ok(())
+}
+
+#[test]
+fn the_wish_list_goes_along_without_its_prices() -> Result<()> {
+    let (mut a, mut b) = (Computer::new("a", &["1"])?, Computer::new("b", &["1"])?);
+    let wish = |id: u64, title: &str| {
+        let item = Item {
+            shop: Shop::Steam,
+            id: id.to_string(),
+            title: title.into(),
+            makers: vec!["Paper Team".into()],
+            picture: None,
+            page: String::new(),
+            soon: false,
+            offer: None,
+        };
+        Wish::new(format!("{title}-{id}"), &[item], 5)
+    };
+    let titles = |computer: &Computer| -> Result<Vec<(String, bool, Option<i64>)>> {
+        let mut all: Vec<_> = (computer.db.wishes()?.into_iter())
+            .map(|w| (w.title, w.dropped, w.target.map(|t| t.amount)))
+            .collect();
+        all.sort();
+        Ok(all)
+    };
+    let entry = |title: &str, target| (title.to_owned(), false, target);
+    let mut listed = wish(9, "Listed");
+    listed.from_steam = true;
+    a.db.save_wishes(&[wish(1, "Boxes"), wish(2, "Bags"), listed.clone()])?;
+    // The other PC names the game in its own language.
+    b.db.save_wishes(&[wish(1, "Kutular")])?;
+    a.meet(&[], 10_000)?;
+    assert!(b.meet(&[&a.file.clone()], 11_000)?);
+    assert_eq!(titles(&b)?, [entry("Bags", None), entry("Kutular", None)]);
+    assert!(!a.meet(&[&b.file.clone()], 12_000)?);
+    assert!(!b.meet(&[&a.file.clone()], 13_000)?);
+
+    // A limit makes one of the list at Steam worth telling.
+    listed.target = Some(Money::new(500, "USD"));
+    a.db.save_wishes(&[listed.clone()])?;
+    a.db.delete_wish("Bags-2")?;
+    a.meet(&[&b.file.clone()], 14_000)?;
+    assert!(b.meet(&[&a.file.clone()], 15_000)?);
+    assert_eq!(
+        titles(&b)?,
+        [entry("Kutular", None), entry("Listed", Some(500))]
+    );
+
+    // Taken off there, it is taken off here, and no list at Steam brings it back.
+    let mut theirs = b.db.wishes()?;
+    for wish in theirs.iter_mut().filter(|wish| wish.title == "Listed") {
+        (wish.dropped, wish.target) = (true, None);
+    }
+    b.db.save_wishes(&theirs)?;
+    b.meet(&[&a.file.clone()], 16_000)?;
+    assert!(a.meet(&[&b.file.clone()], 17_000)?);
+    assert_eq!(
+        titles(&a)?,
+        [entry("Boxes", None), ("Listed".to_owned(), true, None)]
+    );
+    assert!(!b.meet(&[&a.file.clone()], 18_000)?);
     Ok(())
 }

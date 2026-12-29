@@ -30,18 +30,20 @@ pub enum Surface {
     Downloads,
     /// The other side of the page of downloads.
     Storage,
+    Wishes,
     Settings,
 }
 
 impl Surface {
     /// The pages in the rail, each with the name of its text.
-    pub fn nav_items() -> [(Surface, &'static str); 8] {
+    pub fn nav_items() -> [(Surface, &'static str); 9] {
         [
             (Surface::Home, "common.home"),
             (Surface::Library, "common.library"),
             (Surface::Achievements, "achievements.achievements"),
             (Surface::Gallery, "gallery.gallery"),
             (Surface::Downloads, "downloads.downloads"),
+            (Surface::Wishes, "wishes.wish_list"),
             (Surface::Stats, "common.stats"),
             (Surface::Sources, "common.connections"),
             (Surface::Health, "common.health"),

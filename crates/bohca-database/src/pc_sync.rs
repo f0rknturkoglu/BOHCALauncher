@@ -1,5 +1,5 @@
 //! Brings together what the person did with the library on several PCs.
-use crate::{Database, edits, normalize, now};
+use crate::{Database, edits, normalize, now, wishes as wish_list};
 use anyhow::{Context, Result, bail};
 use bohca_core::{
     CompletionStyle, CompletionTime, SavedFilter, Settings,
@@ -7,9 +7,10 @@ use bohca_core::{
     edits::{Edit, Status},
     pc_sync::{
         COLLECTION, FAVORITE, FILTER, FORMAT, FROM_BEFORE, OVERRIDES, Pc, Session, Shared, TAG,
-        TIME, Value,
+        TIME, Value, WISH,
     },
     t,
+    wishes::{SharedWish, Wish},
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -25,6 +26,7 @@ pub struct Exchanged {
     pub shared: Shared,
     pub games_changed: bool,
     pub settings_changed: bool,
+    pub wishes_changed: bool,
     /// Something of another PC that does not fit here. The rest was taken over.
     pub trouble: Option<anyhow::Error>,
 }
@@ -75,7 +77,10 @@ impl Database {
             for (field, target) in winners(&known, copies) {
                 let current = here.get(&field).map(String::as_str);
                 if !same(&field, current, target.value.as_deref()) {
-                    let result = if *game == LIBRARY {
+                    let result = if let Some(name) = field.strip_prefix(WISH) {
+                        exchanged.wishes_changed = true;
+                        apply_wish(&tx, name, target.value.as_deref())
+                    } else if *game == LIBRARY {
                         apply_to_settings(&mut settings, &field, target.value.as_deref())
                     } else {
                         apply(&tx, game, &field, target.value.as_deref())
@@ -210,6 +215,11 @@ fn fields_here(conn: &Connection, settings: &Settings) -> Result<HashMap<String,
     for filter in settings.saved_filters.iter().rev() {
         let field = format!("{FILTER}{}", filter.name);
         library.insert(field, serde_json::to_string(filter)?);
+    }
+    for wish in wish_list::read(conn)? {
+        if let Some((key, shared)) = wish.key().zip(wish.shared()) {
+            library.insert(format!("{WISH}{key}"), serde_json::to_string(&shared)?);
+        }
     }
     Ok(here)
 }
@@ -359,6 +369,10 @@ fn same(field: &str, a: Option<&str>, b: Option<&str>) -> bool {
         (Some(a), Some(b)) if field.starts_with(COLLECTION) => {
             a == b || equal::<SmartCollection>(a, b)
         }
+        (Some(a), Some(b)) if field.starts_with(WISH) => {
+            let read = |text| serde_json::from_str::<SharedWish>(text);
+            a == b || matches!((read(a), read(b)), (Ok(a), Ok(b)) if a.is_like(&b))
+        }
         (Some(a), Some(b)) if field.starts_with(FILTER) => a == b || equal::<SavedFilter>(a, b),
         _ => a == b,
     }
@@ -434,6 +448,36 @@ fn apply_to_settings(settings: &mut Settings, field: &str, value: Option<&str>) 
         bail!(t!("pc_sync.not_understood"));
     }
     Ok(())
+}
+
+fn apply_wish(conn: &Connection, name: &str, value: Option<&str>) -> Result<()> {
+    let mut all = wish_list::read(conn)?;
+    let Some(value) = value else {
+        let is_it = |wish: &&mut Wish| wish.key().as_deref() == Some(name);
+        for wish in all.iter_mut().filter(is_it) {
+            if wish.from_steam {
+                // It is still on the list at Steam.
+                wish.dropped = false;
+                wish.target = None;
+                wish_list::save(conn, wish)?;
+            } else {
+                wish_list::delete(conn, &wish.id)?;
+            }
+        }
+        return Ok(());
+    };
+    let shared: SharedWish = serde_json::from_str(value)?;
+    let mut new = Wish {
+        id: uuid::Uuid::new_v4().to_string(),
+        ..Default::default()
+    };
+    let wish = all.iter_mut().find(|wish| shared.is_for(wish));
+    let wish = wish.unwrap_or(&mut new);
+    shared.put_into(wish);
+    if wish.title.is_empty() || wish.key().is_none() {
+        bail!(t!("pc_sync.not_understood"));
+    }
+    wish_list::save(conn, wish)
 }
 
 fn put<T>(

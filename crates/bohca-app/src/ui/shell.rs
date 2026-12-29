@@ -53,6 +53,9 @@ impl BohcaApp {
         if target == Surface::Storage {
             self.look_at_storage(false, cx);
         }
+        if target == Surface::Wishes {
+            self.open_wishes();
+        }
         self.look_for_emulators();
         cx.notify();
     }

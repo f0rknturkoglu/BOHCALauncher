@@ -141,6 +141,9 @@ const EMBEDDED: &[(&str, &[u8])] = embedded![
     "icons/star-bold.svg",
     "icons/star-fill.svg",
     "icons/star.svg",
+    "icons/tag-bold.svg",
+    "icons/tag-fill.svg",
+    "icons/tag.svg",
     "icons/television-bold.svg",
     "icons/television.svg",
     "icons/trophy-bold.svg",
@@ -273,6 +276,7 @@ icons! {
     Requirements => "cpu", "cpu-bold";
     News => "news", "news-bold";
     Mods => "puzzle", "puzzle-bold";
+    Wishes => "tag", "tag-bold";
     Trophy => "trophy", "trophy-bold";
     Lock => "lock-simple", "lock-simple-bold";
     Picture => "image", "image-bold";
@@ -303,6 +307,7 @@ impl Icon {
             Self::Trophy => "icons/trophy-fill.svg",
             Self::Picture => "icons/image-fill.svg",
             Self::Download => "icons/download-simple-fill.svg",
+            Self::Wishes => "icons/tag-fill.svg",
             other => other.path(f32::MAX),
         }
     }

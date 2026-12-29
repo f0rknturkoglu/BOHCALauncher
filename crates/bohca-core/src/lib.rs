@@ -25,6 +25,7 @@ pub mod saves;
 pub mod search;
 pub mod storage;
 pub mod suggest;
+pub mod wishes;
 
 pub fn now() -> i64 {
     SystemTime::now()
@@ -1243,6 +1244,10 @@ pub struct Settings {
     pub automatic_hltb: bool,
     /// Show news of the games on the home page.
     pub news: bool,
+    /// Bring the wish list at Steam into the one here.
+    pub steam_wishes: bool,
+    /// Two letters, for prices. Empty means the country that Windows is set to.
+    pub price_country: String,
     pub hide_lower_priority_duplicates: bool,
     pub steam_id: String,
     /// The name at RetroAchievements.
@@ -1294,6 +1299,8 @@ impl Default for Settings {
             automatic_hltb: true,
             news: true,
             hide_lower_priority_duplicates: true,
+            steam_wishes: false,
+            price_country: String::new(),
             steam_id: String::new(),
             retro_name: String::new(),
             itch_client_id: String::new(),

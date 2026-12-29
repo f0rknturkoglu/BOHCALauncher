@@ -488,6 +488,7 @@ impl BohcaApp {
                 Surface::Gallery => say("palette.your_screenshots"),
                 Surface::Downloads => say("palette.installs_queue"),
                 Surface::Storage => say("palette.disk_space"),
+                Surface::Wishes => say("palette.deals_prices"),
                 Surface::Stats => say("palette.statistics_playtime_hours"),
                 Surface::Sources => say("palette.stores_accounts_steam_epic_gog_xbox"),
                 Surface::Health => say("palette.problems_storage_repair"),

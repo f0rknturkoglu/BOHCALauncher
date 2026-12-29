@@ -634,6 +634,7 @@ impl BohcaApp {
                         Surface::Gallery => t!("gallery.gallery"),
                         Surface::Downloads => t!("downloads.downloads"),
                         Surface::Storage => t!("storage.storage"),
+                        Surface::Wishes => t!("wishes.wish_list"),
                         _ => t!("common.library"),
                     }),
             )
