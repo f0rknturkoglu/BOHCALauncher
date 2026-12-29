@@ -324,6 +324,32 @@ pub struct Installed {
     pub cores: Vec<(String, PathBuf)>,
 }
 
+/// A version of an emulator, as its makers call it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Version {
+    pub name: String,
+    /// Seconds since 1970. Tells which of two versions is newer.
+    pub released: i64,
+}
+
+/// The cores that RetroArch still needs for these consoles: the usual one for each that has
+/// none yet and that no other emulator is made for.
+pub fn missing_cores(consoles: &[Platform], present: &[String]) -> Vec<&'static str> {
+    let mut missing = Vec::new();
+    for console in consoles {
+        let has_one = (console.cores().iter()).any(|core| present.iter().any(|p| p == core));
+        if let (Some(Emulator::RetroArch), false, Some(core)) = (
+            console.emulators().first(),
+            has_one,
+            console.cores().first(),
+        ) && !missing.contains(core)
+        {
+            missing.push(core);
+        }
+    }
+    missing
+}
+
 /// One way to play the games of a platform.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Way {
@@ -474,6 +500,23 @@ pub fn title_of(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_cores_that_are_needed_are_missing() {
+        let consoles = [
+            Platform::MegaDrive,
+            Platform::GameGear,
+            Platform::GameBoyAdvance,
+            // Others play these.
+            Platform::PlayStation2,
+            Platform::Psp,
+        ];
+        assert_eq!(missing_cores(&consoles, &[]), ["genesis_plus_gx", "mgba"]);
+        // Another core for the console will do.
+        let present = ["picodrive".to_owned(), "vbam".to_owned()];
+        assert_eq!(missing_cores(&consoles, &present), ["genesis_plus_gx"]);
+        assert!(missing_cores(&consoles[3..], &[]).is_empty());
+    }
 
     #[test]
     fn names_of_files_become_titles() {

@@ -31,6 +31,20 @@ pub fn recognise(program: &Path) -> Option<Emulator> {
     (complete && program.is_absolute() && program.is_file()).then_some(emulator)
 }
 
+/// Where Microsoft hands out its runtime for programs in C++.
+pub const RUNTIME_PAGE: &str = "https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist";
+
+/// Whether this PC has Microsoft's runtime, if the emulator needs it.
+pub fn has_runtime(emulator: Emulator) -> bool {
+    if matches!(emulator, Emulator::RetroArch | Emulator::Ppsspp) {
+        return true;
+    }
+    let system = std::env::var_os("SystemRoot").map_or_else(|| r"C:\Windows".into(), PathBuf::from);
+    ["vcruntime140_1.dll", "msvcp140_atomic_wait.dll"]
+        .iter()
+        .all(|name| system.join("System32").join(name).is_file())
+}
+
 fn sort_out(programs: Vec<PathBuf>) -> Vec<Installed> {
     let mut found: Vec<Installed> = Vec::new();
     for program in programs {

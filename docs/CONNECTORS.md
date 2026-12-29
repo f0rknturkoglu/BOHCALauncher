@@ -642,6 +642,32 @@ A game is known by its console and the name of its file, so it stays the same wh
 moves. **No emulator was installed on the PC used for development:** recognising, the command
 lines and counting time were tested with stand-in programs, not with a running game.
 
+### Installing emulators — 2026-12-29
+
+Only after the person selects it. No account, no cookie and nothing about the person or the PC
+is sent; the name of the program in the request is `BOHCA`.
+
+| Emulator | Newest version from | File from | Checked with |
+| --- | --- | --- | --- |
+| PCSX2, PPSSPP, DuckStation | `api.github.com`, the newest release that is no preview | `github.com`, the release of that project | Size and SHA-256 that GitHub tells for the file |
+| Dolphin | `dolphin-emu.org/update/latest/beta/`, which holds its numbered releases | `dl.dolphin-emu.org` | Checksums inside the archive; its makers publish none for the archive |
+| RetroArch | `api.github.com` | `buildbot.libretro.com/stable/<version>` | Checksums inside the archive; its makers publish none for the archive |
+| Cores of RetroArch | `buildbot.libretro.com/nightly/windows/x86_64/latest/.index-extended` | the same folder | CRC-32 in that list, which finds damage but is no protection against a changed server |
+
+None of the five programs was signed on 2026-12-29, so there is no signature to check. For
+Dolphin, RetroArch and the cores the trust rests on the encrypted connection to their servers.
+
+Archives are read by BOHCA itself (`sevenz-rust2` for 7z), not by another program. A name in an
+archive that leads out of its folder makes BOHCA refuse the whole archive. Everything lies in
+`emulators/<name>` in BOHCA's data folder: `app` is the emulator, `before` holds the files of the
+version before that differ, `installed.json` tells which files came with it. An update first
+writes down what it will do (`change.json`) and then moves file by file; after a power cut the
+next start finishes it or takes it back. A test stops after every single step.
+
+Tried on 2026-12-29 with the real archives of PPSSPP 2.0.2, DuckStation of 2026-12-26, PCSX2
+2.8.2, Dolphin 2612 and RetroArch 1.22.2: unpacking, updating, going back and removing. The cores
+were tested with made-up files and the real list.
+
 From RetroArch's own files, read only:
 
 - **Times:** `.lrtl` files in `playlists/logs/<core>`, or in the folders that `retroarch.cfg`

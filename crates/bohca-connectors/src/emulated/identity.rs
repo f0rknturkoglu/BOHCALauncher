@@ -4,6 +4,7 @@ use super::{
     disc::{Disc, number},
     ending, listed_in,
 };
+use crate::zipped;
 use bohca_core::emulation::Platform;
 use md5::{Digest, Md5};
 use std::{
@@ -19,7 +20,6 @@ const SECTOR: u64 = 2048;
 const MOST: u64 = 64 * 1024 * 1024;
 /// Code that a game for the DS starts with.
 const MOST_CODE: u32 = 16 * 1024 * 1024;
-const LONGEST_ZIP_LIST: u64 = 4 * 1024 * 1024;
 /// Folders in which arcade emulators look for games of other machines.
 const WITH_ARCADE: [&str; 24] = [
     "channelf",
@@ -168,48 +168,17 @@ fn contents(platform: Platform, file: &Path) -> Option<Vec<u8>> {
 }
 
 /// The first file for this console in a zip archive.
-fn unpacked(platform: Platform, file: &mut (impl Read + Seek)) -> Option<Vec<u8>> {
-    // The end of the list of files, which a comment may follow.
-    const END: usize = 22;
-    let length = file.seek(SeekFrom::End(0)).ok()?;
-    let tail = length.min(END as u64 + u64::from(u16::MAX));
-    let bytes = part(file, length - tail, tail)?;
-    let end = (bytes.windows(4).enumerate().rev())
-        .find(|(_, mark)| *mark == b"PK\x05\x06")
-        .and_then(|(at, _)| bytes.get(at..at + END))?;
-    let (size, from) = (number(end, 12)?, number(end, 16)?);
-    let list = part(file, u64::from(from), u64::from(size).min(LONGEST_ZIP_LIST))?;
-    let mut at = 0;
-    while list.get(at..at + 4) == Some(b"PK\x01\x02") {
-        let entry = list.get(at..)?;
-        let named = short(entry, 28)?;
-        let name = String::from_utf8_lossy(entry.get(46..46 + named)?).into_owned();
-        let kind = ending(Path::new(&name));
-        if platform.takes(&kind) && !matches!(kind.as_str(), "zip" | "7z") {
-            let (method, packed) = (short(entry, 10)?, u64::from(number(entry, 20)?));
-            let from = u64::from(number(entry, 42)?);
-            let head = part(file, from, 30)?;
-            let from = from + 30 + (short(&head, 26)? + short(&head, 28)?) as u64;
-            file.seek(SeekFrom::Start(from)).ok()?;
-            let packed = file.take(packed);
-            let mut bytes = Vec::new();
-            match method {
-                0 => packed.take(MOST).read_to_end(&mut bytes).ok()?,
-                8 => (flate2::read::DeflateDecoder::new(packed).take(MOST))
-                    .read_to_end(&mut bytes)
-                    .ok()?,
-                _ => return None,
-            };
-            return Some(bytes);
-        }
-        at += 46 + named + short(entry, 30)? + short(entry, 32)?;
-    }
-    None
-}
-
-fn short(bytes: &[u8], at: usize) -> Option<usize> {
-    let part = bytes.get(at..at + 2)?;
-    Some(usize::from(u16::from_le_bytes(part.try_into().ok()?)))
+fn unpacked(platform: Platform, file: &mut File) -> Option<Vec<u8>> {
+    let entry = (zipped::entries(file)?.into_iter()).find(|entry| {
+        let kind = ending(Path::new(&entry.name));
+        platform.takes(&kind) && !matches!(kind.as_str(), "zip" | "7z")
+    })?;
+    let mut bytes = Vec::new();
+    zipped::open(file, &entry)?
+        .take(MOST)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    Some(bytes)
 }
 
 /// Nothing if the file ends before.

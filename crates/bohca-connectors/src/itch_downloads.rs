@@ -5,7 +5,7 @@
 use crate::{
     game_files::{self, Change, Pace, Receipt},
     itch::{ButlerVerdict, resolve_itch_executable},
-    zip_check,
+    zipped,
 };
 use anyhow::{Context, Result, bail, ensure};
 use bohca_core::{
@@ -463,7 +463,7 @@ impl Setup {
                 Ok(()) => true,
             }
         } else {
-            !is_zip || zip_check::fits(file, folder, leave)?
+            !is_zip || zipped::fits(file, folder, leave)?
         };
         if !right {
             for file in [file, &signature] {

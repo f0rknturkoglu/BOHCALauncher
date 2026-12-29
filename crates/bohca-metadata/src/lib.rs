@@ -15,6 +15,7 @@ pub mod achievements;
 pub mod animated;
 pub mod cache;
 mod consoles;
+pub mod emulators;
 pub mod fetch;
 pub mod hltb;
 pub mod save_locations;

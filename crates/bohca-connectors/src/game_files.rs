@@ -28,22 +28,22 @@ pub struct Pace {
 }
 
 impl Pace {
-    fn go_on(&self) -> Result<()> {
+    pub(crate) fn go_on(&self) -> Result<()> {
         ensure!(!self.cancel.load(Ordering::Relaxed), t!("setup.cancelled"));
         Ok(())
     }
 
-    fn add(&self, bytes: u64) {
+    pub(crate) fn add(&self, bytes: u64) {
         self.done.fetch_add(bytes, Ordering::Relaxed);
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct Entry {
+pub(crate) struct Entry {
     /// With `/` between the folders.
-    path: String,
+    pub(crate) path: String,
     size: u64,
-    sum: u32,
+    pub(crate) sum: u32,
     /// Seconds since 1970.
     time: u64,
 }
@@ -53,19 +53,19 @@ struct Entry {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Receipt {
     pub folder: PathBuf,
-    files: Vec<Entry>,
+    pub(crate) files: Vec<Entry>,
 }
 
 /// A file below a folder, and its name in there.
-struct Found {
+pub(crate) struct Found {
     path: PathBuf,
-    name: String,
+    pub(crate) name: String,
     size: u64,
     time: u64,
 }
 
 /// All files of a folder. Links are not followed: what they lead to is not part of the game.
-fn walk(folder: &Path) -> Result<Vec<Found>> {
+pub(crate) fn walk(folder: &Path) -> Result<Vec<Found>> {
     let mut found = Vec::new();
     let mut folders = vec![(folder.to_path_buf(), String::new())];
     while let Some((folder, before)) = folders.pop() {
@@ -124,12 +124,12 @@ fn sum_of(file: &Path, pace: &Pace) -> Result<u32> {
 }
 
 /// Windows does not tell `A.txt` from `a.txt`.
-fn key(name: &str) -> String {
+pub(crate) fn key(name: &str) -> String {
     name.to_lowercase()
 }
 
 /// Receipts are read from a file: nothing in one may lead out of the folder of its game.
-fn inside(folder: &Path, name: &str) -> Option<PathBuf> {
+pub(crate) fn inside(folder: &Path, name: &str) -> Option<PathBuf> {
     let plain = |part: Component| matches!(part, Component::Normal(_));
     let path = Path::new(name);
     (!name.is_empty() && path.components().all(plain)).then(|| folder.join(path))
@@ -281,12 +281,12 @@ pub fn carry_over(
     Ok(())
 }
 
-fn read<T: DeserializeOwned>(path: &Path) -> Option<T> {
+pub(crate) fn read<T: DeserializeOwned>(path: &Path) -> Option<T> {
     serde_json::from_slice(&fs::read(path).ok()?).ok()
 }
 
 /// Written beside its place first: half a file would be worse than an old one.
-fn write(path: &Path, what: &impl Serialize) -> Result<()> {
+pub(crate) fn write(path: &Path, what: &impl Serialize) -> Result<()> {
     if let Some(around) = path.parent() {
         fs::create_dir_all(around)?;
     }
@@ -318,7 +318,7 @@ pub(crate) fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 /// Deletes a folder, or only the link if it is one.
-fn delete(folder: &Path) -> Result<()> {
+pub(crate) fn delete(folder: &Path) -> Result<()> {
     let deleted = match folder.symlink_metadata() {
         Err(_) => return Ok(()),
         Ok(_) if game_setup::link_target(folder).is_some() => fs::remove_dir(folder),

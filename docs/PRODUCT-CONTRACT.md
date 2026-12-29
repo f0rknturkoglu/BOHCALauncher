@@ -26,6 +26,8 @@ list the person's own game files and start them in an emulator.
 - An emulator runs as its own program with its own settings. BOHCA bypasses no protection.
 - Installing or updating an emulator comes only from its official source, checked before it runs,
   and only when the person chooses it. Each further emulator is a decision of its own.
+- "Checked" means the checksum that its makers publish. Where they publish none (Dolphin and
+  RetroArch), the page says so. BOHCA replaces and removes only emulators it installed itself.
 
 Source catalog IDs, installations, launch profiles and canonical games are separate.
 Local installation is not evidence of permanent ownership. Subscription access is

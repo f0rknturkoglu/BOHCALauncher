@@ -46,8 +46,9 @@ no binary release or version tag is implied. See the
   downloads, checks and installs your game. Downloads can be paused and survive a restart.
   Later you can update, repair, move and uninstall those games, and your saves stay.
 - **Your own console games:** add your folders and play them in RetroArch, Dolphin, PCSX2,
-  DuckStation or PPSSPP. Covers fit the console and need no key. BOHCA brings no games, BIOS
-  files or keys.
+  DuckStation or PPSSPP. BOHCA can install these from their makers, update them and go back to
+  the version before. Covers fit the console and need no key. BOHCA brings no games, BIOS files
+  or keys.
 - **Storage map:** see which games fill your drives, and which of them you have not played for long.
 - **Play from the couch:** F11 or a controller opens a fullscreen view with big covers, an
   on-screen keyboard and a menu for volume, sleep and shutdown. Xbox, PlayStation and

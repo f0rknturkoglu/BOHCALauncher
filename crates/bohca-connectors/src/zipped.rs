@@ -1,4 +1,5 @@
-//! Whether what came out of a zip file is what its maker put in. butler does not look at that.
+//! Reads zip files, and tells whether what came out of one is what its maker put in. butler does
+//! not look at that.
 use anyhow::{Context, Result, ensure};
 use bohca_core::t;
 use std::{
@@ -21,10 +22,11 @@ const LONGEST_LIST: u64 = 256 * 1024 * 1024;
 pub(crate) fn fits(archive: &Path, folder: &Path, leave: &AtomicBool) -> Result<bool> {
     let Some(sums) = File::open(archive)
         .ok()
-        .and_then(|mut file| listed(&mut file))
+        .and_then(|mut file| entries(&mut file))
     else {
         return Ok(false);
     };
+    let sums: HashSet<u32> = sums.iter().map(|entry| entry.sum).collect();
     let mut folders = vec![folder.to_path_buf()];
     let mut buffer = vec![0; 1024 * 1024];
     while let Some(folder) = folders.pop() {
@@ -53,8 +55,18 @@ pub(crate) fn fits(archive: &Path, folder: &Path, leave: &AtomicBool) -> Result<
     Ok(true)
 }
 
-/// The checksums in the list at the end of the archive. Nothing if there is no sound list.
-fn listed(file: &mut (impl Read + Seek)) -> Option<HashSet<u32>> {
+/// A file in an archive.
+pub(crate) struct Entry {
+    pub name: String,
+    pub sum: u32,
+    pub size: u64,
+    method: u16,
+    packed: u64,
+    at: u64,
+}
+
+/// What the list at the end of the archive tells. Nothing if there is no sound list.
+pub(crate) fn entries(file: &mut (impl Read + Seek)) -> Option<Vec<Entry>> {
     let length = file.seek(SeekFrom::End(0)).ok()?;
     let from = length.saturating_sub(TAIL);
     let tail = read(file, from, length - from)?;
@@ -77,19 +89,44 @@ fn listed(file: &mut (impl Read + Seek)) -> Option<HashSet<u32>> {
         return None;
     }
     let list = read(file, end.checked_sub(size)?, size)?;
-    let (mut sums, mut at) = (HashSet::new(), 0);
+    let (mut entries, mut at) = (Vec::new(), 0);
     while at < list.len() {
         if !list[at..].starts_with(&ENTRY) {
             return None;
         }
-        sums.insert(number(&list, at + 16)?);
-        let short = |place: usize| {
-            let bytes = list.get(at + place..at + place + 2)?;
-            Some(usize::from(u16::from_le_bytes(bytes.try_into().ok()?)))
-        };
-        at += 46 + short(28)? + short(30)? + short(32)?;
+        let name = 46 + usize::from(short(&list, at + 28)?);
+        entries.push(Entry {
+            name: String::from_utf8_lossy(list.get(at + 46..at + name)?).into_owned(),
+            sum: number(&list, at + 16)?,
+            size: u64::from(number(&list, at + 24)?),
+            method: short(&list, at + 10)?,
+            packed: u64::from(number(&list, at + 20)?),
+            at: u64::from(number(&list, at + 42)?),
+        });
+        at += name + usize::from(short(&list, at + 30)?) + usize::from(short(&list, at + 32)?);
     }
-    (at == list.len()).then_some(sums)
+    (at == list.len()).then_some(entries)
+}
+
+/// The contents of a file in an archive. Nothing if it is packed in a way that is not known here
+/// or too large for the plain list.
+pub(crate) fn open<'a>(
+    file: &'a mut (impl Read + Seek),
+    entry: &Entry,
+) -> Option<Box<dyn Read + 'a>> {
+    const LARGE: u64 = u32::MAX as u64;
+    if entry.at == LARGE || entry.packed == LARGE || entry.size == LARGE {
+        return None;
+    }
+    let head = read(file, entry.at, 30)?;
+    let names = u64::from(short(&head, 26)?) + u64::from(short(&head, 28)?);
+    file.seek(SeekFrom::Start(entry.at + 30 + names)).ok()?;
+    let packed = file.take(entry.packed);
+    match entry.method {
+        0 => Some(Box::new(packed)),
+        8 => Some(Box::new(flate2::read::DeflateDecoder::new(packed))),
+        _ => None,
+    }
 }
 
 fn read(file: &mut (impl Read + Seek), from: u64, count: u64) -> Option<Vec<u8>> {
@@ -97,6 +134,10 @@ fn read(file: &mut (impl Read + Seek), from: u64, count: u64) -> Option<Vec<u8>>
     let mut bytes = vec![0; usize::try_from(count).ok()?];
     file.read_exact(&mut bytes).ok()?;
     Some(bytes)
+}
+
+fn short(bytes: &[u8], at: usize) -> Option<u16> {
+    Some(u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?))
 }
 
 fn number(bytes: &[u8], at: usize) -> Option<u32> {

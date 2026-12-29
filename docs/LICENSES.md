@@ -32,6 +32,10 @@ official sites. Their source URLs are listed in the provider asset README; they
 are not relicensed under the PlayniteExtensions MIT notice. Packaging includes
 this separate provenance in its bundled asset notices.
 
+`sevenz-rust2` 0.30 and `lzma-rust2` 0.27 (both Apache-2.0) read the 7z archives in which
+emulators are handed out. BOHCA contains no emulator: each is downloaded from its makers when the
+person asks for it and stays under its own licence.
+
 ## Changed GPUI crates
 
 `vendor/` holds two GPUI 0.3.0 crates by Zed Industries, Inc. with small changes, under

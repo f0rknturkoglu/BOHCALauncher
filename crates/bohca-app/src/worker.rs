@@ -2,7 +2,7 @@
 use anyhow::{Context, Result, ensure};
 use bohca_core::downloads::Why;
 use bohca_core::edits::{Change, Edit, Picture, UserProfile};
-use bohca_core::emulation::{Installed, RomFolder};
+use bohca_core::emulation::{Emulator, Installed, RomFolder};
 use bohca_core::t;
 use bohca_core::*;
 use bohca_database::{Database, health};
@@ -10,7 +10,7 @@ use bohca_metadata::{ProviderMatch, Providers};
 use bohca_platform_windows::{self as platform, DataPaths, PackagedApp};
 use downloads::Then;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -30,6 +30,7 @@ mod captures;
 pub mod care;
 mod connection_health;
 pub mod downloads;
+pub mod emulators;
 mod outside_play;
 pub mod review;
 pub mod saves;
@@ -74,6 +75,8 @@ pub enum Event {
     /// The games that BOHCA installed.
     Placed(Vec<bohca_core::downloads::Placed>),
     Emulators(Vec<Installed>),
+    /// Those that BOHCA installed, and what is being done with them.
+    OwnEmulators(emulators::State),
     /// What is being done with one of them.
     Care(Option<care::Work>),
     MoveFolder(PathBuf),
@@ -255,6 +258,10 @@ pub enum Command {
     /// Asks for the program of an emulator that was not found.
     PickEmulator,
     LookForEmulators,
+    /// Asks their makers for newer versions.
+    AskForNewerEmulators,
+    Emulator(Emulator, emulators::Act),
+    StopEmulator,
     UploadArtwork {
         game: String,
         kind: ArtworkKind,
@@ -949,7 +956,16 @@ enum Task {
     GamesFolder(Option<PathBuf>),
     RomFolder(Option<PathBuf>),
     Emulator(Option<PathBuf>),
-    Emulators(Vec<Installed>),
+    Emulators(Vec<Installed>, BTreeMap<Emulator, emulators::Own>),
+    EmulatorsTidied(Result<()>),
+    EmulatorsLooked {
+        asked: bool,
+        found: Vec<(Emulator, Result<bohca_core::emulation::Version>)>,
+    },
+    EmulatorDone {
+        emulator: Emulator,
+        result: Result<emulators::Ended>,
+    },
     MoveFolder(Option<PathBuf>),
     /// Setup closes BOHCA, so this only arrives when it did not get that far.
     UpdateStopped(anyhow::Error),
@@ -1122,6 +1138,9 @@ async fn run(
     let mut cache_running = false;
     let mut last_cache = Instant::now();
     let mut emulated_again = false;
+    let mut own_emulators = emulators::Emulators::new(&paths.root, &mut tasks);
+    let mut known_emulators: Option<Vec<Installed>> = None;
+    let mut told_emulators = emulators::State::default();
     let mut last_access_refresh = Instant::now();
     let mut cached_identity: Option<bohca_core::identity::CandidateReport> = None;
     let mut media_cache: HashMap<String, bohca_metadata::GameMediaBundle> = HashMap::new();
@@ -1323,7 +1342,21 @@ async fn run(
                                     tasks.spawn_blocking(||Task::Emulator(rfd::FileDialog::new().set_title(t!("emulators.choose_the_program")).add_filter(t!("worker.windows_executable"),&["exe"]).pick_file()));
                                     return Ok(false);
                                 },
-                                Command::LookForEmulators=>{look_for_emulators(&settings,&mut tasks);return Ok(false);},
+                                Command::LookForEmulators=>{
+                                    own_emulators.find(settings.emulator_programs.clone(),&mut tasks);
+                                    if !settings.offline {own_emulators.look(false,&mut tasks);}
+                                    return Ok(false);
+                                },
+                                Command::AskForNewerEmulators=>{
+                                    ensure!(!settings.offline,t!("emulators.offline"));
+                                    own_emulators.look(true,&mut tasks);
+                                    return Ok(false);
+                                },
+                                Command::Emulator(emulator,act)=>{
+                                    own_emulators.act(emulator,act,settings.offline,known_emulators.as_deref().unwrap_or_default(),&mut tasks)?;
+                                    return Ok(false);
+                                },
+                                Command::StopEmulator=>{own_emulators.stop();return Ok(false);},
                                 Command::OpenItchApiKeys=>{platform::open_itch_api_keys_page()?;return Ok(false);},
                                 Command::CancelSource(source)=>{if let Some(cancel)=scans.get(&source){cancel.store(true,Ordering::Relaxed);}},
                                 Command::AchievementAccount{source,action}=>{
@@ -1872,7 +1905,29 @@ async fn run(
                                 }
                                 return Ok(false);
                             },
-                            Task::Emulators(found)=>{emit(&events,&ctx,Event::Emulators(found));return Ok(false);},
+                            Task::Emulators(found,own)=>{
+                                let first=own_emulators.found(own);
+                                let before=known_emulators.replace(found.clone());
+                                emit(&events,&ctx,Event::Emulators(found.clone()));
+                                if own_emulators.name_in(&mut settings.emulator_programs) {
+                                    db.save_settings(&settings)?;
+                                    emit(&events,&ctx,Event::Settings(settings.clone()));
+                                }
+                                // How games are started depends on what is there.
+                                if before.is_some_and(|before|before!=found) && !settings.rom_folders.is_empty() {
+                                    scan_emulated(&settings,&mut db,&mut scans,&mut tasks,&mut emulated_again)?;
+                                }
+                                // Only now is it known whose makers to ask.
+                                if first && !settings.offline {own_emulators.look(false,&mut tasks);}
+                                return Ok(false);
+                            },
+                            Task::EmulatorsTidied(result)=>{own_emulators.tidied(result);own_emulators.find(settings.emulator_programs.clone(),&mut tasks);return Ok(false);},
+                            Task::EmulatorsLooked{asked,found}=>{own_emulators.looked(asked,found);return Ok(false);},
+                            Task::EmulatorDone{emulator,result}=>{
+                                if let Some(text)=own_emulators.done(emulator,result) {emit(&events,&ctx,Event::Notice(text));}
+                                own_emulators.find(settings.emulator_programs.clone(),&mut tasks);
+                                return Ok(false);
+                            },
                             Task::RomFolder(path)=>{
                                 let Some(path)=path else {return Ok(false);};
                                 let known=settings.rom_folders.iter().any(|known|known.path==path);
@@ -1891,7 +1946,7 @@ async fn run(
                                 settings.emulator_programs.push(path);
                                 db.save_settings(&settings)?;
                                 emit(&events,&ctx,Event::Settings(settings.clone()));
-                                look_for_emulators(&settings,&mut tasks);
+                                own_emulators.find(settings.emulator_programs.clone(),&mut tasks);
                                 scan_emulated(&settings,&mut db,&mut scans,&mut tasks,&mut emulated_again)?;
                             },
                             Task::Scan{run,source,allow_large_removals,steam_id,result}=>{
@@ -2083,6 +2138,9 @@ async fn run(
                         }
                         if let Some(progress)=downloads.progress(&mut db) {
                             emit(&events,&ctx,Event::DownloadProgress(progress));
+                        }
+                        if let Some(state)=own_emulators.news(&mut told_emulators) {
+                            emit(&events,&ctx,Event::OwnEmulators(state));
                         }
                         if let Some(work)=care.progress() {
                             emit(&events,&ctx,Event::Care(work));
@@ -2402,11 +2460,6 @@ fn import_artwork(
         fields: Default::default(),
     })
 }
-fn look_for_emulators(settings: &Settings, tasks: &mut JoinSet<Task>) {
-    let named = settings.emulator_programs.clone();
-    tasks.spawn_blocking(move || Task::Emulators(platform::emulators::emulators(&named)));
-}
-
 /// Looks through the folders of console games after the person changed something about them.
 /// What is no longer there leaves the library, because that is what they wanted.
 fn scan_emulated(

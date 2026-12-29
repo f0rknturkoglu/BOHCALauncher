@@ -501,7 +501,8 @@ not bring or download games, BIOS files or keys, and it never changes your files
 
 1. Open **Settings → Emulators** and add the folder with your games. Subfolders are included.
 2. The same page shows which emulators BOHCA found: RetroArch, Dolphin, PCSX2, DuckStation and
-   PPSSPP. If one is missing, use **Choose program** and pick its `.exe` file.
+   PPSSPP. If one is missing, select **Install**, or use **Choose program** and pick the `.exe`
+   file of one that you have elsewhere.
 3. The games are now in your library. **Play** starts the emulator with the game, and the time
    until you close the emulator counts for that game.
 
@@ -517,6 +518,26 @@ Copies of the BIOS and folders named `bios`, `saves` or `states` are left out.
 **How each console is played** appears when there are games. If more than one emulator, or more
 than one core of RetroArch, plays a console, choose one there. Controls, graphics and full
 screen are set in the emulator.
+
+**If an emulator is missing**, select **Install** on the same page. BOHCA downloads it from the
+server of its makers and puts it into its own folder; nothing else on the PC changes. RetroArch
+comes with the cores for the consoles that you have games for. When you add games of another
+console later, **Get the core** appears beside it. BOHCA brings no BIOS files; some consoles
+need one, and the emulator tells you when it is missing.
+
+- **Update to …** appears when there is a newer version. BOHCA asks when you open the page, at
+  most twice a day, or when you select **Look for newer versions**. Nothing is updated by itself.
+- **Go back to …** brings back the version before the last update, for example when a game runs
+  worse. BOHCA keeps one version, and only the files that differ.
+- **Remove** deletes what came with the emulator. RetroArch and PPSSPP keep saves in their own
+  folder; those stay there and are found again when you install the emulator once more.
+- Updating, going back and removing keep your saves and settings. If you changed a file that came
+  with the emulator, your change stays unless the new version brings another one of it.
+- Emulators that you installed yourself are only used. Update them in their own way.
+- Close the emulator first. If the PC goes off in the middle, the next start of BOHCA restores
+  one whole version.
+- Dolphin, PCSX2 and DuckStation need Microsoft's Visual C++ runtime. Most PCs with games have
+  it; if yours does not, the page says so and opens Microsoft's page.
 
 If a folder cannot be found, for example because its drive is unplugged, its games stay as they
 are. If you remove a folder from the list, its games leave the library, except those that you

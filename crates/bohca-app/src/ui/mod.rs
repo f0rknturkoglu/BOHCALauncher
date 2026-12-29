@@ -1558,6 +1558,7 @@ impl BohcaApp {
                 Event::DownloadProgress(progress) => self.downloads.progress = progress,
                 Event::Placed(games) => self.care.placed = games,
                 Event::Emulators(found) => self.emulators.found = Some(found),
+                Event::OwnEmulators(state) => self.emulators.own = state,
                 Event::Care(work) => self.care.work = work,
                 Event::MoveFolder(folder) => self.on_move_folder(folder, cx),
                 Event::Storage(storage) => self.storage_context = Some(storage),
