@@ -1,3 +1,4 @@
+use crate::ui::news::games_with_news;
 use crate::worker::LibraryData;
 pub use bohca_core::listing::SortBy;
 use bohca_core::t;
@@ -227,6 +228,8 @@ pub struct HomeFeed {
     pub spotlight: Option<String>,
     pub shelves: Vec<Shelf>,
     pub all: Vec<usize>,
+    /// Games whose news are shown, with their numbers in Steam's shop.
+    pub news: Vec<(usize, u32)>,
 }
 
 impl HomeFeed {
@@ -247,6 +250,9 @@ impl HomeFeed {
             let g = &data.games[i];
             std::cmp::Reverse((g.last_played.unwrap_or(0), game_playtime(g)))
         });
+
+        let installed = pick(&|g| g.records.iter().any(|r| r.installed));
+        let news = games_with_news(&data.games, played.iter().copied().chain(installed));
 
         let mut shelves: Vec<Shelf> = [
             (t!("state.continue_playing"), Preset::Recent, played),
@@ -318,6 +324,7 @@ impl HomeFeed {
             spotlight,
             shelves,
             all,
+            news,
         }
     }
 }
@@ -575,6 +582,15 @@ impl CardMeta {
     pub fn installed_for(&self, source: Option<Source>) -> bool {
         source.map_or(self.installed, |s| self.installed_sources.contains(&s))
     }
+}
+
+/// The number of the game in Steam's shop, when it is owned or installed there.
+pub fn steam_app(game: &Game) -> Option<u32> {
+    let record = game.records.iter().find(|r| r.source == Source::Steam)?;
+    let named = |key: &str| record.identities.get(key)?.parse().ok();
+    (record.source_id.parse().ok())
+        .or_else(|| named("steam_appid"))
+        .or_else(|| named("app_id"))
 }
 
 pub fn unix_now() -> i64 {

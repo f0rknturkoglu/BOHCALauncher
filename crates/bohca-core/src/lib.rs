@@ -1239,6 +1239,8 @@ pub struct Settings {
     pub check_game_updates: bool,
     pub automatic_metadata: bool,
     pub automatic_hltb: bool,
+    /// Show news of the games on the home page.
+    pub news: bool,
     pub hide_lower_priority_duplicates: bool,
     pub steam_id: String,
     /// The name at RetroAchievements.
@@ -1288,6 +1290,7 @@ impl Default for Settings {
             check_game_updates: true,
             automatic_metadata: true,
             automatic_hltb: true,
+            news: true,
             hide_lower_priority_duplicates: true,
             steam_id: String::new(),
             retro_name: String::new(),

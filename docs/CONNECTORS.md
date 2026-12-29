@@ -684,6 +684,20 @@ IGDB is asked for games of that console and SteamGridDB for games that are not n
 console, each only with your own key. Steam is never searched for console games, since it only
 has the version for the computer.
 
+## News — 2026-12-29
+
+`store.steampowered.com/feeds/news/app/<number>/?l=<language>`, the public feed of a game, which
+holds its last ten stories. Pictures come from `clan.*.steamstatic.com`. No account, key or cookie
+is sent; Steam's servers see the number of the game, as they do for its trailers and screenshots.
+
+- For the home page BOHCA asks for up to twelve Steam games, one after the other and at most every
+  six hours, while the setting is on. For the page of a game it asks when the tab is opened, at
+  most once an hour. Nothing is asked in offline mode.
+- The page of a story is broken into headings, text, points and pictures. Scripts, frames and
+  videos are left out, and pictures from other servers are not loaded.
+- A link is only kept when it leads to `store.steampowered.com`. It opens in the browser.
+- The news of the last 80 games are kept in `news.json` in BOHCA's data folder.
+
 ## Screenshots and clips — 2026-12-28
 
 Read from `userdata/<account>/760/remote/<app>/screenshots` in the Steam folder and from the

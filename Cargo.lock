@@ -612,6 +612,7 @@ dependencies = [
  "image",
  "md-5",
  "reqwest",
+ "roxmltree",
  "saphyr-parser",
  "serde",
  "serde_json",

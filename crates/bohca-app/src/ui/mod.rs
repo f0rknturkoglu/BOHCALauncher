@@ -20,6 +20,7 @@ mod library;
 mod list;
 mod modals;
 mod names;
+mod news;
 mod notifications;
 mod palette;
 mod quick_view;
@@ -337,6 +338,7 @@ pub struct BohcaApp {
     install_dialog: Option<downloads::InstallDialog>,
     care: care::Care,
     emulators: emulators::Emulators,
+    news: news::News,
     care_dialog: Option<care::CareDialog>,
     downloads: downloads::Downloads,
     storage: storage::Storage,
@@ -908,6 +910,7 @@ impl BohcaApp {
             install_dialog: None,
             care: care::Care::default(),
             emulators: emulators::Emulators::default(),
+            news: news::News::default(),
             care_dialog: None,
             downloads: downloads::Downloads::default(),
             storage: storage::Storage::default(),
@@ -1283,22 +1286,7 @@ impl BohcaApp {
         {
             return;
         }
-        let steam_app_id = game
-            .records
-            .iter()
-            .find(|r| r.source == Source::Steam)
-            .and_then(|r| {
-                r.source_id
-                    .parse::<u32>()
-                    .ok()
-                    .map(|id| id.to_string())
-                    .or_else(|| {
-                        r.identities
-                            .get("steam_appid")
-                            .or_else(|| r.identities.get("app_id"))
-                            .cloned()
-                    })
-            });
+        let steam_app_id = state::steam_app(game).map(|id| id.to_string());
         let trailer_url = game.metadata.get("trailer_url").cloned();
         // The shop only has the game of this name for the computer.
         let title = match game.only_console() {
@@ -1389,6 +1377,7 @@ impl BohcaApp {
         self.select_game(id);
         if self.selected.is_some() {
             self.detail_tab = details::DetailTab::default();
+            self.news.close();
             // A folder typed for one game must never be backed up as another game's saves.
             self.custom_save_dir_editing = false;
             self.custom_save_dir_input
@@ -1799,6 +1788,19 @@ impl BohcaApp {
                         Err(_) => self.images.mark_failed(path),
                     }
                 }
+                Event::News {
+                    app,
+                    stories,
+                    looking,
+                    trouble,
+                } => {
+                    let page = news::Page {
+                        stories,
+                        looking,
+                        trouble,
+                    };
+                    self.news.arrived(app, page);
+                }
                 Event::GameMedia { game, media } => {
                     self.game_media_loading.remove(&game);
                     if let Ok(bundle) = media {
@@ -1876,7 +1878,7 @@ impl BohcaApp {
     fn on_dismiss_overlay(
         &mut self,
         _: &DismissOverlay,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.palette.is_some() {
@@ -1949,6 +1951,8 @@ impl BohcaApp {
             cx.notify();
         } else if self.notes_editor.is_some() {
             self.keep_notes(cx);
+        } else if self.surface == Surface::GameDetails && self.close_story(window, cx) {
+            // The list of news is back.
         } else if self.surface == Surface::GameDetails && !self.has_open_modal() {
             self.close_game_details(cx);
         } else if self.selection.on {

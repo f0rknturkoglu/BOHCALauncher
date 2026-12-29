@@ -3,10 +3,14 @@ use anyhow::{Context, Result, ensure};
 use bohca_core::downloads::Why;
 use bohca_core::edits::{Change, Edit, Picture, UserProfile};
 use bohca_core::emulation::{Emulator, Installed, RomFolder};
+use bohca_core::i18n::{Language, language};
 use bohca_core::t;
 use bohca_core::*;
 use bohca_database::{Database, health};
-use bohca_metadata::{ProviderMatch, Providers};
+use bohca_metadata::{
+    ProviderMatch, Providers,
+    news::{Archive, Story},
+};
 use bohca_platform_windows::{self as platform, DataPaths, PackagedApp};
 use downloads::Then;
 use std::{
@@ -159,6 +163,13 @@ pub enum Event {
         game: String,
         media: Result<bohca_metadata::GameMediaBundle, String>,
     },
+    /// What is known about a game by now; more may come when BOHCA is still looking.
+    News {
+        app: u32,
+        stories: Vec<Story>,
+        looking: bool,
+        trouble: Option<String>,
+    },
 }
 /// Which way an edit goes. Taking back and doing again bring along what they are called.
 #[derive(Clone, Debug)]
@@ -295,6 +306,11 @@ pub enum Command {
         url: String,
         max_w: u32,
         max_h: u32,
+    },
+    /// Games by their number in Steam's shop. Those asked for within this time are not asked again.
+    LookForNews {
+        apps: Vec<u32>,
+        every: Duration,
     },
     LoadGameMedia {
         game: String,
@@ -1050,6 +1066,11 @@ enum Task {
         game: String,
         result: Result<bohca_metadata::GameMediaBundle>,
     },
+    News {
+        app: u32,
+        language: Language,
+        result: Result<Vec<Story>>,
+    },
     Cache(Result<bohca_metadata::cache::CacheReport>),
     Saves {
         game: String,
@@ -1143,6 +1164,7 @@ async fn run(
     let mut told_emulators = emulators::State::default();
     let mut last_access_refresh = Instant::now();
     let mut cached_identity: Option<bohca_core::identity::CandidateReport> = None;
+    let mut news = Archive::open(&paths.root.join("news.json"));
     let mut media_cache: HashMap<String, bohca_metadata::GameMediaBundle> = HashMap::new();
     let network = Arc::new(Semaphore::new(6));
     emit(&events, &ctx, Event::Settings(settings.clone()));
@@ -1457,6 +1479,19 @@ async fn run(
                                     let client=providers.clone();
                                     let permit=network.clone();
                                     tasks.spawn(async move{let _permit=permit.acquire_owned().await;Task::Thumbnail{path:key,result:client.preview_bounded(&url,max_w,max_h).await}});
+                                    return Ok(false);
+                                },
+                                Command::LookForNews{apps,every}=>{
+                                    let language=language();
+                                    for app in apps {
+                                        let looking=!settings.offline && !news.is_fresh(app,language,now(),every);
+                                        emit(&events,&ctx,Event::News{app,stories:news.stories(app,language).to_vec(),looking,trouble:None});
+                                        if looking {
+                                            let client=providers.clone();
+                                            let permit=network.clone();
+                                            tasks.spawn(async move{let _permit=permit.acquire_owned().await;Task::News{app,language,result:client.news(app,language).await}});
+                                        }
+                                    }
                                     return Ok(false);
                                 },
                                 Command::LoadGameMedia{game,steam_app_id,title,trailer_url}=>{
@@ -2109,6 +2144,17 @@ async fn run(
                                 emit(&events,&ctx,Event::Notice(t!("worker.the_game_was_not_seen_running").into()));
                             }},
                             Task::Thumbnail{path,result}=>{emit(&events,&ctx,Event::Thumbnail{path,result:result.map(|(w,h,rgba)|decode_with_ambient(w,h,rgba,false)).map_err(|e|format!("{e:#}"))});return Ok(false);},
+                            Task::News{app,language,result}=>{
+                                let trouble=match result {
+                                    Ok(stories)=>{
+                                        if let Err(error)=news.keep(app,language,now(),stories) {tracing::warn!(error=%format!("{error:#}"),"News could not be kept");}
+                                        None
+                                    }
+                                    Err(error)=>Some(t!("news.could_not_look",error=format!("{error:#}"))),
+                                };
+                                emit(&events,&ctx,Event::News{app,stories:news.stories(app,language).to_vec(),looking:false,trouble});
+                                return Ok(false);
+                            }
                             Task::GameMedia{game,result}=>{if let Ok(bundle)=&result{media_cache.insert(game.clone(),bundle.clone());}emit(&events,&ctx,Event::GameMedia{game,media:result.map_err(|e|format!("{e:#}"))});return Ok(false);},
                             Task::File{action,path}=>{cached_identity = None; if let Some(path)=path {if matches!(action,FileAction::Import|FileAction::Restore){metadata_plan=None;emit(&events,&ctx,Event::MetadataActivity(false));ensure!(!cache_running,t!("worker.wait_for_cache_maintenance_before"));}match action{FileAction::Export=>db.export_json(&path)?,FileAction::Import=>{db.import_json(&path)?;emit(&events,&ctx,Event::LibraryReplaced);},FileAction::Backup=>db.backup(&path)?,FileAction::Restore=>{ensure!(jobs.is_empty()&&scans.is_empty(),t!("worker.cancel_active_operations_before"));let recovery=paths.backups.join(format!("before-restore-{}-{}.sqlite3",now(),Uuid::new_v4()));db.restore(&path,&recovery)?;downloads.save(&mut db)?;settings=db.settings()?;bohca_core::i18n::set_language(settings.language);achievements.start_over();achievement_accounts.start_over();emit(&events,&ctx,Event::LibraryReplaced);emit(&events,&ctx,Event::Settings(settings.clone()));}}emit(&events,&ctx,Event::Notice(t!("worker.completed", path = path.display())));}},
                         }Ok(true)})();

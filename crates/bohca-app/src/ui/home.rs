@@ -25,9 +25,9 @@ use gpui::{
 use std::{sync::Arc, time::Duration};
 
 const GRID_GAP: f32 = 22.0;
-const SHELF_GAP: f32 = 18.0;
+pub(super) const SHELF_GAP: f32 = 18.0;
 const WIDE_CARD_TARGET: f32 = 330.0;
-const WIDE_CARD_MAX: f32 = 440.0;
+pub(super) const WIDE_CARD_MAX: f32 = 440.0;
 
 /// Column count and exact card width for a row that spans `avail` pixels.
 pub(super) fn grid_metrics(avail: f32, target: f32, gap: f32) -> (usize, f32) {
@@ -51,15 +51,52 @@ pub(super) fn fit_box(image: &RenderImage, max_w: f32, max_h: f32) -> (f32, f32)
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct HomeLayout {
     pub shelves: usize,
+    /// Whether there is a shelf of news.
+    pub news: bool,
     pub rows: usize,
     pub width: f32,
     pub height: f32,
 }
 
+/// What one entry of the home list is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Part {
+    Stage,
+    Shelf(usize),
+    News,
+    Heading,
+    Row(usize),
+    End,
+}
+
 impl HomeLayout {
-    /// Stage + shelves + library heading.
+    /// News come after the first shelf, which shows what is being played.
+    fn news_place(&self) -> usize {
+        1 + self.shelves.min(1)
+    }
+    /// Stage + shelves + news + library heading.
     pub(super) fn first_row(&self) -> usize {
-        self.shelves + 2
+        self.shelves + 2 + usize::from(self.news)
+    }
+    fn part(&self, index: usize) -> Part {
+        if self.news && index == self.news_place() {
+            return Part::News;
+        }
+        let first_row = self.first_row();
+        if index >= first_row {
+            let row = index - first_row;
+            return if row < self.rows {
+                Part::Row(row)
+            } else {
+                Part::End
+            };
+        }
+        let is_after_news = self.news && index > self.news_place();
+        match index - usize::from(is_after_news) {
+            0 => Part::Stage,
+            shelf if shelf <= self.shelves => Part::Shelf(shelf - 1),
+            _ => Part::Heading,
+        }
     }
     fn item_count(&self) -> usize {
         self.first_row() + self.rows + 1
@@ -106,8 +143,14 @@ impl BohcaApp {
         }
         if prev.shelves == next.shelves && self.home_list.item_count() == prev.item_count() {
             // Only the grid changed: keep the reader's position in the page.
+            let news = next.news_place();
+            let old_news = news..news + usize::from(prev.news);
+            if prev.news != next.news {
+                self.home_list.splice(old_news, usize::from(next.news));
+            }
+            let first_row = next.first_row();
             self.home_list
-                .splice(prev.first_row()..prev.first_row() + prev.rows, next.rows);
+                .splice(first_row..first_row + prev.rows, next.rows);
             self.home_list.remeasure();
         } else {
             self.home_list.reset(next.item_count());
@@ -140,6 +183,7 @@ impl BohcaApp {
         self.last_grid_cols = cols;
         let layout = HomeLayout {
             shelves: self.home.shelves.len(),
+            news: self.home_has_news(),
             rows: self.home.all.len().div_ceil(cols),
             width: avail,
             height: vh,
@@ -158,22 +202,21 @@ impl BohcaApp {
         let rows = list(
             state,
             cx.processor(move |this, index: usize, _window: &mut Window, cx| {
-                let first_row = layout.first_row();
-                if index == 0 {
-                    let stage = this.render_stage(&tokens, left, avail, stage_h, cx);
-                    div()
-                        .when(!tokens.dark, |d| d.pb(px(STAGE_GAP_LIGHT)))
-                        .child(stage)
-                        .into_any_element()
-                } else if index <= layout.shelves {
-                    this.render_shelf(index - 1, &tokens, left, avail, card_w, cx)
-                } else if index + 1 == first_row {
-                    this.render_home_heading(&tokens, left, cx)
-                } else if index < first_row + layout.rows {
-                    let start = (index - first_row) * cols;
-                    this.render_home_row(start, cols, card_w, left, &tokens, cx)
-                } else {
-                    div().h(px(56.0)).into_any_element()
+                match layout.part(index) {
+                    Part::Stage => {
+                        let stage = this.render_stage(&tokens, left, avail, stage_h, cx);
+                        div()
+                            .when(!tokens.dark, |d| d.pb(px(STAGE_GAP_LIGHT)))
+                            .child(stage)
+                            .into_any_element()
+                    }
+                    Part::Shelf(slot) => this.render_shelf(slot, &tokens, left, avail, card_w, cx),
+                    Part::News => this.render_news_shelf(&tokens, left, avail, cx),
+                    Part::Heading => this.render_home_heading(&tokens, left, cx),
+                    Part::Row(row) => {
+                        this.render_home_row(row * cols, cols, card_w, left, &tokens, cx)
+                    }
+                    Part::End => div().h(px(56.0)).into_any_element(),
                 }
             }),
         )
@@ -706,13 +749,26 @@ mod tests {
 
     #[test]
     fn home_list_indices_cover_every_section() {
-        let layout = HomeLayout {
-            shelves: 3,
-            rows: 10,
+        let mut layout = HomeLayout {
+            shelves: 2,
+            news: false,
+            rows: 2,
             width: 0.0,
             height: 0.0,
         };
-        assert_eq!(layout.first_row(), 5);
-        assert_eq!(layout.item_count(), 16);
+        let parts = |layout: &HomeLayout| -> Vec<Part> {
+            (0..layout.item_count()).map(|i| layout.part(i)).collect()
+        };
+        let rows = [Part::Heading, Part::Row(0), Part::Row(1), Part::End];
+        let start = [Part::Stage, Part::Shelf(0), Part::Shelf(1)];
+        assert_eq!(parts(&layout), [&start[..], &rows].concat());
+        layout.news = true;
+        let start = [Part::Stage, Part::Shelf(0), Part::News, Part::Shelf(1)];
+        assert_eq!(parts(&layout), [&start[..], &rows].concat());
+        layout.shelves = 0;
+        assert_eq!(
+            parts(&layout),
+            [&[Part::Stage, Part::News][..], &rows].concat()
+        );
     }
 }

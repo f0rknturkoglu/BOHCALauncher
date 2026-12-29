@@ -2201,5 +2201,16 @@
   "emulators.no_room": "There is not enough free space for the emulator",
   "emulators.asked_too_often": "The makers' server wants a pause; try again in an hour",
   "emulators.unknown_answer": "The makers' server gave an unexpected answer",
-  "emulators.core_not_offered": "RetroArch's server does not have the core {core}"
+  "emulators.core_not_offered": "RetroArch's server does not have the core {core}",
+  "news.news": "News",
+  "news.of_your_games": "News of your games",
+  "news.newer": "Newer news",
+  "news.older": "Older news",
+  "news.all": "All news",
+  "news.read_in_the_browser": "Read in the browser",
+  "news.looking": "Looking for news…",
+  "news.none": "There are no news of this game yet.",
+  "news.where_they_come_from": "Written by the makers of the game for its page in Steam.",
+  "news.could_not_look": "The news could not be fetched: {error}",
+  "news.show_on_the_home_page": "Show news of my games on the home page"
 }

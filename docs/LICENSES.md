@@ -36,6 +36,8 @@ this separate provenance in its bundled asset notices.
 emulators are handed out. BOHCA contains no emulator: each is downloaded from its makers when the
 person asks for it and stays under its own licence.
 
+`roxmltree` 0.21 (MIT or Apache-2.0) reads the feeds of news. GPUI already uses it.
+
 ## Changed GPUI crates
 
 `vendor/` holds two GPUI 0.3.0 crates by Zed Industries, Inc. with small changes, under

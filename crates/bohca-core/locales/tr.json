@@ -2166,5 +2166,16 @@
   "emulators.no_room": "Emülatör için yeterli boş alan yok",
   "emulators.asked_too_often": "Yapımcının sunucusu ara istiyor; bir saat sonra yeniden dene",
   "emulators.unknown_answer": "Yapımcının sunucusu beklenmeyen bir yanıt verdi",
-  "emulators.core_not_offered": "RetroArch'ın sunucusunda {core} çekirdeği yok"
+  "emulators.core_not_offered": "RetroArch'ın sunucusunda {core} çekirdeği yok",
+  "news.news": "Haberler",
+  "news.of_your_games": "Oyunlarından haberler",
+  "news.newer": "Daha yeni haberler",
+  "news.older": "Daha eski haberler",
+  "news.all": "Tüm haberler",
+  "news.read_in_the_browser": "Tarayıcıda oku",
+  "news.looking": "Haberlere bakılıyor…",
+  "news.none": "Bu oyunun henüz haberi yok.",
+  "news.where_they_come_from": "Oyunun yapımcıları bunları Steam sayfaları için yazıyor.",
+  "news.could_not_look": "Haberler getirilemedi: {error}",
+  "news.show_on_the_home_page": "Ana sayfada oyunlarımın haberlerini göster"
 }

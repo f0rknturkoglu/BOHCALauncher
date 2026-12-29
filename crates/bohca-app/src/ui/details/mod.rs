@@ -14,6 +14,7 @@ use crate::{
         assets::Icon,
         components::{btn_icon, btn_primary, btn_standard, icon_svg, surface_card},
         home::top_scrim,
+        news::news_of,
         state::Surface,
         theme::{
             GUTTER, RADIUS_CARD, RADIUS_CONTROL, RADIUS_SURFACE, SPACE_2, SPACE_3, TEXT_BASE,
@@ -156,6 +157,13 @@ impl BohcaApp {
         } else {
             game_state_line(game).into()
         }
+    }
+
+    /// Scrolls to where the content of a tab begins, below the bar that stays on top.
+    pub(super) fn scroll_to_tab(&self, window: &Window) {
+        let hero = hero::header_height(window.viewport_size().height.into());
+        self.details_scroll_handle
+            .set_offset(gpui::point(px(0.0), px(-(hero + 60.0))));
     }
 
     pub(super) fn detail_asset(
@@ -459,6 +467,10 @@ impl BohcaApp {
             DetailTab::Gallery => {
                 div().child(self.render_captures_card(&game, theme, content_w, cx))
             }
+            DetailTab::News => match news_of(&game, media.as_ref()) {
+                Some(app) => div().child(self.render_news_tab(&game, app, content_w, theme, cx)),
+                None => div(),
+            },
             DetailTab::Achievements => {
                 div().child(self.render_achievements_card(&game, theme, content_w, cx))
             }

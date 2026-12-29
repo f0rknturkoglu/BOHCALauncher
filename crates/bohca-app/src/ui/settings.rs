@@ -1452,6 +1452,19 @@ impl BohcaApp {
                 cx.notify();
             })),
         )
+        .child(
+            checkbox(
+                "set-news",
+                theme,
+                t!("news.show_on_the_home_page"),
+                self.settings.news,
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.settings.news = !this.settings.news;
+                this.send(Command::Settings(this.settings.clone()));
+                cx.notify();
+            })),
+        )
         .when(self.settings.jobs_paused, |d| {
             d.child(
                 div()

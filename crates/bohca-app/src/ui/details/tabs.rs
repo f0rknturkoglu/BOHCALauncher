@@ -9,6 +9,7 @@ use crate::{
         components::{
             btn_compact, btn_danger, btn_icon, btn_standard, icon_svg, provider_mark, section_title,
         },
+        news::news_of,
         state::{format_relative_time, record_status},
         theme::{
             RADIUS_MD, RADIUS_SM, SPACE_1, SPACE_2, SPACE_3, SPACE_4, TEXT_BASE, TEXT_LG, TEXT_SM,
@@ -36,12 +37,14 @@ pub(in crate::ui) enum DetailTab {
     Saves,
     Achievements,
     Gallery,
+    News,
 }
 
 impl DetailTab {
     /// Each tab with the name of its text.
-    const ALL: [(Self, &'static str, Icon); 6] = [
+    const ALL: [(Self, &'static str, Icon); 7] = [
         (Self::Overview, "tabs.overview", Icon::Grid),
+        (Self::News, "news.news", Icon::News),
         (
             Self::Achievements,
             "achievements.achievements",
@@ -66,6 +69,7 @@ pub(super) fn has_tab(
             .is_some_and(|m| m.pc_min_requirements.is_some() || m.pc_rec_requirements.is_some()),
         DetailTab::Achievements => game.achievements.is_some(),
         DetailTab::Gallery => captures > 0,
+        DetailTab::News => news_of(game, media).is_some(),
         DetailTab::Overview | DetailTab::Launch | DetailTab::Saves => true,
     }
 }

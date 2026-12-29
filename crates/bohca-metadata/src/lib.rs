@@ -18,6 +18,7 @@ mod consoles;
 pub mod emulators;
 pub mod fetch;
 pub mod hltb;
+pub mod news;
 pub mod save_locations;
 mod storefront;
 pub mod updates;
@@ -548,6 +549,11 @@ pub fn asset_url(input: &str) -> Result<Url> {
                     | "images-4.gog-statics.com"
                     | "i.ytimg.com"
                     | "shared.steamstatic.com"
+                    // Pictures in news.
+                    | "clan.fastly.steamstatic.com"
+                    | "clan.akamai.steamstatic.com"
+                    | "clan.cloudflare.steamstatic.com"
+                    | "clan.steamstatic.com"
                     | "steamcdn-a.akamaihd.net"
                     | "images.gog.com"
                     // Pictures of achievements.

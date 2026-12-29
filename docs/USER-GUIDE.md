@@ -192,6 +192,7 @@ Uninstalled games never show a fake Play button; they offer to install or open t
 store instead. The tabs below are:
 
 - **Overview:** trailers and screenshots, the description, installation details and facts.
+- **News:** what the makers of the game wrote lately. See [News of your games](#news-of-your-games).
 - **Achievements:** shown when BOHCA found any. See [Achievements](#achievements).
 - **Gallery:** your screenshots and clips of the game, when there are any.
 - **Install & launch:** each store copy with its status, and the launch profiles.
@@ -572,6 +573,19 @@ window is closed** turns this off, so that closing the window quits BOHCA.
 **Start with Windows, hidden beside the clock** is off at first. It applies to your
 Windows account and to this copy of BOHCA; after moving the program, turn it on again.
 Turning BOHCA off in Task Manager's startup list works too.
+
+## News of your games
+
+The home page shows the newest news of twelve games: those you played last, then others that are
+installed. Select one to read it in BOHCA. The **News** tab of a game has its last ten, and
+**Read in the browser** opens the page in Steam, which also has the videos.
+
+The news come from the public pages of Steam's shop, in the language of BOHCA when the makers
+translated them. You need no account. A copy from another store has news too when Steam sells the
+game; on the home page only Steam copies are counted. What was read once stays readable offline.
+
+BOHCA asks for the home page at most every six hours. Turn it off under **Settings → General →
+Automatic library care → Show news of my games on the home page**.
 
 ## Automatic metadata and manual corrections
 

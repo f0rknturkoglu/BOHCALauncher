@@ -109,6 +109,8 @@ const EMBEDDED: &[(&str, &[u8])] = embedded![
     "icons/magnifying-glass.svg",
     "icons/moon-bold.svg",
     "icons/moon.svg",
+    "icons/news-bold.svg",
+    "icons/news.svg",
     "icons/pad-circle.svg",
     "icons/pad-cross.svg",
     "icons/pad-square.svg",
@@ -267,6 +269,7 @@ icons! {
     More => "dots-three", "dots-three-bold";
     Goal => "flag-checkered", "flag-checkered-bold";
     Requirements => "cpu", "cpu-bold";
+    News => "news", "news-bold";
     Trophy => "trophy", "trophy-bold";
     Lock => "lock-simple", "lock-simple-bold";
     Picture => "image", "image-bold";
