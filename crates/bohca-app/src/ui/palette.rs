@@ -479,13 +479,15 @@ impl BohcaApp {
             );
         }
 
-        for (surface, label) in Surface::nav_items() {
+        let hidden = [(Surface::Storage, "storage.storage")];
+        for (surface, label) in Surface::nav_items().into_iter().chain(hidden) {
             let also = match surface {
                 Surface::Home => say("palette.home_start"),
                 Surface::Library => say("palette.all_games"),
                 Surface::Achievements => say("palette.trophies_unlocked"),
                 Surface::Gallery => say("palette.your_screenshots"),
                 Surface::Downloads => say("palette.installs_queue"),
+                Surface::Storage => say("palette.disk_space"),
                 Surface::Stats => say("palette.statistics_playtime_hours"),
                 Surface::Sources => say("palette.stores_accounts_steam_epic_gog_xbox"),
                 Surface::Health => say("palette.problems_storage_repair"),

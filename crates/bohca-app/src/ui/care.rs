@@ -189,6 +189,10 @@ impl BohcaApp {
         self.open_care(game, what, cx);
     }
 
+    pub(super) fn ask_to_uninstall(&mut self, game: Placed, cx: &mut Context<Self>) {
+        self.open_care(game, What::Uninstall { everything: false }, cx);
+    }
+
     /// Update, repair, move and uninstall, or what is being done right now.
     pub(super) fn care_buttons(
         &self,
@@ -274,8 +278,7 @@ impl BohcaApp {
                 false,
             )
             .on_click(cx.listener(move |this, _, _, cx| {
-                let what = What::Uninstall { everything: false };
-                this.open_care(to_uninstall.clone(), what, cx);
+                this.ask_to_uninstall(to_uninstall.clone(), cx);
             })),
         )
     }

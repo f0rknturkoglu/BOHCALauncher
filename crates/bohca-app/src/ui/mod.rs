@@ -30,6 +30,7 @@ mod smart;
 mod sources;
 pub mod state;
 mod stats;
+mod storage;
 mod suggest;
 pub mod theme;
 mod updates;
@@ -74,7 +75,7 @@ use gpui::{
     App, Context, Entity, FocusHandle, Focusable, KeyBinding, ListAlignment, ListState,
     MouseButton, MouseDownEvent, MouseMoveEvent, NavigationDirection, Pixels, Point, Render,
     ScrollHandle, ScrollStrategy, Task, UniformListScrollHandle, Window, WindowAppearance, actions,
-    div, prelude::*, px,
+    div, linear_color_stop, linear_gradient, prelude::*, px,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -335,6 +336,7 @@ pub struct BohcaApp {
     care: care::Care,
     care_dialog: Option<care::CareDialog>,
     downloads: downloads::Downloads,
+    storage: storage::Storage,
     hltb_query_input: Entity<TextInput>,
     matches: Option<MatchesModalState>,
     artwork: Option<ArtworkModalState>,
@@ -901,6 +903,7 @@ impl BohcaApp {
             care: care::Care::default(),
             care_dialog: None,
             downloads: downloads::Downloads::default(),
+            storage: storage::Storage::default(),
             hltb_query_input,
             matches: None,
             artwork: None,
@@ -1021,6 +1024,7 @@ impl BohcaApp {
                 command,
                 Command::Launch { .. }
                     | Command::InstallGame { .. }
+                    | Command::UninstallGame { .. }
                     | Command::OpenStore(_)
                     | Command::OpenDesktopLibrary
                     | Command::StartWithWindows(_)
@@ -1399,7 +1403,8 @@ impl BohcaApp {
                     from @ (Surface::Home
                     | Surface::Achievements
                     | Surface::Gallery
-                    | Surface::Downloads) => from,
+                    | Surface::Downloads
+                    | Surface::Storage) => from,
                     _ => Surface::Library,
                 };
             }
@@ -1616,6 +1621,9 @@ impl BohcaApp {
                     self.refilter();
                     self.refresh_home();
                     self.refresh_palette();
+                    if self.surface == Surface::Storage {
+                        self.look_at_storage(false, cx);
+                    }
                     if initial {
                         tracing::info!(
                             games = self.data.games.len(),
@@ -2093,11 +2101,7 @@ impl BohcaApp {
             .map(|(surface, _)| surface)
             .chain([Surface::Settings])
             .collect();
-        let current = if self.surface == Surface::GameDetails {
-            self.details_return
-        } else {
-            self.surface
-        };
+        let current = self.rail_entry();
         let index = order.iter().position(|s| *s == current).unwrap_or(0);
         let step = if forward { 1 } else { order.len() - 1 };
         self.gamepad_focus_index = None;
@@ -2171,6 +2175,7 @@ impl BohcaApp {
             Surface::Achievements => Icon::Trophy,
             Surface::Gallery => Icon::Picture,
             Surface::Downloads => Icon::Download,
+            Surface::Storage => Icon::Storage,
             Surface::Stats => Icon::Stats,
             Surface::Sources => Icon::Connections,
             Surface::Health => Icon::Health,
@@ -2287,6 +2292,7 @@ impl Render for BohcaApp {
             Surface::Achievements => self.render_achievement_hub(&theme, window, cx),
             Surface::Gallery => self.render_gallery(&theme, window, cx),
             Surface::Downloads => self.render_downloads(&theme, cx),
+            Surface::Storage => self.render_storage(&theme, window, cx),
             Surface::Stats => self.render_stats(&theme, window, cx).into_any_element(),
             Surface::Sources => self.render_sources(&theme, window, cx).into_any_element(),
             Surface::Health => self.render_health(&theme, cx).into_any_element(),
@@ -2297,6 +2303,7 @@ impl Render for BohcaApp {
             Surface::Achievements
             | Surface::Gallery
             | Surface::Downloads
+            | Surface::Storage
             | Surface::Stats
             | Surface::Sources
             | Surface::Health
@@ -2331,6 +2338,21 @@ impl Render for BohcaApp {
                         .h(px(TITLEBAR_HEIGHT))
                         .bg(side),
                 )
+        });
+        // Elsewhere the page fades out below the title bar when it is scrolled.
+        let veil = (!self.is_immersive() && self.surface != Surface::Library).then(|| {
+            let page = shell_theme.panel_fill;
+            div()
+                .absolute()
+                .left(px(self.rail_width()))
+                .right_0()
+                .top_0()
+                .h(px(TITLEBAR_HEIGHT + 8.0))
+                .bg(linear_gradient(
+                    180.0,
+                    linear_color_stop(page, 0.72),
+                    linear_color_stop(page.opacity(0.0), 1.0),
+                ))
         });
         let dock_el = self.render_activity_dock(&shell_theme, cx);
         if self.surface != Surface::GameDetails && self.inline_video.is_some() {
@@ -2492,6 +2514,7 @@ impl Render for BohcaApp {
             .children(backdrop_el)
             .child(div().absolute().inset_0().child(main_el))
             .children(frame)
+            .children(veil)
             .child(rail_el)
             .child(titlebar_el)
             .children(dock_el)

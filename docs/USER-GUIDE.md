@@ -458,6 +458,32 @@ a link stays in the old place and leads to the new one. Leave it there: the game
 uninstaller need it. Uninstall a moved game in BOHCA, not in the Windows settings, which may
 leave its files behind. The old drive has to be formatted with NTFS, as Windows does by default.
 
+## See what takes the room
+
+**Downloads → Storage** shows every drive, how much of it your games take and what is still
+free. Click a drive to see only its games. Ctrl+K and "storage" lead there too.
+
+The map below gives each installed game an area as large as its share. Click one to open its
+page; very small games share one area. The list under the map has every game with its size, its
+folder and when you last played it. Sort it by size, or put the games first that you have not
+played for longest.
+
+**Uninstall** depends on who installed the game:
+
+- Games that BOHCA installed are uninstalled by BOHCA, which asks first.
+- For Steam games, Steam opens and asks.
+- For games from GOG Galaxy, Ubisoft Connect, EA, Rockstar, Battle.net, Amazon and Xbox,
+  Windows' list of installed apps opens. Choose the game there.
+- Epic Games, the itch app and games you added yourself have no such button. Uninstall those in
+  their own launcher or by hand.
+
+BOHCA only reads the folders to add up their files. The sizes are those of the files, so a
+folder that Windows compresses takes less than shown. A Steam game includes its workshop items,
+its shaders and an update that is not finished. The sizes are kept until BOHCA closes and
+measured again when you come back after ten minutes; **Measure again** does it at once. For a
+game you added yourself, the folder of its program is counted, unless it is a shared one such as
+Downloads.
+
 ## Tray and starting with Windows
 
 Closing the window leaves BOHCA running beside the clock. Click its icon to open it, or

@@ -222,6 +222,11 @@ pub enum Command {
         source: Source,
         source_id: String,
     },
+    /// Hands over to the program that installed it.
+    UninstallGame {
+        source: Source,
+        source_id: String,
+    },
     /// Asks the store what can be installed. With `take`, the usual choice is made at once.
     Offer {
         game: String,
@@ -1226,6 +1231,7 @@ async fn run(
                                     let game=games.iter().find(|g|g.records.iter().any(|r|r.source==source&&r.source_id==source_id));
                                     platform::open_install_target(source,&source_id,game.map_or(&[],|g|&g.records))?;
                                 },
+                                Command::UninstallGame{source,source_id}=>platform::open_uninstall_target(source,&source_id)?,
                                 Command::Offer{game,source,source_id,take}=>{let then=if take {Then::Take} else {Then::Show};downloads.ask(game,source,source_id,then,&mut tasks);return Ok(false);},
                                 Command::Download(order)=>{
                                     let title=find_game(&db,&order.game)?.title;

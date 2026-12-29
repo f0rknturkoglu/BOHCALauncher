@@ -26,6 +26,8 @@ pub enum Surface {
     Achievements,
     Gallery,
     Downloads,
+    /// The other side of the page of downloads.
+    Storage,
     Settings,
 }
 

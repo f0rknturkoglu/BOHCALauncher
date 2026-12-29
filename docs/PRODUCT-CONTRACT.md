@@ -15,6 +15,7 @@ download and install games the connected account owns, from the store's own serv
   of store launchers. Temporary download addresses are neither stored nor logged.
 - BOHCA updates, repairs, moves and uninstalls only games it installed itself. It asks before
   uninstalling, and files that did not come with a game stay unless the person chooses otherwise.
+  Games of others are only measured; uninstalling them is handed over to Steam or Windows.
 - No torrents, no files from anywhere but the store. Each further store is a decision of its own.
 
 Source catalog IDs, installations, launch profiles and canonical games are separate.

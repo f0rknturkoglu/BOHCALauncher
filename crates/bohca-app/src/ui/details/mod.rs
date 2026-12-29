@@ -599,6 +599,7 @@ impl BohcaApp {
                         Surface::Achievements => t!("achievements.achievements"),
                         Surface::Gallery => t!("gallery.gallery"),
                         Surface::Downloads => t!("downloads.downloads"),
+                        Surface::Storage => t!("storage.storage"),
                         _ => t!("common.library"),
                     }),
             )

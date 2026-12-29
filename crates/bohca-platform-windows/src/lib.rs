@@ -4,6 +4,7 @@ use bohca_core::t;
 use bohca_core::{CatalogRecord, LaunchTarget};
 mod language;
 mod launch_state;
+pub mod storage;
 mod storage_context;
 pub use launch_state::{cached_launch_availability, clear_launch_cache, launch_availability};
 use std::{
@@ -273,6 +274,28 @@ pub fn open_install_target(
         bohca_core::Source::Manual => {
             anyhow::bail!(t!("windows.manual_games_cannot_be_installed_via"))
         }
+    }
+}
+
+/// Opens what uninstalls a game: Steam asks by itself, others are in Windows' list of apps.
+pub fn open_uninstall_target(source: bohca_core::Source, source_id: &str) -> Result<()> {
+    use bohca_core::Source;
+    match source {
+        Source::Steam => {
+            let app_id: u32 = source_id.parse()?;
+            launch_uri(&format!("steam://uninstall/{app_id}"))
+        }
+        Source::Gog
+        | Source::Ubisoft
+        | Source::Ea
+        | Source::Rockstar
+        | Source::BattleNet
+        | Source::Amazon
+        | Source::Xbox => launch_uri("ms-settings:appsfeatures"),
+        Source::Epic | Source::Itch | Source::Manual => anyhow::bail!(t!(
+            "windows.cannot_be_uninstalled_from_here",
+            store = source.name()
+        )),
     }
 }
 

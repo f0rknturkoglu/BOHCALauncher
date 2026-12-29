@@ -8,4 +8,4 @@ Phosphor Icons 2.1.1, unchanged SVGs from the npm package `@phosphor-icons/core`
 controls are BOHCA's own. `trophy*`, `lock-simple*`, `image*` and
 `download-simple-fill` follow the same icons but
 were drawn again by hand, so they may differ from the originals in small details. `pad-*`,
-`speaker*`, `moon*`, `power*` and `television*` are BOHCA's own, drawn to match.
+`speaker*`, `moon*`, `power*`, `television*` and `hard-drives*` are BOHCA's own, drawn to match.

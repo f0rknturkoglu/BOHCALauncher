@@ -50,7 +50,22 @@ impl BohcaApp {
         }
         self.surface = target;
         self.sort_menu_open = false;
+        if target == Surface::Storage {
+            self.look_at_storage(false, cx);
+        }
         cx.notify();
+    }
+
+    /// The entry in the rail that the page belongs to.
+    pub(super) fn rail_entry(&self) -> Surface {
+        let page = match self.surface {
+            Surface::GameDetails => self.details_return,
+            page => page,
+        };
+        match page {
+            Surface::Storage => Surface::Downloads,
+            page => page,
+        }
     }
 
     fn rail_item(
@@ -61,8 +76,7 @@ impl BohcaApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let open = !self.settings.sidebar_collapsed;
-        let selected = self.surface == target
-            || (self.surface == Surface::GameDetails && self.details_return == target);
+        let selected = self.rail_entry() == target;
         let hover_bg = theme.glass;
         let fg = if selected {
             theme.accent_text

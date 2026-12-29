@@ -10,8 +10,8 @@ use super::{
     reach::Reach,
     state::Surface,
     theme::{
-        SPACE_2, SPACE_3, SPACE_4, SPACE_5, TEXT_BASE, TEXT_LG, TEXT_MD, TEXT_SM, TITLEBAR_HEIGHT,
-        ThemeTokens,
+        GUTTER, SPACE_2, SPACE_3, SPACE_4, SPACE_5, TEXT_BASE, TEXT_LG, TEXT_MD, TEXT_SM,
+        TITLEBAR_HEIGHT, ThemeTokens,
     },
 };
 use crate::worker::{
@@ -28,8 +28,6 @@ use gpui::{
     AnyElement, Context, Div, FontWeight, MouseButton, SharedString, Stateful, div, prelude::*, px,
 };
 use std::path::PathBuf;
-
-const GUTTER: f32 = 40.0;
 
 #[derive(Default)]
 pub(super) struct Downloads {
@@ -697,10 +695,13 @@ impl BohcaApp {
                     .px(px(GUTTER))
                     .pb(px(64.0))
                     .gap(SPACE_5)
-                    .child(
-                        page_header(theme, t!("downloads.downloads"), t!("downloads.explained"))
-                            .child(folder),
-                    )
+                    .child(page_header(
+                        theme,
+                        t!("downloads.downloads"),
+                        t!("downloads.explained"),
+                    ))
+                    .child(self.downloads_or_storage(theme, cx))
+                    .child(folder.w_full().max_w(px(980.0)))
                     .child(body),
             )
             .into_any_element()

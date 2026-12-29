@@ -83,6 +83,8 @@ const EMBEDDED: &[(&str, &[u8])] = embedded![
     "icons/gear-six-bold.svg",
     "icons/gear-six-fill.svg",
     "icons/gear-six.svg",
+    "icons/hard-drives-bold.svg",
+    "icons/hard-drives.svg",
     "icons/heart-bold.svg",
     "icons/heart-fill.svg",
     "icons/heart.svg",
@@ -258,6 +260,7 @@ icons! {
     StarFilled => "star-fill", "star-fill";
     Save => "floppy-disk", "floppy-disk-bold";
     Folder => "folder", "folder-bold";
+    Storage => "hard-drives", "hard-drives-bold";
     More => "dots-three", "dots-three-bold";
     Goal => "flag-checkered", "flag-checkered-bold";
     Requirements => "cpu", "cpu-bold";

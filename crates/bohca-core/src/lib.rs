@@ -20,6 +20,7 @@ pub mod listing;
 pub mod playnite;
 pub mod saves;
 pub mod search;
+pub mod storage;
 pub mod suggest;
 
 pub fn now() -> i64 {
