@@ -11,6 +11,30 @@ param(
     [string]$SigningKey=(Join-Path $HOME '.bohca-signing\update.key')
 )
 $ErrorActionPreference='Stop'
+# The DLLs that a program loads, from its import tables. Names that only occur as text in it,
+# such as those BOHCA looks for when it checks an emulator, do not count.
+function Get-ImportedDlls([string]$Path){
+    $stream=[IO.File]::OpenRead($Path)
+    try {
+        $pe=[Reflection.PortableExecutable.PEReader]::new($stream)
+        # Size of an entry, and where in it the address of the name is: normal, then delayed.
+        foreach($table in @($pe.PEHeaders.PEHeader.ImportTableDirectory,20,12),@($pe.PEHeaders.PEHeader.DelayImportTableDirectory,32,4)){
+            $directory,$size,$nameAt=$table
+            if($directory.Size -eq 0){continue}
+            $entries=$pe.GetSectionData($directory.RelativeVirtualAddress).GetReader()
+            while($entries.RemainingBytes -ge $size){
+                $entry=$entries.ReadBytes($size)
+                $address=[BitConverter]::ToInt32($entry,$nameAt)
+                if($address -eq 0){break}
+                $name=$pe.GetSectionData($address).GetReader()
+                $text=[Text.StringBuilder]::new()
+                while($name.RemainingBytes -and ($byte=$name.ReadByte())){[void]$text.Append([char]$byte)}
+                $text.ToString()
+            }
+        }
+    } finally {$stream.Dispose()}
+}
+
 $repo=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 Push-Location $repo
 try {
@@ -34,7 +58,9 @@ try {
     if(!(Test-Path -LiteralPath $exe)){throw 'Build bohca.exe first'}
     if((Get-Item -LiteralPath $exe).VersionInfo.ProductVersion -ne $version){throw 'Release executable version differs from the workspace; rebuild before packaging'}
     # RUSTFLAGS in the environment would silently replace .cargo\config.toml.
-    if([Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes($exe)) -match '(?i)(vcruntime|msvcp)140[^\0]*\.dll'){
+    $dlls=@(Get-ImportedDlls $exe)
+    if(!$dlls){throw 'Could not read which DLLs bohca.exe loads'}
+    if($dlls -match '^(vcruntime|msvcp)140'){
         throw 'bohca.exe needs the Visual C++ runtime, which a fresh Windows lacks. Build without RUSTFLAGS set.'
     }
 
