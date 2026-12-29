@@ -30,6 +30,31 @@ pub(super) fn key_id(slot: &str) -> &str {
     }
 }
 
+/// How an account is doing, and the colour for it.
+pub(super) fn account_state(
+    theme: &ThemeTokens,
+    state: bohca_core::AccountState,
+) -> (&'static str, gpui::Hsla) {
+    use bohca_core::AccountState;
+    let colour = match state {
+        AccountState::Connected => theme.status_active,
+        AccountState::Expired => theme.status_expired,
+        _ => theme.text_muted,
+    };
+    let label = match state {
+        AccountState::NotConnected => t!("sources.not_connected"),
+        AccountState::Connecting => t!("sources.connecting"),
+        AccountState::Connected => t!("common.connected"),
+        AccountState::Refreshing => t!("sources.refreshing"),
+        AccountState::Expired => t!("sources.expired"),
+        AccountState::NeedsUserAction => t!("sources.needs_action"),
+        AccountState::TemporarilyUnavailable => t!("sources.temporarily_unavailable"),
+        AccountState::AuthenticatedLimited => t!("sources.limited"),
+        AccountState::Unsupported => t!("sources.unsupported"),
+    };
+    (label, colour)
+}
+
 /// What is connected with a key instead of a sign-in.
 fn has_key(id: &str) -> bool {
     matches!(
@@ -332,24 +357,7 @@ impl BohcaApp {
         let mut block = div().flex().flex_col().w_full().gap(SPACE_2);
 
         if let Some(account) = self.data.accounts.iter().find(|a| a.source == source) {
-            let status_color = match account.state {
-                bohca_core::AccountState::Connected => theme.status_active,
-                bohca_core::AccountState::Expired => theme.status_expired,
-                _ => theme.text_muted,
-            };
-            let state_label = match account.state {
-                bohca_core::AccountState::NotConnected => t!("sources.not_connected"),
-                bohca_core::AccountState::Connecting => t!("sources.connecting"),
-                bohca_core::AccountState::Connected => t!("common.connected"),
-                bohca_core::AccountState::Refreshing => t!("sources.refreshing"),
-                bohca_core::AccountState::Expired => t!("sources.expired"),
-                bohca_core::AccountState::NeedsUserAction => t!("sources.needs_action"),
-                bohca_core::AccountState::TemporarilyUnavailable => {
-                    t!("sources.temporarily_unavailable")
-                }
-                bohca_core::AccountState::AuthenticatedLimited => t!("sources.limited"),
-                bohca_core::AccountState::Unsupported => t!("sources.unsupported"),
-            };
+            let (state_label, status_color) = account_state(theme, account.state);
             block = block.child(
                 div()
                     .flex()

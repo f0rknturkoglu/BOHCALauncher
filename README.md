@@ -2,45 +2,29 @@
 
 **All your games. One bundle.**
 
-A native Windows game library for installed games and connected Steam, Epic,
-GOG, Amazon and Microsoft Store accounts. Xbox permanent licenses and supported
-PC Game Pass / Ultimate access remain separate. Built with **Rust 2024,
-GPUI and SQLite**, with an offline-first library and optional metadata.
+A game library for Windows. It brings the games of Steam, Epic, GOG, Xbox, Amazon, Ubisoft, EA,
+Battle.net, Rockstar and itch.io together, and your console games too. Native, written in Rust with
+GPUI: no browser inside the main window, no account, no telemetry, no ads. Your library is a file
+on your PC and opens without a connection.
 
-The 0.6.3 development build adds automatic metadata and HowLongToBeat downloads,
-adaptive connection health checks and a more consistent native interface.
-Missing fields are filled in small batches while user edits and real artwork
-are preserved. See the [0.6.3 release notes](docs/RELEASE-0.6.3.md) for details;
-no binary release or version tag is implied. See the
-[2026-10-17 development update](docs/UPDATE-2026-10-17.md) for the preceding account baseline.
+> **Version 0.6.3, in development.** Everything below is built, but there is no public download
+> yet, and some of it has not been tried with real accounts. [ROADMAP.md](ROADMAP.md) says exactly
+> what, what comes next and how to work on it.
 
-> **0.6.3 · Engineering alpha**
-> The launcher runs and the workflows below are implemented. This is an early,
-> unsigned build; v1.0 acceptance is still in progress. See the
-> [implementation status](docs/IMPLEMENTATION-STATUS.md) for delivery details.
+[What it does](#what-it-does) · [Stores](#stores) · [Build it yourself](#build-it-yourself) ·
+[Guide](#guide) · [Privacy](#privacy) · [Licences](#licences)
 
-[Getting started](#getting-started) · [Store support](#store-support) ·
-[Development](#development) · [Roadmap](#roadmap) · [Documentation](#documentation)
+## What it does
 
-## What you can do
-
-- **Build one collection:** add EXEs, discover Steam/Epic/GOG installations,
-  select installed Windows applications, and sync Steam-owned games.
-- **Connect your accounts:** use **Settings → Setup** for native Steam identity,
-  Epic/GOG/Amazon libraries and Microsoft Store licenses. PC Game Pass / Ultimate
-  access is time-bounded and never counted as permanent ownership. Existing
-  Epic/GOG JSON exports remain an advanced fallback.
-- **Set up step by step:** configure only the accounts and API keys you use;
-  setup progress survives restart, with Back, Skip and a step picker.
-- **Find and launch games:** press Ctrl+K and type to start any game or reach any
-  page or action, search titles and tags, switch between virtualized
-  grid/list views, filter by service/install state/tag/personal score, manage tags,
-  use favorites and saved views, and choose a launch profile.
+- **Be welcomed:** seven steps at the first start for language, look, games on this PC,
+  accounts, API keys and preferences. Leave out what you do not need, and go on later.
+- **Find and start games:** press Ctrl+K and type to start any game or reach any page or
+  action. Covers or a list, filters, tags, favorites and collections that fill themselves.
 - **Decide what to play next:** mark games as Playing, Backlog, Completed or Dropped, add
   notes, change many games at once with undo, or let BOHCA suggest one that fits your time.
 - **See what you achieved:** achievements from Steam, GOG, Epic Games, Xbox, EA, Ubisoft
-  Connect and, for console games, RetroAchievements in one place, with the rarest and the nearly complete games. A calendar
-  shows every day you played, and your year becomes a picture you can share.
+  Connect and, for console games, RetroAchievements in one place, with the
+  rarest and the nearly complete games. A calendar shows every day you played, and your year becomes a picture you can share.
 - **Stay up to date:** news and patch notes of the games you play, to be read in BOHCA.
 - **Keep your PCs the same:** library, playtime and saves go through a folder you choose, such as
   one in your cloud drive, encrypted with your password. No account, no server.
@@ -60,106 +44,38 @@ no binary release or version tag is implied. See the
   contrast, less motion and names for screen readers.
 - **Use it in English or Turkish:** BOHCA follows the language of Windows, or the one you
   choose in **Settings → General**, and changes at once.
-- **Keep control of identity:** review source copies, explicitly merge or split
-  records, repair launch targets, and hide games without deleting their files.
-  Review indexed cross-store suggestions with evidence, conflicts and persistent rejections.
-- **Complete missing artwork:** automatically fill covers, icons, backgrounds
-  and logos from available providers. The notification bell shows progress and
-  offers manual requests for the current filtered view. Automatic matching uses
-  a sufficiently similar title; Edit game can correct a match or lock a chosen image.
-- **Enrich the details:** missing descriptions and facts are filled from
-  IGDB, Steam and GOG where available. Confirm an IGDB match or edit individual
-  fields when needed; locked values survive later refreshes.
-- **Explore a rich native game page:** hero/cover artwork, an overview, accurate
-  per-copy ownership and installation status, launch profiles, tabs/tags and a
-  favourite control — no web page or browser process.
-- **Track completion times:** automatically download HowLongToBeat community
-  estimates separately from tracked playtime. Review Main Story / Main + Extras /
-  Completionist / All Styles, change a suggested match or enter a manual estimate.
-- **Migrate from Playnite:** preview a Playnite JSON export or library folder,
-  create a recovery backup and apply records transactionally. User edits and
-  locks are preserved and re-imports are idempotent.
-- **Inspect actual synchronization changes:** separate added, updated, unchanged
-  and unavailable records, inspect paged field changes, and review large-removal proposals.
-- **Use offline mode:** pause provider requests while browsing saved games; missing
-  managed thumbnails can regenerate from completed local artwork.
-- **Manage background work:** pause, resume, cancel and retry persistent metadata
-  jobs. Completed artwork survives an application restart.
-- **Wish list and sales:** Steam, GOG and Epic prices side by side, a word when a game gets
-  cheaper, what each shop sells for less now, and what Epic gives away.
-- **See your friends:** who of your Steam friends is online and what they play, with your own
-  Steam key.
-- **Play with mods:** search Thunderstore on the page of a game, keep mods in profiles apart
-  from the game, and share a profile with a code.
-- **Take your library with you:** export/import JSON or create and restore
-  consistent SQLite backups. Artwork files need a separate copy when moving PCs.
-- **Set the UI frame limit:** choose **60, 120, 144 or 240 FPS**. VSync remains
-  enabled and idle windows remain event-driven.
+- **Same game, one entry:** BOHCA suggests which copies belong together and shows why. It never
+  merges by title alone, and you can always split them again.
+- **Know where a value is from:** every title, picture and description has a visible source. What you
+  edit is locked.
+- **Move in easily:** import from Playnite with a preview and a backup.
 
-BOHCA has no telemetry, embedded web server, browser frontend or always-running
-daemon. Opening an existing library does not require an account or a connection.
-When online, automatic library care fills missing metadata and checks saved
-connections in the background. General settings control this behavior; offline
-mode prevents provider requests, and artwork and information can be paused separately.
+## Stores
 
-## Store support
+Finding a game on the PC and knowing that you own it are two things. BOHCA keeps them apart.
 
-Local discovery and account access are separate capabilities. Finding a game on
-disk does not establish account ownership.
+| | Installed games | Games you own | Install without the launcher | Achievements |
+| --- | :-: | :-: | :-: | :-: |
+| Steam | ✅ | with your key | — | ✅ |
+| Epic Games | ✅ both launchers | ✅ | — | ✅ |
+| GOG | ✅ | ✅ | ✅ | ✅ |
+| Xbox / Microsoft Store | you choose the apps | ✅ and PC Game Pass | — | ✅ |
+| Amazon Games | ✅ | ✅ | — | there are none |
+| itch.io | ✅ | ✅ | ✅ | there are none |
+| Ubisoft Connect | ✅ | — | — | ✅ |
+| EA app | ✅ | — | — | ✅ |
+| Battle.net | ✅ | — | — | — |
+| Rockstar Games | ✅ | — | — | — |
+| Console games | your folders | — | — | RetroAchievements |
+| Anything else | any `.exe` | — | — | — |
 
-| Source | Local discovery | Account library | Launching |
-| --- | --- | --- | --- |
-| Manual | User-selected EXE | Not applicable | EXE, arguments and working directory |
-| Steam | Registry, manifests and multiple library folders | Owned games via your Web API key and SteamID64 | Steam protocol |
-| Epic Games | Both Epic launchers, the new one of October 2026 too, with catalog/namespace IDs | Native Rust OAuth, immutable account ID and paginated library; JSON fallback | Epic launcher protocol |
-| GOG | Windows registry, including 32/64-bit views | BOHCA-owned web session, verified user ID, paginated products; JSON fallback | Registered EXE |
-| Xbox / Microsoft Store | Installed applications selected by the user | Native Store license collection; separate PC Game Pass / Ultimate access, partial catalog coverage disclosed | Windows application activation |
-| Amazon Games | Read-only installed-game database | Native sign-in and paginated live library; legacy cache import remains separate | Amazon Games launcher link |
-| Ubisoft Connect | Registry/configuration with verified local executable | Uninstalled account inventory not implemented | Ubisoft protocol or EXE |
-| Battle.net | Local product database/uninstall records with installation evidence | Uninstalled account inventory not implemented | Battle.net protocol or EXE |
-| itch.io | Read-only butler database and validated Windows EXE manifests | Personal API key or configured OAuth Client ID with PKCE | Verified EXE |
+The stores' own programs and copy protection stay in charge. Only Steam's Web API, itch.io's API and
+RetroAchievements are official interfaces for other programs; the rest may change without notice.
 
-Store clients, DRM and license checks still apply. BOHCA counts playtime
-while a program from the game's folder runs, wherever the game was started, as long as
-BOHCA is open or in the tray and knows that folder. Imported Steam playtime is shown separately from BOHCA-tracked time.
+## Build it yourself
 
-## Epic and GOG connections
-
-In **Connections → Epic → Connect Epic Account**, sign in on Epic's official page in
-BOHCA's own window. The authorization response is received automatically: no
-console, copied code, helper executable, Python or second launcher is needed for
-account sync. **Verify & sync saved session** refreshes through Windows Credential
-Manager without opening a browser while authorization remains valid.
-
-In **Connections → GOG → Connect GOG Account**, sign in on the official GOG page.
-A hidden BOHCA view checks the session every five seconds without interrupting login/MFA;
-**Signed in — verify & sync** remains a fallback. BOHCA checks every visible page,
-then the separate hidden-products query, and verifies the account ID again.
-Disconnect cancels active account work and clears only BOHCA's own session.
-
-Native sign-in windows need Microsoft Edge **WebView2 Evergreen Runtime**. The
-native offline library opens without it. BOHCA never imports other browsers' or
-launchers' credentials. Epic refresh tokens stay in Windows Credential Manager;
-access tokens stay in memory. Neither enters SQLite, exports or logs.
-
-Real acceptance on 2026-10-16: **329 Epic observations over four directly validated
-pages** (301 game-classified, 26 DLC, two unclassified), including saved-session
-refresh and before/after immutable ID verification. An online-backup copy retained
-all **1,751 games**, canonical IDs, profiles, edits, metadata, jobs and historical
-helper evidence. GOG returned **190 visible products and zero hidden products over
-three pages**. This scope does not establish every possible DLC/extra entitlement.
-Google redirects have protocol tests; live Google/MFA acceptance remains pending,
-and Apple has no verified route. Epic uses an unofficial shared launcher-compatible
-OAuth client, explicitly authorized for this implementation; provider changes can
-break it. See [connector details](docs/CONNECTORS.md) and [0.4.2 notes](docs/RELEASE-0.4.2.md).
-
-## Getting started
-
-### Build and run on Windows
-
-Use Windows x64, Git, the pinned **Rust 1.99.0 MSVC** toolchain, and Visual Studio
-Build Tools with the C++ build tools and Windows SDK. Windows 10 x64 build 19045
-is the current validation environment.
+You need 64-bit Windows, Git, [rustup](https://rustup.rs) and the Visual Studio Build Tools with
+"Desktop development with C++". rustup fetches the right compiler by itself.
 
 ```powershell
 git clone https://github.com/f0rknturkoglu/BOHCALauncher.git
@@ -167,158 +83,741 @@ Set-Location BOHCALauncher
 cargo run --locked -p bohca-app
 ```
 
-For guided environment setup, inspect the bootstrap script first. Check-only
-mode reports missing tools without installing them:
+`scripts/bootstrap-windows.ps1 -CheckOnly` tells what is missing. For an installer and a portable
+ZIP in `dist/`, with PowerShell 7 and Inno Setup 6:
 
 ```powershell
-.\scripts\bootstrap-windows.ps1 -CheckOnly
-```
-
-Follow [development setup](docs/DEVELOPMENT.md) for installation instructions.
-For reinstalling Windows, use the Turkish [backup and full environment / agent
-recovery guide](FORMAT-SONRASI-KURULUM.md) in the repository root.
-Node and Bun are optional agent-harness tools; they are not application or build
-dependencies.
-
-### Build your library
-
-1. Open **Settings → Setup** and choose your Microsoft Store region.
-2. Connect the services you use, then add optional artwork/information API keys.
-3. Scan local installations or use **Add game** for an EXE. Connections also offers
-   advanced local scans, account sync and historical cache imports.
-4. Missing metadata and completion estimates download automatically. Open the
-   notification bell to review progress, pause downloads or retry missing fields.
-5. Select a game to review ambiguous matches, lock edits or repair launch profiles.
-
-Importing a game never executes it. Failed or partial scans preserve the
-previous collection. See the [user guide](docs/USER-GUIDE.md) for the full flow.
-
-### Optional provider credentials
-
-| Provider | Required credentials | Enables |
-| --- | --- | --- |
-| Steam Web API | Your API key and 17-digit SteamID64 | Owned-library sync and source-reported playtime |
-| SteamGridDB | Your API key | Artwork search, previews and downloads |
-| IGDB | Twitch Client ID and a valid app access token | Game matching and structured metadata |
-
-Amazon cached-library import reads only game entitlements already stored by the
-installed client. It requires the same Windows user, may be stale or contain prior
-account observations, and does not establish current server access. No Amazon
-authentication database or login credentials are imported.
-
-Secrets are stored in the current user's **Windows Credential Manager**. Supply
-your own credentials through Settings; personal API keys and account tokens do not ship with BOHCA. IGDB
-tokens currently require manual replacement when they expire. Steam privacy
-settings can limit account-library access.
-
-The database, artwork cache and logs live under the current user's Windows local
-app-data directory. Settings shows their exact locations. Back up your library
-before experimenting with an alpha build.
-
-## Development
-
-The workspace separates domain rules, persistence, Windows integration, discovery,
-metadata and UI work:
-
-| Crate | Responsibility |
-| --- | --- |
-| `bohca-core` | Domain models, IDs, settings and job contracts |
-| `bohca-database` | SQLite storage, migrations, backups and persistent queues |
-| `bohca-platform-windows` | Registry, credentials, native launch and Windows APIs |
-| `bohca-connectors` | Local store discovery and source snapshots |
-| `bohca-metadata` | Provider clients, artwork validation and cache maintenance |
-| `bohca-app` | Native UI, frame pacing and background workers |
-
-Filesystem, database and network work run outside the UI thread. See
-[architecture](docs/ARCHITECTURE.md) and [AGENTS.md](AGENTS.md) before contributing.
-
-The notification bell now manages missing-field provider fallbacks, native HLTB
-lookup and live connection/key status. Sources offer uniform cards and repair
-shortcuts; list view docks the games beside the open one. The interface is described
-in [Sahne](docs/DESIGN-SAHNE.md). See
-[metadata and connection health](docs/METADATA-AND-CONNECTION-HEALTH.md).
-
-### Checks
-
-```powershell
-cargo fmt --all -- --check
-cargo clippy --locked --workspace --all-targets -- -D warnings
-cargo nextest run --locked --workspace
-cargo deny check licenses sources
-cargo audit
-```
-
-GitHub runs the format, clippy and test checks on every push
-([workflow](.github/workflows/checks.yml)).
-
-The optional live metadata-worker test is ignored by default and requires your
-own provider credentials. See the [0.6.3 release notes](docs/RELEASE-0.6.3.md)
-for validation and acceptance limits. If nextest is unavailable, use
-`cargo test --locked --workspace`.
-
-### Windows packaging
-
-```powershell
-# PowerShell 7 and Inno Setup 6 are required. -PortableOnly makes just the ZIP.
 .\scripts\package-windows.ps1
-.\scripts\test-installer.ps1
 ```
 
-`dist/` then holds a per-user installer, a portable ZIP and `SHA256SUMS.txt`. The second script
-installs, updates and removes BOHCA under a test name in a temporary folder and tries the
-ZIP. The C++ runtime is part of `bohca.exe`. GitHub does the same in the
-[Package](.github/workflows/package.yml) workflow and keeps the files with the run. Neither
-publishes a release.
+Before you change something, read [AGENTS.md](AGENTS.md) and [ROADMAP.md](ROADMAP.md).
 
-## Roadmap
+## Guide
 
-| Area | Current state | Remaining work |
-| --- | --- | --- |
-| Native shell and local library | Implemented | Continued usability and regression testing |
-| Unified sources | Implemented for supported formats | Broader client-format coverage and contextual matching evidence |
-| Metadata and artwork | Partial | Broader artwork-heavy measurements and provider priorities |
-| Game page and completion times | Implemented | Redesigned native page; native HowLongToBeat lookup, cached community estimates and manual entry |
-| Playnite migration | Implemented | JSON file/folder import with preview, backup and idempotent apply |
-| Accounts and migration | Partial | Broader live acceptance, additional subscription tiers |
-| Windows release | Partial | Performance gates, clean-machine installation checks, final security review and signing |
+### Install, update and remove
 
-The frame-limit settings are implemented; actual 120/144/240 FPS presentation
-has not been validated as sustained presentation. The historical 0.4.2 test-window display
-mode was 120 Hz; measured UI frame-start cadence was about 112/s.
-The old strict 150 MB working-set target is no longer a product requirement; a
-working set of roughly 250 MiB is acceptable for ordinary browsing, and the
-priority is responsiveness, smooth scrolling and no unbounded growth. The
-sub-second startup target remains open. Current measurements and their limits are
-recorded in the [0.4.2-alpha performance report](docs/PERFORMANCE-0.4.2-alpha.md).
+**There is no public release yet.** What follows holds for the files that
+[packaging](#build-it-yourself) makes.
 
-See the [full roadmap](docs/ROADMAP.md) and
-[product contract](docs/PRODUCT-CONTRACT.md) for the v1.0 acceptance criteria.
+BOHCA needs Windows 10 version 1809 or newer, 64-bit. Neither way needs administrator
+rights or another download first. Signing in to stores uses Microsoft's WebView2, which is
+part of Windows 11 and of most Windows 10 PCs.
 
-## Documentation
+**Installer** (`BOHCA-<version>-windows-x64-setup.exe`): installs for your Windows account in
+`%LOCALAPPDATA%\Programs\BOHCA`. Run a newer installer to update; it asks a running BOHCA to
+quit first. Remove BOHCA in Windows Settings → Apps. Your library, artwork and backups stay
+in `%LOCALAPPDATA%\BOHCA`; delete that folder yourself if you no longer need it.
 
-| Guide | Contents |
-| --- | --- |
-| [0.5.0 release notes](docs/RELEASE-0.5.0.md) | Game page, completion times, metadata UX and Playnite migration |
-| [0.4.3 patch notes](docs/RELEASE-0.4.3.md) | Amazon entitlement-state correctness closure |
-| [Completion times](docs/COMPLETION-TIMES.md) | Native HowLongToBeat lookup, manual entry and matching rules |
-| [Source roadmap](docs/SOURCES-ROADMAP.md) | Ubisoft/EA/Battle.net/itch.io/Rockstar comparison and ranking |
-| [Development update](docs/UPDATE-2026-10-17.md) | Native accounts, schema 7, UI/setup and verified limits |
-| [Setup & metadata](docs/SETUP-AND-METADATA.md) | Guided integration setup and whole-library downloads |
-| [User guide](docs/USER-GUIDE.md) | Library, launch profiles, metadata, backups and diagnostics |
-| [Implementation status](docs/IMPLEMENTATION-STATUS.md) | Implemented, partial and outstanding work |
-| [Source capabilities](docs/CONNECTORS.md) | Discovery rules and account limitations |
-| [Metadata](docs/METADATA.md) | Providers, field locks, artwork and job recovery |
-| [0.3.1 stability](docs/RELEASE-0.3.1.md) | Separate stability fixes and real-library preservation |
-| [0.4.2 release notes](docs/RELEASE-0.4.2.md) | Native Epic, GOG coverage, real acceptance and schema 6 |
-| [0.4.1 release notes](docs/RELEASE-0.4.1.md) | Historical helper baseline and schema 5 |
-| [0.4 migration notes](docs/RELEASE-0.4.0.md) | Account snapshots, blockers and schema 4 upgrade |
-| [Database](docs/DATABASE.md) | Schema, migrations and recovery |
-| [Development setup](docs/DEVELOPMENT.md) | Windows tools, bootstrap and build workflow |
-| [Agent harness](docs/AGENT-HARNESS.md) | Optional coding-agent setup |
-| [Performance](docs/PERFORMANCE-0.4.2-alpha.md) | Current measurements and unverified targets |
+**Portable ZIP** (`BOHCA-<version>-windows-x64.zip`): unpack it anywhere you may write and run
+`bohca.exe`. Because of the file `portable.txt`, the library is kept in the `data` folder
+beside the program. To update, quit BOHCA and unpack the newer ZIP over the folder. Store
+sign-ins and API keys stay in Windows, so another PC asks for them again. Only one BOHCA runs
+at a time, so quit an installed copy before starting a portable one.
 
-## License
+**New versions:** once a day BOHCA asks the project's GitHub page for the newest version. The
+request carries only the word "BOHCA": no account, library, settings or version. GitHub sees
+your IP address, as with any web page. The answer counts only when it is signed with BOHCA's
+key. When there is a newer version, a button appears in the title bar. **Update now** downloads
+the installer, checks it, closes BOHCA and opens the new version with the same library. Nothing
+is installed until you choose that. A portable copy only leads you to the download page. Turn this
+off in **Settings → General → Updates**; **Check now** still works. Offline mode stops both.
 
-BOHCA source is dual-licensed under [MIT](LICENSE-MIT) or
-[Apache-2.0](LICENSE-APACHE), at your option. Dependencies and fonts retain their
-own terms; see [license and distribution notes](docs/LICENSES.md).
+**Checksums:** compare the result with the line in `SHA256SUMS.txt`:
+
+```powershell
+Get-FileHash .\BOHCA-*-windows-x64-setup.exe -Algorithm SHA256
+```
+
+The files are not signed yet, so Windows SmartScreen may warn about an unknown publisher.
+
+### The first start
+
+BOHCA greets you at the first start. Seven steps fill the whole window, and you can leave out
+any of them, go back or jump to another one:
+
+1. **Welcome:** choose the language.
+2. **Appearance:** theme, colours and size, shown at once.
+3. **Games:** search this PC for installed games of nine stores, choose Windows apps, bring your
+   library over from Playnite or add a game by hand.
+4. **Accounts:** sign in to Steam, Epic, GOG, Xbox and Amazon on their own pages, and choose
+   your Microsoft Store region.
+5. **Keys:** SteamGridDB, IGDB, Steam, itch.io and RetroAchievements, each with a link to where
+   you get it. All are optional.
+6. **Preferences:** what BOHCA may do by itself.
+7. **Ready:** what you have now, and where to go on.
+
+If you close BOHCA in between, it goes on where you left. **Skip setup** ends it for good. You can
+open it again under **Settings → Setup**, and everything in it is also in Settings.
+Signing in to an account does not create API keys.
+
+### Accounts
+
+Every sign-in happens on the store's own page in a window of BOHCA, so BOHCA never sees your
+password. These windows need Microsoft's WebView2, which is part of Windows 11 and of most
+Windows 10 PCs. **Disconnect** clears only what BOHCA keeps; your games stay in the list. No other
+browser or launcher is read or signed out.
+
+- **Steam:** the sign-in tells BOHCA who you are. For all games you own it needs your own Web API
+  key too, and game details that are visible in your Steam privacy settings.
+- **Epic Games:** your whole library. BOHCA signs in the way Epic's own launcher does, which Epic
+  does not officially offer to others, so a change there can break it.
+- **GOG:** all visible and hidden products of your account. Sign-in through Google is untested,
+  through Apple it does not work.
+- **Xbox / Microsoft Store:** set the two-letter region of your account in Setup or
+  **Settings → General**. Games you bought stand under **Xbox owned games**; those of PC Game Pass
+  and Ultimate stand apart and expire after 24 hours without a new sync. If Microsoft does not name
+  some products, the others are imported and the number of missing ones is shown.
+- **Amazon Games:** your whole library. Older sign-ins may need to be done once more. What Amazon's
+  launcher left on this PC can be imported too; it may be out of date and is marked so.
+- **itch.io:** with an API key (**Settings → Metadata & keys**), or in the browser if you registered
+  an OAuth application of your own there.
+
+Saved connections are checked at the start and every 15 minutes; after trouble BOHCA waits longer
+each time. Green **Active** means that the service really answered. A saved key alone is not green.
+The bell tells when you have to sign in again.
+
+If signing in to Epic or GOG does not work, open **Advanced** there and import a list as JSON, from
+`legendary list --json` or `lgogdownloader --list=json`, in UTF-8. It belongs to a name you choose
+and counts as unverified.
+
+### Your collection
+
+- **Connections** looks for installed games of Steam, Epic, GOG, Amazon, Ubisoft Connect,
+  Battle.net, EA, Rockstar and itch.io. Further Steam folders can be entered in Settings, one per
+  line. **Choose installed applications** lists the apps of Windows; pick the games yourself.
+- **Add game** takes any `.exe`. Check the title, folder and options (one per line), then save. This
+  does not start it.
+- Finding a game never starts it, and BOHCA only reads the files of the launchers.
+
+**Ctrl+K** opens a list of every game, page and action. Type part of a name, or its
+first letters ("gta"), choose with the arrow keys and press Enter: an installed game
+starts, and any other game opens its page. Shift+Enter always opens the game page, and
+Esc closes the list. On a game page it also offers actions for that game. Clicking
+"Ctrl K" in the search box does the same.
+
+Search titles/tags in the library with Ctrl+F. Both searches ignore case, accents and
+punctuation, so "halflife" finds Half-Life and "pokemon" finds Pokémon. If nothing fits,
+they look for typing mistakes: "oblibion" finds Oblivion, marked as a similar name. Words
+of up to three letters and numbers have to be right. **View** switches between covers and a list and
+sets the cover size and the order; choose the current order again to reverse it. In the
+list, a click on a column heading sorts by it, and the button at the end of the headings
+chooses the columns. Drag a heading to move its column, or use the arrows in that
+menu. Select library presets, toggle
+favorites, and save current queries/presets as named views in Settings. Click a
+game to show it in a side panel, and choose **Open game page** there for the rest.
+When the window is too narrow for the panel, a click opens the game page. Clicking
+the shown game twice launches its preferred profile. The stack icon beside the tabs
+opens the collections panel.
+
+**Smart collections** in that panel fill themselves. Press **+**, give a name and add
+rules, such as "Time to beat: at most 10 hours" and "Played: Never played". Choose whether a game has
+to fit all rules or any one of them; the dialog shows which games fit while you change
+the rules. Rules can look at the store, tags, genre, installation, favorites, playtime,
+last played, time to beat and your rating. A game without a known time to beat or rating
+fits neither "at least" nor "at most". The pencil beside the chosen collection changes or
+deletes it; games are never deleted with it. **Keep as smart collection** in the filter
+panel starts one from the current filters. The first four are also tabs above the
+library, and Ctrl+K finds all of them by name.
+
+**Status and notes.** Mark a game as Playing, Backlog, Completed or Dropped in its menu,
+in the side panel or on its page. Click the chosen status again to clear it. Each status
+in use gets a place in the collections panel, and Playing and Backlog also get a tab. The
+game page keeps a note, for example about where you left off.
+
+**Several games at once.** Ctrl+click or Shift+click games in the library, press Ctrl+A,
+or right-click one and pick **Choose several games**. The bar at the bottom changes status,
+tags and favorites of all of them, or hides them. **Ctrl+Z** takes back such changes one by
+one until BOHCA closes, and Ctrl+Y repeats them. This includes the Edit game dialog: name,
+description, tags, pictures, time to beat, launch options, merging and splitting. A picture
+can only come back while its file is still in the picture storage.
+
+**What should I play?** on Home, or in the Ctrl+K list, suggests a game from your library.
+Say how much time you have; BOHCA looks at your statuses, ratings, favorite genres and how
+long games take, and says why it picked one. Nothing leaves your computer.
+
+### Copies and syncing with stores
+
+**Connections** keeps scans of this PC, accounts and cached lists apart. Choose a recent run to
+see what was added, changed, unchanged or gone, field by field. A scan that failed or was not
+complete never removes anything. If a whole source disappears, or at least ten copies that are
+half of it, BOHCA holds that back until you confirm a fresh scan; first check whether a drive
+is missing.
+
+**The same game from several stores:** open the review in **Health**. BOHCA shows the evidence and
+what speaks against it. Choose the entry to keep and confirm. **Not the same game** is remembered.
+Similar names are never merged by themselves, and **Split** takes a copy out again. In the library,
+entries with exactly the same title are shown once, in the order Steam, Xbox, Epic, GOG; turn that
+off in **Settings → General**. Nothing is deleted by it.
+
+**Hide from library** keeps the files and the history. Hidden games come back in Settings.
+
+### The game page
+
+The header shows the artwork, cover, title, an accurate state line and the actions:
+Play, favourite, launch options, saves and edit, with everything else behind the
+three-dot menu. The row below shows playtime, completion estimates, critics when known,
+and your rating: click the stars to rate a game and the same star again to clear it.
+Uninstalled games never show a fake Play button; they offer to install or open the
+store instead. The tabs below are:
+
+- **Overview:** trailers and screenshots, the description, installation details and facts.
+- **News:** what the makers of the game wrote lately. See [News of your games](#news-of-your-games).
+- **Achievements:** shown when BOHCA found any. See [Achievements](#achievements).
+- **Gallery:** your screenshots and clips of the game, when there are any.
+- **Install & launch:** each store copy with its status, and the launch profiles.
+- **Saves:** where the saves are, and backups of them. See [Save backups](#save-backups).
+- **Requirements:** shown when the store publishes them.
+
+Ownership is shown honestly: installed, verified ownership, historical ownership,
+cached Amazon observation and Game Pass subscription access are labelled
+separately and never merged into a single "owned" claim.
+
+### Playtime
+
+Playtime runs while any program from the game's folder is open, so a starter that
+closes after opening the real game does not end the session. The session closes 20
+seconds after the last one exits, and those seconds, like time the PC sleeps, are not
+counted. If the game does not appear within three minutes, BOHCA says so and adds
+nothing. BOHCA's own count is kept apart from the playtime stores report.
+
+Games started from a store, a shortcut or another launcher are counted too, as long as
+BOHCA is open or in the tray. They are noticed within about ten seconds, and anything
+shorter than 30 seconds is ignored as an updater or settings tool. Turn this off with
+**Settings → General → Count playtime of games started outside BOHCA**. Nothing about
+running programs leaves the PC, and other programs are not recorded.
+
+You can close or restart BOHCA while a game runs. If the game is still open when BOHCA
+comes back, its session goes on and the time in between is added. If it has closed
+meanwhile, the time up to BOHCA's last save is kept; it saves every ten seconds.
+
+After ten minutes without keyboard, mouse or Xbox-compatible controller input, the whole
+pause is noted as idle, for example "21 min idle" under Playtime on the game page. Idle
+time stays part of the playtime. BOHCA only sees that there was input, not what it was.
+While a controller is connected that is not Xbox-compatible, such as one from PlayStation,
+BOHCA cannot tell whether it is used during a game, and notes no idle time.
+
+Not counted: copies whose folder BOHCA does not know, and, when started outside BOHCA,
+games that share one folder, such as Half-Life and Counter-Strike, because the folder
+does not tell which one runs.
+
+### Pictures, descriptions and corrections
+
+Missing covers, descriptions, icons, backgrounds, logos and completion times are filled in small
+batches. Two switches for this are under **Settings → General → Automatic library care**. The bell
+shows progress and lets you pause, resume, retry or cancel; **Cancel all** also pauses what would
+come next. Offline mode stops all of it.
+
+- **SteamGridDB** (your key): covers, backgrounds, logos and icons.
+- **IGDB** (your Twitch client ID and access token): descriptions, genres, makers, dates, ratings and
+  covers. The token expires after a while and has to be replaced by hand.
+- Without keys, the public pages of Steam and GOG fill what they can.
+
+BOHCA takes the best title that is similar enough. If it is the wrong one, open **Edit game** and
+choose another match or picture. What you choose or write yourself is locked and never replaced;
+you can unlock it there. Every value shows where it came from.
+
+### Completion estimates
+
+Each game page can store Main Story, Main + Extras, Completionist and All Styles
+estimates separately from BOHCA-tracked playtime. Missing estimates download
+automatically when enabled in General settings. **Set <style>** records your own
+hours; **Download estimates** requests a lookup manually, and **Search /
+change match** selects a result explicitly. Native HLTB lookup uses the public
+website search protocol and caches recent estimates. Manual/imported values are
+preserved. Suggested and selected matches are labelled, and the source website
+remains available.
+
+### Achievements
+
+**Connections → Achievements** shows where they come from and what each store needs:
+
+- **Steam:** from the files of the Steam client on this PC, for games you started here.
+  With a Steam Web API key in **Settings → Metadata & keys**, all other Steam games too.
+- **Epic Games:** connect your Epic account under **Connections**. Your Epic achievements
+  must be visible to others.
+- **GOG:** connect your GOG account under **Connections**. Your GOG profile must be public,
+  and the texts are in English.
+- **Xbox, EA and Ubisoft Connect:** select **Sign in** next to the store and sign in on its
+  own page. BOHCA never sees your password. **Sign out** removes the sign-in from this PC.
+- **RetroAchievements,** for console games: enter your name there and your own web API key in
+  **Settings → Metadata & keys**. See below.
+- **GOG Galaxy,** if it is installed, is read as well, for the accounts connected in it.
+
+Except for Steam's and RetroAchievements', these are not official services for other programs. If a store changes
+something, its list may stop being updated; what BOHCA already read stays. Battle.net, Riot
+and Rockstar offer no usable list, and Amazon Games and itch.io have no achievements.
+
+The **Achievements** page shows what you unlocked last, your rarest ones, and the games that
+are complete or nearly so. On the page of a game, the tab lists all of them. Hidden
+achievements keep their secret until you click them. After you close a game, new ones appear
+within seconds from Steam and within a few minutes from other stores.
+
+**Console games:** your emulator unlocks the achievements, so sign in to RetroAchievements
+there too; BOHCA shows them. It finds out on this PC which game a file is, in the same way as
+the emulator, and sends no file names. A changed or unusual copy of a game may not be known, and
+then has no achievements in the emulator either. Discs packed as `.chd`, `.rvz` or `.cso`, `.7z`
+files, and games for the Dreamcast, the Wii and the PC Engine CD are found by their name, so the file
+should be named after the game. With many games the first round takes a while: BOHCA asks for
+one game every two seconds.
+
+How many players have an achievement on Steam is asked with the number of the game only.
+Offline mode, paused downloads or turning off automatic metadata stops all online questions.
+
+### Your year
+
+**Statistics** shows every day of the past year: the more you played, the brighter. Click a
+day to see its sessions. Only playtime that BOHCA counted itself has a day.
+
+**Look back on your year** makes a picture of your most played games, playtime, longest
+streak and achievements. Save it or copy it to share it; BOHCA does not upload it.
+
+### Screenshots and clips
+
+The **Gallery** shows screenshots taken with Steam, and screenshots and clips from the
+Windows Game Bar, sorted by month. Click one to see it large, and use the arrow keys to go
+through them. Clips open in your own video player. BOHCA only reads these folders; to delete
+something, use **Show in folder**. Recordings made with Steam's own recorder are not shown.
+Game Bar captures are matched by the title of the window; those that fit no game are shown
+under the title of the window. Captures of hidden games are left out.
+
+### Save backups
+
+The Saves tab shows which folders and files hold a game's saves, and how sure that is:
+
+- **Known save location:** the game is in the Ludusavi Manifest, a public list made from
+  PCGamingWiki. It is matched by Steam or GOG id first, then by title.
+- **Folder you chose:** open **Custom folder…**, enter the full path and choose **Back up
+  now**. BOHCA uses that folder again while a backup of it exists.
+- **Folder name:** only a folder named like the game was found. Check that it is right.
+
+BOHCA downloads the list when you first open a game, and looks for a newer one at most
+once a week. The request does not say which games you have. In offline mode nothing is
+downloaded, and saves are found by folder name until the list is there.
+
+**Back up now** copies every place shown. **Restore** first makes a backup of the files it
+is about to replace, so it can be undone, and it is refused while BOHCA sees the game
+running. Files that are not in the backup stay where they are. **Delete** asks once more and
+removes only the backup.
+
+Not covered: saves in the Windows registry (the tab says so when a game uses them), saves
+that exist only online, and automatic backups.
+
+### Mods
+
+Games that have mods at [Thunderstore](https://thunderstore.io) show a **Mods** tab on their
+page once they are installed. This covers its games that use BepInEx, bought on Steam, GOG or
+itch.io or added by hand. Copies from Epic and Xbox cannot be started with mods yet.
+
+Search or browse the list and click **Install**. BOHCA first shows everything that would come,
+also what the mod needs besides, and nothing is downloaded before you agree. Mods are programs
+made by players. Nobody checked them, and in games with others they can get you banned.
+
+After the first mod, the Play button says **Play with mods**. The switch above the list turns
+that off and on for the whole game; each mod has a switch of its own. Mods that need each other
+go on, off and away together, and BOHCA says which. Settings that a mod wrote stay when it is
+updated or removed. Mods cannot be changed while the game runs.
+
+- **Profiles** hold separate sets of mods, for example one for a group of friends.
+- **Share** uploads the list of the profile and its settings to Thunderstore, and gives you a
+  code. Anyone with the code can see both. **Enter a code** makes a profile out of a friend's
+  code, also one from r2modman or the Thunderstore app.
+- **Clean the game folder** takes out the files that load the mods. Everything else of the mods
+  is in BOHCA's own data folder, and BOHCA never changes a file of the game.
+
+If another mod manager already put its loader beside the game, BOHCA leaves that alone and says
+so. Remove it there first.
+
+BOHCA asks Thunderstore once a week which games have mods, when you open the page of a game. It
+reads the public list of a game's mods when you open the tab, at most every six hours. Nothing
+about you or your PC is sent, and in offline mode nobody is asked.
+
+### Sync between your PCs
+
+**Settings → Sync** keeps the library the same on several PCs. Choose a folder that all of
+them can open: in OneDrive, Google Drive, Dropbox or Syncthing, on a network drive or on a
+USB stick. On the first PC you choose a password, on the others you enter it once. BOHCA
+makes a folder "BOHCA Sync" there and only reads and writes files in it; carrying them is up
+to your cloud drive or network.
+
+**Write the password down.** Everything in the folder is encrypted with it, and nobody can
+recover it. If it is lost, your libraries are still there: turn syncing off and start again
+with another folder.
+
+Synced are favorites, status, ratings, notes, tags, your own titles and details, times you
+entered yourself, hidden games, smart collections, saved filters, your wish list and the
+playtime BOHCA counted. BOHCA looks for changes of the others every minute, and every ten minutes while you
+play. If you change the same thing on two PCs, the later change counts. Notes that were on both
+PCs before they knew each other are put one below the other.
+
+Not synced are accounts, keys, installed games, folders, artwork, merged copies and the other
+settings. A game shows up on another PC once you connect the same account there; until then what
+belongs to it waits. Programs you added yourself are matched by their exact title.
+
+**Sync saves too** puts the saves of a game into the folder after you played it, and after
+**Back up now**. If another PC has newer ones, the game page says so before you start; **Use on
+this PC** puts them in place and backs up yours first. Nothing is replaced without that click.
+Each PC keeps its last three saves of a game in the folder. Not shared are saves over 1 GB,
+saves found only by the folder's name, and those of console games. If a store syncs the saves
+of a game itself, let one of the two do it.
+
+A library backup that you restore gets the newer values of your other PCs again. Turn syncing
+off first if you do not want that.
+
+### Install games from GOG
+
+Games you own on GOG can be installed without GOG Galaxy. Connect GOG under **Connections**,
+open a game that is not installed and choose **Install**. BOHCA asks GOG for its installers
+and shows the languages, the size, the free space and your add-ons. The language of BOHCA is
+chosen when GOG has it, otherwise English.
+
+The page **Downloads** shows how far everything is. One game is fetched at a time; the others
+wait and can be moved to the front. A download can be paused at any time. It also survives
+closing BOHCA, a crash or a power cut: BOHCA checks what is already there and fetches only
+the rest. Without a connection it tries again by itself.
+
+When all files are here and checked, GOG's installer runs without its windows, but never while
+a game is running. Windows may ask for permission. **Show the installer's own windows** lets
+you make the choices there yourself. By installing you accept the licence agreement of the
+game's publisher. After a restart of BOHCA, a finished download waits until you press
+**Install**.
+
+Games go to `C:\GOG Games` until you choose another folder, in the install window, on the
+Downloads page or in **Settings → General → Downloads**. The installers lie beside them in
+`BOHCA downloads` and are deleted after installing, unless you keep them with the setting
+there. The download and the installed game need space at the same time.
+
+How to update, move or uninstall these games is told below. Goodies, older versions and
+installers for other systems are not offered.
+
+### Install games from itch.io
+
+Games you own on itch.io can be installed without the itch app. Save an API key from itch.io
+under **Settings → Metadata & keys**, open a game that is not installed and choose **Install**.
+When a game comes in several versions, you choose one; demos and 32-bit versions stand last.
+
+The first time, BOHCA also fetches butler (11 MB), itch.io's own tool. It unpacks the game and
+compares it with what its makers uploaded. Pausing, going on after a power cut, the folder and
+the setting for the downloaded files work as with GOG.
+
+BOHCA never installs a game into a folder that already has something else in it. Extra programs
+that a game asks for, such as a Visual C++ package, are not installed for you. Browser games,
+`.msi` packages and files that lie on other sites are not offered.
+
+### Update, repair, move and uninstall games
+
+This is for games that BOHCA itself installed from GOG and itch.io. You find them at the end of
+the page **Downloads**, and the same buttons on the page of the game under **Install & launch
+options**. Games that a store's own program installed are left to that program. Close the game
+first; one game is worked on at a time.
+
+- **Update:** once a day BOHCA asks the store whether there is a newer version, and tells you. It
+  is only fetched when you press **Update**. Turn the daily look off in **Settings → General →
+  Downloads**; **Look for an update** still asks at once. The old version stays playable until
+  the new one is here and checked.
+- **Repair:** games from itch.io are first compared with what was installed. Only when a file is
+  missing or changed is the game fetched again. For GOG games, the installer is always fetched
+  and run again. If there is a newer version by then, you get that one.
+- **Move:** choose another folder. On the same drive this takes a moment. On another drive every
+  file is copied, read again and compared before the old one is deleted. If BOHCA is closed or
+  the power goes off, the game is whole in one of the two places after the next start.
+- **Uninstall:** asks first. Files that did not come with the game, such as saves and settings, stay
+  in its folder unless you choose to delete them too. Backups that BOHCA made of your saves always
+  stay.
+
+Updating a game from itch.io keeps your saves and the settings files you changed. If its makers
+changed the same file too, theirs is used. A repair brings back every file that comes with the
+game. With GOG games, their installer and uninstaller decide what happens to such files.
+
+GOG's uninstaller knows only the place where the game was installed. When you move such a game,
+a link stays in the old place and leads to the new one. Leave it there: the game and its
+uninstaller need it. Uninstall a moved game in BOHCA, not in the Windows settings, which may
+leave its files behind. The old drive has to be formatted with NTFS, as Windows does by default.
+
+### Epic's new launcher
+
+BOHCA finds installed games of both Epic launchers, also if you have only the new one.
+Refresh the library after you install or remove a game there. **Install** and **Play** open
+Epic's launcher; BOHCA does not download Epic games itself.
+
+### See what takes the room
+
+**Downloads → Storage** shows every drive, how much of it your games take and what is still
+free. Click a drive to see only its games. Ctrl+K and "storage" lead there too.
+
+The map below gives each installed game an area as large as its share. Click one to open its
+page; very small games share one area. The list under the map has every game with its size, its
+folder and when you last played it. Sort it by size, or put the games first that you have not
+played for longest.
+
+**Uninstall** depends on who installed the game:
+
+- Games that BOHCA installed are uninstalled by BOHCA, which asks first.
+- For Steam games, Steam opens and asks.
+- For games from GOG Galaxy, Ubisoft Connect, EA, Rockstar, Battle.net, Amazon and Xbox,
+  Windows' list of installed apps opens. Choose the game there.
+- Epic Games, the itch app and games you added yourself have no such button. Uninstall those in
+  their own launcher or by hand.
+
+BOHCA only reads the folders to add up their files. The sizes are those of the files, so a
+folder that Windows compresses takes less than shown. A Steam game includes its workshop items,
+its shaders and an update that is not finished. The sizes are kept until BOHCA closes and
+measured again when you come back after ten minutes; **Measure again** does it at once. For a
+game you added yourself, the folder of its program is counted, unless it is a shared one such as
+Downloads.
+
+### Your own console games
+
+BOHCA can list the console games that you have as files and start them in an emulator. It does
+not bring or download games, BIOS files or keys, and it never changes your files.
+
+1. Open **Settings → Emulators** and add the folder with your games. Subfolders are included.
+2. The same page shows which emulators BOHCA found: RetroArch, Dolphin, PCSX2, DuckStation and
+   PPSSPP. If one is missing, select **Install**, or use **Choose program** and pick the `.exe`
+   file of one that you have elsewhere.
+3. The games are now in your library. **Play** starts the emulator with the game, and the time
+   until you close the emulator counts for that game.
+
+BOHCA finds out the console from the ending of the file, from what the disc says about itself,
+and from the name of the folder, such as `SNES` or `Sony - PlayStation 2`. For compressed discs
+(`.chd`) and archives (`.zip`, `.7z`) only the folder can tell. If its name does not, click
+**Console: automatic** beside the folder and choose the console. For a folder within another one,
+add it as well: it then follows its own choice.
+
+Discs of one game become one entry, which starts with the first disc or with the `.m3u` list.
+Copies of the BIOS and folders named `bios`, `saves` or `states` are left out.
+
+**How each console is played** appears when there are games. If more than one emulator, or more
+than one core of RetroArch, plays a console, choose one there. Controls, graphics and full
+screen are set in the emulator.
+
+**If an emulator is missing**, select **Install** on the same page. BOHCA downloads it from the
+server of its makers and puts it into its own folder; nothing else on the PC changes. RetroArch
+comes with the cores for the consoles that you have games for. When you add games of another
+console later, **Get the core** appears beside it. BOHCA brings no BIOS files; some consoles
+need one, and the emulator tells you when it is missing.
+
+- **Update to …** appears when there is a newer version. BOHCA asks when you open the page, at
+  most twice a day, or when you select **Look for newer versions**. Nothing is updated by itself.
+- **Go back to …** brings back the version before the last update, for example when a game runs
+  worse. BOHCA keeps one version, and only the files that differ.
+- **Remove** deletes what came with the emulator. RetroArch and PPSSPP keep saves in their own
+  folder; those stay there and are found again when you install the emulator once more.
+- Updating, going back and removing keep your saves and settings. If you changed a file that came
+  with the emulator, your change stays unless the new version brings another one of it.
+- Emulators that you installed yourself are only used. Update them in their own way.
+- Close the emulator first. If the PC goes off in the middle, the next start of BOHCA restores
+  one whole version.
+- Dolphin, PCSX2 and DuckStation need Microsoft's Visual C++ runtime. Most PCs with games have
+  it; if yours does not, the page says so and opens Microsoft's page.
+
+If a folder cannot be found, for example because its drive is unplugged, its games stay as they
+are. If you remove a folder from the list, its games leave the library, except those that you
+have played: they stay as not installed and keep their time.
+
+Time is counted for games that you start from BOHCA. If BOHCA is closed completely while a
+game runs, counting stops there. For RetroArch, BOHCA also takes over the time that RetroArch
+itself has counted, if that is switched on there.
+
+**In the library**, console games show their console. **Filter → Console** shows the games of
+one console, and a smart collection can use the console as a rule. The storage map counts all
+files of a game, such as every disc. BOHCA does not delete them; use **Open folder** for that.
+
+**Pictures and details:** covers and logos come from the collection that RetroArch uses too, and
+no key is needed. They are found best if your files have their full names, such as
+`Example Game (Europe).sfc`. Wide boxes are shown whole on a blurred ground. Descriptions need
+your IGDB key, and only games for the same console are considered. A game that is not found keeps
+its name on a plain cover. A few pictures in the collection belong to another game; you can always
+choose a picture yourself.
+
+**Arcade games** have short file names such as `pang.zip`. BOHCA reads the real names from the
+lists that come with RetroArch (**Online Updater → Update Databases** there). Without them, the
+file name is shown. The folder must be named `Arcade`, `MAME`, `FBNeo` or `Neo Geo`, or be set to
+Arcade.
+
+### News of your games
+
+The home page shows the newest news of twelve games: those you played last, then others that are
+installed. Select one to read it in BOHCA. The **News** tab of a game has its last ten, and
+**Read in the browser** opens the page in Steam, which also has the videos.
+
+The news come from the public pages of Steam's shop, in the language of BOHCA when the makers
+translated them. You need no account. A copy from another store has news too when Steam sells the
+game; on the home page only Steam copies are counted. What was read once stays readable offline.
+
+BOHCA asks for the home page at most every six hours. Turn it off under **Settings → General →
+Automatic library care → Show news of my games on the home page**.
+
+### Wish list and prices
+
+Open **Wish list** on the left. Type the name of a game and press Enter: BOHCA looks at Steam,
+GOG and Epic Games and shows their prices. **Add to the list** keeps the game there.
+
+- A click on a price opens the page of the game in that shop, in your browser. BOHCA sells
+  nothing and earns nothing from it.
+- You are told once when a game on the list is discounted. With the flag on the right of a game
+  you set a price of your own instead; you then hear of it only at that price or below.
+- *Lowest that BOHCA saw* begins on the day you add the game. It is not the lowest price ever.
+- *In your library* marks games that you have already.
+- **On sale** at the top shows what each shop sells for less now, with what many people buy
+  first. The plus puts a game on your list. You can leave out games you have, and small discounts.
+- **Free at Epic Games** shows what Epic gives away now or next. Take it in Epic's own shop.
+- **Show my wish list at Steam here too** brings in the games from Steam. It needs your Steam
+  account connected and your game details at Steam set to public. A game you take off here stays
+  on the list at Steam. If you buy it or take it off there, it goes away here too.
+- Prices are those of the country Windows is set to. Another one can be set at the bottom of the
+  page, with two letters.
+
+Prices are read twice a day, and on opening the page when they are older than half an hour.
+Several prices are shown for a game only if its name and its maker are the same in the shops.
+Epic may ask for the money of your country where Steam and GOG ask for dollars; BOHCA then shows
+both, but does not say which is cheaper.
+
+If you [share your library between PCs](#sync-between-your-pcs), your wish list with your
+own prices goes along. Games that are only there because they are on your list at Steam do not:
+switch that on at each PC.
+
+### Friends
+
+Switch on **Show my Steam friends on the home page** under **Settings**, beside the switch for
+news. The home page then shows who is online and what they play, and the page of a game says who
+plays it now. A click on a friend opens the game if you have it, otherwise their Steam profile.
+
+It needs your own Steam Web API key (**Settings → Metadata & keys**) and your friends list set to
+public in the privacy settings of your Steam profile. BOHCA asks every two minutes and saves
+nothing about your friends. Friends with a private profile look offline.
+
+### Couch mode
+
+Couch mode shows your library on the whole screen, for a controller and a chair further
+away. Open and close it with **F11**, the screen button in the title bar, the palette
+(Ctrl+K), or on the controller with View, Share or minus. It opens by itself with
+**Settings → General → Couch mode → Open couch mode when BOHCA starts**, or when you start
+`bohca.exe --couch`.
+
+| | Xbox | PlayStation | Keyboard |
+| --- | --- | --- | --- |
+| Move | Stick or directional buttons | Stick or directional buttons | Arrow keys |
+| Choose | A | Cross | Enter |
+| Back | B | Circle | Esc |
+| Favorite | X | Square | F2 |
+| Search | Y | Triangle | F3 |
+| Previous or next section | LB, RB | L1, R1 | Shift+Tab, Tab |
+| Previous or next letter | LT, RT | L2, R2 | Page Up, Page Down |
+| Menu | Menu | Options | F10 |
+| Leave couch mode | View | Share or Create | F11 |
+
+The bottom of the screen always shows the buttons of what you used last. Controllers can be
+connected and removed at any time. Xbox-compatible ones and those that Windows lists as game
+controllers work; on a make that BOHCA does not know, the names of the buttons may be wrong.
+
+Search opens a keyboard on the screen, with Turkish letters when BOHCA speaks Turkish. You
+can also just type on a real one. The menu changes the volume of Windows, and puts the PC to
+sleep, restarts it or shuts it down. The last two need the button held for a moment, so that
+nothing happens by accident.
+
+The cover you rest on moves when you have chosen an animated one for that game: those from
+SteamGridDB are offered in **Edit game** when its key is set up. Covers never move on battery, with
+**Less motion**, or when turned off in the settings. The short sounds can be turned off there or
+in the menu.
+
+**Install** on a GOG game starts the download with the usual choices; pressing it again
+pauses it, and once more goes on.
+
+Connecting accounts, editing details and the install windows of the stores still need a
+mouse or keyboard.
+
+### Keyboard, size and contrast
+
+The arrow keys choose a game on Home and in the library, Enter opens it and the menu key
+(or Shift+F10) shows its menu. Tab moves through everything else, with a ring around the
+current place; Enter or Space presses it. Up, Down, Page Up and Page Down scroll other
+pages, and Esc closes dialogs. Screen readers get the names of all controls.
+
+Under **Settings → General → Accessibility**:
+
+- **Interface size** enlarges everything up to 150 %, as far as the screen has room.
+- **High contrast** uses plain backgrounds and solid outlines without tint from artwork.
+- **Less motion** stops fades and spinning icons and never starts trailers by itself.
+
+All three follow Windows at first: its text size, contrast themes and animation effects.
+
+### Language
+
+BOHCA speaks English and Turkish. It follows the language of Windows until you choose one
+under **Settings → General → Language**, or press **Ctrl+K** and type `language` or `dil`.
+The change shows at once. Names, descriptions, genres and dates from the stores stay in the
+language they arrive in. Log files and the command line options are always in English. In
+Turkish, the palette also finds pages and actions by their English names.
+
+### Tray and starting with Windows
+
+Closing the window leaves BOHCA running beside the clock. Click its icon to open it, or
+right-click it to quit. **Settings → General → Keep running beside the clock when the
+window is closed** turns this off, so that closing the window quits BOHCA.
+
+**Start with Windows, hidden beside the clock** is off at first. It applies to your
+Windows account and to this copy of BOHCA; after moving the program, turn it on again.
+Turning BOHCA off in Task Manager's startup list works too.
+
+### Migrate from Playnite
+
+In **Settings → Library & storage → Migrate from Playnite**, choose a Playnite
+JSON export file or your Playnite library folder. BOHCA reads it read-only and
+shows a preview of new, linked and already-imported records before writing
+anything. On **Apply import**, BOHCA creates a recovery backup and applies the
+records in one transaction. Existing canonical games, favourites, locks, artwork
+and play history are preserved, and re-importing the same export does not create
+duplicates. Playnite credentials, cookies and authentication data are never
+imported. If your Playnite build stores games in an internal database, export the
+library to JSON first.
+
+### Frame rate and cache
+
+Settings limits the interface to 60, 120, 144 or 240 frames per second; 120 is the default. A
+display never shows more than its own rate, and a window in which nothing moves draws nothing.
+
+Pictures may take 1 GB on the drive, which you can change. BOHCA then clears out old ones that are
+not in use. Pictures you chose stay, even above the limit.
+
+### If something goes wrong
+
+**Health** lists missing pictures, folders that are gone, sources that failed and downloads that did
+not work, each with a way to repair it. **Settings → Library & storage** shows where the library is.
+
+**Backups:** a SQLite backup holds everything except pictures and sign-ins. Restoring checks the
+file and backs up the current library first. The JSON export is meant for moving games, titles,
+launch options and tags; importing it only adds. Existing files are never overwritten.
+
+**Options for the command line:** `--data-dir <absolute path>` uses another library, `--diagnose`
+checks the storage without a window, `--quit` closes the running BOHCA, `--tray` starts it hidden and
+`--couch` in couch mode. `--help` lists the rest, which are for development.
+
+## Privacy
+
+BOHCA has no server and no telemetry. It asks only the stores and services you use, and each part of
+the guide says what is sent. Offline mode stops all of it. Passwords are typed on the stores' own
+pages. Keys and sign-ins are kept in the Windows Credential Manager and in browser profiles of
+BOHCA, never in the library, in exports or in logs.
+
+## Licences
+
+BOHCA is available under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), as you like. What it
+contains keeps its own terms, which `scripts/third-party-notices.ps1` collects for every package:
+
+- **GPUI** by Zed Industries (Apache-2.0), two crates of it [changed](vendor/README.md).
+- **Phosphor Icons** (MIT) and the font **Geist** (OFL-1.1); see [icons](crates/bohca-app/assets/icons/README.md)
+  and [fonts](crates/bohca-app/assets/fonts/README.md).
+- **Store logos** from PlayniteExtensions (MIT) and from SteamGridDB and Twitch; see
+  [their sources](crates/bohca-app/assets/providers/README.md). They stand for the services and do
+  not mean that those support BOHCA.
+- Microsoft's **WebView2 loader** (SDK 1.0.3800.47), linked through webview2-com 0.39.1 (MIT); the terms of
+  both are in [packaging/third-party](packaging/third-party).
+- `option-ext` (MPL-2.0), whose source goes along in every package.
+
+Not contained, but fetched when needed: save locations from the
+[Ludusavi Manifest](https://github.com/mtkennerly/ludusavi-manifest) and
+[PCGamingWiki](https://www.pcgamingwiki.com), which allow only non-commercial use with their name;
+butler by itch.io (MIT); emulators and mods from their makers; pictures and texts of games, which
+belong to their owners. The HowLongToBeat lookup was written after studying
+[Lacro59's plugin](https://github.com/Lacro59/playnite-howlongtobeat-plugin) (MIT) without using
+its code.

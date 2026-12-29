@@ -38,6 +38,7 @@ mod storage;
 mod suggest;
 pub mod theme;
 mod updates;
+mod welcome;
 mod wishes;
 
 pub use assets::BohcaAssets;
@@ -294,7 +295,10 @@ pub struct BohcaApp {
     identity_keep_left: bool,
     removal_confirm: Option<Source>,
     restore_confirm: bool,
-    setup_itch_open: bool,
+    /// The first settings asked for a welcome, once the library is there too.
+    welcome_due: bool,
+    welcome: Option<welcome::Welcome>,
+    welcome_scroll: ScrollHandle,
     secret_slot: String,
     secret_value_input: Entity<TextInput>,
     steam_id_input: Entity<TextInput>,
@@ -874,7 +878,9 @@ impl BohcaApp {
             identity_keep_left: true,
             removal_confirm: None,
             restore_confirm: false,
-            setup_itch_open: false,
+            welcome_due: false,
+            welcome: None,
+            welcome_scroll: ScrollHandle::new(),
             secret_slot: "steamgriddb".into(),
             secret_value_input,
             steam_id_input,
@@ -1475,11 +1481,6 @@ impl BohcaApp {
         });
     }
 
-    pub(super) fn advance_setup(&mut self, step: usize) {
-        self.settings.setup_step = step.min(state::SETUP_STEPS.len().saturating_sub(1));
-        self.send(Command::Settings(self.settings.clone()));
-    }
-
     pub(super) fn select_sync(&mut self, run: i64) {
         self.history_run = Some(run);
         self.history_after = 0;
@@ -1489,6 +1490,7 @@ impl BohcaApp {
 
     fn has_open_modal(&self) -> bool {
         self.palette.is_some()
+            || self.welcome.is_some()
             || self.context_menu.is_some()
             || self.detail_lightbox_index.is_some()
             || self.copy_info.is_some()
@@ -1706,7 +1708,7 @@ impl BohcaApp {
                         .update(cx, |i, cx| i.set_text(market, cx));
                     if !self.settings_initialized {
                         self.settings_initialized = true;
-                        self.settings_section = if settings.setup_complete { 0 } else { 5 };
+                        self.welcome_due = !settings.setup_complete;
                         self.couch_due |= settings.couch_at_start && !self.in_tray;
                     }
                     let duplicates_changed = self.settings.hide_lower_priority_duplicates
@@ -1987,6 +1989,8 @@ impl BohcaApp {
         } else if self.notifications_open {
             self.notifications_open = false;
             cx.notify();
+        } else if self.welcome.is_some() {
+            self.step_welcome(false, cx);
         } else if self.notes_editor.is_some() {
             self.keep_notes(cx);
         } else if self.surface == Surface::GameDetails && self.close_story(window, cx) {
@@ -2037,6 +2041,14 @@ impl BohcaApp {
                 _ => {}
             }
             cx.notify();
+            return;
+        }
+        if self.welcome.is_some() {
+            match action {
+                GamepadAction::Select | GamepadAction::NextPage => self.step_welcome(true, cx),
+                GamepadAction::Back | GamepadAction::PrevPage => self.step_welcome(false, cx),
+                _ => {}
+            }
             return;
         }
         match action {
@@ -2315,6 +2327,7 @@ impl Render for BohcaApp {
         self.images.begin_frame(&self.worker.thumbnails);
         self.poll_gamepad(in_front, window, cx);
         self.drain_worker_events(Some(window), cx);
+        self.welcome_if_due(cx);
         if std::mem::take(&mut self.couch_due) && self.couch.is_none() {
             self.toggle_couch(window, cx);
         }
@@ -2346,7 +2359,10 @@ impl Render for BohcaApp {
         let backdrop_el = (self.surface == Surface::Library)
             .then(|| self.render_backdrop(&theme))
             .flatten();
+        // The welcome covers everything, so nothing is drawn below it.
+        let is_welcoming = self.welcome.is_some();
         let main_el = match self.surface {
+            _ if is_welcoming => div().into_any_element(),
             Surface::Home => self.render_home(&shell_theme, window, cx),
             Surface::Library => self.render_library(&theme, window, cx).into_any_element(),
             Surface::GameDetails => self.render_details(&theme, window, cx).into_any_element(),
@@ -2378,12 +2394,17 @@ impl Render for BohcaApp {
                 .into_any_element(),
             Surface::Home | Surface::Library | Surface::GameDetails => main_el,
         };
-        let rail_el = self
-            .render_rail(&shell_theme, window, cx)
-            .into_any_element();
-        let titlebar_el = self
-            .render_titlebar(&shell_theme, window, cx)
-            .into_any_element();
+        let rail_el = (!is_welcoming).then(|| {
+            self.render_rail(&shell_theme, window, cx)
+                .into_any_element()
+        });
+        let titlebar_el = (!is_welcoming).then(|| {
+            self.render_titlebar(&shell_theme, window, cx)
+                .into_any_element()
+        });
+        let welcome_el = self
+            .render_welcome(&theme, window, cx)
+            .map(IntoElement::into_any_element);
         // On a light canvas the artwork sits inside a frame, so chrome stays legible over it.
         let frame = (self.is_immersive() && !theme.dark).then(|| {
             let side = shell_theme.panel_fill;
@@ -2490,6 +2511,7 @@ impl Render for BohcaApp {
 
         let palette_el = self.render_palette(&theme, window, cx);
         let dialogs = [
+            welcome_el,
             notifications_el,
             suggest_el,
             install_el,
@@ -2579,11 +2601,11 @@ impl Render for BohcaApp {
             .child(div().absolute().inset_0().child(main_el))
             .children(frame)
             .children(veil)
-            .child(rail_el)
-            .child(titlebar_el)
+            .children(rail_el)
+            .children(titlebar_el)
             .children(dock_el)
-            .children(error_toast_el)
             .children(self.dialog_layer(dialogs))
+            .children(error_toast_el)
             .children(edit_toast_el)
             .children(self.menu_layer(context_menu_el))
             .children(palette_el)

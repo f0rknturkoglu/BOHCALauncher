@@ -1033,6 +1033,16 @@ pub fn battlenet_uninstall_entries() -> Result<Vec<BattleNetUninstallEntry>> {
     anyhow::bail!(t!("windows.battle_net_registry_discovery_requires"))
 }
 
+/// Whether the publisher of an installed program is Electronic Arts. Others have these letters
+/// in their names too, like REALiX.
+#[cfg(windows)]
+fn is_ea(publisher: &str) -> bool {
+    publisher.contains("Electronic Arts")
+        || publisher
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|word| word == "EA")
+}
+
 #[cfg(windows)]
 pub fn ea_installs() -> Result<Vec<EaInstall>> {
     use std::collections::BTreeMap;
@@ -1105,7 +1115,7 @@ pub fn ea_installs() -> Result<Vec<EaInstall>> {
                 let publisher = entry
                     .get_value::<String, _>("Publisher")
                     .unwrap_or_default();
-                if !publisher.contains("Electronic Arts") && !publisher.contains("EA") {
+                if !is_ea(&publisher) {
                     continue;
                 }
                 let Some(title) = entry
@@ -1333,5 +1343,18 @@ mod tests {
         let paths = DataPaths::resolve(Some(folder.path().into()))?;
         assert_eq!(paths.root, folder.path());
         Ok(())
+    }
+}
+
+#[cfg(all(test, windows))]
+mod ea_tests {
+    #[test]
+    fn only_electronic_arts_is_taken_for_ea() {
+        for name in ["Electronic Arts, Inc.", "EA", "EA Swiss Sarl", "DICE / EA"] {
+            assert!(super::is_ea(name), "{name}");
+        }
+        for name in ["Martin Malik, REALiX s.r.o.", "TEAC", "Team", ""] {
+            assert!(!super::is_ea(name), "{name}");
+        }
     }
 }

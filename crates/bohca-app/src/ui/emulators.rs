@@ -1,6 +1,6 @@
 //! Settings page for the person's own console games: their folders, the emulators on this PC,
 //! and how each console is played.
-use super::settings::EMULATORS_TAB;
+use super::settings::{EMULATORS_TAB, SETUP_TAB};
 use crate::{
     ui::{
         BohcaApp, Surface,
@@ -37,6 +37,9 @@ pub struct Emulators {
 
 impl BohcaApp {
     pub(super) fn open_settings_tab(&mut self, tab: usize, cx: &mut Context<Self>) {
+        if tab == SETUP_TAB {
+            return self.open_setup(cx);
+        }
         self.settings_section = tab;
         self.go_to(Surface::Settings, cx);
     }

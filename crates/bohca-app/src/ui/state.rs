@@ -51,21 +51,6 @@ impl Surface {
     }
 }
 
-/// The name of each step's text; a store's own name stands for itself.
-pub const SETUP_STEPS: [&str; 11] = [
-    "state.welcome",
-    "Steam",
-    "Epic Games",
-    "GOG",
-    "state.xbox_game_pass",
-    "Amazon Games",
-    "state.cover_artwork",
-    "state.game_information",
-    "state.steam_inventory",
-    "state.discover_games",
-    "state.finish",
-];
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum InstallFilter {
     #[default]

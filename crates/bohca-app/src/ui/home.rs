@@ -675,11 +675,6 @@ impl BohcaApp {
         self.refilter();
         self.go_to(Surface::Library, cx);
     }
-
-    pub(super) fn open_setup(&mut self, cx: &mut Context<Self>) {
-        self.settings_section = 5;
-        self.go_to(Surface::Settings, cx);
-    }
 }
 
 /// Keeps title bar controls readable once artwork scrolls underneath them.

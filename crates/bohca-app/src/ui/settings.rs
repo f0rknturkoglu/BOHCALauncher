@@ -5,12 +5,11 @@ use crate::{
         BohcaApp,
         assets::Icon,
         components::{
-            accordion_header, btn_compact, btn_danger, btn_primary, btn_primary_md, btn_standard,
-            checkbox, icon_svg, page_header, pill, progress_bar, provider_mark, section_group,
-            surface_card,
+            btn_compact, btn_danger, btn_primary, btn_primary_md, btn_standard, checkbox, icon_svg,
+            page_header, pill, progress_bar, provider_mark, section_group, surface_card,
         },
         sources::key_id,
-        state::{SETUP_STEPS, Surface},
+        state::Surface,
         theme::{
             GUTTER, RADIUS_MD, RADIUS_SM, SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_6,
             TITLEBAR_HEIGHT, ThemeTokens,
@@ -27,7 +26,7 @@ use bohca_core::{
     t,
 };
 use gpui::{
-    ClipboardItem, Context, FontWeight, Role, SharedString, Window, WindowAppearance, div, img,
+    ClipboardItem, Context, FontWeight, Role, SharedString, Window, WindowAppearance, div,
     prelude::*, px,
 };
 use std::{collections::HashMap, path::PathBuf};
@@ -43,12 +42,15 @@ pub(super) const SETTINGS_TABS: [(&str, Icon); 8] = [
     ("core.emulators", Icon::Joystick),
     ("pc_sync.title", Icon::Refresh),
 ];
+/// Opens the welcome instead of a page.
+pub(super) const SETUP_TAB: usize = 5;
 pub(super) const EMULATORS_TAB: usize = 6;
 pub(super) const SYNC_TAB: usize = 7;
 /// The order in which they are shown.
-const SHOWN_TABS: [usize; 8] = [0, 1, 2, EMULATORS_TAB, 3, SYNC_TAB, 4, 5];
+const SHOWN_TABS: [usize; 8] = [0, 1, 2, EMULATORS_TAB, 3, SYNC_TAB, 4, SETUP_TAB];
 
-const CREDENTIAL_SLOTS: [(&str, &str, &str); 6] = [
+/// Its name, the text that names it, and where to get it.
+pub(super) const CREDENTIAL_SLOTS: [(&str, &str, &str); 6] = [
     (
         "steamgriddb",
         "settings.steamgriddb_api_key",
@@ -82,14 +84,6 @@ const CREDENTIAL_SLOTS: [(&str, &str, &str); 6] = [
 ];
 
 const MARKET_PRESETS: [&str; 10] = ["US", "GB", "DE", "FR", "TR", "CA", "AU", "JP", "BR", "PL"];
-
-struct SetupKeySpec {
-    slot: &'static str,
-    title: &'static str,
-    subtitle: &'static str,
-    url: &'static str,
-    logo_asset: Option<&'static str>,
-}
 
 impl BohcaApp {
     pub(super) fn render_settings(
@@ -166,7 +160,6 @@ impl BohcaApp {
             2 => self.render_settings_keys(theme, cx).into_any_element(),
             3 => self.render_settings_storage(theme, cx).into_any_element(),
             4 => self.render_settings_jobs(theme, cx).into_any_element(),
-            5 => self.render_setup_wizard(theme, cx).into_any_element(),
             EMULATORS_TAB => self.render_emulators(theme, cx).into_any_element(),
             SYNC_TAB => self.render_pc_sync(theme, cx).into_any_element(),
             _ => self.render_settings_general(theme, cx).into_any_element(),
@@ -214,583 +207,6 @@ impl BohcaApp {
                                     .child(content),
                             ),
                     ),
-            )
-    }
-
-    fn render_setup_wizard(&self, theme: &ThemeTokens, cx: &mut Context<Self>) -> gpui::Div {
-        let step = self.settings.setup_step.min(SETUP_STEPS.len() - 1);
-        let progress = (step + 1) as f32 / SETUP_STEPS.len() as f32;
-
-        let mut step_pills = div().flex().flex_row().flex_wrap().gap(SPACE_1);
-        for (i, &title) in SETUP_STEPS.iter().enumerate() {
-            let title = text(title);
-            step_pills = step_pills.child(
-                btn_compact(
-                    ("setup-jump", i),
-                    theme,
-                    format!("{}. {title}", i + 1),
-                    None,
-                    i == step,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.advance_setup(i);
-                    cx.notify();
-                })),
-            );
-        }
-
-        let header = div()
-            .flex()
-            .flex_col()
-            .gap(SPACE_2)
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .flex_wrap()
-                    .gap(SPACE_2)
-                    .child(
-                        div()
-                            .px(px(10.0))
-                            .py(px(3.0))
-                            .rounded(RADIUS_SM)
-                            .bg(theme.selection_bg)
-                            .text_size(px(11.0))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(theme.warning_text)
-                            .child(t!("settings.setup_wizard")),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(13.0))
-                            .text_color(theme.text_muted)
-                            .child(t!("settings.configure_accounts_metadata_providers")),
-                    ),
-            )
-            .child(
-                div()
-                    .text_size(px(20.0))
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(theme.text)
-                    .child(t!(
-                        "settings.step_of",
-                        step = step + 1,
-                        steps = SETUP_STEPS.len(),
-                        name = text(SETUP_STEPS[step])
-                    )),
-            )
-            .child(progress_bar(theme, progress, 6.0))
-            .child(step_pills);
-
-        let body: gpui::Div = match step {
-            0 => section_group(
-                theme,
-                t!("settings.welcome_to_bohca_launcher"),
-                t!("settings.all_your_games_one_bundle_local"),
-            )
-            .child(
-                div()
-                    .text_size(px(13.5))
-                    .text_color(theme.text)
-                    .child(
-                        t!("settings.bohca_keeps_your_library_in_a"),
-                    ),
-            ),
-            1 => self.setup_account_step(
-                theme,
-                Source::Steam,
-                t!("settings.verify_your_steam_identity_via_openid"),
-                cx,
-            ),
-            2 => self.setup_account_step(
-                theme,
-                Source::Epic,
-                t!("settings.sign_in_to_epic_games_inside"),
-                cx,
-            ),
-            3 => self.setup_account_step(
-                theme,
-                Source::Gog,
-                t!("settings.sign_in_to_gog_galaxy_to"),
-                cx,
-            ),
-            4 => self
-                .setup_account_step(
-                    theme,
-                    Source::Xbox,
-                    t!("settings.sign_in_with_microsoft_xbox_to"),
-                    cx,
-                )
-                .child(self.render_market_selector(theme, "setup", cx)),
-            5 => self.setup_account_step(
-                theme,
-                Source::Amazon,
-                t!("settings.sign_in_to_amazon_games_or"),
-                cx,
-            ),
-            6 => self.setup_key_step(
-                theme,
-                &SetupKeySpec {
-                    slot: "steamgriddb",
-                    title: t!("settings.cover_artwork_steamgriddb"),
-                    subtitle: t!("settings.steamgriddb_provides_crisp_covers"),
-                    url: "https://www.steamgriddb.com/profile/preferences/api",
-                    logo_asset: Some("providers/steamgriddb.svg"),
-                },
-                cx,
-            ),
-            7 => div()
-                .flex()
-                .flex_col()
-                .gap(SPACE_3)
-                .child(self.setup_key_step(
-                    theme,
-                    &SetupKeySpec {
-                        slot: "igdb_client_id",
-                        title: t!("settings.game_information_client_id_igdb_twitch"),
-                        subtitle: t!("settings.igdb_uses_your_own_twitch_application"),
-                        url: "https://dev.twitch.tv/console/apps",
-                        logo_asset: Some("providers/twitch.svg"),
-                    },
-                    cx,
-                ))
-                .child(self.setup_key_step(
-                    theme,
-                    &SetupKeySpec {
-                        slot: "igdb_token",
-                        title: t!("settings.game_information_access_token"),
-                        subtitle: t!("settings.save_your_twitch_app_access_token"),
-                        url: "https://dev.twitch.tv/docs/authentication/getting-tokens-oauth/#client-credentials-grant-flow",
-                        logo_asset: None,
-                    },
-                    cx,
-                )),
-            8 => self
-                .setup_key_step(
-                    theme,
-                    &SetupKeySpec {
-                        slot: "steam_key",
-                        title: t!("settings.steam_account_inventory"),
-                        subtitle: t!("settings.steam_openid_identifies_your_account"),
-                        url: "https://steamcommunity.com/dev/apikey",
-                        logo_asset: Some("providers/steam.svg"),
-                    },
-                    cx,
-                )
-                .child(
-                    surface_card(theme)
-                        .gap(SPACE_2)
-                        .child(
-                            div()
-                                .text_size(px(13.5))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.text)
-                                .child("SteamID64"),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap(SPACE_2)
-                                .child(div().w(px(300.0)).child(self.steam_id_input.clone()))
-                                .child(
-                                    btn_standard("setup-save-steam-id", theme, t!("settings.save_steam_id"), None, false)
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.settings.steam_id =
-                                                this.steam_id_input.read(cx).text().trim().to_string();
-                                            this.send(Command::Settings(this.settings.clone()));
-                                            cx.notify();
-                                        })),
-                                ),
-                        ),
-                ),
-            9 => {
-                let mut discover = section_group(
-                    theme,
-                    t!("settings.discover_local_games"),
-                    t!("settings.scan_local_storefront_folders_or"),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .flex_wrap()
-                        .gap(SPACE_2)
-                        .children([
-                            (Source::Steam, t!("settings.scan_steam")),
-                            (Source::Epic, t!("settings.scan_epic")),
-                            (Source::Gog, t!("settings.scan_gog")),
-                            (Source::Amazon, t!("settings.scan_amazon")),
-                            (Source::Ubisoft, t!("settings.scan_ubisoft")),
-                            (Source::BattleNet, t!("settings.scan_battle_net")),
-                            (Source::Ea, t!("settings.scan_ea_app")),
-                            (Source::Rockstar, t!("settings.scan_rockstar")),
-                            (Source::Itch, t!("settings.scan_itch")),
-                        ]
-                        .into_iter()
-                        .map(|(src, label)| {
-                            btn_standard(
-                                SharedString::from(format!("setup-scan-{}", src.key())),
-                                theme,
-                                label,
-                                Some(Icon::Refresh),
-                                false,
-                            )
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.send(Command::Scan(src));
-                                cx.notify();
-                            }))
-                        }))
-                        .child(
-                            btn_standard(
-                                "setup-xbox-pkgs",
-                                theme,
-                                t!("common.choose_installed_windows_apps"),
-                                None,
-                                false,
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.send(Command::Packages);
-                                cx.notify();
-                            })),
-                        ),
-                )
-                .child(
-                    checkbox(
-                        "setup-sync-on-start",
-                        theme,
-                        t!("settings.discover_steam_installations_when"),
-                        self.settings.sync_on_start,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.settings.sync_on_start = !this.settings.sync_on_start;
-                        this.send(Command::Settings(this.settings.clone()));
-                        cx.notify();
-                    })),
-                );
-
-                discover = discover.child(
-                    accordion_header(
-                        "setup-itch-acc",
-                        theme,
-                        t!("settings.optional_itch_io_library_oauth"),
-                        self.setup_itch_open,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.setup_itch_open = !this.setup_itch_open;
-                        cx.notify();
-                    })),
-                );
-                if self.setup_itch_open {
-                    discover = discover.child(self.render_account_access(
-                        theme,
-                        Source::Itch,
-                        "setup-itch",
-                        cx,
-                    ));
-                }
-                discover
-            }
-            _ => section_group(
-                theme,
-                t!("settings.setup_complete"),
-                t!("settings.youre_ready_to_explore_your_unified"),
-            )
-            .child(
-                div()
-                    .text_size(px(13.5))
-                    .text_color(theme.text)
-                    .child(t!("settings.currently_tracked_games_across_sources", games = self.data.games.len(), sources = self.data.sources.len())),
-            )
-            .child(
-                div().flex().child(
-                    btn_primary("setup-open-library", theme, t!("settings.open_my_library"), Some(Icon::Library))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.settings.setup_complete = true;
-                            this.settings_section = 0;
-                            this.send(Command::Settings(this.settings.clone()));
-                            this.surface = Surface::Library;
-                            cx.notify();
-                        })),
-                ),
-            ),
-        };
-
-        let next_title = SETUP_STEPS.get(step + 1).map(|title| text(title));
-        let footer = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_between()
-            .flex_wrap()
-            .gap(SPACE_2)
-            .p(SPACE_3)
-            .rounded(RADIUS_MD)
-            .bg(theme.faint_bg)
-            .border_1()
-            .border_color(theme.border)
-            .child(
-                btn_standard(
-                    "setup-prev",
-                    theme,
-                    t!("settings.back"),
-                    Some(Icon::Back),
-                    false,
-                )
-                .when(step > 0, |b| {
-                    b.on_click(cx.listener(move |this, _, _, cx| {
-                        this.advance_setup(step.saturating_sub(1));
-                        cx.notify();
-                    }))
-                }),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .gap(SPACE_2)
-                    .child(
-                        btn_standard(
-                            "setup-skip",
-                            theme,
-                            t!("settings.skip_this_step"),
-                            None,
-                            false,
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if step + 1 < SETUP_STEPS.len() {
-                                this.advance_setup(step + 1);
-                            } else {
-                                this.settings.setup_complete = true;
-                                this.send(Command::Settings(this.settings.clone()));
-                                this.surface = Surface::Library;
-                            }
-                            cx.notify();
-                        })),
-                    )
-                    .child(
-                        btn_primary_md(
-                            "setup-next",
-                            theme,
-                            match next_title {
-                                Some(next) => t!("settings.continue_to", next = next),
-                                None => t!("settings.finish_setup").into(),
-                            },
-                            Some(Icon::Forward),
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if step + 1 < SETUP_STEPS.len() {
-                                this.advance_setup(step + 1);
-                            } else {
-                                this.settings.setup_complete = true;
-                                this.send(Command::Settings(this.settings.clone()));
-                                this.surface = Surface::Library;
-                            }
-                            cx.notify();
-                        })),
-                    ),
-            );
-
-        div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .gap(SPACE_4)
-            .child(header)
-            .child(body)
-            .child(footer)
-    }
-
-    fn setup_account_step(
-        &self,
-        theme: &ThemeTokens,
-        source: Source,
-        subtitle: &'static str,
-        cx: &mut Context<Self>,
-    ) -> gpui::Div {
-        surface_card(theme)
-            .gap(SPACE_3)
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(SPACE_3)
-                    .child(provider_mark(source, 32.0, theme.text_muted))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .text_size(px(19.0))
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(theme.text)
-                                    .child(source.name()),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(13.0))
-                                    .text_color(theme.text_muted)
-                                    .child(subtitle),
-                            ),
-                    ),
-            )
-            .child(self.render_account_access(theme, source, "setup-acct", cx))
-    }
-
-    fn setup_key_step(
-        &self,
-        theme: &ThemeTokens,
-        spec: &SetupKeySpec,
-        cx: &mut Context<Self>,
-    ) -> gpui::Div {
-        let slot = spec.slot;
-        let title = spec.title;
-        let subtitle = spec.subtitle;
-        let logo_asset = spec.logo_asset;
-        let saved = self.credentials.get(slot).copied().unwrap_or(false);
-        let url_open = spec.url.to_string();
-        let url_copy = spec.url.to_string();
-
-        surface_card(theme)
-            .gap(SPACE_3)
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .flex_wrap()
-                    .gap(SPACE_2)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(SPACE_3)
-                            .when_some(logo_asset, |d, path| {
-                                d.child(img(SharedString::from(path)).size(px(32.0)))
-                            })
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .child(
-                                        div()
-                                            .text_size(px(18.0))
-                                            .font_weight(FontWeight::BOLD)
-                                            .text_color(theme.text)
-                                            .child(title),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(px(12.5))
-                                            .text_color(theme.text_muted)
-                                            .child(subtitle),
-                                    ),
-                            ),
-                    )
-                    .child(self.render_connection_badge(theme, key_id(slot))),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(SPACE_2)
-                    .child(pill(
-                        if saved {
-                            t!("settings.saved_in_windows_credential_manager")
-                        } else {
-                            t!("settings.not_configured")
-                        },
-                        if saved {
-                            theme.installed_green
-                        } else {
-                            theme.text_muted
-                        },
-                        theme.extreme_bg,
-                    ))
-                    .child(
-                        btn_compact(
-                            SharedString::from(format!("setup-open-{slot}")),
-                            theme,
-                            t!("settings.open_key_page"),
-                            Some(Icon::External),
-                            false,
-                        )
-                        .on_click(cx.listener(move |_this, _, _, cx| {
-                            cx.open_url(&url_open);
-                        })),
-                    )
-                    .child(
-                        btn_compact(
-                            SharedString::from(format!("setup-copy-{slot}")),
-                            theme,
-                            t!("settings.copy_link"),
-                            None,
-                            false,
-                        )
-                        .on_click(cx.listener(move |_this, _, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(url_copy.clone()));
-                        })),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(SPACE_2)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(240.0))
-                            .child(self.secret_value_input.clone()),
-                    )
-                    .child(
-                        btn_primary(
-                            SharedString::from(format!("setup-save-{slot}")),
-                            theme,
-                            t!("settings.save_securely"),
-                            None,
-                        )
-                        .h(px(33.0))
-                        .on_click(cx.listener(
-                            move |this, _, window, cx| {
-                                let val =
-                                    this.secret_value_input.read(cx).text().trim().to_string();
-                                if !val.is_empty() {
-                                    this.send(Command::Secret {
-                                        slot: slot.into(),
-                                        value: val,
-                                    });
-                                    this.secret_value_input
-                                        .update(cx, |i, cx| i.clear(window, cx));
-                                    cx.notify();
-                                }
-                            },
-                        )),
-                    )
-                    .when(saved, |d| {
-                        d.child(
-                            btn_danger(
-                                SharedString::from(format!("setup-rm-{slot}")),
-                                theme,
-                                t!("settings.remove"),
-                            )
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    this.send(Command::RemoveSecret(slot.into()));
-                                    cx.notify();
-                                },
-                            )),
-                        )
-                    }),
             )
     }
 
@@ -911,7 +327,7 @@ impl BohcaApp {
         col
     }
 
-    fn keep_assists(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn keep_assists(&mut self, cx: &mut Context<Self>) {
         self.assists_due = true;
         self.send(Command::Settings(self.settings.clone()));
         cx.notify();
@@ -1659,7 +1075,7 @@ impl BohcaApp {
             .child(steam_itch)
     }
 
-    fn render_market_selector(
+    pub(super) fn render_market_selector(
         &self,
         theme: &ThemeTokens,
         id_prefix: &'static str,

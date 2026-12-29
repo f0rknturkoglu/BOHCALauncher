@@ -7,7 +7,7 @@ param(
     [switch]$ReplaceArtifacts,
     # For machines without Inno Setup.
     [switch]$PortableOnly,
-    # Without this key BOHCA does not tell anyone about the release. See docs\DEVELOPMENT.md.
+    # Without this key BOHCA does not tell anyone about the release. See ROADMAP.md, "Releases".
     [string]$SigningKey=(Join-Path $HOME '.bohca-signing\update.key')
 )
 $ErrorActionPreference='Stop'
@@ -59,9 +59,9 @@ try {
     Copy-Item -LiteralPath $exe -Destination $app
     foreach($file in 'LICENSE-MIT','LICENSE-APACHE'){Copy-Item -LiteralPath (Join-Path $repo $file) -Destination $app}
     # The other documents are not packed, so links to them lead to the repository.
-    $guide=[IO.File]::ReadAllText((Join-Path $repo 'docs\USER-GUIDE.md'))
-    $guide=$guide -replace '\]\((?!https?://|#)([^)]+)\)','](https://github.com/f0rknturkoglu/BOHCALauncher/blob/main/docs/$1)'
-    [IO.File]::WriteAllText((Join-Path $app 'USER-GUIDE.md'),$guide)
+    $guide=[IO.File]::ReadAllText((Join-Path $repo 'README.md'))
+    $guide=$guide -replace '\]\((?!https?://|#)([^)]+)\)','](https://github.com/f0rknturkoglu/BOHCALauncher/blob/main/$1)'
+    [IO.File]::WriteAllText((Join-Path $app 'README.md'),$guide)
     & (Join-Path $PSScriptRoot 'third-party-notices.ps1') -OutputPath (Join-Path $app 'THIRD-PARTY-NOTICES.txt')
 
     if($compiler){

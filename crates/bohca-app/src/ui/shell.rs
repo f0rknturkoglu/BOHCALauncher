@@ -453,6 +453,60 @@ impl BohcaApp {
             })
     }
 
+    /// Minimize, maximize and close.
+    pub(super) fn window_controls(&self, theme: &ThemeTokens, window: &Window) -> gpui::Div {
+        let control = |id: &'static str, icon: Icon, area: WindowControlArea, hover: Hsla| {
+            let ink = theme.text;
+            let hover_ink = if area == WindowControlArea::Close {
+                rgb_u8(255, 255, 255)
+            } else {
+                ink
+            };
+            div()
+                .id(id)
+                .group(id)
+                .flex()
+                .items_center()
+                .justify_center()
+                .w(px(46.0))
+                .h(px(36.0))
+                .window_control_area(area)
+                .hover(move |s| s.bg(hover))
+                .child(
+                    icon_svg(icon, 12.0, ink.opacity(0.8))
+                        .group_hover(id, move |s| s.text_color(hover_ink)),
+                )
+        };
+
+        div()
+            .flex()
+            .flex_row()
+            .self_start()
+            .flex_shrink_0()
+            .child(control(
+                "win-min",
+                Icon::WindowMinimize,
+                WindowControlArea::Min,
+                theme.glass_hover,
+            ))
+            .child(control(
+                "win-max",
+                if window.is_maximized() {
+                    Icon::WindowRestore
+                } else {
+                    Icon::WindowMaximize
+                },
+                WindowControlArea::Max,
+                theme.glass_hover,
+            ))
+            .child(control(
+                "win-close",
+                Icon::WindowClose,
+                WindowControlArea::Close,
+                rgb_u8(196, 43, 28),
+            ))
+    }
+
     pub(super) fn render_titlebar(
         &self,
         theme: &ThemeTokens,
@@ -510,29 +564,6 @@ impl BohcaApp {
                 )
             });
 
-        let control = |id: &'static str, icon: Icon, area: WindowControlArea, hover: Hsla| {
-            let ink = theme.text;
-            let hover_ink = if area == WindowControlArea::Close {
-                rgb_u8(255, 255, 255)
-            } else {
-                ink
-            };
-            div()
-                .id(id)
-                .group(id)
-                .flex()
-                .items_center()
-                .justify_center()
-                .w(px(46.0))
-                .h(px(36.0))
-                .window_control_area(area)
-                .hover(move |s| s.bg(hover))
-                .child(
-                    icon_svg(icon, 12.0, ink.opacity(0.8))
-                        .group_hover(id, move |s| s.text_color(hover_ink)),
-                )
-        };
-
         div()
             .absolute()
             .top_0()
@@ -581,35 +612,7 @@ impl BohcaApp {
                     )
                     .child(bell),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .self_start()
-                    .flex_shrink_0()
-                    .child(control(
-                        "win-min",
-                        Icon::WindowMinimize,
-                        WindowControlArea::Min,
-                        theme.glass_hover,
-                    ))
-                    .child(control(
-                        "win-max",
-                        if window.is_maximized() {
-                            Icon::WindowRestore
-                        } else {
-                            Icon::WindowMaximize
-                        },
-                        WindowControlArea::Max,
-                        theme.glass_hover,
-                    ))
-                    .child(control(
-                        "win-close",
-                        Icon::WindowClose,
-                        WindowControlArea::Close,
-                        rgb_u8(196, 43, 28),
-                    )),
-            )
+            .child(self.window_controls(theme, window))
     }
 
     /// Floating pill that exists only while background work is running.

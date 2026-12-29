@@ -21,21 +21,24 @@
   Run appropriate tests; avoid repeated full release builds.
 - Default to ordinary Cargo incremental development builds. Use sccache only
   as an explicit experiment with `CARGO_INCREMENTAL=0`; do not combine the two
-  and claim a cache benefit. See `docs/DEVELOPMENT.md`.
+  and claim a cache benefit.
 - UI work may be checked visually: capture only the BOHCA window, running on an
   isolated `--data-dir` copy, and keep captures outside the repository. Do not add
   browser automation or unrelated end-to-end test scaffolding.
-- Read `docs/DEVELOPMENT.md` for setup and `docs/AGENT-HARNESS.md` for agent use.
+- Start with `ROADMAP.md`: where the project stands, what comes next, the owner's rules,
+  how to build and test, and how each store works. `README.md` is the guide for users.
+  These two are the only documents. Keep them current with every step instead of adding
+  new ones.
 - Account interoperability may use an explicitly configured, verified upstream
   helper or an isolated BOHCA-owned WebView2 authentication surface. The main
   library/UI stays native GPUI. Never copy launcher client secrets or unrelated
-  credential/browser profiles. Read CONNECTORS.md and current release notes.
+  credential/browser profiles. Read "How each source works" in `ROADMAP.md`.
 - Exception explicitly authorized by the user on 2026-10-16: the published Epic
   launcher-compatible OAuth client used by the native 0.4.2 connector. This does
   not authorize copying other client secrets or unrelated user credential profiles.
 - Additional authorization on 2026-10-17: use published upstream-compatible
   Microsoft Store/Xbox and Amazon public-client sign-in/inventory flows. The
   same prohibition on copying client secrets or unrelated credential/browser
-  profiles applies. See docs/CONNECTORS.md for the implemented scope and limits.
+  profiles applies. `ROADMAP.md` has the implemented scope and limits.
 - Exercise real-library acceptance on SQLite online-backup copies with selected
   artwork copied/remapped too; thumbnail repair must not write into production.

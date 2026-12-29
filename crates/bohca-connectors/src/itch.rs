@@ -948,14 +948,23 @@ fn discover_from_butler_db(
         }
     }
 
-    let mut stmt = conn.prepare(
+    // Its name in the itch app; older copies call it otherwise.
+    let has_name = conn
+        .prepare("SELECT install_folder_name FROM caves LIMIT 0")
+        .is_ok();
+    let folder = if has_name {
+        "install_folder_name"
+    } else {
+        "install_folder"
+    };
+    let mut stmt = conn.prepare(&format!(
         "SELECT c.game_id, COALESCE(g.title, ''), COALESCE(g.classification, 'game'),
-                COALESCE(c.install_location_id, ''), COALESCE(c.install_folder, ''),
+                COALESCE(c.install_location_id, ''), COALESCE(c.{folder}, ''),
                 COALESCE(c.custom_install_folder, ''), COALESCE(c.verdict, '')
          FROM caves c
          LEFT JOIN games g ON g.id = c.game_id
-         LIMIT 10001",
-    )?;
+         LIMIT 10001"
+    ))?;
     let mut rows = stmt.query([])?;
     let mut games = Vec::new();
     let mut count = 0usize;
@@ -1527,8 +1536,9 @@ mod tests {
         assert!(capped.finish().is_err());
     }
 
-    #[test]
-    fn itch_discovers_local_butler_caves_and_rejects_unverified_app_folders() -> Result<()> {
+    fn itch_discovers_local_butler_caves_and_rejects_unverified_app_folders_with(
+        column: &str,
+    ) -> Result<()> {
         let temp = tempfile::tempdir()?;
         let appdata = temp.path().join("itch");
         let db_dir = appdata.join("db");
@@ -1553,18 +1563,18 @@ mod tests {
         let db_path = db_dir.join("butler.db");
         {
             let conn = Connection::open(&db_path)?;
-            conn.execute_batch(
+            conn.execute_batch(&format!(
                 "CREATE TABLE install_locations (id TEXT PRIMARY KEY, path TEXT);
                  CREATE TABLE games (id INTEGER PRIMARY KEY, title TEXT, classification TEXT);
                  CREATE TABLE caves (
                      id TEXT PRIMARY KEY,
                      game_id INTEGER,
                      install_location_id TEXT,
-                     install_folder TEXT,
+                     {column} TEXT,
                      custom_install_folder TEXT,
                      verdict TEXT
-                 );",
-            )?;
+                 );"
+            ))?;
             conn.execute(
                 "INSERT INTO install_locations VALUES ('loc1', ?1)",
                 [loc_dir.to_string_lossy().as_ref()],
@@ -1596,5 +1606,13 @@ mod tests {
             })
         );
         Ok(())
+    }
+
+    #[test]
+    fn itch_discovers_local_butler_caves_and_rejects_unverified_app_folders() -> Result<()> {
+        itch_discovers_local_butler_caves_and_rejects_unverified_app_folders_with(
+            "install_folder_name",
+        )?;
+        itch_discovers_local_butler_caves_and_rejects_unverified_app_folders_with("install_folder")
     }
 }
