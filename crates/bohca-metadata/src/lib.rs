@@ -17,6 +17,7 @@ pub mod cache;
 mod consoles;
 pub mod emulators;
 pub mod fetch;
+pub mod friends;
 pub mod hltb;
 pub mod news;
 pub mod save_locations;
@@ -551,6 +552,11 @@ pub fn asset_url(input: &str) -> Result<Url> {
                     | "images-4.gog-statics.com"
                     | "i.ytimg.com"
                     | "shared.steamstatic.com"
+                    // Pictures of friends.
+                    | "avatars.steamstatic.com"
+                    | "avatars.fastly.steamstatic.com"
+                    | "avatars.akamai.steamstatic.com"
+                    | "avatars.cloudflare.steamstatic.com"
                     // Pictures in news.
                     | "clan.fastly.steamstatic.com"
                     | "clan.akamai.steamstatic.com"

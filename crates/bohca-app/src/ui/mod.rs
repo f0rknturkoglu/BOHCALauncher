@@ -13,6 +13,7 @@ mod details;
 mod downloads;
 mod edits;
 mod emulators;
+mod friends;
 pub(crate) mod gallery;
 mod health;
 mod home;
@@ -343,6 +344,7 @@ pub struct BohcaApp {
     pc_sync: pc_sync::PcSync,
     mods: details::ModsPage,
     wishes: wishes::WishPage,
+    friends: friends::FriendsShelf,
     news: news::News,
     care_dialog: Option<care::CareDialog>,
     downloads: downloads::Downloads,
@@ -918,6 +920,7 @@ impl BohcaApp {
             pc_sync: pc_sync::PcSync::new(cx),
             mods: details::ModsPage::new(cx),
             wishes: wishes::WishPage::new(cx),
+            friends: friends::FriendsShelf::default(),
             news: news::News::default(),
             care_dialog: None,
             downloads: downloads::Downloads::default(),
@@ -1569,6 +1572,7 @@ impl BohcaApp {
                 Event::OwnEmulators(state) => self.emulators.own = state,
                 Event::Mods(state) => self.told_mods(*state, cx),
                 Event::Wishes(state) => self.wishes.told(*state),
+                Event::Friends(state) => self.friends.told(state),
                 Event::ModShelf(shelf, list) => self.told_all_mods(shelf, list, cx),
                 Event::PcSync(state) => {
                     let wrote = state.others != self.pc_sync.state.others;
@@ -1622,6 +1626,7 @@ impl BohcaApp {
                     self.known_tags.sort();
                     self.known_tags.dedup();
                     self.wishes.library_changed(&data.games);
+                    self.friends.library_changed(&data.games);
                     self.search_keys = data
                         .games
                         .iter()

@@ -2447,5 +2447,21 @@
   "wishes.reading_the_sale": "Reading what is on sale…",
   "wishes.nothing_fits": "None of the games read so far fits. Show more to read on.",
   "wishes.no_sale": "Nothing is on sale here now.",
-  "wishes.this_shop_is_silent": "{shop} did not answer: {error}"
+  "wishes.this_shop_is_silent": "{shop} did not answer: {error}",
+  "friends.friends": "Friends",
+  "friends.are_there": "{count} there",
+  "friends.are_there_and_more": "{count} there, {more} of them not shown",
+  "friends.online": "Online",
+  "friends.away": "Away",
+  "friends.open_the_game": "Open the game in BOHCA",
+  "friends.open_at_steam": "Open the profile at Steam",
+  "friends.one_plays_this": "{name} plays this now",
+  "friends.several_play_this": "{name} and {count} others play this now",
+  "friends.show_on_the_home_page": "Show my Steam friends on the home page",
+  "friends.show_in_discord": "Show the game I play in Discord",
+  "friends.asking": "Asking Steam…",
+  "friends.know_so_many": "{count} friends. Those who are online appear on the home page.",
+  "friends.no_key": "This needs your Steam Web API key. Save it here under Metadata & keys.",
+  "friends.key_is_refused": "Steam refused your Web API key.",
+  "friends.are_hidden": "Steam does not show your friends. Set the friends list to public in the privacy settings of your Steam profile."
 }

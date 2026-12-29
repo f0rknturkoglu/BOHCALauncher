@@ -15,6 +15,7 @@ pub mod display;
 pub mod downloads;
 pub mod edits;
 pub mod emulation;
+pub mod friends;
 pub mod i18n;
 pub mod identity;
 pub mod listing;
@@ -1244,6 +1245,10 @@ pub struct Settings {
     pub automatic_hltb: bool,
     /// Show news of the games on the home page.
     pub news: bool,
+    /// Ask Steam who of the friends is there, and show it on the home page.
+    pub friends: bool,
+    /// Tell the Discord program on this PC which game runs.
+    pub discord: bool,
     /// Bring the wish list at Steam into the one here.
     pub steam_wishes: bool,
     /// Two letters, for prices. Empty means the country that Windows is set to.
@@ -1298,6 +1303,8 @@ impl Default for Settings {
             automatic_metadata: true,
             automatic_hltb: true,
             news: true,
+            friends: false,
+            discord: false,
             hide_lower_priority_duplicates: true,
             steam_wishes: false,
             price_country: String::new(),

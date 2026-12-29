@@ -87,6 +87,8 @@ no binary release or version tag is implied. See the
   jobs. Completed artwork survives an application restart.
 - **Wish list and sales:** Steam, GOG and Epic prices side by side, a word when a game gets
   cheaper, what each shop sells for less now, and what Epic gives away.
+- **See your friends:** who of your Steam friends is online and what they play, with your own
+  Steam key.
 - **Play with mods:** search Thunderstore on the page of a game, keep mods in profiles apart
   from the game, and share a profile with a code.
 - **Take your library with you:** export/import JSON or create and restore

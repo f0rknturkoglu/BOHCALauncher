@@ -303,6 +303,23 @@ impl BohcaApp {
                             .text_size(TEXT_SM)
                             .child(icon_svg(status_icon(status), 13.0, light))
                             .child(status.label())
+                    }))
+                    .children(self.friends.who_plays(&game.id).map(|told| {
+                        div()
+                            .flex()
+                            .flex_row()
+                            .flex_shrink_0()
+                            .items_center()
+                            .gap(px(6.0))
+                            .h(px(24.0))
+                            .px(px(10.0))
+                            .rounded(px(5.0))
+                            .bg(rgba_u8(8, 10, 14, 150))
+                            .border_1()
+                            .border_color(rgba_u8(255, 255, 255, 30))
+                            .text_size(TEXT_SM)
+                            .child(icon_svg(Icon::Library, 13.0, light))
+                            .child(told)
                     })),
             )
             .child(self.render_header_actions(game, theme, cx));

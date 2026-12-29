@@ -33,8 +33,10 @@ mod automatic_metadata;
 mod captures;
 pub mod care;
 mod connection_health;
+pub mod discord;
 pub mod downloads;
 pub mod emulators;
+pub mod friends;
 pub mod mods;
 mod outside_play;
 pub mod pc_sync;
@@ -88,6 +90,7 @@ pub enum Event {
     OwnEmulators(emulators::State),
     Mods(Box<mods::State>),
     Wishes(Box<wishes::State>),
+    Friends(friends::State),
     /// All mods of the game that is open.
     ModShelf(Arc<bohca_core::mods::Shelf>, Arc<bohca_core::mods::ModList>),
     /// What is being done with one of them.
@@ -943,6 +946,15 @@ fn credentials(events: &SyncSender<Event>, ctx: &Wakeup) {
         ),
     );
 }
+fn tell_discord(discord: &mut discord::Discord, db: &Database, settings: &Settings) {
+    // The library is only read if someone wants to know.
+    let games = if settings.discord && discord::is_possible() {
+        db.library().unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    discord.show(settings.discord, &games);
+}
 fn secret(slot: &str) -> Result<String> {
     platform::read_secret(slot)?
         .with_context(|| t!("worker.configure_in_settings_first", slot = slot))
@@ -996,6 +1008,10 @@ enum Task {
         round: usize,
         matches: Vec<wishes::Match>,
         trouble: Option<anyhow::Error>,
+    },
+    Friends {
+        round: usize,
+        result: Result<friends::Answer>,
     },
     WishesOnSale {
         round: usize,
@@ -1206,6 +1222,8 @@ async fn run(
     let mut known_emulators: Option<Vec<Installed>> = None;
     let mut own_mods = mods::Mods::new(&paths.root);
     let mut wished = wishes::Wishes::load(&db, &settings);
+    let mut friends = friends::Friends::default();
+    let mut discord = discord::Discord::default();
     let mut mods_game = String::new();
     let mut told_mods = mods::State::default();
     let mut told_emulators = emulators::State::default();
@@ -1274,6 +1292,8 @@ async fn run(
             break;
         }
         if let Some(playing) = sessions.news() {
+            discord.playing(&playing, now());
+            tell_discord(&mut discord, &db, &settings);
             emit(&events, &ctx, Event::Playing(playing));
         }
         tokio::select! {
@@ -1649,6 +1669,8 @@ async fn run(
                                         anyhow::bail!(t!("worker.wait_for_metadata_work_or_cancel"));
                                     }
                                     make_edits(&mut db,&events,&ctx,changes,step)?;
+                                    // It may have been hidden or renamed.
+                                    if sessions.any() {tell_discord(&mut discord,&db,&settings);}
                                 },
                                 Command::CheckForUpdates=>{
                                     ensure!(!settings.offline,t!("worker.offline_mode_disable_it_to_look"));
@@ -1673,6 +1695,8 @@ async fn run(
                                     let profile=UserProfile{id:id.clone(),label:t!("worker.custom_executable").into(),target};
                                     let changes=[Edit::AddProfile(profile),Edit::Prefer(Some(id))].map(|edit|Change{games:vec![game.clone()],edit}).to_vec();
                                     make_edits(&mut db,&events,&ctx,changes,EditStep::New)?;
+                                    // It may have been hidden or renamed.
+                                    if sessions.any() {tell_discord(&mut discord,&db,&settings);}
                                 },
                                 Command::Launch{game,profile}=>{
                                     let game=find_game(&db,&game)?;let profile=game.profiles.iter().find(|p|p.id==profile).context(t!("worker.launch_profile_not_found"))?;ensure!(game.launchable(profile),t!("worker.store_copy_is_not_observed_installed"));
@@ -1741,11 +1765,13 @@ async fn run(
                                     if (value.language,&value.steam_id,&value.steam_roots,&value.retro_name)!=(settings.language,&settings.steam_id,&settings.steam_roots,&settings.retro_name) {achievements.start_over();achievement_accounts.start_over();}
                                     if value.offline {metadata_plan=None;health_pending.suspend();emit(&events,&ctx,Event::MetadataActivity(false));}
                                     if value.offline && !settings.offline {for source in [Source::Steam,Source::Epic,Source::Gog,Source::Amazon,Source::Xbox,Source::Itch] {if let Some(cancel)=scans.get(&source){cancel.store(true,Ordering::Relaxed);}}}db.save_settings(&value)?;if (value.jobs_paused && !settings.jobs_paused) || (value.offline && !settings.offline){abort_jobs(&mut jobs,None);db.pause_jobs()?;}let emulation_changed=(&value.rom_folders,&value.emulator_programs,&value.emulator_ways)!=(&settings.rom_folders,&settings.emulator_programs,&settings.emulator_ways);
-                                    let before=std::mem::replace(&mut settings,value);bohca_core::i18n::set_language(settings.language);wished.settings_changed(&before,&settings,&mut db,&mut tasks)?;emit(&events,&ctx,Event::Notice(t!("worker.settings_saved").into()));
+                                    let before=std::mem::replace(&mut settings,value);bohca_core::i18n::set_language(settings.language);wished.settings_changed(&before,&settings,&mut db,&mut tasks)?;if (before.friends,&before.steam_id)!=(settings.friends,&settings.steam_id) {friends.start_over();}
+                                    if before.discord!=settings.discord {tell_discord(&mut discord,&db,&settings);}emit(&events,&ctx,Event::Notice(t!("worker.settings_saved").into()));
                                     if emulation_changed {scan_emulated(&settings,&mut db,&mut scans,&mut tasks,&mut emulated_again)?;}
                                 },
                                 Command::Secret{slot,value}=>{
                                     platform::save_secret(&slot,&value)?;credentials(&events,&ctx);
+                                    if slot=="steam_key" {friends.start_over();}
                                     credential_revision=credential_revision.wrapping_add(1);
                                     if matches!(slot.as_str(),"steamgriddb"|"igdb_client_id"|"igdb_token"){retry_failed_before=Some(now());}
                                     let id=if slot.starts_with("igdb_"){"igdb"}else{slot.as_str()};
@@ -2030,6 +2056,7 @@ async fn run(
                                 return Ok(false);
                             },
                             Task::WishesMatched{round,matches,trouble}=>{wished.matched(round,matches,trouble,&mut db)?;return Ok(false);},
+                            Task::Friends{round,result}=>{friends.answered(round,result);return Ok(false);},
                             Task::WishesOnSale{round,shop,page,result}=>{wished.on_sale(round,shop,page,result);return Ok(false);},
                             Task::WishesFound{number,result}=>{wished.found(number,result);return Ok(false);},
                             Task::ModList(list)=>{
@@ -2295,6 +2322,10 @@ async fn run(
                         wished.turn(&settings,&mut tasks);
                         if let Some(state)=wished.news() {
                             emit(&events,&ctx,Event::Wishes(Box::new(state)));
+                        }
+                        friends.turn(&settings,&mut tasks);
+                        if let Some(state)=friends.news() {
+                            emit(&events,&ctx,Event::Friends(state));
                         }
                         pcs.turn(db.writes(),sessions.any(),&mut tasks);
                         if let Some(state)=pcs.news() {

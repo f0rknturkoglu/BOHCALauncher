@@ -2402,5 +2402,21 @@
   "wishes.reading_the_sale": "İndirimler okunuyor…",
   "wishes.nothing_fits": "Şimdiye kadar okunan oyunlardan uyan yok. Devamı için daha fazla göster.",
   "wishes.no_sale": "Burada şu an indirim yok.",
-  "wishes.this_shop_is_silent": "{shop} yanıt vermedi: {error}"
+  "wishes.this_shop_is_silent": "{shop} yanıt vermedi: {error}",
+  "friends.friends": "Arkadaşlar",
+  "friends.are_there": "{count} kişi çevrimiçi",
+  "friends.are_there_and_more": "{count} kişi çevrimiçi, {more} kişi burada görünmüyor",
+  "friends.online": "Çevrimiçi",
+  "friends.away": "Uzakta",
+  "friends.open_the_game": "Oyunu BOHCA'da aç",
+  "friends.open_at_steam": "Steam'deki profili aç",
+  "friends.one_plays_this": "{name} şu an oynuyor",
+  "friends.several_play_this": "{name} ve {count} kişi daha şu an oynuyor",
+  "friends.show_on_the_home_page": "Ana sayfada Steam arkadaşlarımı göster",
+  "friends.show_in_discord": "Oynadığım oyunu Discord'da göster",
+  "friends.asking": "Steam'e soruluyor…",
+  "friends.know_so_many": "{count} arkadaş. Çevrimiçi olanlar ana sayfada görünür.",
+  "friends.no_key": "Bunun için Steam Web API anahtarın gerekiyor. Ayarlarda Bilgi ve anahtarlar bölümüne kaydet.",
+  "friends.key_is_refused": "Steam, Web API anahtarını kabul etmedi.",
+  "friends.are_hidden": "Steam arkadaşlarını göstermiyor. Steam profilinin gizlilik ayarlarında arkadaş listesini herkese açık yap."
 }

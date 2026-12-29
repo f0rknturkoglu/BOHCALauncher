@@ -22,7 +22,7 @@ use gpui::{
     Role, SharedString, Window, div, ease_out_quint, img, linear_color_stop, linear_gradient, list,
     prelude::*, px,
 };
-use std::{sync::Arc, time::Duration};
+use std::{ops::Range, sync::Arc, time::Duration};
 
 const GRID_GAP: f32 = 22.0;
 pub(super) const SHELF_GAP: f32 = 18.0;
@@ -53,6 +53,8 @@ pub(super) struct HomeLayout {
     pub shelves: usize,
     /// Whether there is a shelf of news.
     pub news: bool,
+    /// Whether there is a shelf of friends.
+    pub friends: bool,
     pub rows: usize,
     pub width: f32,
     pub height: f32,
@@ -64,23 +66,30 @@ enum Part {
     Stage,
     Shelf(usize),
     News,
+    Friends,
     Heading,
     Row(usize),
     End,
 }
 
 impl HomeLayout {
-    /// News come after the first shelf, which shows what is being played.
-    fn news_place(&self) -> usize {
-        1 + self.shelves.min(1)
+    /// Friends and news come after the first shelf, which shows what is being played.
+    fn between(&self) -> Range<usize> {
+        let start = 1 + self.shelves.min(1);
+        start..start + usize::from(self.friends) + usize::from(self.news)
     }
-    /// Stage + shelves + news + library heading.
+    /// Stage + shelves + friends + news + library heading.
     pub(super) fn first_row(&self) -> usize {
-        self.shelves + 2 + usize::from(self.news)
+        self.shelves + 2 + self.between().len()
     }
     fn part(&self, index: usize) -> Part {
-        if self.news && index == self.news_place() {
-            return Part::News;
+        let between = self.between();
+        if between.contains(&index) {
+            return if self.friends && index == between.start {
+                Part::Friends
+            } else {
+                Part::News
+            };
         }
         let first_row = self.first_row();
         if index >= first_row {
@@ -91,8 +100,12 @@ impl HomeLayout {
                 Part::End
             };
         }
-        let is_after_news = self.news && index > self.news_place();
-        match index - usize::from(is_after_news) {
+        let before = if index >= between.end {
+            between.len()
+        } else {
+            0
+        };
+        match index - before {
             0 => Part::Stage,
             shelf if shelf <= self.shelves => Part::Shelf(shelf - 1),
             _ => Part::Heading,
@@ -143,10 +156,8 @@ impl BohcaApp {
         }
         if prev.shelves == next.shelves && self.home_list.item_count() == prev.item_count() {
             // Only the grid changed: keep the reader's position in the page.
-            let news = next.news_place();
-            let old_news = news..news + usize::from(prev.news);
-            if prev.news != next.news {
-                self.home_list.splice(old_news, usize::from(next.news));
+            if (prev.friends, prev.news) != (next.friends, next.news) {
+                self.home_list.splice(prev.between(), next.between().len());
             }
             let first_row = next.first_row();
             self.home_list
@@ -184,6 +195,7 @@ impl BohcaApp {
         let layout = HomeLayout {
             shelves: self.home.shelves.len(),
             news: self.home_has_news(),
+            friends: self.settings.friends && self.friends.is_shown(),
             rows: self.home.all.len().div_ceil(cols),
             width: avail,
             height: vh,
@@ -212,6 +224,7 @@ impl BohcaApp {
                     }
                     Part::Shelf(slot) => this.render_shelf(slot, &tokens, left, avail, card_w, cx),
                     Part::News => this.render_news_shelf(&tokens, left, avail, cx),
+                    Part::Friends => this.render_friends_shelf(&tokens, left, avail, cx),
                     Part::Heading => this.render_home_heading(&tokens, left, cx),
                     Part::Row(row) => {
                         this.render_home_row(row * cols, cols, card_w, left, &tokens, cx)
@@ -752,6 +765,7 @@ mod tests {
         let mut layout = HomeLayout {
             shelves: 2,
             news: false,
+            friends: false,
             rows: 2,
             width: 0.0,
             height: 0.0,
@@ -765,6 +779,11 @@ mod tests {
         layout.news = true;
         let start = [Part::Stage, Part::Shelf(0), Part::News, Part::Shelf(1)];
         assert_eq!(parts(&layout), [&start[..], &rows].concat());
+        layout.friends = true;
+        let both = [Part::Friends, Part::News];
+        let start = [&[Part::Stage, Part::Shelf(0)][..], &both, &[Part::Shelf(1)]].concat();
+        assert_eq!(parts(&layout), [&start[..], &rows].concat());
+        layout.friends = false;
         layout.shelves = 0;
         assert_eq!(
             parts(&layout),

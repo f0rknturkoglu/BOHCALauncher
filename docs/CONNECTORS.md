@@ -801,6 +801,41 @@ Steam the person's Steam number, only if they switched that on.
 
 Not covered: services that collect prices, which need a key. These addresses are public but mostly not documented, so they may change.
 
+## Friends at Steam — 2026-12-29
+
+Only if the person switches it on, and only with their own Steam Web API key from the Windows
+Credential Manager. The key goes to `api.steampowered.com` over HTTPS and never into logs.
+
+| What | Where |
+| --- | --- |
+| The friends of the account, once an hour | `ISteamUser/GetFriendList/v1/` |
+| Their names, pictures and games, every two minutes | `ISteamUser/GetPlayerSummaries/v2/` |
+
+- Nothing is saved: names and what someone plays are gone when BOHCA closes. The small pictures
+  stay in the picture cache like all others.
+- Steam answers 401 if the friends list is not public, and 403 to a wrong key. BOHCA tells which
+  and waits ten minutes. What was known before is taken away, since it may be wrong by then.
+- A friend's game is matched with the library by its number at Steam only, never by its name.
+- Steam tells nothing about friends with a private profile; they look offline.
+
+Not covered: chatting, inviting, and friends at other stores. Epic, GOG and Xbox have no open
+interface for them.
+
+## Discord status — 2026-12-29
+
+Discord's documented local interface: the pipe `\\.\pipe\discord-ipc-0` to `-9` of the Discord
+program on this PC. BOHCA opens no connection of its own and signs in nowhere.
+
+- Off unless the person switches it on. Told are the title of the game and when it started,
+  nothing else. Hidden games are left out. With several games the last one started counts.
+- The status goes away about 20 seconds after the game ends, which is when BOHCA knows that no
+  launcher handed over to another, and at once when BOHCA closes.
+- A thread of its own does the talking, and only while a game runs. Discord may be closed or
+  restarted; BOHCA looks again every 30 seconds.
+- Discord wants a public application number for BOHCA (`APPLICATION` in `worker/discord.rs`).
+  Without one the switch is not shown. It has to be made by the owner of BOHCA at
+  <https://discord.com/developers/applications>; the number of another program is never used.
+
 ## Screenshots and clips — 2026-12-28
 
 Read from `userdata/<account>/760/remote/<app>/screenshots` in the Steam folder and from the

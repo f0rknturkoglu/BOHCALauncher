@@ -677,6 +677,16 @@ If you [share your library between PCs](#sync-between-your-pcs), your wish list 
 own prices goes along. Games that are only there because they are on your list at Steam do not:
 switch that on at each PC.
 
+## Friends
+
+Switch on **Show my Steam friends on the home page** under **Settings**, beside the switch for
+news. The home page then shows who is online and what they play, and the page of a game says who
+plays it now. A click on a friend opens the game if you have it, otherwise their Steam profile.
+
+It needs your own Steam Web API key (**Settings → Metadata & keys**) and your friends list set to
+public in the privacy settings of your Steam profile. BOHCA asks every two minutes and saves
+nothing about your friends. Friends with a private profile look offline.
+
 ## Automatic metadata and manual corrections
 
 Missing covers, information, icons, backgrounds and logos are filled automatically

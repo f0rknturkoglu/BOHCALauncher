@@ -231,7 +231,7 @@ impl BohcaApp {
                         .when(looking, |d| {
                             d.child(spinner("wishes-busy", 16.0, theme.text_muted))
                         })
-                        .child(note(theme).child(state))
+                        .when(!state.is_empty(), |d| d.child(note(theme).child(state)))
                         .child(
                             btn_standard(
                                 "wishes-again",

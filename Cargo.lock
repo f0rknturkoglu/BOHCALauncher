@@ -571,6 +571,7 @@ dependencies = [
  "raw-window-handle",
  "resvg",
  "rfd",
+ "serde_json",
  "smallvec",
  "tempfile",
  "tokio",
