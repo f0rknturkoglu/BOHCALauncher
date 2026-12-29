@@ -25,6 +25,7 @@ pub mod process_monitor;
 pub mod retroarch;
 pub mod save_backup;
 pub mod save_places;
+pub mod save_travel;
 mod setup;
 pub mod single_instance;
 pub mod tray;
@@ -37,7 +38,8 @@ pub use language::system_language;
 pub use launch_screen::{LaunchScreen, wake_graphics};
 pub use process_monitor::{PlayProgress, observe_game, place_of_executable, runs_since};
 pub use save_backup::{
-    SaveSnapshot, create_backup, delete_backup, format_size, list_backups, restore_backup,
+    Received, SaveSnapshot, create_backup, delete_backup, format_size, list_backups,
+    receive_backup, restore_backup,
 };
 pub use save_places::{FoundBy, FoundSaves, SavePlace, chosen_saves, find_saves};
 pub use setup::{is_installed_by_setup, start_setup};

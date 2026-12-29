@@ -39,7 +39,7 @@ impl Database {
     }
 }
 
-fn check(edit: &Edit) -> Result<()> {
+pub(super) fn check(edit: &Edit) -> Result<()> {
     match edit {
         Edit::AddTag(tag) => check_tag(tag)?,
         Edit::Tags(tags) => {
@@ -88,7 +88,7 @@ fn check_tag(tag: &str) -> Result<()> {
 }
 
 /// Returns how the game was before, or nothing if that stays as it is.
-fn edit(conn: &Connection, game: &str, edit: &Edit) -> Result<Option<Edit>> {
+pub(super) fn edit(conn: &Connection, game: &str, edit: &Edit) -> Result<Option<Edit>> {
     let favorite: Option<bool> = conn
         .prepare_cached("SELECT favorite FROM games WHERE id=?1")?
         .query_row([game], |r| r.get(0))

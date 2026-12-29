@@ -261,10 +261,10 @@ Independent items; order by demand once there are users.
 | # | Step | Size | Notes |
 | --- | --- | :-: | --- |
 | 7.1 | ✅ News of owned games | M | A shelf on the home page and a tab of each game, to be read inside BOHCA in its language; from Steam's public feeds, no account or key. Also for copies from other stores when the game is in Steam's shop |
+| 7.2 | ✅ Sync between PCs | L | Through a folder the person chooses, encrypted with a password; no account or server. What the person entered, collections and counted playtime come together field by field, whatever order the files arrive in. Saves go along if wanted, are offered on the game page and never replace something by themselves. **Tried with two libraries on one PC, not yet with two PCs and a real cloud drive** |
 
 Still open:
 
-- Sync library, playtime and saves through a folder the user chooses, encrypted.
 - Mods: Thunderstore first, then others with an official API.
 - Deals and wishlist from official stores.
 - Friends: Steam first. Discord status.

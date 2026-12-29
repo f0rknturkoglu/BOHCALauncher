@@ -33,6 +33,9 @@ pub struct SaveSnapshot {
     /// The user picked the folder, so it is used again next time.
     #[serde(default)]
     pub chosen: bool,
+    /// The name of the PC these saves are from, if not this one.
+    #[serde(default)]
+    pub from: Option<String>,
 }
 
 impl SaveSnapshot {
@@ -114,13 +117,87 @@ fn make_backup(
             )
         );
     }
-    let game_root = game_folder(backups_root, game_id)?;
-    std::fs::create_dir_all(&game_root)
-        .with_context(|| t!("windows.create_game_root", game_root = game_root.display()))?;
-    let timestamp = SystemTime::now()
+    let snapshot = SaveSnapshot {
+        id: String::new(),
+        backup_dir: PathBuf::new(),
+        game_id: game_id.into(),
+        title: title.into(),
+        timestamp: now(),
+        file_count: 0,
+        total_bytes: 0,
+        source_dir: first.folder.clone(),
+        folders: places.iter().map(|place| place.folder.clone()).collect(),
+        before_restore: why.before_restore,
+        chosen: why.chosen,
+        from: None,
+    };
+    finish_backup(snapshot, backups_root, |target, snapshot| {
+        fill(target, places, snapshot)
+    })
+}
+
+/// Saves that another PC made.
+pub struct Received<'a> {
+    pub game_id: &'a str,
+    pub title: &'a str,
+    pub from: &'a str,
+    pub made_at: i64,
+    /// Where each part belongs on this PC.
+    pub folders: Vec<PathBuf>,
+}
+
+/// Puts saves of another PC among the backups, where they can be restored like any other.
+/// `write` puts the files of each part into a folder with its number and tells how many files
+/// and bytes that were.
+pub fn receive_backup(
+    saves: Received,
+    backups_root: &Path,
+    write: impl FnOnce(&Path) -> Result<(usize, u64)>,
+) -> Result<SaveSnapshot> {
+    let first = saves
+        .folders
+        .first()
+        .context(t!("windows.there_are_no_saves_to_back"))?;
+    let snapshot = SaveSnapshot {
+        id: String::new(),
+        backup_dir: PathBuf::new(),
+        game_id: saves.game_id.into(),
+        title: saves.title.into(),
+        timestamp: saves.made_at,
+        file_count: 0,
+        total_bytes: 0,
+        source_dir: first.clone(),
+        folders: saves.folders.clone(),
+        before_restore: false,
+        chosen: false,
+        from: Some(saves.from.into()),
+    };
+    finish_backup(snapshot, backups_root, |target, snapshot| {
+        let files = target.join("files");
+        for index in 0..saves.folders.len() {
+            std::fs::create_dir_all(files.join(index.to_string()))?;
+        }
+        (snapshot.file_count, snapshot.total_bytes) = write(&files)?;
+        describe(target, snapshot)
+    })
+}
+
+fn now() -> i64 {
+    SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap_or_default()
-        .as_secs() as i64;
+        .as_secs() as i64
+}
+
+fn finish_backup(
+    mut snapshot: SaveSnapshot,
+    backups_root: &Path,
+    fill: impl FnOnce(&Path, &mut SaveSnapshot) -> Result<()>,
+) -> Result<SaveSnapshot> {
+    let game_root = game_folder(backups_root, &snapshot.game_id)?;
+    std::fs::create_dir_all(&game_root)
+        .with_context(|| t!("windows.create_game_root", game_root = game_root.display()))?;
+    let timestamp = now();
     let id = (0..1000)
         .map(|n| match n {
             0 => format!("snap_{timestamp}"),
@@ -128,21 +205,10 @@ fn make_backup(
         })
         .find(|id| !game_root.join(id).exists())
         .context(t!("windows.too_many_backups_were_made_at"))?;
-    let mut snapshot = SaveSnapshot {
-        backup_dir: game_root.join(&id),
-        game_id: game_id.into(),
-        title: title.into(),
-        timestamp,
-        file_count: 0,
-        total_bytes: 0,
-        source_dir: first.folder.clone(),
-        folders: places.iter().map(|place| place.folder.clone()).collect(),
-        before_restore: why.before_restore,
-        chosen: why.chosen,
-        id,
-    };
+    snapshot.backup_dir = game_root.join(&id);
+    snapshot.id = id;
     let unfinished = game_root.join(format!("{UNFINISHED}{}", snapshot.id));
-    let result = fill(&unfinished, places, &mut snapshot).and_then(|()| {
+    let result = fill(&unfinished, &mut snapshot).and_then(|()| {
         std::fs::rename(&unfinished, &snapshot.backup_dir)
             .context(t!("windows.finish_the_save_backup"))
     });
@@ -170,6 +236,10 @@ fn fill(target: &Path, places: &[SavePlace], snapshot: &mut SaveSnapshot) -> Res
         snapshot.file_count > 0,
         t!("windows.the_save_folder_is_empty")
     );
+    describe(target, snapshot)
+}
+
+fn describe(target: &Path, snapshot: &SaveSnapshot) -> Result<()> {
     let description = serde_json::to_vec_pretty(snapshot)?;
     std::fs::write(target.join(DESCRIPTION), description)
         .context(t!("windows.describe_the_save_backup"))

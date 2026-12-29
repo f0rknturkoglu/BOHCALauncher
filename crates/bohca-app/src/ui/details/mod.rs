@@ -476,6 +476,9 @@ impl BohcaApp {
             }
         };
 
+        let newer_saves = (tab != DetailTab::Saves)
+            .then(|| self.render_newer_saves(&game, theme, cx))
+            .flatten();
         let scroll_y: f32 = self.details_scroll_handle.offset().y.into();
         let past_hero = -scroll_y > hero_h - 120.0;
         let sticky = past_hero.then(|| self.render_sticky_actions(&game, theme, left, cx));
@@ -532,6 +535,7 @@ impl BohcaApp {
                                             )),
                                     )
                                     .child(stats)
+                                    .children(newer_saves)
                                     .child(tab_bar)
                                     .child(body),
                             ),

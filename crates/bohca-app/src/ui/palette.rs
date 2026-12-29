@@ -8,7 +8,7 @@ use crate::{
         assets::Icon,
         cards::format_playtime,
         components::{icon_svg, provider_mark, surface_elevated},
-        settings::{EMULATORS_TAB, SETTINGS_TABS},
+        settings::{EMULATORS_TAB, SETTINGS_TABS, SYNC_TAB},
         state::{CardMeta, Surface, format_relative_time},
         theme::{
             RADIUS_MD, RADIUS_SM, SPACE_1, SPACE_2, SPACE_3, SPACE_4, TEXT_BASE, TEXT_MD, TEXT_SM,
@@ -554,6 +554,7 @@ impl BohcaApp {
                 3 => say("palette.settings_folders_backup"),
                 4 => say("palette.settings_downloads_queue"),
                 EMULATORS_TAB => say("palette.settings_consoles_retro"),
+                SYNC_TAB => say("palette.settings_other_pcs"),
                 _ => say("palette.settings_first_run_guide"),
             };
             let target = Target::SettingsTab(tab);

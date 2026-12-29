@@ -36,6 +36,7 @@ mod connection_health;
 pub mod downloads;
 pub mod emulators;
 mod outside_play;
+pub mod pc_sync;
 pub mod review;
 pub mod saves;
 mod sessions;
@@ -63,6 +64,8 @@ pub enum Event {
         error: Option<String>,
     },
     Storage(platform::StorageContext),
+    /// How sharing with the other PCs goes.
+    PcSync(pc_sync::State),
     /// The games that run now, by their ids.
     Playing(Vec<String>),
     /// Whether Windows starts this copy of BOHCA at sign-in.
@@ -308,6 +311,7 @@ pub enum Command {
         max_h: u32,
     },
     /// Games by their number in Steam's shop. Those asked for within this time are not asked again.
+    PcSync(pc_sync::Act),
     LookForNews {
         apps: Vec<u32>,
         every: Duration,
@@ -951,6 +955,7 @@ fn game_of(db: &Database, source: Source, source_id: &str) -> Result<Game> {
 }
 
 enum Task {
+    PcSync(pc_sync::Done),
     UpdateChecked(Result<Option<bohca_metadata::updates::Update>>),
     Offer {
         game: String,
@@ -1130,6 +1135,7 @@ async fn run(
     let mut sessions = sessions::Sessions::default();
     let mut saves = saves::Saves::new(&paths.root, &paths.backups);
     let mut outside = outside_play::Watch::default();
+    let mut pcs = pc_sync::PcSync::new(&paths.root);
     let mut achievements = achievements::Achievements::new(paths.root.join("retro-achievements"));
     let mut achievement_accounts = achievements::Accounts::new(paths.root.join("auth"));
     emit(
@@ -1242,6 +1248,7 @@ async fn run(
                                     });
                                     return Ok(false);
                                 },
+                                Command::PcSync(act)=>{pcs.act(act,&mut tasks)?;return Ok(false);},
                                 Command::Captures=>{
                                     let owners=bohca_core::captures::Owners::new(&db.library()?,&db.hidden_copies()?);
                                     tasks.spawn_blocking(move||Task::Captures(captures::find(&owners)));
@@ -1650,13 +1657,22 @@ async fn run(
                                     }
                                 },
                                 Command::Saves { game, work } => {
-                                    if matches!(work, saves::Work::Restore(_)) {
+                                    if matches!(work, saves::Work::Restore(_) | saves::Work::Bring(_)) {
                                         ensure!(!sessions.is_followed(&game.id), t!("worker.close_the_game_before_restoring_its"));
                                     }
                                     if !cfg!(test) && !settings.offline {
                                         saves.refresh_list(&providers, &mut tasks);
                                     }
-                                    saves.start(game, work, &mut tasks)?;
+                                    let mut others = saves::FromOthers { folder: pcs.folder(), saves: Vec::new() };
+                                    if others.folder.is_some() {
+                                        others.saves = pcs.saves_elsewhere(&db.shared_names(&game.id)?);
+                                    }
+                                    let made = matches!(work, saves::Work::Back { .. });
+                                    let shared = made.then(|| game.clone());
+                                    saves.start(game, work, others, &mut tasks)?;
+                                    if let Some(game) = shared {
+                                        pcs.share_saves(*game.clone(), db.shared_names(&game.id)?, saves.places(), &mut tasks);
+                                    }
                                     return Ok(false);
                                 },
                                 Command::Settings(value)=>{
@@ -2094,6 +2110,16 @@ async fn run(
                                 emit(&events,&ctx,Event::Saves{game,view});
                                 return Ok(false);
                             },
+                            Task::PcSync(done)=>{
+                                let effect=pcs.done(done,&mut db,&mut tasks)?;
+                                if let Some(notice)=effect.notice {emit(&events,&ctx,Event::Notice(notice));}
+                                if effect.settings_changed {
+                                    settings=db.settings()?;
+                                    emit(&events,&ctx,Event::Settings(settings.clone()));
+                                }
+                                if !effect.games_changed {return Ok(false);}
+                                cached_identity=None;
+                            },
                             Task::UpdateChecked(result)=>{emit(&events,&ctx,Event::Update(updates.checked(result)));return Ok(false);},
                             Task::UpdateStopped(error)=>{emit(&events,&ctx,Event::Update(updates.stopped(&error)));return Ok(false);},
                             Task::Achievements(looked)=>{
@@ -2142,6 +2168,8 @@ async fn run(
                             },
                             Task::Session{game,session,outside,result}=>{let copies=db.copies_of(&game)?;achievements.soon(&copies);achievement_accounts.soon(&copies);if sessions.finish(&db,&game,&session,outside,result)? {
                                 emit(&events,&ctx,Event::Notice(t!("worker.the_game_was_not_seen_running").into()));
+                            } else if pcs.folder().is_some() && let Ok(game)=find_game(&db,&game) {
+                                pcs.share_saves(game.clone(),db.shared_names(&game.id)?,saves.places(),&mut tasks);
                             }},
                             Task::Thumbnail{path,result}=>{emit(&events,&ctx,Event::Thumbnail{path,result:result.map(|(w,h,rgba)|decode_with_ambient(w,h,rgba,false)).map_err(|e|format!("{e:#}"))});return Ok(false);},
                             Task::News{app,language,result}=>{
@@ -2187,6 +2215,10 @@ async fn run(
                         }
                         if let Some(state)=own_emulators.news(&mut told_emulators) {
                             emit(&events,&ctx,Event::OwnEmulators(state));
+                        }
+                        pcs.turn(db.writes(),sessions.any(),&mut tasks);
+                        if let Some(state)=pcs.news() {
+                            emit(&events,&ctx,Event::PcSync(state));
                         }
                         if let Some(work)=care.progress() {
                             emit(&events,&ctx,Event::Care(work));
@@ -2299,6 +2331,7 @@ async fn run(
     }
     // Open games keep running; the next start continues their sessions from here.
     sessions.save(&db)?;
+    pcs.last_write(&mut db).await;
     db.pause_jobs()?;
     tasks.abort_all();
     Ok(())

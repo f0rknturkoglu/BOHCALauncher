@@ -41,20 +41,20 @@ pub struct FoundSaves {
 
 /// Folders that placeholders stand for.
 #[derive(Clone, Debug, Default)]
-struct Folders {
-    home: PathBuf,
-    documents: PathBuf,
-    roaming: PathBuf,
-    local: PathBuf,
-    public: PathBuf,
-    program_data: PathBuf,
+pub(crate) struct Folders {
+    pub(crate) home: PathBuf,
+    pub(crate) documents: PathBuf,
+    pub(crate) roaming: PathBuf,
+    pub(crate) local: PathBuf,
+    pub(crate) public: PathBuf,
+    pub(crate) program_data: PathBuf,
     windows: PathBuf,
     user_name: String,
-    steam: Vec<PathBuf>,
+    pub(crate) steam: Vec<PathBuf>,
 }
 
 impl Folders {
-    fn of_this_pc() -> Option<Self> {
+    pub(crate) fn of_this_pc() -> Option<Self> {
         let user = directories::UserDirs::new()?;
         let base = directories::BaseDirs::new()?;
         let home = base.home_dir().to_path_buf();
@@ -420,7 +420,7 @@ fn measure(places: &[SavePlace]) -> (usize, u64) {
 
 /// Calls `each` with the path inside the place and the size of every file, until it returns
 /// false. Links are left alone: they may lead anywhere, even back into the same folder.
-pub(crate) fn visit(
+pub fn visit(
     place: &SavePlace,
     each: &mut dyn FnMut(&Path, u64) -> anyhow::Result<bool>,
 ) -> anyhow::Result<()> {

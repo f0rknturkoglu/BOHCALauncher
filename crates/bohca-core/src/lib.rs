@@ -18,6 +18,7 @@ pub mod emulation;
 pub mod i18n;
 pub mod identity;
 pub mod listing;
+pub mod pc_sync;
 pub mod playnite;
 pub mod saves;
 pub mod search;
@@ -1026,7 +1027,7 @@ impl Preset {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+#[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq, Eq)]
 pub struct SavedFilter {
     pub name: String,
     pub query: String,

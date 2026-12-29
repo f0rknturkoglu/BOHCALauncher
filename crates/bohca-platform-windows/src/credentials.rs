@@ -20,10 +20,15 @@ fn target(name: &str) -> Result<Vec<u16>> {
             "retro_key",
         ]
         .contains(&name)
-            || ["epic_refresh_", "native_refresh_", "achievements_"]
-                .iter()
-                .find_map(|kind| name.strip_prefix(kind))
-                .is_some_and(|v| v.len() == 64 && v.bytes().all(|b| b.is_ascii_hexdigit())),
+            || [
+                "epic_refresh_",
+                "native_refresh_",
+                "achievements_",
+                "pc_sync_"
+            ]
+            .iter()
+            .find_map(|kind| name.strip_prefix(kind))
+            .is_some_and(|v| v.len() == 64 && v.bytes().all(|b| b.is_ascii_hexdigit())),
         t!("windows.unknown_credential_slot")
     );
     Ok(format!("BOHCA Launcher/{name}")

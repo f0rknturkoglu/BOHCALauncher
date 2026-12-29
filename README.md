@@ -42,6 +42,8 @@ no binary release or version tag is implied. See the
   Connect and, for console games, RetroAchievements in one place, with the rarest and the nearly complete games. A calendar
   shows every day you played, and your year becomes a picture you can share.
 - **Stay up to date:** news and patch notes of the games you play, to be read in BOHCA.
+- **Keep your PCs the same:** library, playtime and saves go through a folder you choose, such as
+  one in your cloud drive, encrypted with your password. No account, no server.
 - **Look back:** screenshots and clips from Steam and the Game Bar, sorted by game and month.
 - **Install from GOG and itch.io without their apps:** pick the version and folder, and BOHCA
   downloads, checks and installs your game. Downloads can be paused and survive a restart.

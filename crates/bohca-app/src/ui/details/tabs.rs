@@ -561,6 +561,11 @@ impl BohcaApp {
     ) -> gpui::Div {
         let view = self.saves_of(game);
         let snapshots = view.map(|v| v.backups.clone()).unwrap_or_default();
+        let mut elsewhere = Vec::new();
+        for (index, saves) in view.into_iter().flat_map(|v| &v.elsewhere).enumerate() {
+            let id = ("saves-elsewhere", index);
+            elsewhere.push(self.render_saves_elsewhere(id, saves, game, theme, cx));
+        }
         let target = Box::new(game.clone());
         let mut backups_card = page_card(theme)
             .gap(SPACE_2)
@@ -572,6 +577,7 @@ impl BohcaApp {
                     .child(t!("common.save_backups")),
             )
             .child(render_found_saves(view, theme))
+            .children(elsewhere)
             .child(
                 div()
                     .flex()
@@ -651,6 +657,9 @@ impl BohcaApp {
                 );
                 if snap.before_restore {
                     detail.push_str(t!("tabs.made_before_a_restore"));
+                }
+                if let Some(pc) = &snap.from {
+                    detail.push_str(&t!("tabs.from_another_pc", pc = pc));
                 }
 
                 backups_card = backups_card.child(

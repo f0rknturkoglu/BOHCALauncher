@@ -29,6 +29,14 @@ list the person's own game files and start them in an emulator.
 - "Checked" means the checksum that its makers publish. Where they publish none (Dolphin and
   RetroArch), the page says so. BOHCA replaces and removes only emulators it installed itself.
 
+Sync between PCs (decided by the owner on 2026-12-29): the person's PCs may share the library
+through a folder that the person chose.
+- BOHCA only reads and writes files there. No server, no account, no connection of its own.
+- Everything in the folder is encrypted with a password that BOHCA never stores. Accounts,
+  keys, tokens and folders of the PC are never part of it.
+- Saves of another PC are offered, never put in place by themselves, and what they replace is
+  backed up first.
+
 Source catalog IDs, installations, launch profiles and canonical games are separate.
 Local installation is not evidence of permanent ownership. Subscription access is
 not ownership. Similar titles create candidates, never silent merges. User changes

@@ -14,6 +14,7 @@ pub mod itch;
 pub mod itch_downloads;
 #[cfg(windows)]
 pub mod native_accounts;
+pub mod pc_folder;
 pub mod playnite;
 pub mod rockstar;
 pub mod ubisoft;

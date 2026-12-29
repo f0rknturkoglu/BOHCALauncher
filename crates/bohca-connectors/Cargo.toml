@@ -22,6 +22,10 @@ flate2 = "1.1.10"
 # Emulators are handed out as 7z archives.
 sevenz-rust2 = { version = "0.30.0", default-features = false }
 md-5 = "0.11.0"
+# Encrypts what PCs share through a folder. aws-lc-rs already secures all connections.
+aws-lc-rs = { version = "1.18.2", default-features = false, features = ["aws-lc-sys", "alloc"] }
+argon2 = { version = "0.6.0", default-features = false, features = ["alloc"] }
+uuid.workspace = true
 time = { version = "0.3.55", features = ["parsing"] }
 
 [dev-dependencies]

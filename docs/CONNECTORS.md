@@ -698,6 +698,35 @@ is sent; Steam's servers see the number of the game, as they do for its trailers
 - A link is only kept when it leads to `store.steampowered.com`. It opens in the browser.
 - The news of the last 80 games are kept in `news.json` in BOHCA's data folder.
 
+## Sync folder — 2026-12-29
+
+`bohca-connectors/src/pc_folder.rs`; what is shared and which value counts is in
+`bohca-core/src/pc_sync.rs`, bringing it together in `bohca-database/src/pc_sync.rs`.
+
+```
+BOHCA Sync/
+  folder.json         format, id, Argon2id settings and salt, the locked key of the folder
+  pcs/<id>.bohca      all that one PC knows; only that PC writes it
+  saves/<id>.bohca    saves of one game
+```
+
+- **Keys:** the password becomes a key with Argon2id (64 MiB, 3 passes) that only unlocks the
+  random key of the folder. Each file has its own key from that one, a random salt and what the
+  file is for (HKDF-SHA-256). Contents go in parts of 1 MiB with AES-256-GCM; the number of a
+  part and whether it is the last are in its nonce, so changed, missing or swapped parts are
+  noticed. The key of the folder is kept in the Windows Credential Manager, the password nowhere.
+- **What others can see without the password:** how many PCs there are, how many saves, how
+  large the files are and when they were written. Not names, games or the PCs' names.
+- **No overwriting:** every PC writes all it knows into its own file, beside the old one and
+  then in its place. Copies that a cloud drive makes of a file in conflict only repeat things.
+  A file that is not whole yet is skipped and read again later.
+- **Which value counts:** each field has a time, always later than that of the value it
+  replaces, so a wrong clock does not lose a change. Values from before a PC took part have
+  the lowest. Playtime is a list of sessions with ids, so nothing is counted twice.
+- **Files with a higher format number** are left alone, and the page asks for an update.
+- **Saves:** the place is written as "Documents", "AppData", "the game's folder" and so on, and
+  looked up on the other PC. Paths that lead out of it are refused.
+
 ## Screenshots and clips — 2026-12-28
 
 Read from `userdata/<account>/760/remote/<app>/screenshots` in the Steam folder and from the

@@ -23,6 +23,7 @@ mod names;
 mod news;
 mod notifications;
 mod palette;
+mod pc_sync;
 mod quick_view;
 mod reach;
 mod review;
@@ -338,6 +339,7 @@ pub struct BohcaApp {
     install_dialog: Option<downloads::InstallDialog>,
     care: care::Care,
     emulators: emulators::Emulators,
+    pc_sync: pc_sync::PcSync,
     news: news::News,
     care_dialog: Option<care::CareDialog>,
     downloads: downloads::Downloads,
@@ -910,6 +912,7 @@ impl BohcaApp {
             install_dialog: None,
             care: care::Care::default(),
             emulators: emulators::Emulators::default(),
+            pc_sync: pc_sync::PcSync::new(cx),
             news: news::News::default(),
             care_dialog: None,
             downloads: downloads::Downloads::default(),
@@ -1044,6 +1047,15 @@ impl BohcaApp {
                         ..
                     }
             )
+            || self.smoke.enabled
+                && crate::worker::pc_sync::test_folder().is_none()
+                && matches!(
+                    command,
+                    Command::Saves {
+                        work: saves::Work::Bring(_),
+                        ..
+                    }
+                )
             || self.smoke.enabled
                 && !crate::worker::downloads::is_test()
                 && matches!(
@@ -1548,6 +1560,14 @@ impl BohcaApp {
                 Event::Placed(games) => self.care.placed = games,
                 Event::Emulators(found) => self.emulators.found = Some(found),
                 Event::OwnEmulators(state) => self.emulators.own = state,
+                Event::PcSync(state) => {
+                    let wrote = state.others != self.pc_sync.state.others;
+                    self.pc_sync.told(state);
+                    // They may have newer saves of the game that is open.
+                    if wrote {
+                        self.look_for_saves();
+                    }
+                }
                 Event::Care(work) => self.care.work = work,
                 Event::MoveFolder(folder) => self.on_move_folder(folder, cx),
                 Event::Storage(storage) => self.storage_context = Some(storage),

@@ -336,6 +336,38 @@ removes only the backup.
 Not covered: saves in the Windows registry (the tab says so when a game uses them), saves
 that exist only online, and automatic backups.
 
+## Sync between your PCs
+
+**Settings → Sync** keeps the library the same on several PCs. Choose a folder that all of
+them can open: in OneDrive, Google Drive, Dropbox or Syncthing, on a network drive or on a
+USB stick. On the first PC you choose a password, on the others you enter it once. BOHCA
+makes a folder "BOHCA Sync" there and only reads and writes files in it; carrying them is up
+to your cloud drive or network.
+
+**Write the password down.** Everything in the folder is encrypted with it, and nobody can
+recover it. If it is lost, your libraries are still there: turn syncing off and start again
+with another folder.
+
+Synced are favorites, status, ratings, notes, tags, your own titles and details, times you
+entered yourself, hidden games, smart collections, saved filters and the playtime BOHCA
+counted. BOHCA looks for changes of the others every minute, and every ten minutes while you
+play. If you change the same thing on two PCs, the later change counts. Notes that were on both
+PCs before they knew each other are put one below the other.
+
+Not synced are accounts, keys, installed games, folders, artwork, merged copies and the other
+settings. A game shows up on another PC once you connect the same account there; until then what
+belongs to it waits. Programs you added yourself are matched by their exact title.
+
+**Sync saves too** puts the saves of a game into the folder after you played it, and after
+**Back up now**. If another PC has newer ones, the game page says so before you start; **Use on
+this PC** puts them in place and backs up yours first. Nothing is replaced without that click.
+Each PC keeps its last three saves of a game in the folder. Not shared are saves over 1 GB,
+saves found only by the folder's name, and those of console games. If a store syncs the saves
+of a game itself, let one of the two do it.
+
+A library backup that you restore gets the newer values of your other PCs again. Turn syncing
+off first if you do not want that.
+
 ## Language
 
 BOHCA speaks English and Turkish. It follows the language of Windows until you choose one

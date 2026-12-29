@@ -33,7 +33,7 @@ use gpui::{
 use std::{collections::HashMap, path::PathBuf};
 
 /// Each page with the name of its text.
-pub(super) const SETTINGS_TABS: [(&str, Icon); 7] = [
+pub(super) const SETTINGS_TABS: [(&str, Icon); 8] = [
     ("common.general", Icon::Filter),
     ("settings.accounts", Icon::Connections),
     ("settings.metadata_keys", Icon::Collections),
@@ -41,10 +41,12 @@ pub(super) const SETTINGS_TABS: [(&str, Icon); 7] = [
     ("settings.background_jobs", Icon::Download),
     ("settings.setup", Icon::Repair),
     ("core.emulators", Icon::Joystick),
+    ("pc_sync.title", Icon::Refresh),
 ];
 pub(super) const EMULATORS_TAB: usize = 6;
+pub(super) const SYNC_TAB: usize = 7;
 /// The order in which they are shown.
-const SHOWN_TABS: [usize; 7] = [0, 1, 2, EMULATORS_TAB, 3, 4, 5];
+const SHOWN_TABS: [usize; 8] = [0, 1, 2, EMULATORS_TAB, 3, SYNC_TAB, 4, 5];
 
 const CREDENTIAL_SLOTS: [(&str, &str, &str); 6] = [
     (
@@ -166,6 +168,7 @@ impl BohcaApp {
             4 => self.render_settings_jobs(theme, cx).into_any_element(),
             5 => self.render_setup_wizard(theme, cx).into_any_element(),
             EMULATORS_TAB => self.render_emulators(theme, cx).into_any_element(),
+            SYNC_TAB => self.render_pc_sync(theme, cx).into_any_element(),
             _ => self.render_settings_general(theme, cx).into_any_element(),
         };
 
