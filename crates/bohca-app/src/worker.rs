@@ -35,6 +35,7 @@ pub mod care;
 mod connection_health;
 pub mod downloads;
 pub mod emulators;
+pub mod mods;
 mod outside_play;
 pub mod pc_sync;
 pub mod review;
@@ -84,6 +85,9 @@ pub enum Event {
     Emulators(Vec<Installed>),
     /// Those that BOHCA installed, and what is being done with them.
     OwnEmulators(emulators::State),
+    Mods(Box<mods::State>),
+    /// All mods of the game that is open.
+    ModShelf(Arc<bohca_core::mods::Shelf>, Arc<bohca_core::mods::ModList>),
     /// What is being done with one of them.
     Care(Option<care::Work>),
     MoveFolder(PathBuf),
@@ -276,6 +280,7 @@ pub enum Command {
     AskForNewerEmulators,
     Emulator(Emulator, emulators::Act),
     StopEmulator,
+    Mods(mods::Ask),
     UploadArtwork {
         game: String,
         kind: ArtworkKind,
@@ -979,6 +984,16 @@ enum Task {
     Emulator(Option<PathBuf>),
     Emulators(Vec<Installed>, BTreeMap<Emulator, emulators::Own>),
     EmulatorsTidied(Result<()>),
+    ModList(Result<bohca_core::mods::ModList>),
+    ModShelf {
+        game: String,
+        result: Result<Option<(i64, Arc<bohca_core::mods::Shelf>)>>,
+    },
+    ModsDone {
+        game: String,
+        result: Result<mods::Ended>,
+        mods: Result<bohca_connectors::mod_files::State>,
+    },
     EmulatorsLooked {
         asked: bool,
         found: Vec<(Emulator, Result<bohca_core::emulation::Version>)>,
@@ -1167,6 +1182,9 @@ async fn run(
     let mut emulated_again = false;
     let mut own_emulators = emulators::Emulators::new(&paths.root, &mut tasks);
     let mut known_emulators: Option<Vec<Installed>> = None;
+    let mut own_mods = mods::Mods::new(&paths.root);
+    let mut mods_game = String::new();
+    let mut told_mods = mods::State::default();
     let mut told_emulators = emulators::State::default();
     let mut last_access_refresh = Instant::now();
     let mut cached_identity: Option<bohca_core::identity::CandidateReport> = None;
@@ -1325,6 +1343,7 @@ async fn run(
                                     ensure!(!sessions.is_followed(&game.id),t!("care.close_the_game_first"));
                                     ensure!(!downloads.is_open_for(&game.records),t!("downloads.already_in_the_list",title=game.title));
                                     care.ensure_free()?;
+                                    if !matches!(act,care::Act::LookForUpdate) {own_mods.leave(&game)?;}
                                     let mut ask=|then|{
                                         ensure!(!settings.offline,t!("downloads.bohca_is_offline"));
                                         downloads.ask(game.id.clone(),source,source_id.clone(),then,&mut tasks);
@@ -1386,6 +1405,14 @@ async fn run(
                                     return Ok(false);
                                 },
                                 Command::StopEmulator=>{own_emulators.stop();return Ok(false);},
+                                Command::Mods(ask)=>{
+                                    if let mods::Ask::Open(game)=&ask {mods_game.clone_from(&game.id);}
+                                    let runs=sessions.is_followed(&mods_game);
+                                    if let Some(text)=own_mods.ask(ask,settings.offline,runs,&mut tasks)? {
+                                        emit(&events,&ctx,Event::Notice(text));
+                                    }
+                                    return Ok(false);
+                                },
                                 Command::OpenItchApiKeys=>{platform::open_itch_api_keys_page()?;return Ok(false);},
                                 Command::CancelSource(source)=>{if let Some(cancel)=scans.get(&source){cancel.store(true,Ordering::Relaxed);}},
                                 Command::AchievementAccount{source,action}=>{
@@ -1627,7 +1654,8 @@ async fn run(
                                     let game=find_game(&db,&game)?;let profile=game.profiles.iter().find(|p|p.id==profile).context(t!("worker.launch_profile_not_found"))?;ensure!(game.launchable(profile),t!("worker.store_copy_is_not_observed_installed"));
                                     let availability=platform::launch_availability(&game,profile); ensure!(availability==LaunchAvailability::Ready,"{}",availability.label());
                                     ensure!(!care.is_busy_with(&game.records)&&!downloads.installs_over(&game.records),t!("care.wait_for_the_work"));
-                                    if sessions.is_followed(&game.id) { platform::launch(&profile.target,&game.records)?; return Ok(false); }
+                                    let more=own_mods.ready(&game,&profile.target)?;
+                                    if sessions.is_followed(&game.id) { platform::launch_with(&profile.target,&game.records,&more)?; return Ok(false); }
                                     let mut folders: Vec<PathBuf> = game
                                         .records
                                         .iter()
@@ -1645,7 +1673,7 @@ async fn run(
                                         folders.clear();
                                     }
                                     let session = db.start_session(&game.id, Some(&profile.id), emulated || !folders.is_empty())?;
-                                    match platform::launch(&profile.target, &game.records) {
+                                    match platform::launch_with(&profile.target, &game.records, &more) {
                                         Ok(child) if child.is_none() && folders.is_empty() => {
                                             emit(&events, &ctx, Event::Notice(t!("worker.launched_bohca_does_not_know_this").into()));
                                         }
@@ -1972,6 +2000,15 @@ async fn run(
                                 if first && !settings.offline {own_emulators.look(false,&mut tasks);}
                                 return Ok(false);
                             },
+                            Task::ModList(list)=>{
+                                own_mods.listed(list,settings.offline,&mut tasks)?;
+                                return Ok(false);
+                            },
+                            Task::ModShelf{game,result}=>{own_mods.shelved(&game,result,settings.offline,&mut tasks);return Ok(false);},
+                            Task::ModsDone{game,result,mods}=>{
+                                if let Some(text)=own_mods.done(&game,result,mods) {emit(&events,&ctx,Event::Notice(text));}
+                                return Ok(false);
+                            },
                             Task::EmulatorsTidied(result)=>{own_emulators.tidied(result);own_emulators.find(settings.emulator_programs.clone(),&mut tasks);return Ok(false);},
                             Task::EmulatorsLooked{asked,found}=>{own_emulators.looked(asked,found);return Ok(false);},
                             Task::EmulatorDone{emulator,result}=>{
@@ -2215,6 +2252,12 @@ async fn run(
                         }
                         if let Some(state)=own_emulators.news(&mut told_emulators) {
                             emit(&events,&ctx,Event::OwnEmulators(state));
+                        }
+                        if let Some((shelf,list))=own_mods.new_shelf() {
+                            emit(&events,&ctx,Event::ModShelf(shelf,list));
+                        }
+                        if let Some(state)=own_mods.news(&mut told_mods) {
+                            emit(&events,&ctx,Event::Mods(Box::new(state)));
                         }
                         pcs.turn(db.writes(),sessions.any(),&mut tasks);
                         if let Some(state)=pcs.news() {
@@ -2765,6 +2808,112 @@ mod tests {
         assert!((4..=9).contains(&played), "counted {played} s");
         Ok(())
     }
+    /// A game made of the command line of Windows writes down how it was started.
+    #[test]
+    fn games_start_with_their_mods_only_when_wanted() -> Result<()> {
+        use bohca_connectors::mod_files::{Home, Layout};
+        use bohca_core::mods::{Get, ModGame, ModList, Rule};
+        let dir = tempfile::tempdir()?;
+        let game_folder = dir.path().join("game");
+        std::fs::create_dir_all(game_folder.join("Some Game_Data"))?;
+        let program = game_folder.join("Some Game.exe");
+        let system = PathBuf::from(std::env::var("SystemRoot")?).join("System32");
+        std::fs::copy(system.join("cmd.exe"), &program)?;
+        let paths = DataPaths::resolve(Some(dir.path().join("data")))?;
+        paths.create()?;
+
+        let mods = paths.root.join("mods");
+        let list = ModList {
+            games: vec![ModGame {
+                key: "some-game".into(),
+                name: "Some Game".into(),
+                steam: Vec::new(),
+                rules: vec![Rule {
+                    folder: "BepInEx/plugins".into(),
+                    apart: true,
+                    rest: true,
+                    ..Default::default()
+                }],
+            }],
+            loaders: [("a-Loader".to_owned(), String::new())].into(),
+        };
+        bohca_metadata::thunderstore::save_games(&mods.join("games.json"), &list)?;
+        let home = Home::of(&mods, "some-game");
+        let mut state = home.load()?;
+        let profile = home.add_profile(&mut state, "One")?;
+        let archive = dir.path().join("a.zip");
+        for (name, file) in [
+            ("a-Loader", "BepInEx/core/BepInEx.Preloader.dll"),
+            ("b-Mod", "Mod.dll"),
+        ] {
+            let mut files = vec![(file.to_owned(), b"code".to_vec())];
+            if name == "a-Loader" {
+                files.push(("winhttp.dll".into(), b"proxy".to_vec()));
+            }
+            std::fs::write(&archive, bohca_connectors::zip_of(&files)?)?;
+            let get = Get {
+                name: name.into(),
+                version: "1.0.0".into(),
+                size: 0,
+                about: String::new(),
+                needs: Vec::new(),
+                chosen: true,
+            };
+            let layout = Layout {
+                rules: &list.games[0].rules,
+                loaders: &list.loaders,
+            };
+            let pace = bohca_connectors::game_files::Pace::default();
+            home.put(&mut state, &profile, &get, &archive, &layout, &pace)?;
+        }
+
+        let mut db = Database::open(&paths.database)?;
+        let said = game_folder.join("said.txt");
+        db.add_manual(
+            "Some Game",
+            LaunchTarget::Executable {
+                path: program,
+                args: ["/d", "/c", "echo", ">said.txt"].map(str::to_owned).into(),
+                working_dir: None,
+            },
+        )?;
+        drop(db);
+        let worker = Worker::start(paths, Arc::new(|| {}))?;
+        let library = library_state_until(&worker, |d| d.games.len() == 1)?;
+        let game = &library.games[0];
+        let start = || -> Result<String> {
+            let _ = std::fs::remove_file(&said);
+            worker.sender.blocking_send(Command::Launch {
+                game: game.id.clone(),
+                profile: game.profiles[0].id.clone(),
+            })?;
+            let until = Instant::now() + Duration::from_secs(20);
+            while Instant::now() < until {
+                // It is there before it is written.
+                if let Ok(text) = std::fs::read_to_string(&said)
+                    && text.ends_with('\n')
+                {
+                    return Ok(text);
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            anyhow::bail!("the game did not start")
+        };
+        assert!(!start()?.contains("doorstop"));
+        assert!(!game_folder.join("winhttp.dll").exists());
+        home.turn(&mut state, true)?;
+        let text = start()?;
+        assert!(
+            text.contains("--doorstop-enable true --doorstop-target"),
+            "{text}"
+        );
+        assert!(text.contains("BepInEx.Preloader.dll"), "{text}");
+        assert_eq!(std::fs::read(game_folder.join("winhttp.dll"))?, b"proxy");
+        let config = std::fs::read_to_string(game_folder.join("doorstop_config.ini"))?;
+        assert!(config.contains("enabled=false"));
+        Ok(())
+    }
+
     /// From choosing a folder to playing, with a system tool in the place of the emulator.
     #[test]
     fn console_games_are_added_played_and_taken_out_again() -> Result<()> {

@@ -21,6 +21,7 @@ pub mod hltb;
 pub mod news;
 pub mod save_locations;
 mod storefront;
+pub mod thunderstore;
 pub mod updates;
 
 #[derive(Clone, Debug)]

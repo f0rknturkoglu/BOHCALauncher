@@ -13,7 +13,8 @@ in an order where every phase is useful on its own.
 - Rival features come from each project's README on 2026-12-27. For the notable
   claims, the matching modules were located in the source tree. **No rival was
   installed or run**, so nothing here says how well a feature works.
-- BOHCA's column was checked in this repository's code, not in its older docs.
+- BOHCA's column was checked in this repository's code, not in its older docs. It was brought
+  up to date on 2026-12-29, after step 7.3. The rivals' columns are still those of 2026-12-27.
 - Rival performance figures are the projects' own. Only BOHCA's were measured here.
 - Most rivals are GPL-3.0, Gameyfin is AGPL-3.0 and Kuro is source-available,
   noncommercial. BOHCA is MIT OR Apache-2.0: **compare behaviour, never copy their
@@ -53,26 +54,30 @@ listed for completeness and are not targets.
 | Command palette | ✅ | ✅ | ✅ | — | — | — | — | ✅ | — | — |
 | Playnite import | ✅ | ✅ | ✅ | ✅ | ✅ | — | — | — | — | — |
 | **Playing** | | | | | | | | | | |
-| Playtime for games started in the app | ◐ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — |
-| Playtime for games started anywhere | ◐ | — | — | — | — | ◐ | ✅ | ✅ | ✅ | — |
-| Achievements | — | ✅ | ✅ | ✅ | ✅ | ✅ | — | ✅ | ✅ | — |
+| Playtime for games started in the app | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — |
+| Playtime for games started anywhere | ✅ | — | — | — | — | ◐ | ✅ | ✅ | ✅ | — |
+| Achievements | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — | ✅ | ✅ | — |
 | Local save backups | ◐ | ✅ | ✅ | ✅ | ✅ | — | ◐ | — | — | — |
-| Sync between PCs | — | ◐ | ✅ | ✅ | ✅ | — | — | — | — | — |
+| Sync between PCs | ✅ | ◐ | ✅ | ✅ | ✅ | — | — | — | — | — |
 | **Couch** | | | | | | | | | | |
-| Controller navigation | ◐ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Fullscreen console mode | — | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Controller navigation | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Fullscreen console mode | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | **Beyond the library** | | | | | | | | | | |
-| Installs or updates some store games itself | — | ✅ | ✅ | ✅ | — | — | — | — | — | — |
-| Emulators and ROMs | — | ✅ | ✅ | ✅ | ✅ | ◐ | — | — | — | ✅ |
-| Mods | — | ✅ | ◐ | ✅ | — | ◐ | — | — | — | — |
+| Installs or updates some store games itself | ✅ | ✅ | ✅ | ✅ | — | — | — | — | — | — |
+| Emulators and ROMs | ✅ | ✅ | ✅ | ✅ | ✅ | ◐ | — | — | — | ✅ |
+| Mods | ◐ | ✅ | ◐ | ✅ | — | ◐ | — | — | — | — |
 | Deals or prices | — | ✅ | — | ✅ | — | — | — | ✅ | — | — |
 | Friends | — | ◐ | — | ✅ | — | ✅ | — | ✅ | ✅ | — |
 | **Product** | | | | | | | | | | |
 | Public download | — | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Updates itself | — | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — |
+| Updates itself | ◐ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — |
 | Interface languages | 2 | 19 | 9 | 12 | — | 5 | — | — | — | 6 |
 | Turkish interface | ✅ | ✅ | ✅ | ✅ | — | — | — | — | — | — |
 | Permissive licence | ✅ | — | — | — | — | — | — | ✅ | — | ✅ |
+
+BOHCA's partial ones: save backups are made by hand, except those for the sync folder, and
+leave out saves in the Windows registry. Mods come from Thunderstore only, for games with
+BepInEx. The signed update check works, but there is no public release for it to find yet.
 
 ### Where BOHCA is ahead
 
@@ -86,13 +91,13 @@ listed for completeness and are not targets.
 ### Where BOHCA is behind
 
 1. **Nobody can download it.** There is an installer and an update check, but no public
-   release.
-   All nine launchers above have a download.
-2. **Playtime is incomplete.** Games are followed wherever they were started and across
-   a BOHCA restart (steps 1.1 to 1.4), but this is not confirmed with real store games yet.
-3. **No achievements or fullscreen mode**, which most of the field treats as basic.
-4. **No store installs, emulators or mods.** Irori and Heronite lead here by a
-   wide margin.
+   release. All nine launchers above have a download.
+2. **Much is not proven with the real thing.** Not tried yet: GOG and itch.io downloads with a
+   real account, a real controller, a played console game, sync between two PCs, and a real
+   game with mods. Counting playtime is not confirmed with real store games either.
+3. **No deals and no friends.** Both are open in Phase 7.
+4. **Narrower than Irori and Heronite** in stores to install from, places for mods and
+   interface languages.
 
 ## Performance
 
@@ -262,10 +267,11 @@ Independent items; order by demand once there are users.
 | --- | --- | :-: | --- |
 | 7.1 | ✅ News of owned games | M | A shelf on the home page and a tab of each game, to be read inside BOHCA in its language; from Steam's public feeds, no account or key. Also for copies from other stores when the game is in Steam's shop |
 | 7.2 | ✅ Sync between PCs | L | Through a folder the person chooses, encrypted with a password; no account or server. What the person entered, collections and counted playtime come together field by field, whatever order the files arrive in. Saves go along if wanted, are offered on the game page and never replace something by themselves. **Tried with two libraries on one PC, not yet with two PCs and a real cloud drive** |
+| 7.3 | ✅ Mods from Thunderstore | L | For the games there that use BepInEx, which is most of them, from Steam, GOG, itch.io or added by hand. Search, install with all that is needed, update, switch off, remove, profiles, and profile codes that other mod managers understand. Mods stay out of the game's folder, and the game can always start without them. **Tried with a made-up game and server, not yet with a real modded game** |
 
 Still open:
 
-- Mods: Thunderstore first, then others with an official API.
+- Mods: Thunderstore's games with other loaders, then other places with an official API.
 - Deals and wishlist from official stores.
 - Friends: Steam first. Discord status.
 - Replay and clips. Kuro shows the demand, but this is a large project of its own.

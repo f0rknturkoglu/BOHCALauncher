@@ -13,6 +13,7 @@ pub mod gog_downloads;
 pub mod itch;
 pub mod itch_downloads;
 #[cfg(windows)]
+pub mod mod_files;
 pub mod native_accounts;
 pub mod pc_folder;
 pub mod playnite;
@@ -20,6 +21,7 @@ pub mod rockstar;
 pub mod ubisoft;
 pub mod vdf;
 mod zipped;
+
 pub use amazon::Amazon;
 use anyhow::{Context, Result, bail, ensure};
 pub use battlenet::BattleNet;
@@ -36,6 +38,7 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 pub use ubisoft::Ubisoft;
+pub use zipped::pack as zip_of;
 
 pub trait Connector: Send + Sync {
     fn source(&self) -> Source;

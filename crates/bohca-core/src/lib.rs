@@ -18,6 +18,7 @@ pub mod emulation;
 pub mod i18n;
 pub mod identity;
 pub mod listing;
+pub mod mods;
 pub mod pc_sync;
 pub mod playnite;
 pub mod saves;

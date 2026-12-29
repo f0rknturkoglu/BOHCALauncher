@@ -84,10 +84,14 @@ pub struct Fetcher {
 
 impl Fetcher {
     pub fn new(https_only: bool) -> Result<Self> {
+        Self::with_redirects(https_only, Policy::limited(5))
+    }
+
+    pub fn with_redirects(https_only: bool, redirects: Policy) -> Result<Self> {
         Ok(Self {
             client: Client::builder()
                 .https_only(https_only)
-                .redirect(Policy::limited(5))
+                .redirect(redirects)
                 .connect_timeout(Duration::from_secs(15))
                 // The checksums count for the bytes as they are stored.
                 .no_gzip()

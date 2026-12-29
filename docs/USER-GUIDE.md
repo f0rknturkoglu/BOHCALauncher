@@ -336,6 +336,35 @@ removes only the backup.
 Not covered: saves in the Windows registry (the tab says so when a game uses them), saves
 that exist only online, and automatic backups.
 
+## Mods
+
+Games that have mods at [Thunderstore](https://thunderstore.io) show a **Mods** tab on their
+page once they are installed. This covers its games that use BepInEx, bought on Steam, GOG or
+itch.io or added by hand. Copies from Epic and Xbox cannot be started with mods yet.
+
+Search or browse the list and click **Install**. BOHCA first shows everything that would come,
+also what the mod needs besides, and nothing is downloaded before you agree. Mods are programs
+made by players. Nobody checked them, and in games with others they can get you banned.
+
+After the first mod, the Play button says **Play with mods**. The switch above the list turns
+that off and on for the whole game; each mod has a switch of its own. Mods that need each other
+go on, off and away together, and BOHCA says which. Settings that a mod wrote stay when it is
+updated or removed. Mods cannot be changed while the game runs.
+
+- **Profiles** hold separate sets of mods, for example one for a group of friends.
+- **Share** uploads the list of the profile and its settings to Thunderstore, and gives you a
+  code. Anyone with the code can see both. **Enter a code** makes a profile out of a friend's
+  code, also one from r2modman or the Thunderstore app.
+- **Clean the game folder** takes out the files that load the mods. Everything else of the mods
+  is in BOHCA's own data folder, and BOHCA never changes a file of the game.
+
+If another mod manager already put its loader beside the game, BOHCA leaves that alone and says
+so. Remove it there first.
+
+BOHCA asks Thunderstore once a week which games have mods, when you open the page of a game. It
+reads the public list of a game's mods when you open the tab, at most every six hours. Nothing
+about you or your PC is sent, and in offline mode nobody is asked.
+
 ## Sync between your PCs
 
 **Settings → Sync** keeps the library the same on several PCs. Choose a folder that all of

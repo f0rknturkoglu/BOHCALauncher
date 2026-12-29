@@ -37,6 +37,16 @@ through a folder that the person chose.
 - Saves of another PC are offered, never put in place by themselves, and what they replace is
   backed up first.
 
+Mods (decided by the owner on 2026-12-29): BOHCA may install mods for games in the library.
+- They come only from Thunderstore's own servers and only when the person chooses them. What a
+  mod needs besides is listed before anything is fetched. Each further source is a decision of
+  its own.
+- Mods are programs that nobody checked. BOHCA says so plainly before the first one.
+- Mods live in a folder of BOHCA, in profiles. Beside the game go only the few files that load
+  them, switched off, and one click takes them out again. BOHCA never replaces files of the game
+  or of another tool.
+- The game can always be started without mods. Protection against cheating is not touched.
+
 Source catalog IDs, installations, launch profiles and canonical games are separate.
 Local installation is not evidence of permanent ownership. Subscription access is
 not ownership. Similar titles create candidates, never silent merges. User changes

@@ -340,6 +340,7 @@ pub struct BohcaApp {
     care: care::Care,
     emulators: emulators::Emulators,
     pc_sync: pc_sync::PcSync,
+    mods: details::ModsPage,
     news: news::News,
     care_dialog: Option<care::CareDialog>,
     downloads: downloads::Downloads,
@@ -913,6 +914,7 @@ impl BohcaApp {
             care: care::Care::default(),
             emulators: emulators::Emulators::default(),
             pc_sync: pc_sync::PcSync::new(cx),
+            mods: details::ModsPage::new(cx),
             news: news::News::default(),
             care_dialog: None,
             downloads: downloads::Downloads::default(),
@@ -1190,6 +1192,7 @@ impl BohcaApp {
             self.images.drop_originals_except(Some(&id), None);
             self.save_delete_armed = None;
             self.look_for_saves();
+            self.look_for_mods();
         }
     }
 
@@ -1560,6 +1563,8 @@ impl BohcaApp {
                 Event::Placed(games) => self.care.placed = games,
                 Event::Emulators(found) => self.emulators.found = Some(found),
                 Event::OwnEmulators(state) => self.emulators.own = state,
+                Event::Mods(state) => self.told_mods(*state, cx),
+                Event::ModShelf(shelf, list) => self.told_all_mods(shelf, list, cx),
                 Event::PcSync(state) => {
                     let wrote = state.others != self.pc_sync.state.others;
                     self.pc_sync.told(state);
@@ -2397,6 +2402,7 @@ impl Render for BohcaApp {
                 ))
         });
         let dock_el = self.render_activity_dock(&shell_theme, cx);
+        self.leave_mods();
         if self.surface != Surface::GameDetails && self.inline_video.is_some() {
             self.stop_inline_video(Some(window));
         }

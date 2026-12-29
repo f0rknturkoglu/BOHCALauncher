@@ -126,6 +126,8 @@ const EMBEDDED: &[(&str, &[u8])] = embedded![
     "icons/plus.svg",
     "icons/power-bold.svg",
     "icons/power.svg",
+    "icons/puzzle-bold.svg",
+    "icons/puzzle.svg",
     "icons/sidebar-simple-bold.svg",
     "icons/sidebar-simple.svg",
     "icons/sliders-horizontal-bold.svg",
@@ -270,6 +272,7 @@ icons! {
     Goal => "flag-checkered", "flag-checkered-bold";
     Requirements => "cpu", "cpu-bold";
     News => "news", "news-bold";
+    Mods => "puzzle", "puzzle-bold";
     Trophy => "trophy", "trophy-bold";
     Lock => "lock-simple", "lock-simple-bold";
     Picture => "image", "image-bold";

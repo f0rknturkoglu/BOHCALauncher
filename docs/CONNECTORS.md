@@ -727,6 +727,43 @@ BOHCA Sync/
 - **Saves:** the place is written as "Documents", "AppData", "the game's folder" and so on, and
   looked up on the other PC. Paths that lead out of it are refused.
 
+## Mods from Thunderstore — 2026-12-29
+
+Rule: `PRODUCT-CONTRACT.md`. Only `thunderstore.io` and hosts below it are asked, over HTTPS,
+also after redirects. No account, no key; the user agent is `BOHCA`.
+
+| What | Where | When |
+| --- | --- | --- |
+| Games, their folders and loaders | `/api/experimental/schema/dev/latest/` | A game page is opened, once a week |
+| All mods of a game | `/c/<game>/api/v1/package-listing-index/` and the parts it names | The Mods tab is opened, every six hours |
+| A mod | `/package/download/<maker>/<name>/<version>/` | The person agreed |
+| Profile codes | `/api/experimental/legacyprofile/create/` and `…/get/<code>/` | The person asked |
+
+- The parts of a list are named after their SHA-256, which is checked. Only parts that are new
+  are fetched. For mods Thunderstore publishes no checksum, only a size: that and the checksum
+  of each file inside the archive are checked.
+- Kept are games whose loader is BepInEx: 293 on Steam when this was written. A Steam game is
+  found by its number, others by their title. Dedicated servers are left out.
+- Mods live in `mods/<game>/<profile>/` of the data folder. Where a file goes follows the rules
+  in Thunderstore's own list: a folder with a known name decides, then the ending; anything else
+  goes to `BepInEx/plugins/<mod>/`. Paths that lead out of the profile are refused. Settings in
+  `BepInEx/config` are never overwritten and never deleted.
+- Mods that are switched off wait in `off/` of the profile. The state is written before files
+  move, so an interruption is finished or offered for repair.
+- Beside the game's program go the loader's own `*.dll` (usually `winhttp.dll`) and
+  `doorstop_config.ini` with `enabled=false`. Only the command that BOHCA starts the game with
+  turns it on: `--doorstop-enabled true --doorstop-target-assembly <path>`, for loaders before
+  version 4 `--doorstop-enable true --doorstop-target <path>`. Steam games start with
+  `steam.exe -applaunch <id>` then. A file there that BOHCA did not put is never replaced, and
+  only files that are still as BOHCA put them are deleted.
+- BOHCA takes these files out before it updates, repairs, moves or uninstalls a game.
+- A profile code leads to the text `#r2modman` and a packed `export.r2x` (YAML: name, mods,
+  versions, on or off) with the files of `config/`. From others, only files that are read as
+  settings are taken; every program comes from Thunderstore itself.
+
+Not covered: games with other loaders (MelonLoader, Lovely, …), Epic and Xbox copies, and
+installing from a file.
+
 ## Screenshots and clips — 2026-12-28
 
 Read from `userdata/<account>/760/remote/<app>/screenshots` in the Steam folder and from the

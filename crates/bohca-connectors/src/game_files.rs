@@ -58,9 +58,9 @@ pub struct Receipt {
 
 /// A file below a folder, and its name in there.
 pub(crate) struct Found {
-    path: PathBuf,
+    pub(crate) path: PathBuf,
     pub(crate) name: String,
-    size: u64,
+    pub(crate) size: u64,
     time: u64,
 }
 

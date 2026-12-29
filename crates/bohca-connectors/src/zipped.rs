@@ -129,6 +129,44 @@ pub(crate) fn open<'a>(
     }
 }
 
+/// Makes an archive of a few small files.
+pub fn pack(files: &[(String, Vec<u8>)]) -> Result<Vec<u8>> {
+    use std::io::Write;
+    let (mut all, mut list) = (Vec::new(), Vec::new());
+    for (name, bytes) in files {
+        let mut deflate =
+            flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
+        deflate.write_all(bytes)?;
+        let packed = deflate.finish()?;
+        // Version 2.0, names in UTF-8, deflated, on 1 January 1980.
+        let mut about = vec![20, 0, 0, 8, 8, 0, 0, 0, 0x21, 0];
+        about.extend(crc32fast::hash(bytes).to_le_bytes());
+        about.extend(u32::try_from(packed.len())?.to_le_bytes());
+        about.extend(u32::try_from(bytes.len())?.to_le_bytes());
+        about.extend(u16::try_from(name.len())?.to_le_bytes());
+        about.extend([0, 0]);
+        list.extend(ENTRY);
+        list.extend([20, 0]);
+        list.extend(&about);
+        list.extend([0; 10]);
+        list.extend(u32::try_from(all.len())?.to_le_bytes());
+        list.extend(name.bytes());
+        all.extend(b"PK\x03\x04");
+        all.extend(&about);
+        all.extend(name.bytes());
+        all.extend(packed);
+    }
+    let start = u32::try_from(all.len())?;
+    all.extend(&list);
+    all.extend(END);
+    all.extend([0; 4]);
+    all.extend([u16::try_from(files.len())?.to_le_bytes(); 2].concat());
+    all.extend(u32::try_from(list.len())?.to_le_bytes());
+    all.extend(start.to_le_bytes());
+    all.extend([0, 0]);
+    Ok(all)
+}
+
 fn read(file: &mut (impl Read + Seek), from: u64, count: u64) -> Option<Vec<u8>> {
     file.seek(SeekFrom::Start(from)).ok()?;
     let mut bytes = vec![0; usize::try_from(count).ok()?];

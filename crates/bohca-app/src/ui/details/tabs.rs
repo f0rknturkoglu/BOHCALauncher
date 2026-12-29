@@ -35,6 +35,7 @@ pub(in crate::ui) enum DetailTab {
     Requirements,
     Launch,
     Saves,
+    Mods,
     Achievements,
     Gallery,
     News,
@@ -42,7 +43,7 @@ pub(in crate::ui) enum DetailTab {
 
 impl DetailTab {
     /// Each tab with the name of its text.
-    const ALL: [(Self, &'static str, Icon); 7] = [
+    const ALL: [(Self, &'static str, Icon); 8] = [
         (Self::Overview, "tabs.overview", Icon::Grid),
         (Self::News, "news.news", Icon::News),
         (
@@ -52,6 +53,7 @@ impl DetailTab {
         ),
         (Self::Gallery, "gallery.gallery", Icon::Picture),
         (Self::Launch, "tabs.install_launch", Icon::Filter),
+        (Self::Mods, "mods.mods", Icon::Mods),
         (Self::Saves, "common.saves", Icon::Save),
         (Self::Requirements, "tabs.requirements", Icon::Requirements),
     ];
@@ -63,6 +65,7 @@ pub(super) fn has_tab(
     game: &Game,
     media: Option<&GameMediaBundle>,
     captures: usize,
+    has_mods: bool,
 ) -> bool {
     match tab {
         DetailTab::Requirements => media
@@ -70,6 +73,7 @@ pub(super) fn has_tab(
         DetailTab::Achievements => game.achievements.is_some(),
         DetailTab::Gallery => captures > 0,
         DetailTab::News => news_of(game, media).is_some(),
+        DetailTab::Mods => has_mods,
         DetailTab::Overview | DetailTab::Launch | DetailTab::Saves => true,
     }
 }
@@ -103,6 +107,7 @@ impl BohcaApp {
     ) -> gpui::Div {
         let saves = self.save_snapshot_count(game);
         let captures = self.capture_count(&game.id);
+        let mods = self.mods.count();
         let mut bar = div()
             .flex()
             .flex_row()
@@ -116,7 +121,7 @@ impl BohcaApp {
             .border_color(theme.border_subtle);
         for (tab, label, icon) in DetailTab::ALL {
             let label = text(label);
-            if !has_tab(tab, game, media, captures) {
+            if !has_tab(tab, game, media, captures, self.mods.fits(game)) {
                 continue;
             }
             let selected = tab == active;
@@ -128,6 +133,7 @@ impl BohcaApp {
             let hover_fg = theme.text;
             let label: SharedString = match (tab, game.achievements) {
                 (DetailTab::Saves, _) if saves > 0 => format!("{label} · {saves}").into(),
+                (DetailTab::Mods, _) if mods > 0 => format!("{label} · {mods}").into(),
                 (DetailTab::Gallery, _) => format!("{label} · {captures}").into(),
                 (DetailTab::Achievements, Some(done)) => {
                     format!("{label} · {}/{}", done.unlocked, done.total).into()

@@ -52,6 +52,14 @@ pub(super) fn metadata_or(game: &Game, key: &str, fallback: Option<String>) -> O
 }
 
 impl BohcaApp {
+    pub(super) fn play_label(&self, game: &Game) -> &'static str {
+        if self.mods.is_modded(game) {
+            t!("mods.play_modded")
+        } else {
+            t!("common.play")
+        }
+    }
+
     /// The one action that makes sense for this game right now: play, repair, install or configure.
     pub(in crate::ui) fn primary_cta(
         &self,
@@ -64,7 +72,7 @@ impl BohcaApp {
         let height = px(height);
         let game_id = game.id.clone();
         if self.preferred_ready(game) {
-            return btn_hero(id, theme, t!("common.play"), Some(Icon::Play))
+            return btn_hero(id, theme, self.play_label(game), Some(Icon::Play))
                 .h(height)
                 .min_w(px(132.0))
                 .on_click(cx.listener(move |this, _, _, cx| {

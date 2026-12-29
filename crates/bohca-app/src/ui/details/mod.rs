@@ -1,9 +1,11 @@
 mod hero;
 mod media;
 mod modals;
+mod mods;
 mod sidebar;
 mod tabs;
 
+pub(super) use mods::ModsPage;
 pub(super) use tabs::DetailTab;
 
 use crate::ui::reach::Reach;
@@ -401,10 +403,20 @@ impl BohcaApp {
             nav,
             cx,
         );
+        if std::mem::take(&mut self.mods.go_to_top) && self.detail_tab == DetailTab::Mods {
+            self.details_scroll_handle
+                .set_offset(gpui::point(px(0.0), px(50.0 - hero_h)));
+        }
         // Another game may not have the tab that was open.
         self.look_for_captures();
         let captures = self.capture_count(&game.id);
-        let tab = if tabs::has_tab(self.detail_tab, &game, media.as_ref(), captures) {
+        let tab = if tabs::has_tab(
+            self.detail_tab,
+            &game,
+            media.as_ref(),
+            captures,
+            self.mods.fits(&game),
+        ) {
             self.detail_tab
         } else {
             DetailTab::Overview
@@ -464,6 +476,7 @@ impl BohcaApp {
                 }
             }
             DetailTab::Saves => div().child(self.render_saves_card(&game, theme, cx)),
+            DetailTab::Mods => div().child(self.render_mods_tab(theme, cx)),
             DetailTab::Gallery => {
                 div().child(self.render_captures_card(&game, theme, content_w, cx))
             }
@@ -728,11 +741,16 @@ impl BohcaApp {
             )
             .when(ready, |d| {
                 d.child(
-                    btn_primary("sticky-play", theme, t!("common.play"), Some(Icon::Play))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.launch_game(&play_id);
-                            cx.notify();
-                        })),
+                    btn_primary(
+                        "sticky-play",
+                        theme,
+                        self.play_label(game),
+                        Some(Icon::Play),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.launch_game(&play_id);
+                        cx.notify();
+                    })),
                 )
             })
     }

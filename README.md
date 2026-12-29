@@ -85,6 +85,8 @@ no binary release or version tag is implied. See the
   managed thumbnails can regenerate from completed local artwork.
 - **Manage background work:** pause, resume, cancel and retry persistent metadata
   jobs. Completed artwork survives an application restart.
+- **Play with mods:** search Thunderstore on the page of a game, keep mods in profiles apart
+  from the game, and share a profile with a code.
 - **Take your library with you:** export/import JSON or create and restore
   consistent SQLite backups. Artwork files need a separate copy when moving PCs.
 - **Set the UI frame limit:** choose **60, 120, 144 or 240 FPS**. VSync remains

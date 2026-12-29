@@ -230,6 +230,41 @@ pub fn launch(target: &LaunchTarget, records: &[CatalogRecord]) -> Result<Option
         }
     }
 }
+/// The same with more for the command of the game. Only Steam and programs take that.
+pub fn launch_with(
+    target: &LaunchTarget,
+    records: &[CatalogRecord],
+    more: &[String],
+) -> Result<Option<Child>> {
+    match target {
+        _ if more.is_empty() => launch(target, records),
+        LaunchTarget::Executable {
+            path,
+            args,
+            working_dir,
+        } => {
+            let target = LaunchTarget::Executable {
+                path: path.clone(),
+                args: args.iter().chain(more).cloned().collect(),
+                working_dir: working_dir.clone(),
+            };
+            launch(&target, records)
+        }
+        LaunchTarget::Steam { app_id } => {
+            // With a link, Steam would ask about the command each time.
+            let steam = (steam_roots().into_iter().map(|root| root.join("steam.exe")))
+                .find(|path| path.is_file())
+                .context(t!("windows.steam_not_found"))?;
+            let mut command = Command::new(steam);
+            command.arg("-applaunch").arg(app_id.to_string()).args(more);
+            command
+                .spawn()
+                .context(t!("windows.windows_could_not_start_the_executable"))?;
+            Ok(None)
+        }
+        _ => anyhow::bail!(t!("mods.not_from_this_store")),
+    }
+}
 /// Both of Epic's launchers take the short name of an app, but have to look it up. The full one,
 /// which their own shortcuts have, also works for games that they have not listed yet.
 fn epic_link(app_name: &str, records: &[CatalogRecord], action: &str) -> Result<String> {
