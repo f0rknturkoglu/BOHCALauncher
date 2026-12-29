@@ -16,6 +16,7 @@ pub mod autostart;
 pub mod butler;
 pub mod captures;
 pub mod couch;
+pub mod emulators;
 pub mod game_setup;
 pub mod game_watcher;
 pub mod gamepad;
@@ -204,6 +205,26 @@ pub fn launch(target: &LaunchTarget, records: &[CatalogRecord]) -> Result<Option
             launch_uri(&format!("amazon-games://play/{product_id}"))?;
             Ok(None)
         }
+        LaunchTarget::Emulated {
+            emulator,
+            program,
+            core,
+            file,
+        } => {
+            ensure!(
+                program.is_file() && core.as_ref().is_none_or(|core| core.is_file()),
+                t!("core.the_emulator_is_gone")
+            );
+            ensure!(file.is_file(), t!("core.the_game_file_is_gone"));
+            let mut command = Command::new(program);
+            command.args(emulator.arguments(core.as_deref(), file));
+            if let Some(dir) = program.parent() {
+                command.current_dir(dir);
+            }
+            Ok(Some(command.spawn().context(t!(
+                "windows.windows_could_not_start_the_executable"
+            ))?))
+        }
     }
 }
 /// Both of Epic's launchers take the short name of an app, but have to look it up. The full one,
@@ -271,7 +292,7 @@ pub fn open_install_target(
         bohca_core::Source::Itch => launch_uri("https://itch.io/my-collections"),
         bohca_core::Source::Rockstar => launch_uri("https://store.rockstargames.com/"),
         bohca_core::Source::Amazon => install_with_amazon(source_id),
-        bohca_core::Source::Manual => {
+        bohca_core::Source::Manual | bohca_core::Source::Emulated => {
             anyhow::bail!(t!("windows.manual_games_cannot_be_installed_via"))
         }
     }
@@ -292,7 +313,7 @@ pub fn open_uninstall_target(source: bohca_core::Source, source_id: &str) -> Res
         | Source::BattleNet
         | Source::Amazon
         | Source::Xbox => launch_uri("ms-settings:appsfeatures"),
-        Source::Epic | Source::Itch | Source::Manual => anyhow::bail!(t!(
+        Source::Epic | Source::Itch | Source::Manual | Source::Emulated => anyhow::bail!(t!(
             "windows.cannot_be_uninstalled_from_here",
             store = source.name()
         )),

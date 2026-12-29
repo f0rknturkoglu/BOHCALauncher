@@ -45,7 +45,11 @@ pub fn provider_mark(source: Source, size_px: f32, fallback_color: Hsla) -> AnyE
             .flex_shrink_0()
             .into_any_element()
     } else {
-        icon_svg(Icon::Library, size_px.round(), fallback_color).into_any_element()
+        let icon = match source {
+            Source::Emulated => Icon::Joystick,
+            _ => Icon::Library,
+        };
+        icon_svg(icon, size_px.round(), fallback_color).into_any_element()
     }
 }
 

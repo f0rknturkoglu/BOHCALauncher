@@ -584,6 +584,32 @@ accounts belong to the user; only the answer formats are covered by tests.
 Not covered: Battle.net and Riot (no common list, only profiles of single games), Rockstar
 (no usable way was found), Amazon Games and itch.io (they have no achievements).
 
+## Emulators and console games — 2026-12-29
+
+Everything here is read from this PC. Nothing is asked from the internet.
+
+| Emulator | Recognised by | Started with |
+| --- | --- | --- |
+| RetroArch | `retroarch.exe`, with cores in `cores` or in the `libretro_directory` of its `retroarch.cfg` | `-L <core> <file>` |
+| Dolphin | `Dolphin.exe` with a `Sys` folder beside it | `-b -e <file>` |
+| PCSX2 | `pcsx2-qt*.exe` | `-batch -- <file>` |
+| DuckStation | `duckstation-qt*.exe` | `-batch -- <file>` |
+| PPSSPP | `PPSSPPWindows*.exe` | `<file>` |
+
+The options come from the emulators' own documentation and source code. Programs are looked for
+in Windows' list of apps, the usual program folders, Steam, Scoop, WinGet, EmuDeck and folders
+like `D:\Emulators`, but only in folders named after an emulator. They are never run to find out
+more about them.
+
+The console of a file is decided in this order: the console chosen for the folder, an ending
+that only one console has, the marks at the beginning of the disc (GameCube and Wii, also in
+`.rvz`, `.wia`, `.gcz`, `.wbfs` and `.ciso`; PlayStation, PlayStation 2 and PSP by the file
+system; Saturn, Dreamcast, Mega-CD and Mega Drive), then the name of the folder.
+
+A game is known by its console and the name of its file, so it stays the same when its folder
+moves. **No emulator was installed on the PC used for development:** recognising, the command
+lines and counting time were tested with stand-in programs, not with a running game.
+
 ## Screenshots and clips — 2026-12-28
 
 Read from `userdata/<account>/760/remote/<app>/screenshots` in the Steam folder and from the

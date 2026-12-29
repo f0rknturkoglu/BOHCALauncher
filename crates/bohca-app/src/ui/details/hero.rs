@@ -1,5 +1,6 @@
 use super::{
     DetailTab, format_compact_count, install_supported, open_store_action, page_card, provenance,
+    without_emulator,
 };
 use crate::ui::edits::status_icon;
 use crate::ui::reach::Reach;
@@ -12,6 +13,7 @@ use crate::{
             btn_compact, btn_hero, btn_on_art, display_text, icon_svg, progress_bar, provider_mark,
         },
         home::{STAGE_GAP_LIGHT, fit_box, stage_floor},
+        settings::EMULATORS_TAB,
         state::{format_relative_time, game_playtime},
         theme::{
             GUTTER, RADIUS_CARD, RADIUS_PILL, RADIUS_SM, SPACE_2, SPACE_3, SPACE_6, TEXT_BASE,
@@ -70,6 +72,22 @@ impl BohcaApp {
                     cx.notify();
                 }))
                 .into_any_element();
+        }
+        let gone = (self.preferred_profile(game))
+            .and_then(|profile| self.data.launch_states.get(&profile.id))
+            == Some(&LaunchAvailability::MissingEmulator);
+        if gone || without_emulator(game).is_some() {
+            return btn_hero(
+                id,
+                theme,
+                t!("emulators.set_up_an_emulator"),
+                Some(Icon::Joystick),
+            )
+            .h(height)
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.open_settings_tab(EMULATORS_TAB, cx);
+            }))
+            .into_any_element();
         }
         if game.installed() {
             return btn_hero(id, theme, t!("hero.repair_launch"), Some(Icon::Repair))

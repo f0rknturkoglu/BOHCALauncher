@@ -12,6 +12,7 @@ mod couch;
 mod details;
 mod downloads;
 mod edits;
+mod emulators;
 pub(crate) mod gallery;
 mod health;
 mod home;
@@ -334,6 +335,7 @@ pub struct BohcaApp {
     hltb_dialog: Option<HltbDialog>,
     install_dialog: Option<downloads::InstallDialog>,
     care: care::Care,
+    emulators: emulators::Emulators,
     care_dialog: Option<care::CareDialog>,
     downloads: downloads::Downloads,
     storage: storage::Storage,
@@ -901,6 +903,7 @@ impl BohcaApp {
             hltb_dialog: None,
             install_dialog: None,
             care: care::Care::default(),
+            emulators: emulators::Emulators::default(),
             care_dialog: None,
             downloads: downloads::Downloads::default(),
             storage: storage::Storage::default(),
@@ -1544,6 +1547,7 @@ impl BohcaApp {
                 Event::Downloads(list) => self.downloads.list = list,
                 Event::DownloadProgress(progress) => self.downloads.progress = progress,
                 Event::Placed(games) => self.care.placed = games,
+                Event::Emulators(found) => self.emulators.found = Some(found),
                 Event::Care(work) => self.care.work = work,
                 Event::MoveFolder(folder) => self.on_move_folder(folder, cx),
                 Event::Storage(storage) => self.storage_context = Some(storage),

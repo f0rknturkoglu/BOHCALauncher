@@ -160,9 +160,9 @@ impl Lot {
     }
 }
 
-/// The drives in this computer and those that hold one of the games.
+/// The drives that are built into this computer.
 #[cfg(windows)]
-pub fn drives(lots: &[Lot]) -> Vec<Drive> {
+pub fn fixed_drives() -> Vec<PathBuf> {
     use windows::{
         Win32::{
             Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives},
@@ -172,13 +172,19 @@ pub fn drives(lots: &[Lot]) -> Vec<Drive> {
     };
     // SAFETY: takes nothing and returns a number.
     let letters = unsafe { GetLogicalDrives() };
-    let mut roots: Vec<PathBuf> = (0..26_u8)
+    (0..26_u8)
         .filter(|at| letters & (1 << at) != 0)
         .map(|at| PathBuf::from(format!("{}:\\", char::from(b'A' + at))))
         // Others are only asked when a game is there: this can wake up a card reader.
         // SAFETY: the path lives until the call returns.
         .filter(|root| unsafe { GetDriveTypeW(&HSTRING::from(root.as_path())) } == DRIVE_FIXED)
-        .collect();
+        .collect()
+}
+
+/// The drives in this computer and those that hold one of the games.
+#[cfg(windows)]
+pub fn drives(lots: &[Lot]) -> Vec<Drive> {
+    let mut roots = fixed_drives();
     roots.extend(lots.iter().map(|lot| lot.drive.clone()));
     roots.sort();
     roots.dedup();
@@ -211,6 +217,11 @@ fn drive(root: PathBuf) -> Option<Drive> {
         total,
         free,
     })
+}
+
+#[cfg(not(windows))]
+pub fn fixed_drives() -> Vec<PathBuf> {
+    Vec::new()
 }
 
 #[cfg(not(windows))]

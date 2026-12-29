@@ -484,6 +484,37 @@ measured again when you come back after ten minutes; **Measure again** does it a
 game you added yourself, the folder of its program is counted, unless it is a shared one such as
 Downloads.
 
+## Your own console games
+
+BOHCA can list the console games that you have as files and start them in an emulator. It does
+not bring or download games, BIOS files or keys, and it never changes your files.
+
+1. Open **Settings → Emulators** and add the folder with your games. Subfolders are included.
+2. The same page shows which emulators BOHCA found: RetroArch, Dolphin, PCSX2, DuckStation and
+   PPSSPP. If one is missing, use **Choose program** and pick its `.exe` file.
+3. The games are now in your library. **Play** starts the emulator with the game, and the time
+   until you close the emulator counts for that game.
+
+BOHCA finds out the console from the ending of the file, from what the disc says about itself,
+and from the name of the folder, such as `SNES` or `Sony - PlayStation 2`. For compressed discs
+(`.chd`) and archives (`.zip`, `.7z`) only the folder can tell. If its name does not, click
+**Console: automatic** beside the folder and choose the console. For a folder within another one,
+add it as well: it then follows its own choice.
+
+Discs of one game become one entry, which starts with the first disc or with the `.m3u` list.
+Copies of the BIOS and folders named `bios`, `saves` or `states` are left out.
+
+**How each console is played** appears when there are games. If more than one emulator, or more
+than one core of RetroArch, plays a console, choose one there. Controls, graphics and full
+screen are set in the emulator.
+
+If a folder cannot be found, for example because its drive is unplugged, its games stay as they
+are. If you remove a folder from the list, its games leave the library, except those that you
+have played: they stay as not installed and keep their time.
+
+Time is only counted for games that you start from BOHCA. If BOHCA is closed completely while a
+game runs, counting stops there. Arcade games are not covered yet.
+
 ## Tray and starting with Windows
 
 Closing the window leaves BOHCA running beside the clock. Click its icon to open it, or

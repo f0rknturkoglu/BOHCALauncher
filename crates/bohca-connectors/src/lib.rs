@@ -5,6 +5,7 @@ pub mod achievements;
 mod amazon;
 pub mod battlenet;
 pub mod ea;
+pub mod emulated;
 pub mod epic;
 pub mod game_files;
 pub mod gog_downloads;
@@ -54,6 +55,7 @@ pub fn capabilities(source: Source) -> Capabilities {
                 | Source::Itch
                 | Source::Ea
                 | Source::Rockstar
+                | Source::Emulated
         ),
         owned: matches!(
             source,
@@ -594,6 +596,7 @@ pub fn scan(
         }
         Source::Ea => Ea::system().discover(cancel),
         Source::Rockstar => Rockstar::system().discover(cancel),
+        Source::Emulated => emulated::Emulated::of(settings).discover(cancel),
         Source::Manual => bail!(t!("connectors.use_add_game_to_choose_a")),
     }
 }

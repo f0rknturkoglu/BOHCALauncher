@@ -3,7 +3,7 @@
 Windows 10/11 x64, Rust 2024 stable, native eframe/egui/wgpu desktop executable
 `bohca.exe`. SQLite is authoritative and offline startup never needs a provider.
 Four surfaces: Library, Sources, Health, Settings. No browser frontend, embedded
-server, telemetry, mandatory external store CLI or emulator frontend.
+server, telemetry or mandatory external store CLI.
 
 Downloads (decided by the owner on 2026-12-28; earlier versions excluded them): BOHCA may
 download and install games the connected account owns, from the store's own servers only.
@@ -17,6 +17,15 @@ download and install games the connected account owns, from the store's own serv
   uninstalling, and files that did not come with a game stay unless the person chooses otherwise.
   Games of others are only measured; uninstalling them is handed over to Steam or Windows.
 - No torrents, no files from anywhere but the store. Each further store is a decision of its own.
+
+Emulators (decided by the owner on 2026-12-29; earlier versions excluded them): BOHCA may
+list the person's own game files and start them in an emulator.
+- No ROMs, BIOS files, firmware or keys: BOHCA does not download, contain, link to or search
+  the web for them, and it does not say where they are found.
+- Only folders the person chose are scanned. Game files are read, never changed, moved or deleted.
+- An emulator runs as its own program with its own settings. BOHCA bypasses no protection.
+- Installing or updating an emulator comes only from its official source, checked before it runs,
+  and only when the person chooses it. Each further emulator is a decision of its own.
 
 Source catalog IDs, installations, launch profiles and canonical games are separate.
 Local installation is not evidence of permanent ownership. Subscription access is

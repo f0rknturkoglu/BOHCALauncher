@@ -9,6 +9,7 @@ use crate::{
             checkbox, modal_backdrop, page_header, pill, provider_mark, surface_card,
             surface_elevated,
         },
+        settings::EMULATORS_TAB,
         state::{Surface, format_relative_time},
         theme::{
             GUTTER, RADIUS_MD, RADIUS_SM, SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_6,
@@ -740,6 +741,7 @@ impl BohcaApp {
 
         let capability_blurb = match source {
             Source::Manual => t!("sources.add_a_windows_executable_and_manage"),
+            Source::Emulated => t!("sources.console_games_from_your_folders"),
             Source::Steam => t!("sources.owned_library_api_installed_games_and"),
             Source::Epic => t!("sources.epic_account_library_and_installed"),
             Source::Gog => t!("sources.gog_account_library_local_games_and"),
@@ -754,7 +756,7 @@ impl BohcaApp {
         let status_badge = if is_account {
             self.render_connection_badge(theme, source_health_id(source))
                 .into_any_element()
-        } else if source == Source::Manual {
+        } else if matches!(source, Source::Manual | Source::Emulated) {
             pill(
                 t!("sources.local_manual"),
                 theme.text_muted,
@@ -883,6 +885,12 @@ impl BohcaApp {
                     }
                     cx.notify();
                 })),
+            );
+        } else if source == Source::Emulated {
+            left_actions = left_actions.child(
+                btn_compact("src-emulators", theme, t!("sources.set_up"), None, true).on_click(
+                    cx.listener(|this, _, _, cx| this.open_settings_tab(EMULATORS_TAB, cx)),
+                ),
             );
         } else if source == Source::Manual {
             left_actions = left_actions.child(

@@ -99,6 +99,8 @@ const EMBEDDED: &[(&str, &[u8])] = embedded![
     "icons/image.svg",
     "icons/info-bold.svg",
     "icons/info.svg",
+    "icons/joystick-bold.svg",
+    "icons/joystick.svg",
     "icons/list-bold.svg",
     "icons/list.svg",
     "icons/lock-simple-bold.svg",
@@ -261,6 +263,7 @@ icons! {
     Save => "floppy-disk", "floppy-disk-bold";
     Folder => "folder", "folder-bold";
     Storage => "hard-drives", "hard-drives-bold";
+    Joystick => "joystick", "joystick-bold";
     More => "dots-three", "dots-three-bold";
     Goal => "flag-checkered", "flag-checkered-bold";
     Requirements => "cpu", "cpu-bold";
@@ -311,7 +314,7 @@ pub fn provider_logo_path(source: Source) -> Option<&'static str> {
         Source::Itch => Some("providers/itch.svg"),
         Source::Ea => Some("providers/ea.svg"),
         Source::Rockstar => Some("providers/rockstar.svg"),
-        Source::Manual => None,
+        Source::Manual | Source::Emulated => None,
     }
 }
 

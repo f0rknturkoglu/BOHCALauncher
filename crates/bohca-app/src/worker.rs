@@ -2,6 +2,7 @@
 use anyhow::{Context, Result, ensure};
 use bohca_core::downloads::Why;
 use bohca_core::edits::{Change, Edit, Picture, UserProfile};
+use bohca_core::emulation::{Installed, RomFolder};
 use bohca_core::t;
 use bohca_core::*;
 use bohca_database::{Database, health};
@@ -72,6 +73,7 @@ pub enum Event {
     DownloadProgress(Option<bohca_core::downloads::Progress>),
     /// The games that BOHCA installed.
     Placed(Vec<bohca_core::downloads::Placed>),
+    Emulators(Vec<Installed>),
     /// What is being done with one of them.
     Care(Option<care::Work>),
     MoveFolder(PathBuf),
@@ -248,6 +250,11 @@ pub enum Command {
     /// Asks where a game shall be moved to.
     PickMoveFolder,
     PickGamesFolder,
+    /// Asks for a folder with the person's own console games.
+    PickRomFolder,
+    /// Asks for the program of an emulator that was not found.
+    PickEmulator,
+    LookForEmulators,
     UploadArtwork {
         game: String,
         kind: ArtworkKind,
@@ -939,6 +946,9 @@ enum Task {
     Cared(Result<care::Ended>),
     Tidied(Result<()>),
     GamesFolder(Option<PathBuf>),
+    RomFolder(Option<PathBuf>),
+    Emulator(Option<PathBuf>),
+    Emulators(Vec<Installed>),
     MoveFolder(Option<PathBuf>),
     /// Setup closes BOHCA, so this only arrives when it did not get that far.
     UpdateStopped(anyhow::Error),
@@ -1110,6 +1120,7 @@ async fn run(
     let mut jobs: HashMap<i64, (Job, AbortHandle)> = HashMap::new();
     let mut cache_running = false;
     let mut last_cache = Instant::now();
+    let mut emulated_again = false;
     let mut last_access_refresh = Instant::now();
     let mut cached_identity: Option<bohca_core::identity::CandidateReport> = None;
     let mut media_cache: HashMap<String, bohca_metadata::GameMediaBundle> = HashMap::new();
@@ -1134,6 +1145,17 @@ async fn run(
             &mut tasks,
             false,
         )?;
+        if !settings.rom_folders.is_empty() {
+            let console_games = Source::Emulated;
+            start_scan(
+                console_games,
+                &settings,
+                &mut db,
+                &mut scans,
+                &mut tasks,
+                false,
+            )?;
+        }
     }
     // Unit worker tests never probe the signed-in user's real credentials.
     #[cfg(not(test))]
@@ -1292,6 +1314,15 @@ async fn run(
                                     });
                                     return Ok(false);
                                 },
+                                Command::PickRomFolder=>{
+                                    tasks.spawn_blocking(||Task::RomFolder(rfd::FileDialog::new().set_title(t!("emulators.choose_a_folder_with_games")).pick_folder()));
+                                    return Ok(false);
+                                },
+                                Command::PickEmulator=>{
+                                    tasks.spawn_blocking(||Task::Emulator(rfd::FileDialog::new().set_title(t!("emulators.choose_the_program")).add_filter(t!("worker.windows_executable"),&["exe"]).pick_file()));
+                                    return Ok(false);
+                                },
+                                Command::LookForEmulators=>{look_for_emulators(&settings,&mut tasks);return Ok(false);},
                                 Command::OpenItchApiKeys=>{platform::open_itch_api_keys_page()?;return Ok(false);},
                                 Command::CancelSource(source)=>{if let Some(cancel)=scans.get(&source){cancel.store(true,Ordering::Relaxed);}},
                                 Command::AchievementAccount{source,action}=>{
@@ -1524,14 +1555,20 @@ async fn run(
                                     let mut folders: Vec<PathBuf> = game
                                         .records
                                         .iter()
-                                        // For added programs this is whatever folder they lie in.
-                                        .filter(|r| r.source != Source::Manual)
+                                        // For added programs this is whatever folder they lie in, and
+                                        // console games are files.
+                                        .filter(|r| !matches!(r.source, Source::Manual | Source::Emulated))
                                         .flat_map(|r| r.installations.clone())
                                         .collect();
                                     if let LaunchTarget::Executable { path, .. } = &profile.target {
                                         folders.push(platform::place_of_executable(path));
                                     }
-                                    let session = db.start_session(&game.id, Some(&profile.id), !folders.is_empty())?;
+                                    let emulated = matches!(profile.target, LaunchTarget::Emulated { .. });
+                                    if emulated {
+                                        // Only this run of the emulator is for this game.
+                                        folders.clear();
+                                    }
+                                    let session = db.start_session(&game.id, Some(&profile.id), emulated || !folders.is_empty())?;
                                     match platform::launch(&profile.target, &game.records) {
                                         Ok(child) if child.is_none() && folders.is_empty() => {
                                             emit(&events, &ctx, Event::Notice(t!("worker.launched_bohca_does_not_know_this").into()));
@@ -1561,7 +1598,10 @@ async fn run(
                                     }
                                     if (value.language,&value.steam_id,&value.steam_roots)!=(settings.language,&settings.steam_id,&settings.steam_roots) {achievements.start_over();achievement_accounts.start_over();}
                                     if value.offline {metadata_plan=None;health_pending.suspend();emit(&events,&ctx,Event::MetadataActivity(false));}
-                                    if value.offline && !settings.offline {for source in [Source::Steam,Source::Epic,Source::Gog,Source::Amazon,Source::Xbox,Source::Itch] {if let Some(cancel)=scans.get(&source){cancel.store(true,Ordering::Relaxed);}}}db.save_settings(&value)?;if (value.jobs_paused && !settings.jobs_paused) || (value.offline && !settings.offline){abort_jobs(&mut jobs,None);db.pause_jobs()?;}settings=value;bohca_core::i18n::set_language(settings.language);emit(&events,&ctx,Event::Notice(t!("worker.settings_saved").into()));},
+                                    if value.offline && !settings.offline {for source in [Source::Steam,Source::Epic,Source::Gog,Source::Amazon,Source::Xbox,Source::Itch] {if let Some(cancel)=scans.get(&source){cancel.store(true,Ordering::Relaxed);}}}db.save_settings(&value)?;if (value.jobs_paused && !settings.jobs_paused) || (value.offline && !settings.offline){abort_jobs(&mut jobs,None);db.pause_jobs()?;}let emulation_changed=(&value.rom_folders,&value.emulator_programs,&value.emulator_ways)!=(&settings.rom_folders,&settings.emulator_programs,&settings.emulator_ways);
+                                    settings=value;bohca_core::i18n::set_language(settings.language);emit(&events,&ctx,Event::Notice(t!("worker.settings_saved").into()));
+                                    if emulation_changed {scan_emulated(&settings,&mut db,&mut scans,&mut tasks,&mut emulated_again)?;}
+                                },
                                 Command::Secret{slot,value}=>{
                                     platform::save_secret(&slot,&value)?;credentials(&events,&ctx);
                                     credential_revision=credential_revision.wrapping_add(1);
@@ -1826,9 +1866,37 @@ async fn run(
                                 }
                                 return Ok(false);
                             },
+                            Task::Emulators(found)=>{emit(&events,&ctx,Event::Emulators(found));return Ok(false);},
+                            Task::RomFolder(path)=>{
+                                let Some(path)=path else {return Ok(false);};
+                                let known=settings.rom_folders.iter().any(|known|known.path==path);
+                                ensure!(!known,t!("emulators.this_folder_is_already_looked_through"));
+                                // A folder within the new one is looked through with it, unless it is for one console.
+                                settings.rom_folders.retain(|known|known.platform.is_some()||!known.path.starts_with(&path));
+                                settings.rom_folders.push(RomFolder{path,platform:None});
+                                db.save_settings(&settings)?;
+                                emit(&events,&ctx,Event::Settings(settings.clone()));
+                                scan_emulated(&settings,&mut db,&mut scans,&mut tasks,&mut emulated_again)?;
+                            },
+                            Task::Emulator(path)=>{
+                                let Some(path)=path else {return Ok(false);};
+                                let emulator=platform::emulators::recognise(&path).context(t!("emulators.this_is_none_of_the_known_emulators"))?;
+                                settings.emulator_programs.retain(|known|bohca_core::emulation::Emulator::of_program(known)!=Some(emulator));
+                                settings.emulator_programs.push(path);
+                                db.save_settings(&settings)?;
+                                emit(&events,&ctx,Event::Settings(settings.clone()));
+                                look_for_emulators(&settings,&mut tasks);
+                                scan_emulated(&settings,&mut db,&mut scans,&mut tasks,&mut emulated_again)?;
+                            },
                             Task::Scan{run,source,allow_large_removals,steam_id,result}=>{
                                 cached_identity = None;
                                 let cancelled=scans.remove(&source).is_some_and(|c|c.load(Ordering::Relaxed));
+                                if source==Source::Emulated && std::mem::take(&mut emulated_again) {
+                                    // The folders have changed meanwhile, so this result is already old.
+                                    db.fail_sync(run,source,t!("worker.scan_cancelled_previous_records"))?;
+                                    scan_emulated(&settings,&mut db,&mut scans,&mut tasks,&mut emulated_again)?;
+                                    return Ok(true);
+                                }
                                 let result=if cancelled{Err(anyhow::anyhow!(t!("worker.scan_cancelled_previous_records")))}else{result};
                                 match result {Ok(snapshot)=>{
                                     let applied=if let Some(id)=steam_id {db.apply_steam_inventory(run,&snapshot,&id)}else{db.apply_snapshot_reviewed(run,&snapshot,allow_large_removals)}; if let Err(e)=applied{db.fail_sync(run,source,&format!("{e:#}"))?;return Err(e);}
@@ -2328,6 +2396,28 @@ fn import_artwork(
         fields: Default::default(),
     })
 }
+fn look_for_emulators(settings: &Settings, tasks: &mut JoinSet<Task>) {
+    let named = settings.emulator_programs.clone();
+    tasks.spawn_blocking(move || Task::Emulators(platform::emulators::emulators(&named)));
+}
+
+/// Looks through the folders of console games after the person changed something about them.
+/// What is no longer there leaves the library, because that is what they wanted.
+fn scan_emulated(
+    settings: &Settings,
+    db: &mut Database,
+    scans: &mut HashMap<Source, Arc<AtomicBool>>,
+    tasks: &mut JoinSet<Task>,
+    again: &mut bool,
+) -> Result<()> {
+    if let Some(cancel) = scans.get(&Source::Emulated) {
+        cancel.store(true, Ordering::Relaxed);
+        *again = true;
+        return Ok(());
+    }
+    start_scan(Source::Emulated, settings, db, scans, tasks, true)
+}
+
 fn start_scan(
     source: Source,
     settings: &Settings,
@@ -2535,6 +2625,53 @@ mod tests {
         let library = library_state_until(&worker, |d| d.games[0].observed_seconds > 0)?;
         let played = library.games[0].observed_seconds;
         assert!((4..=9).contains(&played), "counted {played} s");
+        Ok(())
+    }
+    /// From choosing a folder to playing, with a system tool in the place of the emulator.
+    #[test]
+    fn console_games_are_added_played_and_taken_out_again() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let roms = dir.path().join("PSP");
+        std::fs::create_dir(&roms)?;
+        for name in ["One (Europe).iso", "Two.iso"] {
+            std::fs::write(roms.join(name), "")?;
+        }
+        let program = dir.path().join("PPSSPPWindows64.exe");
+        let system = PathBuf::from(std::env::var("SystemRoot")?).join("System32");
+        // It reads the file that it is given and ends.
+        std::fs::copy(system.join("sort.exe"), &program)?;
+        let paths = DataPaths::resolve(Some(dir.path().join("data")))?;
+        paths.create()?;
+        drop(Database::open(&paths.database)?);
+        let worker = Worker::start(paths, Arc::new(|| {}))?;
+        let mut settings = Settings {
+            offline: true,
+            rom_folders: vec![RomFolder {
+                path: roms,
+                platform: None,
+            }],
+            emulator_programs: vec![program],
+            ..Default::default()
+        };
+        let change = |settings: &Settings| -> Result<()> {
+            let command = Command::Settings(settings.clone());
+            Ok(worker.sender.blocking_send(command)?)
+        };
+        change(&settings)?;
+        let library = library_state_until(&worker, |d| d.games.len() == 2)?;
+        let game = &library.games[0];
+        assert_eq!(game.title, "One");
+        worker.sender.blocking_send(Command::Launch {
+            game: game.id.clone(),
+            profile: game.profiles[0].id.clone(),
+        })?;
+        let library = library_state_until(&worker, |d| d.games[0].observed_seconds > 0)?;
+        assert_eq!(library.games[1].observed_seconds, 0);
+        settings.rom_folders.clear();
+        change(&settings)?;
+        // The one that was played stays, so that its time is not lost.
+        let library = library_state_until(&worker, |d| d.games.len() == 1)?;
+        assert!(library.games[0].title == "One" && !library.games[0].installed());
         Ok(())
     }
     /// A game started by something else is noticed, counted and shown without any command.

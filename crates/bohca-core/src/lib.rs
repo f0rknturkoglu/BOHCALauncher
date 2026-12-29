@@ -14,6 +14,7 @@ pub mod collections;
 pub mod display;
 pub mod downloads;
 pub mod edits;
+pub mod emulation;
 pub mod i18n;
 pub mod identity;
 pub mod listing;
@@ -43,9 +44,11 @@ pub enum Source {
     Itch,
     Ea,
     Rockstar,
+    /// Game files of consoles, played with an emulator.
+    Emulated,
 }
 impl Source {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Manual,
         Self::Steam,
         Self::Epic,
@@ -57,6 +60,7 @@ impl Source {
         Self::Itch,
         Self::Ea,
         Self::Rockstar,
+        Self::Emulated,
     ];
     pub fn key(self) -> &'static str {
         match self {
@@ -71,6 +75,7 @@ impl Source {
             Self::Itch => "itch",
             Self::Ea => "ea",
             Self::Rockstar => "rockstar",
+            Self::Emulated => "emulated",
         }
     }
     pub fn name(self) -> &'static str {
@@ -86,6 +91,7 @@ impl Source {
             Self::Itch => "itch.io",
             Self::Ea => "EA App",
             Self::Rockstar => "Rockstar Games",
+            Self::Emulated => t!("core.emulators"),
         }
     }
     pub fn parse(value: &str) -> Result<Self> {
@@ -135,6 +141,13 @@ pub enum LaunchTarget {
     },
     Amazon {
         product_id: String,
+    },
+    /// A game file of the person's, started by an emulator.
+    Emulated {
+        emulator: emulation::Emulator,
+        program: PathBuf,
+        core: Option<PathBuf>,
+        file: PathBuf,
     },
 }
 /// Keep legacy imported profile codes while handing the current product code to Battle.net.
@@ -192,6 +205,7 @@ impl LaunchTarget {
                 r.source == Source::Rockstar && r.source_id.eq_ignore_ascii_case(title_id)
             }
             Self::Amazon { product_id } => r.source == Source::Amazon && r.source_id == *product_id,
+            Self::Emulated { .. } => r.source == Source::Emulated,
             Self::Executable { .. } => true,
         }
     }
@@ -271,6 +285,22 @@ impl LaunchTarget {
                         .all(|c| c.is_ascii_alphanumeric() || "-_.:".contains(c)),
                 t!("connectors.invalid_amazon_product_id")
             ),
+            Self::Emulated {
+                emulator,
+                program,
+                core,
+                file,
+            } => ensure!(
+                program.is_absolute()
+                    && file.is_absolute()
+                    && emulation::Emulator::of_program(program) == Some(*emulator)
+                    && (*emulator == emulation::Emulator::RetroArch) == core.is_some()
+                    && core.as_ref().is_none_or(|core| core.is_absolute()
+                        && core
+                            .extension()
+                            .is_some_and(|e| e.eq_ignore_ascii_case("dll"))),
+                t!("core.the_emulator_is_not_set_up")
+            ),
         }
         Ok(())
     }
@@ -284,6 +314,8 @@ pub enum LaunchAvailability {
     MissingInstallation,
     MissingExecutable,
     MissingWorkingDirectory,
+    MissingEmulator,
+    MissingGameFile,
     ClientUnavailable,
     Invalid,
 }
@@ -295,6 +327,8 @@ impl LaunchAvailability {
             Self::MissingInstallation => t!("core.installation_folder_missing_repair"),
             Self::MissingExecutable => t!("core.manual_path_missing_repair_executable"),
             Self::MissingWorkingDirectory => t!("core.working_directory_missing_repair"),
+            Self::MissingEmulator => t!("core.the_emulator_is_gone"),
+            Self::MissingGameFile => t!("core.the_game_file_is_gone"),
             Self::ClientUnavailable => t!("core.provider_client_unavailable"),
             Self::Invalid => t!("core.launch_target_needs_repair"),
         }
@@ -1183,6 +1217,12 @@ pub struct Settings {
     /// The columns of the list view, in their order.
     pub list_columns: Vec<listing::Column>,
     pub steam_roots: Vec<PathBuf>,
+    /// Folders with the person's own console games.
+    pub rom_folders: Vec<emulation::RomFolder>,
+    /// Emulators that BOHCA does not find by itself.
+    pub emulator_programs: Vec<PathBuf>,
+    /// How to play a platform, if not in the usual way: its key and that of the way.
+    pub emulator_ways: BTreeMap<String, String>,
     /// Where BOHCA installs games; nothing means its suggestion.
     pub games_folder: Option<PathBuf>,
     /// Keep the installers of a store after installing.
@@ -1233,6 +1273,9 @@ impl Default for Settings {
             library_sort_ascending: true,
             list_columns: listing::Column::USUAL.to_vec(),
             steam_roots: vec![],
+            rom_folders: vec![],
+            emulator_programs: vec![],
+            emulator_ways: BTreeMap::new(),
             games_folder: None,
             keep_installers: false,
             sync_on_start: false,

@@ -13,7 +13,7 @@ use crate::{
     worker::Command,
 };
 use bohca_core::t;
-use bohca_core::{Game, LaunchTarget};
+use bohca_core::{Game, LaunchTarget, Source};
 use bohca_metadata::GameMediaBundle;
 use gpui::{
     AnyElement, ClipboardItem, Context, FontWeight, Role, SharedString, div, prelude::*, px,
@@ -361,7 +361,14 @@ fn install_location(game: &Game) -> Option<PathBuf> {
     game.records
         .iter()
         .filter(|r| r.installed)
-        .find_map(|r| r.installations.first().cloned())
+        .find_map(|r| {
+            let place = r.installations.first()?;
+            // A console game is a file, and its folder is what can be opened.
+            match r.source {
+                Source::Emulated => place.parent().map(Path::to_path_buf),
+                _ => Some(place.clone()),
+            }
+        })
         .or_else(|| {
             game.profiles.iter().find_map(|p| match &p.target {
                 LaunchTarget::Executable { path, .. } => path.parent().map(Path::to_path_buf),

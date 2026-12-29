@@ -71,6 +71,19 @@ pub fn launch_availability(game: &Game, profile: &LaunchProfile) -> State {
                 return State::MissingWorkingDirectory;
             }
         }
+        LaunchTarget::Emulated {
+            program,
+            core,
+            file,
+            ..
+        } => {
+            if !program.is_file() || core.as_ref().is_some_and(|core| !core.is_file()) {
+                return State::MissingEmulator;
+            }
+            if !file.is_file() {
+                return State::MissingGameFile;
+            }
+        }
         target => {
             let source = match target {
                 LaunchTarget::Steam { .. } => Some(bohca_core::Source::Steam),
@@ -204,6 +217,44 @@ mod tests {
             launch_availability(&game, &p),
             State::MissingWorkingDirectory
         );
+        Ok(())
+    }
+    #[test]
+    fn a_console_game_needs_its_emulator_and_its_file() -> anyhow::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let game: Game = serde_json::from_value(serde_json::json!({
+            "id":"g","title":"t","sort_title":"t","favorite":false,"tags":[],"profiles":[],
+            "records":[{"id":"r","source":"emulated","source_id":"psp:t","title":"t",
+                "installed":true,"owned":false,"subscription":false}],
+            "description":"","artwork":null,"thumbnail":null,"observed_seconds":0,
+            "last_played":null,"title_locked":false
+        }))?;
+        let (program, file) = (
+            temp.path().join("PPSSPPWindows64.exe"),
+            temp.path().join("a game.iso"),
+        );
+        let profile = LaunchProfile {
+            id: "p".into(),
+            label: "Emulators".into(),
+            preferred: true,
+            target: LaunchTarget::Emulated {
+                emulator: bohca_core::emulation::Emulator::Ppsspp,
+                program: program.clone(),
+                core: None,
+                file: file.clone(),
+            },
+        };
+        assert_eq!(launch_availability(&game, &profile), State::MissingEmulator);
+        std::fs::write(&program, b"MZ")?;
+        assert_eq!(launch_availability(&game, &profile), State::MissingGameFile);
+        std::fs::write(&file, b"x")?;
+        assert_eq!(launch_availability(&game, &profile), State::Ready);
+        // Another program in its place is never started.
+        let mut other = profile.target.clone();
+        if let LaunchTarget::Emulated { program, .. } = &mut other {
+            *program = temp.path().join("other.exe");
+        }
+        assert!(other.validate().is_err());
         Ok(())
     }
 }

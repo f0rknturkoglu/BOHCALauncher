@@ -38,6 +38,9 @@ fn safe_target(value: Option<&LaunchTarget>) -> Option<String> {
         LaunchTarget::Ea { content_id } => format!("EA App {content_id}"),
         LaunchTarget::Rockstar { title_id } => format!("Rockstar {title_id}"),
         LaunchTarget::Amazon { product_id } => format!("Amazon {product_id}"),
+        LaunchTarget::Emulated { emulator, file, .. } => {
+            format!("{} · {}", emulator.name(), file.display())
+        }
     })
 }
 
@@ -54,7 +57,7 @@ impl Database {
         let mut q=self.conn.prepare("SELECT c.source,i.path FROM installations i JOIN catalog_entries c ON c.id=i.catalog_id WHERE i.present=1 LIMIT 100000")?;
         for row in q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
             let (source, path) = row?;
-            if !outages.contains(source.as_str()) && !Path::new(&path).is_dir() {
+            if !outages.contains(source.as_str()) && !Path::new(&path).exists() {
                 let value = missing.entry(source).or_default();
                 value.0 += 1;
                 if value.1.len() < 3 {
@@ -434,6 +437,7 @@ impl Database {
                                 | "itch_claim_type"
                                 | "battlenet_region"
                                 | "battlenet_branch"
+                                | "platform"
                         ) && !value.is_empty()
                             && value.len() <= 256
                             && !value.chars().any(char::is_control),

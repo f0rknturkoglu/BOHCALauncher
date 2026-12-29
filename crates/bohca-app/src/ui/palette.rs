@@ -8,7 +8,7 @@ use crate::{
         assets::Icon,
         cards::format_playtime,
         components::{icon_svg, provider_mark, surface_elevated},
-        settings::SETTINGS_TABS,
+        settings::{EMULATORS_TAB, SETTINGS_TABS},
         state::{CardMeta, Surface, format_relative_time},
         theme::{
             RADIUS_MD, RADIUS_SM, SPACE_1, SPACE_2, SPACE_3, SPACE_4, TEXT_BASE, TEXT_MD, TEXT_SM,
@@ -553,6 +553,7 @@ impl BohcaApp {
                 2 => say("palette.settings_api_artwork"),
                 3 => say("palette.settings_folders_backup"),
                 4 => say("palette.settings_downloads_queue"),
+                EMULATORS_TAB => say("palette.settings_consoles_retro"),
                 _ => say("palette.settings_first_run_guide"),
             };
             let target = Target::SettingsTab(tab);
@@ -728,10 +729,7 @@ impl BohcaApp {
                 }
             }
             Target::Page(surface) => self.go_to(surface, cx),
-            Target::SettingsTab(tab) => {
-                self.settings_section = tab;
-                self.go_to(Surface::Settings, cx);
-            }
+            Target::SettingsTab(tab) => self.open_settings_tab(tab, cx),
             Target::Collection(preset) => self.open_preset(preset, cx),
             Target::Smart(id) => self.open_smart(id, cx),
             Target::Library(typed) => {

@@ -33,14 +33,18 @@ use gpui::{
 use std::{collections::HashMap, path::PathBuf};
 
 /// Each page with the name of its text.
-pub(super) const SETTINGS_TABS: [(&str, Icon); 6] = [
+pub(super) const SETTINGS_TABS: [(&str, Icon); 7] = [
     ("common.general", Icon::Filter),
     ("settings.accounts", Icon::Connections),
     ("settings.metadata_keys", Icon::Collections),
     ("settings.library_storage", Icon::Library),
     ("settings.background_jobs", Icon::Download),
     ("settings.setup", Icon::Repair),
+    ("core.emulators", Icon::Joystick),
 ];
+pub(super) const EMULATORS_TAB: usize = 6;
+/// The order in which they are shown.
+const SHOWN_TABS: [usize; 7] = [0, 1, 2, EMULATORS_TAB, 3, 4, 5];
 
 const CREDENTIAL_SLOTS: [(&str, &str, &str); 5] = [
     (
@@ -98,7 +102,8 @@ impl BohcaApp {
             .pr(px(10.0))
             .gap(px(2.0));
 
-        for (idx, &(label, icon)) in SETTINGS_TABS.iter().enumerate() {
+        for idx in SHOWN_TABS {
+            let (label, icon) = SETTINGS_TABS[idx];
             let label = text(label);
             let active = self.settings_section == idx;
             let hover_bg = theme.glass;
@@ -128,8 +133,7 @@ impl BohcaApp {
             }
             nav_rail = nav_rail.child(
                 item.on_click(cx.listener(move |this, _, _, cx| {
-                    this.settings_section = idx;
-                    cx.notify();
+                    this.open_settings_tab(idx, cx);
                 }))
                 .child(icon_svg(
                     icon,
@@ -156,6 +160,7 @@ impl BohcaApp {
             3 => self.render_settings_storage(theme, cx).into_any_element(),
             4 => self.render_settings_jobs(theme, cx).into_any_element(),
             5 => self.render_setup_wizard(theme, cx).into_any_element(),
+            EMULATORS_TAB => self.render_emulators(theme, cx).into_any_element(),
             _ => self.render_settings_general(theme, cx).into_any_element(),
         };
 

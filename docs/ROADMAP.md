@@ -245,12 +245,12 @@ overwritten; it went on at the last good piece, and the installed file was ident
 
 ### Phase 6 — Emulators (1.x)
 
-**Needs a decision first:** `PRODUCT-CONTRACT.md` excludes an emulator frontend.
+Decided on 2026-12-29: `PRODUCT-CONTRACT.md` now allows it, with its limits.
 
 | # | Step | Size | Notes |
 | --- | --- | :-: | --- |
-| 6.1 | Detect installed emulators, scan ROM folders | L | Start with RetroArch, Dolphin, PCSX2, DuckStation, PPSSPP |
-| 6.2 | Platforms, artwork and playtime | M | ROMs behave like any other game |
+| 6.1 | ✅ Detect installed emulators, scan ROM folders | L | RetroArch, Dolphin, PCSX2, DuckStation and PPSSPP; 24 consoles, told by the ending, the disc itself or the folder. Games of several discs are one entry. **Tested with stand-in programs only**, because no emulator was installed |
+| 6.2 | Platforms, artwork and playtime | M | ROMs behave like any other game: filter by console, pictures and details for the right console, room on the drives. Arcade names |
 | 6.3 | RetroAchievements | M | Uses the Phase 3 model |
 | 6.4 | Install and update emulators, with rollback | M | Official sources only. No ROMs, BIOS files or keys |
 

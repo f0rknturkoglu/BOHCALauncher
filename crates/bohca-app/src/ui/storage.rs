@@ -136,7 +136,7 @@ fn way(source: Source, by_bohca: bool) -> Option<Way> {
         | Source::BattleNet
         | Source::Amazon
         | Source::Xbox => Some(Way::Windows),
-        Source::Epic | Source::Itch | Source::Manual => None,
+        Source::Epic | Source::Itch | Source::Manual | Source::Emulated => None,
     }
 }
 
@@ -145,7 +145,10 @@ impl BohcaApp {
     fn game_places(&self) -> Vec<Place> {
         let mut places = Vec::new();
         for game in &self.data.games {
-            for record in game.records.iter().filter(|record| record.installed) {
+            // Console games are single files, often many in one folder.
+            let installed = (game.records.iter())
+                .filter(|record| record.installed && record.source != Source::Emulated);
+            for record in installed {
                 let mut folders = record.installations.clone();
                 if record.source == Source::Manual {
                     // An added program can lie anywhere; only a folder of its own counts.

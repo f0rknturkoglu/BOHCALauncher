@@ -23,6 +23,7 @@ use crate::{
     worker::Command,
 };
 use bohca_core::edits::Edit;
+use bohca_core::emulation::Platform;
 use bohca_core::t;
 use bohca_core::{ArtworkKind, CatalogRecord, Game, LaunchAvailability, LaunchProfile, Source};
 use bohca_metadata::{GameMediaBundle, GameScreenshot, GameTrailer};
@@ -129,6 +130,9 @@ impl BohcaApp {
     }
 
     pub(super) fn usability(&self, game: &Game) -> String {
+        if let Some(console) = without_emulator(game) {
+            return t!("emulators.nothing_here_plays", platform = console.name());
+        }
         if let Some(profile) = self.preferred_profile(game) {
             if let Some(state) = self.data.launch_states.get(&profile.id) {
                 if *state == LaunchAvailability::Ready
@@ -138,6 +142,7 @@ impl BohcaApp {
                         LaunchAvailability::MissingExecutable
                             | LaunchAvailability::MissingWorkingDirectory
                             | LaunchAvailability::ClientUnavailable
+                            | LaunchAvailability::MissingEmulator
                     )
                 {
                     return state.label().into();
@@ -715,6 +720,16 @@ impl BohcaApp {
                 )
             })
     }
+}
+
+/// The console of a game that is there but that no emulator on this PC plays.
+pub(super) fn without_emulator(game: &Game) -> Option<Platform> {
+    if !game.installed() || !game.profiles.is_empty() {
+        return None;
+    }
+    (game.records.iter())
+        .find(|r| r.source == Source::Emulated)
+        .and_then(|r| Platform::parse(r.identities.get("platform")?))
 }
 
 pub(super) fn game_state_line(game: &Game) -> &'static str {

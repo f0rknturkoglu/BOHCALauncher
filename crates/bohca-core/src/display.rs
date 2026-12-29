@@ -12,6 +12,12 @@ pub fn hidden_lower_priority_duplicates<'a>(
             .chars()
             .filter(|c| c.is_alphanumeric())
             .collect::<String>();
+        // The same name on a console is another game, or at least another version of it.
+        let console = (game.records.iter())
+            .all(|r| r.source == Source::Emulated)
+            .then(|| game.records.first()?.identities.get("platform"))
+            .flatten();
+        let key = console.map_or(key.clone(), |platform| format!("{platform}:{key}"));
         if !key.is_empty() {
             groups.entry(key).or_default().push(game);
         }
@@ -65,5 +71,6 @@ fn source_priority(source: Source) -> u8 {
         Source::Ea => 8,
         Source::Rockstar => 9,
         Source::Manual => 10,
+        Source::Emulated => 11,
     }
 }

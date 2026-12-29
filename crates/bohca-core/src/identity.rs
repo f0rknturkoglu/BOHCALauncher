@@ -139,6 +139,8 @@ pub fn candidates(records: &[IdentityRecord]) -> CandidateReport {
                 let (left, right) = (order[a], order[b]);
                 if left.game_id == right.game_id
                     || left.source == right.source
+                    // A console game is not another copy of the one for Windows.
+                    || [left.source, right.source].contains(&Source::Emulated)
                     || !seen.insert((a, b))
                 {
                     continue;

@@ -32,7 +32,7 @@ const GRID_BLEED: f32 = 6.0;
 /// Shorter windows keep the space of the "Continue playing" row for covers.
 const RECENT_MIN_HEIGHT: f32 = 660.0;
 
-const SOURCE_ORDER: [Source; 11] = [
+const SOURCE_ORDER: [Source; 12] = [
     Source::Steam,
     Source::Epic,
     Source::Gog,
@@ -43,6 +43,7 @@ const SOURCE_ORDER: [Source; 11] = [
     Source::Itch,
     Source::Ea,
     Source::Rockstar,
+    Source::Emulated,
     Source::Manual,
 ];
 
@@ -88,6 +89,9 @@ impl BohcaApp {
             Source::Itch,
         ] {
             self.send(Command::Scan(source));
+        }
+        if !self.settings.rom_folders.is_empty() {
+            self.send(Command::Scan(Source::Emulated));
         }
         cx.notify();
     }

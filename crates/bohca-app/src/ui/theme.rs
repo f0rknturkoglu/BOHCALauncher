@@ -700,6 +700,7 @@ impl ThemeTokens {
             Source::Rockstar => rgb_u8(252, 163, 17),
             Source::Amazon => rgb_u8(245, 158, 11),
             Source::Manual => rgb_u8(120, 136, 156),
+            Source::Emulated => rgb_u8(45, 212, 191),
         }
     }
 }

@@ -338,8 +338,9 @@ impl Database {
         )?)
     }
 
+    /// Console games whose file is gone are only listed if they were played.
     pub fn library(&self) -> Result<Vec<Game>> {
-        let mut statement=self.conn.prepare("SELECT g.id,COALESCE((SELECT value FROM user_overrides WHERE game_id=g.id AND field='title'),(SELECT value FROM metadata_values WHERE game_id=g.id AND field='title' AND provider='igdb' ORDER BY fetched_at DESC LIMIT 1),g.title),g.favorite,COALESCE((SELECT value FROM user_overrides WHERE game_id=g.id AND field='description'),(SELECT value FROM metadata_values WHERE game_id=g.id AND field='description' AND provider<>'generated' AND trim(value)<>'' ORDER BY fetched_at DESC LIMIT 1),''),COALESCE((SELECT sum(duration_seconds) FROM play_sessions WHERE game_id=g.id AND state='complete'),0),(SELECT max(started_at) FROM play_sessions WHERE game_id=g.id),EXISTS(SELECT 1 FROM user_overrides WHERE game_id=g.id AND field='title'),COALESCE((SELECT sum(idle_seconds) FROM play_sessions WHERE game_id=g.id AND state='complete'),0) FROM games g WHERE NOT EXISTS(SELECT 1 FROM user_overrides u WHERE u.game_id=g.id AND u.field='hidden') AND EXISTS(SELECT 1 FROM catalog_entries c WHERE c.game_id=g.id) ORDER BY g.normalized_title,g.id")?;
+        let mut statement=self.conn.prepare("SELECT g.id,COALESCE((SELECT value FROM user_overrides WHERE game_id=g.id AND field='title'),(SELECT value FROM metadata_values WHERE game_id=g.id AND field='title' AND provider='igdb' ORDER BY fetched_at DESC LIMIT 1),g.title),g.favorite,COALESCE((SELECT value FROM user_overrides WHERE game_id=g.id AND field='description'),(SELECT value FROM metadata_values WHERE game_id=g.id AND field='description' AND provider<>'generated' AND trim(value)<>'' ORDER BY fetched_at DESC LIMIT 1),''),COALESCE((SELECT sum(duration_seconds) FROM play_sessions WHERE game_id=g.id AND state='complete'),0),(SELECT max(started_at) FROM play_sessions WHERE game_id=g.id),EXISTS(SELECT 1 FROM user_overrides WHERE game_id=g.id AND field='title'),COALESCE((SELECT sum(idle_seconds) FROM play_sessions WHERE game_id=g.id AND state='complete'),0) FROM games g WHERE NOT EXISTS(SELECT 1 FROM user_overrides u WHERE u.game_id=g.id AND u.field='hidden') AND EXISTS(SELECT 1 FROM catalog_entries c WHERE c.game_id=g.id AND (c.source<>'emulated' OR EXISTS(SELECT 1 FROM installations i WHERE i.catalog_id=c.id AND i.present=1) OR EXISTS(SELECT 1 FROM play_sessions s WHERE s.game_id=g.id))) ORDER BY g.normalized_title,g.id")?;
         let mut games = statement
             .query_map([], |r| {
                 let title: String = r.get(1)?;
@@ -916,13 +917,14 @@ impl Database {
 
     /// Folders of installed copies and programs that start a game, each with its game id.
     /// Added programs are only listed as programs: they may lie in a folder like Downloads.
+    /// Console games are left out: the emulator that runs does not say which one it plays.
     /// Much cheaper than `library`, so it can be asked for regularly.
     pub fn game_locations(&self) -> Result<GameLocations> {
         const VISIBLE: &str =
             "NOT EXISTS(SELECT 1 FROM user_overrides u WHERE u.game_id=g.id AND u.field='hidden')";
         let mut found = GameLocations::default();
         let mut q = self.conn.prepare(&format!(
-            "SELECT DISTINCT g.id,i.path FROM installations i JOIN catalog_entries c ON c.id=i.catalog_id JOIN games g ON g.id=c.game_id WHERE i.present=1 AND c.source<>'manual' AND {VISIBLE} ORDER BY g.id,i.path"
+            "SELECT DISTINCT g.id,i.path FROM installations i JOIN catalog_entries c ON c.id=i.catalog_id JOIN games g ON g.id=c.game_id WHERE i.present=1 AND c.source NOT IN('manual','emulated') AND {VISIBLE} ORDER BY g.id,i.path"
         ))?;
         for row in q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
             let (game, path) = row?;

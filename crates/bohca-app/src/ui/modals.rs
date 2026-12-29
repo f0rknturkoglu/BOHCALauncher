@@ -50,6 +50,9 @@ fn format_launch_target(target: &LaunchTarget) -> String {
         LaunchTarget::Ea { content_id } => format!("EA App · {content_id}"),
         LaunchTarget::Rockstar { title_id } => format!("Rockstar Games · {title_id}"),
         LaunchTarget::Amazon { product_id } => format!("Amazon Games · {product_id}"),
+        LaunchTarget::Emulated { emulator, file, .. } => {
+            format!("{} · {}", emulator.name(), file.display())
+        }
     }
 }
 
