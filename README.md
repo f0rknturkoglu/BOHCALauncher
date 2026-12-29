@@ -44,6 +44,7 @@ no binary release or version tag is implied. See the
 - **Look back:** screenshots and clips from Steam and the Game Bar, sorted by game and month.
 - **Install from GOG and itch.io without their apps:** pick the version and folder, and BOHCA
   downloads, checks and installs your game. Downloads can be paused and survive a restart.
+  Later you can update, repair, move and uninstall those games, and your saves stay.
 - **Play from the couch:** F11 or a controller opens a fullscreen view with big covers, an
   on-screen keyboard and a menu for volume, sleep and shutdown. Xbox, PlayStation and
   other controllers work, each with its own button icons.

@@ -13,6 +13,8 @@ download and install games the connected account owns, from the store's own serv
 - Session cookies and tokens stay in the store's isolated browser profile, keys in the Windows
   Credential Manager; a store's tool never gets them. No client secrets
   of store launchers. Temporary download addresses are neither stored nor logged.
+- BOHCA updates, repairs, moves and uninstalls only games it installed itself. It asks before
+  uninstalling, and files that did not come with a game stay unless the person chooses otherwise.
 - No torrents, no files from anywhere but the store. Each further store is a decision of its own.
 
 Source catalog IDs, installations, launch profiles and canonical games are separate.

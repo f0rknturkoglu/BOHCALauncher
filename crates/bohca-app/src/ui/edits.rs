@@ -48,11 +48,11 @@ pub(super) struct Edits {
 
 struct Toast {
     text: String,
-    offer: Offer,
+    offer: Option<Offer>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Offer {
+pub(super) enum Offer {
     Undo,
     Redo,
 }
@@ -241,12 +241,12 @@ impl BohcaApp {
                     // An older offer to undo would now undo this one instead.
                     self.edits.toast = None;
                 } else {
-                    self.show_toast(what, Offer::Undo, cx);
+                    self.show_toast(what, Some(Offer::Undo), cx);
                 }
             }
             EditStep::Undo(what) => {
                 self.edits.refill = true;
-                self.show_toast(t!("edits.undone", what = what), Offer::Redo, cx);
+                self.show_toast(t!("edits.undone", what = what), Some(Offer::Redo), cx);
                 self.edits.undone.push(Step {
                     what,
                     changes: back,
@@ -254,7 +254,7 @@ impl BohcaApp {
             }
             EditStep::Redo(what) => {
                 self.edits.refill = true;
-                self.show_toast(what.clone(), Offer::Undo, cx);
+                self.show_toast(what.clone(), Some(Offer::Undo), cx);
                 self.edits.done.push(Step {
                     what,
                     changes: back,
@@ -280,7 +280,12 @@ impl BohcaApp {
         }
     }
 
-    fn show_toast(&mut self, text: String, offer: Offer, cx: &mut Context<Self>) {
+    pub(super) fn show_toast(
+        &mut self,
+        text: String,
+        offer: Option<Offer>,
+        cx: &mut Context<Self>,
+    ) {
         self.edits.toast = Some(Toast { text, offer });
         self.edits.toasts += 1;
         let shown = self.edits.toasts;
@@ -355,11 +360,18 @@ impl BohcaApp {
 
     fn toast_box(&self, theme: &ThemeTokens, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let toast = self.edits.toast.as_ref()?;
-        let offer = toast.offer;
-        let label = match offer {
-            Offer::Undo => t!("edits.undo"),
-            Offer::Redo => t!("edits.redo"),
-        };
+        let act = toast.offer.map(|offer| {
+            let (label, keys) = match offer {
+                Offer::Undo => (t!("edits.undo"), "Ctrl+Z"),
+                Offer::Redo => (t!("edits.redo"), "Ctrl+Y"),
+            };
+            btn_compact("edit-toast-act", theme, label, None, true)
+                .named(keys)
+                .on_click(cx.listener(move |this, _, _, cx| match offer {
+                    Offer::Undo => this.undo_edit(cx),
+                    Offer::Redo => this.redo_edit(cx),
+                }))
+        });
         Some(
             surface_elevated(theme)
                 .id("edit-toast")
@@ -368,29 +380,18 @@ impl BohcaApp {
                 .items_center()
                 .gap(SPACE_3)
                 .max_w(px(560.0))
-                .h(px(46.0))
-                .py(px(0.0))
+                .min_h(px(46.0))
+                .py(px(8.0))
                 .pl(px(16.0))
-                .pr(px(8.0))
+                .pr(px(if act.is_some() { 8.0 } else { 16.0 }))
                 .child(
                     div()
                         .min_w_0()
-                        .truncate()
                         .text_size(TEXT_BASE)
                         .text_color(theme.text)
                         .child(toast.text.clone()),
                 )
-                .child(
-                    btn_compact("edit-toast-act", theme, label, None, true)
-                        .named(match offer {
-                            Offer::Undo => "Ctrl+Z",
-                            Offer::Redo => "Ctrl+Y",
-                        })
-                        .on_click(cx.listener(move |this, _, _, cx| match offer {
-                            Offer::Undo => this.undo_edit(cx),
-                            Offer::Redo => this.redo_edit(cx),
-                        })),
-                ),
+                .children(act),
         )
     }
 

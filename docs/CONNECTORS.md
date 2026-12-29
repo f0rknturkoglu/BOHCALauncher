@@ -241,7 +241,7 @@ and broader extras do not gate primary ownership. Web endpoints remain unofficia
 Installing uses the same isolated session, in an invisible page of `auth/gog`:
 
 - `www.gog.com/account/gameDetails/<id>.json` lists the installers. Only titles, languages,
-  pages, names and sizes for Windows leave the page; serial numbers do not.
+  pages, names, versions and sizes for Windows leave the page; serial numbers do not.
 - The page of a file (`/downlink/…` or `/downloads/…`, nothing else) sends the browser on to
   GOG's file servers. BOHCA stops it there and takes only that address. It is good for some
   hours, is asked for again when it has expired, and is neither stored nor logged.
@@ -277,12 +277,36 @@ far**, only with a stand-in server that answers in the same way.
   those of `.zip` files, so BOHCA compares them itself. A damaged game is deleted and fetched
   again on the next try.
 - A game is unpacked beside the download and moved to its place when it is whole. An existing
-  folder with something in it is never touched. Installers made with Inno Setup or NSIS are
+  folder with something else in it is never touched. Installers made with Inno Setup or NSIS are
   recognised and run; other single programs are copied. MSI packages are not offered.
 - itch.io has no list of installed games in Windows, so BOHCA remembers them itself (key
   `placed` in the table `settings`). The itch app does not know about them.
 
 **Not tried with a real account so far**, nor with a real NSIS installer.
+
+### Games that BOHCA installed
+
+BOHCA remembers which version of a game it installed and which files came with it (`installed` in
+its data folder: names, sizes, times and CRC-32 checksums). With that it can:
+
+- **Look for a newer version** once a day per game, with the same requests as before an
+  installation. At itch.io the number of the build or the checksum of the upload tells versions
+  apart, at GOG the version it names, the pages and the sizes.
+- **Update and repair.** itch.io: the new version is unpacked and checked beside the old one,
+  then saves and changed settings are copied over, and the two folders are exchanged. GOG: its
+  newest installer runs over the game. Patches of GOG are not used.
+- **Move.** An unpacked game simply lies elsewhere afterwards. Installers and their uninstallers
+  know a fixed place, so for those BOHCA leaves a directory junction there. No permission of an
+  administrator is needed for it. New versions of Inno Setup refuse to write or delete through
+  such a junction, so updates go to the real folder.
+- **Uninstall.** The uninstaller of Inno Setup or NSIS runs without windows. For a moved game it
+  finds a folder with empty files of the same names in the old place; what it deletes there,
+  BOHCA then deletes from the game. For an unpacked game, BOHCA deletes what came with it and
+  nothing else.
+
+Before folders are exchanged or moved, BOHCA writes down what it is about to do. After a crash
+the next start finishes it or takes it back. **Not tried with a real GOG or itch.io game so
+far**, nor with a real NSIS uninstaller; GOG's installers may do more than the made-up ones.
 
 All account sign-in windows need Microsoft WebView2 Evergreen Runtime; the loader
 is statically linked so ordinary offline use does not require it. It is not silently

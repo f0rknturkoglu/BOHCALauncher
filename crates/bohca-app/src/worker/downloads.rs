@@ -1,13 +1,13 @@
 //! The download queue: one game at a time, kept across restarts.
 use super::{
     Arc, AtomicBool, Database, Duration, Instant, JoinSet, Ordering, Path, PathBuf, Result, Task,
-    platform,
+    care, platform,
 };
 use anyhow::{Context, bail, ensure};
 use bohca_connectors::itch_downloads::{self, Api, Setup};
 use bohca_core::{
-    AccountFailure, Settings, Source, Uuid,
-    downloads::{self, Download, Offer, Part, Phase, Placed, Progress, State},
+    AccountFailure, CatalogRecord, Settings, Source, Uuid,
+    downloads::{self, Download, Offer, Part, Phase, Placed, Progress, State, Version, Why},
     now, t,
 };
 use bohca_metadata::fetch::{End, Fetcher, Found, Lost, Watch};
@@ -38,6 +38,25 @@ pub struct Order {
     pub parts: Vec<Part>,
     pub library: PathBuf,
     pub quiet: bool,
+    pub why: Why,
+    /// Where the game is already.
+    pub folder: Option<PathBuf>,
+    pub version: Version,
+}
+
+/// What happens with the answer of a store.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Then {
+    Show,
+    /// Install the usual choice.
+    Take,
+    /// Fetch a game again that is installed.
+    Fetch(Why),
+    /// Only look whether there is something newer.
+    Compare {
+        /// Nobody asked for it.
+        quietly: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -213,13 +232,34 @@ impl Downloads {
         db.save_downloads(&self.list)
     }
 
-    /// Asks what can be installed. With `take`, the usual choice is made right away.
+    /// Test windows do nothing by themselves.
+    pub(super) fn is_idle(&self) -> bool {
+        !self.held && self.running.is_none() && self.installing.is_none()
+    }
+
+    /// Whether an unfinished download belongs to one of these store copies.
+    pub(super) fn is_open_for(&self, records: &[CatalogRecord]) -> bool {
+        let same =
+            |d: &Download, r: &CatalogRecord| r.source == d.source && r.source_id == d.source_id;
+        (self.list.iter()).any(|d| !d.is_over() && records.iter().any(|r| same(d, r)))
+    }
+
+    /// Whether files of one of these store copies are being replaced right now.
+    pub(super) fn installs_over(&self, records: &[CatalogRecord]) -> bool {
+        let same =
+            |d: &Download, r: &CatalogRecord| r.source == d.source && r.source_id == d.source_id;
+        (self.list.iter())
+            .filter(|d| d.state == State::Installing)
+            .any(|d| records.iter().any(|r| same(d, r)))
+    }
+
+    /// Asks what can be installed.
     pub(super) fn ask(
         &self,
         game: String,
         source: Source,
         source_id: String,
-        take: bool,
+        then: Then,
         tasks: &mut JoinSet<Task>,
     ) {
         let shop = Shop::of(source, &self.root);
@@ -241,7 +281,7 @@ impl Downloads {
                 game,
                 source,
                 source_id,
-                take,
+                then,
                 result,
             }
         });
@@ -266,6 +306,9 @@ impl Downloads {
             parts: edition.parts.clone(),
             library: library(settings),
             quiet: true,
+            why: Why::Install,
+            folder: None,
+            version: edition.version.clone(),
         })
     }
 
@@ -298,6 +341,9 @@ impl Downloads {
             sign_in: false,
             done: 0,
             added_at: now(),
+            why: order.why,
+            folder: order.folder,
+            version: order.version,
         });
         Ok(())
     }
@@ -407,12 +453,16 @@ impl Downloads {
             });
             let (parts, folder) = (next.parts.clone(), next.files());
             let (library, target) = (next.library.clone(), next.target());
+            let receipt = care::receipt(&self.root, next.source, &next.source_id);
+            let why = next.why;
             let work = Shop::of(next.source, &self.root).map(|shop| Work {
                 shop,
                 parts,
                 folder,
                 library,
                 target,
+                why,
+                receipt,
                 cancel,
                 shared,
             });
@@ -447,6 +497,10 @@ impl Downloads {
                     .first()
                     .map(|p| p.page.clone())
                     .unwrap_or_default(),
+                why: next.why,
+                version: next.version.clone(),
+                receipt: care::receipt(&self.root, next.source, &next.source_id),
+                journal: care::update_journal(&self.root),
             };
             let shop = Shop::of(next.source, &self.root);
             tasks.spawn_blocking(move || Task::GameInstalled {
@@ -580,6 +634,11 @@ impl Downloads {
         }
     }
 
+    /// After a game was moved or uninstalled, its old download would tell something wrong.
+    pub(super) fn forget_finished(&mut self, source: Source, source_id: &str) {
+        (self.list).retain(|d| !(d.is_over() && d.source == source && d.source_id == source_id));
+    }
+
     pub(super) fn source_of(&self, id: &str) -> Option<Source> {
         Some(self.list.iter().find(|d| d.id == id)?.source)
     }
@@ -600,7 +659,11 @@ impl Downloads {
                 if !keep {
                     delete(&download.files());
                 }
-                Some(Ok(t!("downloads.is_installed", title = download.title)))
+                Some(Ok(match download.why {
+                    Why::Install => t!("downloads.is_installed", title = download.title),
+                    Why::Update => t!("care.is_updated", title = download.title),
+                    Why::Repair => t!("care.is_repaired", title = download.title),
+                }))
             }
             Err(error) => {
                 download.state = State::Failed;
@@ -632,9 +695,8 @@ fn delete(folder: &Path) {
     }
 }
 
-/// Runs the store's installers, or unpacks the game where the store has none. Then BOHCA is the
-/// only one who knows where the game is.
-fn install(shop: &Shop, setup: &Setup, leave: &AtomicBool) -> Result<Option<Placed>> {
+/// Runs the store's installers, or unpacks the game where the store has none.
+fn install(shop: &Shop, setup: &Setup, leave: &Arc<AtomicBool>) -> Result<Placed> {
     match shop {
         Shop::Gog { .. } => (setup.files.iter())
             .filter(|file| file.to_lowercase().ends_with(".exe"))
@@ -647,10 +709,22 @@ fn install(shop: &Shop, setup: &Setup, leave: &AtomicBool) -> Result<Option<Plac
                     leave,
                 )
             })
-            .map(|()| None),
+            .map(|()| Placed {
+                source: Source::Gog,
+                source_id: setup.source_id.clone(),
+                title: setup.title.clone(),
+                folder: setup.target.clone(),
+                program: PathBuf::new(),
+                arguments: Vec::new(),
+                page: setup.page.clone(),
+                placed_at: now(),
+                version: setup.version.clone(),
+                newer: None,
+                looked_at: now(),
+            }),
         Shop::Itch { tools, .. } => {
             let butler = Butler::find(tools).context(t!("itch.wrong_butler"))?;
-            setup.run(&butler, leave).map(Some)
+            setup.run(&butler, leave)
         }
     }
 }
@@ -661,6 +735,8 @@ struct Work {
     folder: PathBuf,
     library: PathBuf,
     target: PathBuf,
+    why: Why,
+    receipt: PathBuf,
     cancel: Arc<AtomicBool>,
     shared: Arc<Shared>,
 }
@@ -773,7 +849,7 @@ impl Work {
         if let Shop::Itch { api, tools } = &self.shop {
             // Better now than after some gigabytes.
             ensure!(
-                !itch_downloads::is_taken(&self.target),
+                itch_downloads::is_free_for(&self.target, self.why, &self.receipt),
                 t!("itch.folder_is_taken", folder = self.target.display())
             );
             self.need_butler(&fetcher, api, tools).await?;
@@ -864,6 +940,9 @@ mod tests {
             }],
             library: library.into(),
             quiet: true,
+            why: Why::Install,
+            folder: None,
+            version: Version::default(),
         }
     }
 

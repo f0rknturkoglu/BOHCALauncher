@@ -2,7 +2,7 @@
 use anyhow::{Result, ensure};
 use bohca_core::{
     AccountFailure, Source,
-    downloads::{Edition, Offer, Part},
+    downloads::{Edition, Offer, Part, Version},
     t,
 };
 use serde::Deserialize;
@@ -30,6 +30,8 @@ struct File {
     page: Option<String>,
     name: Option<String>,
     size: Option<String>,
+    #[serde(default)]
+    version: Option<String>,
 }
 
 /// "1.5 GB" in bytes; 0 when it is not told.
@@ -85,6 +87,24 @@ fn add_ons(games: &[Game], language: &str, edition: &mut Edition) {
     }
 }
 
+/// GOG keeps its pages when a newer version comes out. It tells the version of most games; where
+/// it does not, the sizes have to do.
+fn version(language: &str, files: &[File], parts: &[Part]) -> Version {
+    let name = (files.iter())
+        .find_map(|file| file.version.as_deref())
+        .map(str::trim)
+        .filter(|v| (1..=60).contains(&v.len()) && !v.chars().any(char::is_control));
+    let mut mark = name.unwrap_or_default().to_owned();
+    for part in parts {
+        mark += &format!("|{} {}", part.page, part.about);
+    }
+    Version {
+        edition: language.to_owned(),
+        mark,
+        name: name.map(str::to_owned),
+    }
+}
+
 /// `json` is what `gog_files::details` returns.
 pub fn offer(json: &str) -> Result<Offer> {
     let value: serde_json::Value =
@@ -98,7 +118,7 @@ pub fn offer(json: &str) -> Result<Offer> {
         let mut edition = Edition {
             language: language.language.clone(),
             parts: parts(&language.windows).collect(),
-            add_ons: Vec::new(),
+            ..Edition::default()
         };
         if edition.parts.is_empty() {
             continue;
@@ -108,6 +128,7 @@ pub fn offer(json: &str) -> Result<Offer> {
             edition.parts.len() <= MOST_PARTS,
             t!("files.unexpected_answer")
         );
+        edition.version = version(&language.language, &language.windows, &edition.parts);
         editions.push(edition);
     }
     ensure!(

@@ -3,13 +3,14 @@
 //! The key of the account goes to itch.io's own API only. It is not handed to butler: that would
 //! write it to the disk in plain text.
 use crate::{
+    game_files::{self, Change, Pace, Receipt},
     itch::{ButlerVerdict, resolve_itch_executable},
     zip_check,
 };
 use anyhow::{Context, Result, bail, ensure};
 use bohca_core::{
     AccountFailure, Source,
-    downloads::{Edition, Offer, Part, Placed, folder_name},
+    downloads::{Edition, Offer, Part, Placed, Version, Why, folder_name},
     now, t,
 };
 use bohca_platform_windows::{butler::Butler, game_setup};
@@ -17,7 +18,10 @@ use reqwest::{Client, Response, StatusCode, header, redirect::Policy};
 use serde_json::Value;
 use std::{
     path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -275,6 +279,16 @@ fn read_offer(value: &Value, purchase: Option<u64>) -> Result<Offer> {
             (demo, is_old),
             Edition {
                 language: label,
+                version: Version {
+                    edition: id.to_string(),
+                    // Another file under the same number has another sum, or at least size.
+                    mark: match (build, &parts[0].md5) {
+                        (Some(build), _) => format!("build {build}"),
+                        (None, Some(sum)) => sum.clone(),
+                        (None, None) => format!("{} bytes", parts[0].about),
+                    },
+                    name: version.map(str::to_owned),
+                },
                 parts,
                 add_ons: Vec::new(),
             },
@@ -305,16 +319,31 @@ pub struct Setup {
     pub files: Vec<String>,
     pub target: PathBuf,
     pub quiet: bool,
-    /// What was fetched, to find out later whether there is something newer.
+    /// What was fetched.
     pub page: String,
+    pub why: Why,
+    pub version: Version,
+    /// Where BOHCA writes down what belongs to the game.
+    pub receipt: PathBuf,
+    /// Where it writes down that one version is being replaced by another.
+    pub journal: PathBuf,
+}
+
+/// Whether a game may go into a folder: into an empty one, where it is already, or where it left
+/// its saves behind.
+pub fn is_free_for(target: &Path, why: Why, receipt: &Path) -> bool {
+    why != Why::Install
+        || !is_taken(target)
+        || Receipt::load(receipt)
+            .is_some_and(|r| r.is_left_behind() && game_files::is_same_place(&r.folder, target))
 }
 
 impl Setup {
     /// Unpacks beside the downloaded file, checks, and moves the finished game to its place.
     /// So an interruption never leaves half a game behind.
-    pub fn run(&self, butler: &Butler, leave: &AtomicBool) -> Result<Placed> {
+    pub fn run(&self, butler: &Butler, leave: &Arc<AtomicBool>) -> Result<Placed> {
         ensure!(
-            !is_taken(&self.target),
+            is_free_for(&self.target, self.why, &self.receipt),
             t!("itch.folder_is_taken", folder = self.target.display())
         );
         let file = (self.files.iter())
@@ -329,8 +358,18 @@ impl Setup {
         } else {
             None
         };
-        if let Some(maker) = maker {
+        let look = |folder: &Path| {
+            let verdict = butler.programs(folder, leave).ok().and_then(|found| {
+                let mut verdict: ButlerVerdict = serde_json::from_value(found).ok()?;
+                verdict.candidates.sort_by_key(|c| is_helper(&c.path));
+                Some(verdict)
+            });
+            resolve_itch_executable(folder, verdict.as_ref())
+                .context(t!("itch.no_program_found", folder = self.target.display()))
+        };
+        let (program, arguments) = if let Some(maker) = maker {
             game_setup::install(&file, &self.target, maker, self.quiet, leave)?;
+            look(&self.target)?
         } else {
             let unpacked = self.folder.join("unpacked");
             if unpacked.exists() {
@@ -343,15 +382,18 @@ impl Setup {
             } else {
                 self.unpack(butler, &file, &unpacked, leave)?;
             }
-            move_to(&unpacked, &self.target)?;
-        }
-        let verdict = butler.programs(&self.target, leave).ok().and_then(|found| {
-            let mut verdict: ButlerVerdict = serde_json::from_value(found).ok()?;
-            verdict.candidates.sort_by_key(|c| is_helper(&c.path));
-            Some(verdict)
-        });
-        let (program, arguments) = resolve_itch_executable(&self.target, verdict.as_ref())
-            .context(t!("itch.no_program_found", folder = self.target.display()))?;
+            let mut found = look(&unpacked);
+            if self.why != Why::Install {
+                // Without a program, the version that is there stays.
+                found = Ok(found?);
+            }
+            self.settle(&unpacked, leave)?;
+            let (program, arguments) = found?;
+            let program = (program.strip_prefix(&unpacked))
+                .map(|program| self.target.join(program))
+                .unwrap_or(program.clone());
+            (program, arguments)
+        };
         Ok(Placed {
             source: Source::Itch,
             source_id: self.source_id.clone(),
@@ -361,7 +403,35 @@ impl Setup {
             arguments,
             page: self.page.clone(),
             placed_at: now(),
+            version: self.version.clone(),
+            newer: None,
+            looked_at: now(),
         })
+    }
+
+    /// Puts the unpacked game in its place, together with the saves of an earlier version.
+    fn settle(&self, unpacked: &Path, leave: &Arc<AtomicBool>) -> Result<()> {
+        let pace = Pace {
+            cancel: leave.clone(),
+            ..Pace::default()
+        };
+        let mut comes = Receipt::of(unpacked, &pace)?;
+        comes.folder.clone_from(&self.target);
+        if is_taken(&self.target) {
+            let came = Receipt::load(&self.receipt);
+            game_files::carry_over(
+                &self.target,
+                came.as_ref(),
+                unpacked,
+                &comes,
+                self.why,
+                &pace,
+            )?;
+            Change::replace(&self.journal, &self.target, unpacked)?;
+        } else {
+            move_to(unpacked, &self.target)?;
+        }
+        comes.save(&self.receipt)
     }
 
     /// Damaged files are deleted, so that the next try fetches them again.
@@ -424,23 +494,12 @@ fn is_helper(path: &str) -> bool {
     .any(|word| name.contains(word))
 }
 
-/// Virus scanners like to hold on to new files for a moment.
 fn move_to(from: &Path, to: &Path) -> Result<()> {
     if to.is_dir() {
         // Empty, as was checked before; it fails otherwise.
         std::fs::remove_dir(to).context(t!("itch.unpack"))?;
     }
-    let mut tries = 0;
-    loop {
-        match std::fs::rename(from, to) {
-            Ok(()) => return Ok(()),
-            Err(error) if tries >= 20 => return Err(error).context(t!("itch.unpack")),
-            Err(_) => {
-                tries += 1;
-                std::thread::sleep(Duration::from_millis(250));
-            }
-        }
-    }
+    game_files::rename(from, to).context(t!("itch.unpack"))
 }
 
 #[cfg(test)]

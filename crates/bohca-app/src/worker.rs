@@ -1,11 +1,13 @@
 //! One database owner, bounded UI channels, cancellable scans and at most two metadata jobs.
 use anyhow::{Context, Result, ensure};
+use bohca_core::downloads::Why;
 use bohca_core::edits::{Change, Edit, Picture, UserProfile};
 use bohca_core::t;
 use bohca_core::*;
 use bohca_database::{Database, health};
 use bohca_metadata::{ProviderMatch, Providers};
 use bohca_platform_windows::{self as platform, DataPaths, PackagedApp};
+use downloads::Then;
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
@@ -24,6 +26,7 @@ pub mod achievements;
 mod auto_metadata;
 mod automatic_metadata;
 mod captures;
+pub mod care;
 mod connection_health;
 pub mod downloads;
 mod outside_play;
@@ -67,6 +70,11 @@ pub enum Event {
     Downloads(Vec<bohca_core::downloads::Download>),
     /// How far the running download is; nothing when none runs.
     DownloadProgress(Option<bohca_core::downloads::Progress>),
+    /// The games that BOHCA installed.
+    Placed(Vec<bohca_core::downloads::Placed>),
+    /// What is being done with one of them.
+    Care(Option<care::Work>),
+    MoveFolder(PathBuf),
     MetadataActivity(bool),
     AccountProgress(AccountProgress),
     AccountActivity {
@@ -97,6 +105,8 @@ pub enum Event {
     Cache(bohca_metadata::cache::CacheReport),
     Error(String),
     Notice(String),
+    /// How something the person waited for has ended.
+    Told(String),
     Executable {
         editing: Option<String>,
         path: PathBuf,
@@ -224,6 +234,14 @@ pub enum Command {
         id: String,
         act: downloads::Act,
     },
+    /// Takes care of a game that BOHCA installed.
+    Care {
+        source: Source,
+        source_id: String,
+        act: care::Act,
+    },
+    /// Asks where a game shall be moved to.
+    PickMoveFolder,
     PickGamesFolder,
     UploadArtwork {
         game: String,
@@ -888,13 +906,21 @@ fn find_game(db: &Database, id: &str) -> Result<Game> {
         .context(t!("common.game_no_longer_exists"))
 }
 
+/// The game with this store copy.
+fn game_of(db: &Database, source: Source, source_id: &str) -> Result<Game> {
+    db.library()?
+        .into_iter()
+        .find(|g| (g.records.iter()).any(|r| r.source == source && r.source_id == source_id))
+        .context(t!("common.game_no_longer_exists"))
+}
+
 enum Task {
     UpdateChecked(Result<Option<bohca_metadata::updates::Update>>),
     Offer {
         game: String,
         source: Source,
         source_id: String,
-        take: bool,
+        then: downloads::Then,
         result: Result<bohca_core::downloads::Offer>,
     },
     Downloaded {
@@ -903,10 +929,12 @@ enum Task {
     },
     GameInstalled {
         id: String,
-        /// Where the game is, when nobody else knows.
-        result: Result<Option<bohca_core::downloads::Placed>>,
+        result: Result<bohca_core::downloads::Placed>,
     },
+    Cared(Result<care::Ended>),
+    Tidied(Result<()>),
     GamesFolder(Option<PathBuf>),
+    MoveFolder(Option<PathBuf>),
     /// Setup closes BOHCA, so this only arrives when it did not get that far.
     UpdateStopped(anyhow::Error),
     Connection {
@@ -1089,6 +1117,8 @@ async fn run(
     if let Err(error) = db.forget_deleted() {
         tracing::warn!(error=%error, "Deleted itch.io games could not be looked for");
     }
+    let mut care = care::Care::new(&paths.root, &db, &mut tasks);
+    emit(&events, &ctx, Event::Placed(care::shown(&db)?));
     refresh(&db, &events, &ctx, &mut cached_identity)?;
     if settings.sync_on_start {
         start_scan(
@@ -1196,7 +1226,7 @@ async fn run(
                                     let game=games.iter().find(|g|g.records.iter().any(|r|r.source==source&&r.source_id==source_id));
                                     platform::open_install_target(source,&source_id,game.map_or(&[],|g|&g.records))?;
                                 },
-                                Command::Offer{game,source,source_id,take}=>{downloads.ask(game,source,source_id,take,&mut tasks);return Ok(false);},
+                                Command::Offer{game,source,source_id,take}=>{let then=if take {Then::Take} else {Then::Show};downloads.ask(game,source,source_id,then,&mut tasks);return Ok(false);},
                                 Command::Download(order)=>{
                                     let title=find_game(&db,&order.game)?.title;
                                     downloads.add(order,title)?;
@@ -1208,6 +1238,44 @@ async fn run(
                                     downloads.act(&id,act)?;
                                     downloads.save(&mut db)?;
                                     emit(&events,&ctx,Event::Downloads(downloads.list()));
+                                    return Ok(false);
+                                },
+                                Command::Care{act:care::Act::Stop,..}=>{care.stop();return Ok(false);},
+                                Command::Care{source,source_id,act}=>{
+                                    db.forget_deleted()?;
+                                    let placed=db.placed()?.into_iter().find(|p|p.is(source,&source_id)).context(t!("care.no_game_folder"))?;
+                                    let game=game_of(&db,source,&source_id)?;
+                                    ensure!(!sessions.is_followed(&game.id),t!("care.close_the_game_first"));
+                                    ensure!(!downloads.is_open_for(&game.records),t!("downloads.already_in_the_list",title=game.title));
+                                    care.ensure_free()?;
+                                    let mut ask=|then|{
+                                        ensure!(!settings.offline,t!("downloads.bohca_is_offline"));
+                                        downloads.ask(game.id.clone(),source,source_id.clone(),then,&mut tasks);
+                                        Ok(())
+                                    };
+                                    match act {
+                                        care::Act::LookForUpdate=>ask(Then::Compare{quietly:false})?,
+                                        care::Act::Update=>ask(Then::Fetch(Why::Update))?,
+                                        care::Act::Repair=>if !care.check(&placed,&mut tasks)? {
+                                            // Installers bring their own checks.
+                                            ensure!(!settings.offline,t!("downloads.bohca_is_offline"));
+                                            downloads.ask(game.id.clone(),source,source_id,Then::Fetch(Why::Repair),&mut tasks);
+                                        },
+                                        care::Act::Move(library)=>{
+                                            let by_path=game.profiles.iter().any(|profile|matches!(&profile.target,LaunchTarget::Executable{path,..} if path.starts_with(&placed.folder)&&*path!=placed.program));
+                                            care.relocate(&placed,library,by_path,&mut tasks)?;
+                                        },
+                                        care::Act::Uninstall{everything}=>care.uninstall(&placed,everything,&mut tasks)?,
+                                        care::Act::Stop=>{},
+                                    }
+                                    return Ok(false);
+                                },
+                                Command::PickMoveFolder=>{
+                                    let now=downloads::library(&settings);
+                                    tasks.spawn_blocking(move||{
+                                        let dialog=rfd::FileDialog::new().set_title(t!("care.choose_where_to_move"));
+                                        Task::MoveFolder(if now.is_dir() {dialog.set_directory(now)} else {dialog}.pick_folder())
+                                    });
                                     return Ok(false);
                                 },
                                 Command::PickGamesFolder=>{
@@ -1445,6 +1513,7 @@ async fn run(
                                 Command::Launch{game,profile}=>{
                                     let game=find_game(&db,&game)?;let profile=game.profiles.iter().find(|p|p.id==profile).context(t!("worker.launch_profile_not_found"))?;ensure!(game.launchable(profile),t!("worker.store_copy_is_not_observed_installed"));
                                     let availability=platform::launch_availability(&game,profile); ensure!(availability==LaunchAvailability::Ready,"{}",availability.label());
+                                    ensure!(!care.is_busy_with(&game.records)&&!downloads.installs_over(&game.records),t!("care.wait_for_the_work"));
                                     if sessions.is_followed(&game.id) { platform::launch(&profile.target,&game.records)?; return Ok(false); }
                                     let mut folders: Vec<PathBuf> = game
                                         .records
@@ -1648,8 +1717,57 @@ async fn run(
                                     Err(e)=>{db.fail_sync(run,source,&format!("{e:#}"))?;return Err(e);}
                                 }
                             },
-                            Task::Offer{game,source,source_id,take,result}=>{
-                                if take {
+                            Task::Offer{game,source,source_id,then:then@(Then::Fetch(_)|Then::Compare{..}),result}=>{
+                                let Some(placed)=db.placed()?.into_iter().find(|p|p.is(source,&source_id)) else {return Ok(false);};
+                                let quietly=then==Then::Compare{quietly:true};
+                                let is_news=care.compared(&placed,&result,&mut db)?;
+                                let title=placed.title.clone();
+                                emit(&events,&ctx,Event::Placed(care::shown(&db)?));
+                                let failed=|error:&anyhow::Error|if matches!(error.downcast_ref::<AccountFailure>(),Some(AccountFailure::Expired)) {downloads::sign_in_text(source,false)} else {format!("{error:#}")};
+                                let newer=db.placed()?.into_iter().any(|p|p.is(source,&source_id)&&p.newer.is_some());
+                                match (then,result) {
+                                    (_,Err(error)) if quietly=>tracing::info!(error=%format!("{error:#}"),"Looking for a newer version of a game failed"),
+                                    (_,Err(error))=>emit(&events,&ctx,Event::Error(format!("{title}: {}",failed(&error)))),
+                                    (Then::Fetch(why),Ok(offer)) if why==Why::Repair||newer=>{
+                                        care.ensure_free()?;
+                                        downloads.add(care::order(&placed,game,&offer,why)?,title)?;
+                                        downloads.save(&mut db)?;
+                                        emit(&events,&ctx,Event::Downloads(downloads.list()));
+                                    },
+                                    (_,Ok(_)) if newer=>if !quietly||is_news {emit(&events,&ctx,Event::Told(t!("care.newer_version",title=title)));},
+                                    (_,Ok(_))=>if !quietly {emit(&events,&ctx,Event::Told(t!("care.is_newest",title=title)));},
+                                }
+                                return Ok(false);
+                            },
+                            Task::Tidied(result)=>{care.tidied(result);return Ok(false);},
+                            Task::Cared(result)=>{
+                                let (source,source_id)=care.at().unwrap_or((Source::Manual,String::new()));
+                                let news=care.ended(result,&mut db,&mut tasks)?;
+                                emit(&events,&ctx,Event::Placed(care::shown(&db)?));
+                                match news {
+                                    care::News::Nothing=>return Ok(false),
+                                    care::News::Tell(text)=>{emit(&events,&ctx,Event::Told(text));return Ok(false);},
+                                    care::News::Fail(text)=>{emit(&events,&ctx,Event::Error(text));return Ok(false);},
+                                    care::News::Fetch(text)=>{
+                                        if settings.offline {emit(&events,&ctx,Event::Error(format!("{text} {}",t!("downloads.bohca_is_offline"))));return Ok(false);}
+                                        emit(&events,&ctx,Event::Told(text));
+                                        let game=game_of(&db,source,&source_id)?;
+                                        downloads.ask(game.id,source,source_id,Then::Fetch(Why::Repair),&mut tasks);
+                                        return Ok(false);
+                                    },
+                                    care::News::Rescan(text)=>{
+                                        emit(&events,&ctx,Event::Told(text));
+                                        downloads.forget_finished(source,&source_id);
+                                        downloads.save(&mut db)?;
+                                        emit(&events,&ctx,Event::Downloads(downloads.list()));
+                                        platform::clear_launch_cache();
+                                        if !scans.contains_key(&source) {start_scan(source,&settings,&mut db,&mut scans,&mut tasks,false)?;}
+                                    },
+                                }
+                            },
+                            Task::MoveFolder(path)=>{if let Some(path)=path {emit(&events,&ctx,Event::MoveFolder(path));}return Ok(false);},
+                            Task::Offer{game,source,source_id,then,result}=>{
+                                if then==Then::Take {
                                     let title=find_game(&db,&game)?.title;
                                     let order=result.and_then(|offer|downloads::Downloads::usual_order(game,source,source_id,&offer,&settings));
                                     match order.and_then(|order|downloads.add(order,title.clone())) {
@@ -1669,13 +1787,22 @@ async fn run(
                             },
                             Task::GameInstalled{id,result}=>{
                                 let source=downloads.source_of(&id);
-                                if let Ok(Some(placed))=&result {db.place(placed.clone())?;}
-                                let told=downloads.installed(&id,result.map(drop),settings.keep_installers);
+                                let result=match result {
+                                    Ok(mut placed)=>{
+                                        let before=db.placed()?.into_iter().find(|p|p.is(placed.source,&placed.source_id));
+                                        care::keep_link(&mut placed,before.as_ref());
+                                        db.place(placed)?;
+                                        emit(&events,&ctx,Event::Placed(care::shown(&db)?));
+                                        Ok(())
+                                    },
+                                    Err(error)=>Err(error),
+                                };
+                                let told=downloads.installed(&id,result,settings.keep_installers);
                                 downloads.save(&mut db)?;
                                 emit(&events,&ctx,Event::Downloads(downloads.list()));
                                 match told {
                                     Some(Ok(message))=>{
-                                        emit(&events,&ctx,Event::Notice(message));
+                                        emit(&events,&ctx,Event::Told(message));
                                         // Its installer told Windows about the game, or it was noted above; now the library learns of it.
                                         platform::clear_launch_cache();
                                         if let Some(source)=source.filter(|source|!scans.contains_key(source)) {start_scan(source,&settings,&mut db,&mut scans,&mut tasks,false)?;}
@@ -1871,11 +1998,20 @@ async fn run(
                             }
                             last_automatic=Instant::now();
                         }
-                        if downloads.turn(settings.offline,sessions.any(),&mut tasks) {
+                        if !care.is_tidying() && downloads.turn(settings.offline,sessions.any(),&mut tasks) {
                             emit(&events,&ctx,Event::Downloads(downloads.list()));
                         }
                         if let Some(progress)=downloads.progress(&mut db) {
                             emit(&events,&ctx,Event::DownloadProgress(progress));
+                        }
+                        if let Some(work)=care.progress() {
+                            emit(&events,&ctx,Event::Care(work));
+                        }
+                        if !cfg!(test) && care::may_look(&settings,&downloads,sessions.any())
+                            && let Some(placed)=care.due(&db)
+                        {
+                            let game=game_of(&db,placed.source,&placed.source_id).map(|game|game.id).unwrap_or_default();
+                            downloads.ask(game,placed.source,placed.source_id,Then::Compare{quietly:true},&mut tasks);
                         }
                         if let Err(error)=sessions.save_if_due(&db) {
                             tracing::warn!(error=%error,"Saving playtime so far failed");
@@ -2201,7 +2337,7 @@ fn start_scan(
     let run = db.begin_sync(source, SnapshotScope::Local)?;
     let cancel = Arc::new(AtomicBool::new(false));
     scans.insert(source, cancel.clone());
-    if source == Source::Itch {
+    if matches!(source, Source::Itch | Source::Gog) {
         db.forget_deleted()?;
     }
     let (settings, placed) = (settings.clone(), db.placed()?);

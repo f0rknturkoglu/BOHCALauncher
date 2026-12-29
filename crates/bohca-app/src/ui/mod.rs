@@ -5,6 +5,7 @@ pub mod assets;
 mod backdrop;
 pub(crate) mod calendar;
 mod cards;
+mod care;
 mod collections;
 pub mod components;
 mod couch;
@@ -331,6 +332,8 @@ pub struct BohcaApp {
     manual_args_input: Entity<TextInput>,
     hltb_dialog: Option<HltbDialog>,
     install_dialog: Option<downloads::InstallDialog>,
+    care: care::Care,
+    care_dialog: Option<care::CareDialog>,
     downloads: downloads::Downloads,
     hltb_query_input: Entity<TextInput>,
     matches: Option<MatchesModalState>,
@@ -895,6 +898,8 @@ impl BohcaApp {
             manual_args_input,
             hltb_dialog: None,
             install_dialog: None,
+            care: care::Care::default(),
+            care_dialog: None,
             downloads: downloads::Downloads::default(),
             hltb_query_input,
             matches: None,
@@ -1029,7 +1034,10 @@ impl BohcaApp {
                 && !crate::worker::downloads::is_test()
                 && matches!(
                     command,
-                    Command::Offer { .. } | Command::Download(_) | Command::DownloadAct { .. }
+                    Command::Offer { .. }
+                        | Command::Download(_)
+                        | Command::DownloadAct { .. }
+                        | Command::Care { .. }
                 )
         {
             self.status = t!("app.test_window_nothing_was_started_or").into();
@@ -1457,6 +1465,7 @@ impl BohcaApp {
             || self.copy_info.is_some()
             || self.hltb_dialog.is_some()
             || self.install_dialog.is_some()
+            || self.care_dialog.is_some()
             || self.notifications_open
             || self.details_edit_open
             || self.metadata_editor.is_some()
@@ -1529,6 +1538,9 @@ impl BohcaApp {
                 Event::Offer { source_id, result } => self.on_offer(&source_id, result),
                 Event::Downloads(list) => self.downloads.list = list,
                 Event::DownloadProgress(progress) => self.downloads.progress = progress,
+                Event::Placed(games) => self.care.placed = games,
+                Event::Care(work) => self.care.work = work,
+                Event::MoveFolder(folder) => self.on_move_folder(folder, cx),
                 Event::Storage(storage) => self.storage_context = Some(storage),
                 Event::Playing(games) => self.on_playing(games),
                 Event::StartsWithWindows(enabled) => self.starts_with_windows = enabled,
@@ -1677,6 +1689,10 @@ impl BohcaApp {
                     self.error = Some(error);
                 }
                 Event::Notice(message) => self.status = message,
+                Event::Told(message) => {
+                    self.status.clone_from(&message);
+                    self.show_toast(message, None, cx);
+                }
                 Event::Executable { editing, path } => {
                     let title = path
                         .file_stem()
@@ -1867,6 +1883,9 @@ impl BohcaApp {
         } else if self.metadata_editor.is_some() {
             self.metadata_editor = None;
             cx.notify();
+        } else if self.care_dialog.is_some() {
+            self.care_dialog = None;
+            cx.notify();
         } else if self.install_dialog.is_some() {
             self.install_dialog = None;
             cx.notify();
@@ -1983,6 +2002,7 @@ impl BohcaApp {
                     self.metadata_editor = None;
                     self.hltb_dialog = None;
                     self.install_dialog = None;
+                    self.care_dialog = None;
                     self.artwork = None;
                     self.matches = None;
                     self.manual = None;
@@ -2339,6 +2359,9 @@ impl Render for BohcaApp {
         let install_el = self
             .render_install_dialog(&theme, cx)
             .map(IntoElement::into_any_element);
+        let care_el = self
+            .render_care_dialog(&theme, cx)
+            .map(IntoElement::into_any_element);
         let hltb_el = self
             .render_hltb_modal(&theme, cx)
             .map(IntoElement::into_any_element);
@@ -2384,6 +2407,7 @@ impl Render for BohcaApp {
             notifications_el,
             suggest_el,
             install_el,
+            care_el,
             review_el,
             edit_game_el,
             copy_info_el,

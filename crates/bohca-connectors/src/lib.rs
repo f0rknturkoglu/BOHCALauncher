@@ -6,6 +6,7 @@ mod amazon;
 pub mod battlenet;
 pub mod ea;
 pub mod epic;
+pub mod game_files;
 pub mod gog_downloads;
 pub mod itch;
 pub mod itch_downloads;

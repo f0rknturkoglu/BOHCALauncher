@@ -358,6 +358,7 @@ impl BohcaApp {
             .items_center()
             .gap(SPACE_2)
             .child(self.primary_cta("hero-cta", game, 44.0, theme, cx))
+            .children(self.render_newer_version(game, theme, cx))
             .child(
                 round(
                     "hero-fav",

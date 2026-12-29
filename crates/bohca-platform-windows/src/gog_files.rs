@@ -22,7 +22,7 @@ pub const GOG: &str = "https://www.gog.com";
 const LARGEST_ANSWER: usize = 4 * 1024 * 1024;
 
 /// Only these fields leave the page. In particular the serial numbers do not.
-const DETAILS: &str = r#"(()=>{try{const text=document.body.innerText;if(text.length>8388608)return null;const files=d=>(Array.isArray(d)?d:[]).map(([language,systems])=>({language,windows:((systems||{}).windows||[]).map(f=>({page:f.manualUrl,name:f.name,size:f.size}))}));const game=(g,depth)=>({title:g.title,downloads:files(g.downloads),dlcs:depth<3?(g.dlcs||[]).map(d=>game(d,depth+1)):[]});const all=JSON.parse(text);return Array.isArray(all)?{empty:true}:game(all,0)}catch{return null}})()"#;
+const DETAILS: &str = r#"(()=>{try{const text=document.body.innerText;if(text.length>8388608)return null;const files=d=>(Array.isArray(d)?d:[]).map(([language,systems])=>({language,windows:((systems||{}).windows||[]).map(f=>({page:f.manualUrl,name:f.name,size:f.size,version:f.version}))}));const game=(g,depth)=>({title:g.title,downloads:files(g.downloads),dlcs:depth<3?(g.dlcs||[]).map(d=>game(d,depth+1)):[]});const all=JSON.parse(text);return Array.isArray(all)?{empty:true}:game(all,0)}catch{return null}})()"#;
 
 /// How an open page ended.
 #[derive(Debug, PartialEq, Eq)]

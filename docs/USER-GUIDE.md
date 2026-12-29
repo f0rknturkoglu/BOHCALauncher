@@ -411,8 +411,8 @@ Downloads page or in **Settings → General → Downloads**. The installers lie 
 `BOHCA downloads` and are deleted after installing, unless you keep them with the setting
 there. The download and the installed game need space at the same time.
 
-BOHCA does not update, move or remove these games yet. Remove them in the Windows settings like
-any other program. Goodies, older versions and installers for other systems are not offered.
+How to update, move or uninstall these games is told below. Goodies, older versions and
+installers for other systems are not offered.
 
 ## Install games from itch.io
 
@@ -424,9 +424,39 @@ The first time, BOHCA also fetches butler (11 MB), itch.io's own tool. It unpack
 compares it with what its makers uploaded. Pausing, going on after a power cut, the folder and
 the setting for the downloaded files work as with GOG.
 
-BOHCA never writes into a folder that already has something in it. To remove a game, delete its
-folder. Extra programs that a game asks for, such as a Visual C++ package, are not installed for
-you. Browser games, `.msi` packages and files that lie on other sites are not offered.
+BOHCA never installs a game into a folder that already has something else in it. Extra programs
+that a game asks for, such as a Visual C++ package, are not installed for you. Browser games,
+`.msi` packages and files that lie on other sites are not offered.
+
+## Update, repair, move and uninstall games
+
+This is for games that BOHCA itself installed from GOG and itch.io. You find them at the end of
+the page **Downloads**, and the same buttons on the page of the game under **Install & launch
+options**. Games that a store's own program installed are left to that program. Close the game
+first; one game is worked on at a time.
+
+- **Update:** once a day BOHCA asks the store whether there is a newer version, and tells you. It
+  is only fetched when you press **Update**. Turn the daily look off in **Settings → General →
+  Downloads**; **Look for an update** still asks at once. The old version stays playable until
+  the new one is here and checked.
+- **Repair:** games from itch.io are first compared with what was installed. Only when a file is
+  missing or changed is the game fetched again. For GOG games, the installer is always fetched
+  and run again. If there is a newer version by then, you get that one.
+- **Move:** choose another folder. On the same drive this takes a moment. On another drive every
+  file is copied, read again and compared before the old one is deleted. If BOHCA is closed or
+  the power goes off, the game is whole in one of the two places after the next start.
+- **Uninstall:** asks first. Files that did not come with the game, such as saves and settings, stay
+  in its folder unless you choose to delete them too. Backups that BOHCA made of your saves always
+  stay.
+
+Updating a game from itch.io keeps your saves and the settings files you changed. If its makers
+changed the same file too, theirs is used. A repair brings back every file that comes with the
+game. With GOG games, their installer and uninstaller decide what happens to such files.
+
+GOG's uninstaller knows only the place where the game was installed. When you move such a game,
+a link stays in the old place and leads to the new one. Leave it there: the game and its
+uninstaller need it. Uninstall a moved game in BOHCA, not in the Windows settings, which may
+leave its files behind. The old drive has to be formatted with NTFS, as Windows does by default.
 
 ## Tray and starting with Windows
 

@@ -1287,6 +1287,9 @@ mod tests {
             arguments: vec![],
             page: "/uploads/1/download".into(),
             placed_at: 1,
+            version: Default::default(),
+            newer: None,
+            looked_at: 0,
         };
         fs::write(&program, "MZ")?;
         let all = [

@@ -1194,6 +1194,8 @@ pub struct Settings {
     pub check_connections_on_start: bool,
     /// Look for a newer BOHCA once a day.
     pub check_for_updates: bool,
+    /// Look for newer versions of the games that BOHCA installed, once a day.
+    pub check_game_updates: bool,
     pub automatic_metadata: bool,
     pub automatic_hltb: bool,
     pub hide_lower_priority_duplicates: bool,
@@ -1237,6 +1239,7 @@ impl Default for Settings {
             close_to_tray: true,
             check_connections_on_start: true,
             check_for_updates: true,
+            check_game_updates: true,
             automatic_metadata: true,
             automatic_hltb: true,
             hide_lower_priority_duplicates: true,

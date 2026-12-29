@@ -409,6 +409,7 @@ impl BohcaApp {
                             .text_color(theme.text_muted)
                             .child(record_status(record)),
                     )
+                    .children(self.render_care(src, &src_id, theme, cx))
                     .when(can_install || store_label.is_some(), |d| {
                         d.child(
                             div()

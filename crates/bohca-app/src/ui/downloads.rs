@@ -4,8 +4,8 @@ use super::{
     assets::Icon,
     components::{
         btn_compact, btn_danger, btn_icon, btn_primary_md, btn_standard, checkbox, modal_backdrop,
-        page_header, progress_bar, provider_mark, section_group, section_title, segment, spinner,
-        surface_card, surface_elevated,
+        page_header, pill, progress_bar, provider_mark, section_group, section_title, segment,
+        spinner, surface_card, surface_elevated,
     },
     reach::Reach,
     state::Surface,
@@ -20,7 +20,7 @@ use crate::worker::{
 };
 use bohca_core::{
     Source,
-    downloads::{Download, Offer, Phase, Progress, State},
+    downloads::{Download, Offer, Phase, Progress, State, Why},
     t,
 };
 use bohca_platform_windows::{game_setup, save_backup::format_size};
@@ -545,6 +545,9 @@ impl BohcaApp {
                 parts: edition.parts,
                 library,
                 quiet: !dialog.windows,
+                why: Why::Install,
+                folder: None,
+                version: edition.version,
             }));
         }
         cx.notify();
@@ -617,6 +620,19 @@ impl BohcaApp {
                 cx.notify();
             })),
         )
+        .child(
+            checkbox(
+                "set-game-updates",
+                theme,
+                t!("care.look_once_a_day"),
+                self.settings.check_game_updates,
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.settings.check_game_updates = !this.settings.check_game_updates;
+                this.send(Command::Settings(this.settings.clone()));
+                cx.notify();
+            })),
+        )
     }
 
     pub(super) fn render_downloads(
@@ -626,7 +642,12 @@ impl BohcaApp {
     ) -> AnyElement {
         let list = self.downloads.list.clone();
         let running = self.downloads.progress.as_ref().map(|p| p.id.clone());
-        let (over, open): (Vec<_>, Vec<_>) = list.into_iter().partition(Download::is_over);
+        let (mut over, open): (Vec<_>, Vec<_>) = list.into_iter().partition(Download::is_over);
+        // Those that are installed have a place of their own below.
+        let placed = self.render_placed(theme, cx);
+        let is_placed =
+            |d: &Download| (self.care.placed.iter()).any(|p| p.is(d.source, &d.source_id));
+        over.retain(|d| !is_placed(d));
         let folder = self.folder_row("downloads-folder", theme, cx);
         let mut body = div()
             .flex()
@@ -634,7 +655,7 @@ impl BohcaApp {
             .w_full()
             .max_w(px(980.0))
             .gap(SPACE_3);
-        if open.is_empty() && over.is_empty() {
+        if open.is_empty() && over.is_empty() && placed.is_none() {
             body = body.child(
                 div()
                     .max_w(px(620.0))
@@ -660,6 +681,7 @@ impl BohcaApp {
                 body = body.child(self.download_card(download, false, theme, cx));
             }
         }
+        body = body.children(placed);
         div()
             .id("downloads-scroll")
             .flex_1()
@@ -839,6 +861,14 @@ impl BohcaApp {
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(theme.text)
                                         .child(download.title.clone()),
+                                )
+                                .children(
+                                    match download.why {
+                                        Why::Install => None,
+                                        Why::Update => Some(t!("care.an_update")),
+                                        Why::Repair => Some(t!("care.a_repair")),
+                                    }
+                                    .map(|why| pill(why, theme.text_muted, theme.glass_hover)),
                                 ),
                         )
                         .children(bar.map(|share| progress_bar(theme, share, 6.0)))
