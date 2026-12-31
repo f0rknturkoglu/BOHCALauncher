@@ -1,6 +1,39 @@
-//! Friends at Steam and Xbox: who is there, and what they play. Nothing of it is kept on the
-//! disk.
-use crate::Source;
+//! Friends at the stores: who is there, and what they play. Nothing of it is kept on the disk.
+use crate::{Settings, Source};
+
+/// The stores that tell about friends.
+pub const STORES: [Source; 4] = [Source::Steam, Source::Xbox, Source::Epic, Source::Gog];
+
+/// Where the friends are, not what the library is called.
+pub fn store_name(source: Source) -> &'static str {
+    match source {
+        Source::Xbox => "Xbox",
+        _ => source.name(),
+    }
+}
+
+impl Settings {
+    /// Whether the person wants to see the friends from there.
+    pub fn shows_friends(&self, source: Source) -> bool {
+        match source {
+            Source::Steam => self.friends,
+            Source::Xbox => self.xbox_friends,
+            Source::Epic => self.epic_friends,
+            Source::Gog => self.gog_friends,
+            _ => false,
+        }
+    }
+
+    pub fn show_friends(&mut self, source: Source, shows: bool) {
+        match source {
+            Source::Steam => self.friends = shows,
+            Source::Xbox => self.xbox_friends = shows,
+            Source::Epic => self.epic_friends = shows,
+            Source::Gog => self.gog_friends = shows,
+            _ => {}
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Presence {
@@ -12,8 +45,8 @@ pub enum Presence {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Playing {
-    /// Its number at Steam; nothing for a program the friend added, or at Xbox.
-    pub app: Option<u64>,
+    /// Its number at that store; nothing for a program the friend added at Steam, or at Xbox.
+    pub app: Option<String>,
     pub title: String,
 }
 
@@ -59,6 +92,19 @@ pub fn sort(friends: &mut [Friend]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_store_has_a_switch_of_its_own() {
+        for source in STORES {
+            let mut settings = Settings::default();
+            assert!(!settings.shows_friends(source));
+            settings.show_friends(source, true);
+            let shown = STORES
+                .iter()
+                .filter(|store| settings.shows_friends(**store));
+            assert_eq!(shown.collect::<Vec<_>>(), [&source]);
+        }
+    }
 
     #[test]
     fn who_plays_comes_first() {

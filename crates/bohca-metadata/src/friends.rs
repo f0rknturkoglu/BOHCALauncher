@@ -115,9 +115,8 @@ fn friend(player: &Value) -> Option<Friend> {
     };
     let playing = text("gameextrainfo").map(|title| Playing {
         app: text("gameid")
-            .and_then(|id| id.parse().ok())
             // Added programs have numbers of their own that say nothing here.
-            .filter(|id| (1..=u64::from(u32::MAX)).contains(id)),
+            .filter(|id| id.parse::<u32>().is_ok_and(|id| id > 0)),
         title,
     });
     Some(Friend {
@@ -201,12 +200,15 @@ mod tests {
         let short: Vec<_> = (friends.iter())
             .map(|f| {
                 let playing = f.playing.as_ref();
-                (f.name.as_str(), playing.map(|p| (p.title.as_str(), p.app)))
+                (
+                    f.name.as_str(),
+                    playing.map(|p| (p.title.as_str(), p.app.as_deref())),
+                )
             })
             .collect();
         let expected = [
             ("Cy", Some(("Own thing", None))),
-            ("Bo", Some(("Portal 2", Some(620)))),
+            ("Bo", Some(("Portal 2", Some("620")))),
             ("Ada", None),
             ("Di", None),
         ];

@@ -16,13 +16,13 @@ the measure.
 
 - **Version 0.6.3**, library schema 15, about 121,000 lines of Rust. Phases 1 to 6, steps 7.1 to
   7.6, Phase 9 (9.1 to 9.3), the first Phase 10 items (10.1 to 10.3), Phase 11 and steps 12.1 to
-  12.3 are built. The interface speaks 20 languages (English, Turkish, German, French, Spanish, Brazilian Portuguese, Italian,
+  12.4 are built. The interface speaks 20 languages (English, Turkish, German, French, Spanish, Brazilian Portuguese, Italian,
   Russian, Polish, Japanese, Korean, Simplified Chinese, Traditional Chinese, Dutch, Ukrainian,
   Czech, Swedish, Hungarian, Romanian and Vietnamese).
 - **Nobody can download it yet.** There is no release and no version tag; the version number has not
   been raised since 0.6.3, although much has been added.
 - Work happens on the branch `feat/gpui-sahne`. `main` follows it once GitHub's checks pass.
-- The last full run on 2027-01-01: 566 tests passed, 17 left out because they ask real services,
+- The last full run on 2027-01-01: 572 tests passed, 18 left out because they ask real services,
   clippy without a warning.
 - **The owner uses it for real since 2026-12-31:** 1,819 store copies from Steam, Epic, GOG, Amazon and
   Xbox. The first evening showed a crash when couch mode opened: covers that arrive in numbers asked
@@ -35,8 +35,9 @@ the measure.
   (326 in the owner's library), the bell became a place for notifications that stay, and friends at
   Xbox came beside those at Steam (12.1 to 12.3). A sign-in at Xbox that ran out now says so; it
   looked like a server that does not answer.
-- **Two partial marks are left outside of Phase 8** in the [comparison](#rivals): friends (no GOG, no
-  Epic, no chat) and mods (no Nexus Mods).
+- **Then, on the same day:** friends at Epic and GOG (12.4). Each store has a switch of its own.
+- **Two partial marks are left outside of Phase 8** in the [comparison](#rivals): friends (no chat,
+  and none proven with a real account yet) and mods (no Nexus Mods).
 - **Before that, on 2026-12-31:** a look through everything that was taken over from the time
   before GPUI. What it found and repaired is under [The look through the old code](#the-look-through-the-old-code).
 - **Earlier:** expanded mod support to all 6 Thunderstore loaders plus local `.zip` installs
@@ -86,7 +87,6 @@ Independent items; order by what users ask for.
 | --- | :-: | --- |
 | Wording of the 18 new languages | S | As far as is known, no native speaker has read them |
 | More mods | L | Thunderstore covers 6 loaders, and local `.zip` files work too (10.1). Nexus Mods waits for the owner, see below |
-| Friends at GOG and Epic | M | BOHCA has sign-ins for both. First look whether they tell who is there without a connection that stays open, and prove Xbox with a real account |
 | Owned games of EA, Ubisoft and Battle.net | L | Only installed ones are listed today. BOHCA already has sign-ins of its own for EA and Ubisoft achievements to begin with. Look at the terms first |
 | Playnite's own library | M | Playnite keeps its games in LiteDB files; only JSON exports are read today, which few people have. Needs a reader for LiteDB in Rust, or a small export add-on for Playnite |
 | Epic, look again | S | When the preview of Epic's new launcher ends. It began on 2026-10-14 and still runs |
@@ -102,7 +102,8 @@ Independent items; order by what users ask for.
   be registered with Nexus first ([their policy](https://help.nexusmods.com/article/114-api-acceptable-use-policy)).
   Not confirmed: whether people without Premium may download from inside another program.
 - **The signing key** for updates needs a copy that is not on this PC. See [Releases](#releases).
-- **Xbox friends:** switch them on in Settings → General and see whether the right people appear.
+- **Friends at Xbox, Epic and GOG:** switch them on in Settings → General and see whether the right
+  people appear.
 - **Yes or no** to a public release, and to signing.
 
 ## Not proven yet
@@ -124,7 +125,7 @@ Built and tested with stand-ins, made-up games or made-up answers, but not with 
 | Mods | A real game, for each of the six loaders |
 | Save backups by themselves | A real game, one with files and one with saves in the registry |
 | Sync between PCs | Two PCs and a real cloud drive |
-| Friends at Steam and Xbox, wish list at Steam | A real account. The Xbox part was built from the model of an open client and answers made up after it |
+| Friends at the four stores, wish list at Steam | A real account. Xbox and Epic were built from notes of others and answers made up after them. At GOG the page and the status service were looked at without a sign-in; whether a status names the game is not confirmed |
 | Uninstalling through Steam or Windows | The buttons were never pressed |
 | Installer | A clean Windows 10 and 11, and an update from a real release |
 | Accessibility | A whole session with Narrator or NVDA |
@@ -497,6 +498,8 @@ a time that is always later than that of the value it replaces, so a wrong clock
 | Epic | `store.epicgames.com/graphql`, `freeGamesPromotions`; if it refuses, its prices are left out | As above |
 | Friends at Steam | `GetFriendList` hourly, `GetPlayerSummaries` every two minutes; nothing is saved | If switched on |
 | Friends at Xbox | `peoplehub.xboxlive.com/users/me/people/friends/decoration/presenceDetail`, contract 7, every two minutes with the sign-in of the library; the pass stays in memory for four hours. Undocumented. The game is found by its name, as Xbox tells no number the library knows | If switched on |
+| Friends at Epic | `friends-public-service-prod…/friends/api/v1/<id>/summary` and names from `account/api/public/account` hourly; `presence-public-service-prod…/presence/api/v1/_/<id>/presence?circle=friends` every two minutes. The launcher's `runningApp` names the game, otherwise `EOS_ProductName`. The pass stays in memory for up to four hours. Undocumented | If switched on |
+| Friends at GOG | The person's own profile page in an invisible browser with the sign-in of the library, every six hours: `profilesData.currentUserFriends`. The sign-in does not leave that browser. Then `presence.gog.com/statuses?user_id=…` every two minutes, which needs no sign-in, and the title of a `game_id` from `api.gog.com`. Undocumented | If switched on |
 | News | `store.steampowered.com/feeds/news/app/<id>`, kept in `news.json` | Every six hours |
 
 Two shops have the same game only if title and one maker agree. Prices in different money are never
@@ -671,8 +674,8 @@ from, is still at version 10; version 11 is an unfinished alpha as far as could 
 | Permissive licence | ✅ | — | — | — | — | — | — | ✅ | — | ✅ |
 
 BOHCA's partial ones: mods cover Thunderstore (BepInEx, MelonLoader, Shimloader, ReturnOfModding,
-GDWeave, Lovely) plus local `.zip` archives, without Nexus Mods. Friends are those at Steam
-and Xbox, without chat and without GOG and Epic. The update check works, but there is no release for it to find.
+GDWeave, Lovely) plus local `.zip` archives, without Nexus Mods. Friends are those at Steam,
+Xbox, Epic and GOG, without chat. The update check works, but there is no release for it to find.
 
 **Ahead:** every value shows its source, nothing is merged or lost silently, custom fields, 20
 interface languages (ahead of Irori's 19), prices and achievements from many stores, a permissive
@@ -747,6 +750,7 @@ mod sources.
 | 12.1 | What is missing, counted honestly | "Fill missing" counted every game in the view instead of those with a gap: 1,760 instead of about 300. One place (`Game::gaps`) now decides both what is counted and what is asked for |
 | 12.2 | Notifications that stay | The bell keeps the newest 100 with read and unread, and opens what they are about: achievements, deals, new games, installs, sign-ins, problems. What BOHCA is doing is the other side of the same window |
 | 12.3 | Friends at Xbox | Through the sign-in of the library, with a switch of its own, beside those of Steam. **Not yet tried with a real account** |
+| 12.4 | Friends at Epic and GOG | Both do tell who is online, without a connection that stays open; how is under [Prices, wish list, friends, news](#prices-wish-list-friends-news). One store that fails leaves the others alone. **Not yet tried with a real account** |
 
 ## Not planned
 

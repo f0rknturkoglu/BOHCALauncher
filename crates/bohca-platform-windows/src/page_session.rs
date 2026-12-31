@@ -42,7 +42,7 @@ const OTHER_ACCOUNTS: [&str; 15] = [
     "accounts.nintendo.com",
     "id.twitch.tv",
 ];
-const LARGEST_ANSWER: usize = 64 * 1024;
+const LARGEST_ANSWER: usize = 1024 * 1024;
 
 pub struct Site {
     pub source: Source,
@@ -95,9 +95,29 @@ pub fn run(
     visit: Visit,
     cancel: Arc<AtomicBool>,
 ) -> Result<String> {
+    start(site, site.session.to_owned(), profile, visit, cancel)
+}
+
+/// Like a quiet visit, but to another page of the store.
+pub fn look_at(
+    site: &'static Site,
+    address: String,
+    profile: PathBuf,
+    cancel: Arc<AtomicBool>,
+) -> Result<String> {
+    start(site, address, profile, Visit::Quiet, cancel)
+}
+
+fn start(
+    site: &'static Site,
+    session: String,
+    profile: PathBuf,
+    visit: Visit,
+    cancel: Arc<AtomicBool>,
+) -> Result<String> {
     std::thread::Builder::new()
         .name(format!("bohca-{}-session", site.source.key()))
-        .spawn(move || surface(site, profile, visit, &cancel))?
+        .spawn(move || surface(site, &session, profile, visit, &cancel))?
         .join()
         .map_err(|_| anyhow::anyhow!(t!("windows.native_sign_in_thread_stopped")))?
 }
@@ -187,6 +207,7 @@ impl Page {
 
 fn surface(
     site: &'static Site,
+    session: &str,
     profile: PathBuf,
     visit: Visit,
     cancel: &AtomicBool,
@@ -250,7 +271,7 @@ fn surface(
         }
     }
     if visit == Visit::Quiet {
-        return look(site, &page, cancel, &closed);
+        return look(site, session, &page, cancel, &closed);
     }
 
     let closing = closed.clone();
@@ -320,7 +341,7 @@ fn surface(
         if Instant::now() >= next_look {
             next_look = Instant::now() + Duration::from_secs(4);
             asked = false;
-            page.open(site.session)?;
+            page.open(session)?;
         }
         if !asked && page.loaded.get() {
             asked = true;
@@ -369,8 +390,14 @@ fn wait_for(
     }
 }
 
-fn look(site: &Site, page: &Page, cancel: &AtomicBool, closed: &Cell<bool>) -> Result<String> {
-    page.open(site.session)?;
+fn look(
+    site: &Site,
+    session: &str,
+    page: &Page,
+    cancel: &AtomicBool,
+    closed: &Cell<bool>,
+) -> Result<String> {
+    page.open(session)?;
     let short = Duration::from_secs(3);
     if let Some(answer) = wait_for(page, site.read, short, cancel, closed)? {
         return Ok(answer);

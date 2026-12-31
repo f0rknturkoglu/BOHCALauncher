@@ -1342,8 +1342,10 @@ pub struct Settings {
     pub news: bool,
     /// Ask Steam who of the friends is there, and show it on the home page.
     pub friends: bool,
-    /// The same at Xbox, through the sign-in of the library.
+    /// The same at the others, through the sign-in of the library.
     pub xbox_friends: bool,
+    pub epic_friends: bool,
+    pub gog_friends: bool,
     /// Tell the Discord program on this PC which game runs.
     pub discord: bool,
     /// Bring the wish list at Steam into the one here.
@@ -1410,6 +1412,8 @@ impl Default for Settings {
             news: true,
             friends: false,
             xbox_friends: false,
+            epic_friends: false,
+            gog_friends: false,
             discord: false,
             hide_lower_priority_duplicates: true,
             steam_wishes: false,

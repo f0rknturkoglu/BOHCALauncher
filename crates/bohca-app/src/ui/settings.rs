@@ -1052,38 +1052,7 @@ impl BohcaApp {
                 cx.notify();
             })),
         )
-        .child(
-            checkbox(
-                "set-friends",
-                theme,
-                t!("friends.show_on_the_home_page"),
-                self.settings.friends,
-            )
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.settings.friends = !this.settings.friends;
-                this.send(Command::Settings(this.settings.clone()));
-                cx.notify();
-            })),
-        )
-        .when(self.settings.friends, |d| {
-            d.child(self.friends_note(&self.friends.state.steam, t!("friends.asking"), theme))
-        })
-        .child(
-            checkbox(
-                "set-xbox-friends",
-                theme,
-                t!("friends.show_xbox"),
-                self.settings.xbox_friends,
-            )
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.settings.xbox_friends = !this.settings.xbox_friends;
-                this.send(Command::Settings(this.settings.clone()));
-                cx.notify();
-            })),
-        )
-        .when(self.settings.xbox_friends, |d| {
-            d.child(self.friends_note(&self.friends.state.xbox, t!("friends.asking_xbox"), theme))
-        })
+        .child(self.friends_switches(theme, cx))
         .when(is_possible(), |d| {
             d.child(
                 checkbox(

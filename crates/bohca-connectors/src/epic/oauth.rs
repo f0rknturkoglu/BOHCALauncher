@@ -5,7 +5,8 @@ use super::*;
 use bohca_core::t;
 use serde::de::DeserializeOwned;
 use std::{collections::HashMap, sync::atomic::Ordering, time::Duration};
-const ACCOUNT: &str = "https://account-public-service-prod03.ol.epicgames.com/account/api";
+pub(super) const ACCOUNT: &str =
+    "https://account-public-service-prod03.ol.epicgames.com/account/api";
 const LIBRARY: &str =
     "https://library-service.live.use1a.on.epicgames.com/library/api/public/items";
 const CATALOG: &str =
@@ -19,6 +20,9 @@ struct Tokens {
     refresh_token: String,
     account_id: String,
     client_id: String,
+    /// In seconds.
+    #[serde(default)]
+    expires_in: u64,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -36,42 +40,11 @@ struct Client {
     cancel: Arc<AtomicBool>,
 }
 pub(super) fn probe(profile: PathBuf, cancel: Arc<AtomicBool>) -> Result<NativeAccountIdentity> {
-    use bohca_platform_windows::epic_auth;
-    let refresh = epic_auth::refresh(&profile)?.ok_or(AccountFailure::Expired)?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
     runtime.block_on(async {
-        let client = Client {
-            http: reqwest::Client::builder()
-                .redirect(reqwest::redirect::Policy::none())
-                .connect_timeout(Duration::from_secs(8))
-                .timeout(Duration::from_secs(20))
-                .build()?,
-            cancel: cancel.clone(),
-        };
-        let tokens: Tokens = client
-            .json(
-                client
-                    .http
-                    .post(format!("{ACCOUNT}/oauth/token"))
-                    .basic_auth(CLIENT_ID, Some(COMPATIBILITY_KEY))
-                    .form(&[
-                        ("grant_type", "refresh_token"),
-                        ("refresh_token", refresh.as_str()),
-                    ]),
-                false,
-            )
-            .await?;
-        ensure!(
-            tokens.client_id == CLIENT_ID
-                && tokens.account_id.len() == 32
-                && !tokens.refresh_token.is_empty()
-                && tokens.refresh_token.len() <= 2560,
-            AccountFailure::InvalidData
-        );
-        ensure!(!cancel.load(Ordering::Relaxed), AccountFailure::Cancelled);
-        epic_auth::save_refresh(&profile, &tokens.refresh_token)?;
+        let (client, tokens) = renewed(&profile, cancel).await?;
         let identity = client.verify(&tokens.access_token).await?;
         ensure!(
             identity.account_id == tokens.account_id,
@@ -82,6 +55,53 @@ pub(super) fn probe(profile: PathBuf, cancel: Arc<AtomicBool>) -> Result<NativeA
             label: identity.display_name,
         })
     })
+}
+/// A new pass with the kept sign-in: the token, the number of the account and how long the pass
+/// lasts.
+pub(super) async fn renew(
+    profile: &std::path::Path,
+    cancel: Arc<AtomicBool>,
+) -> Result<(String, String, Duration)> {
+    let (_, tokens) = renewed(profile, cancel).await?;
+    // Not to the last minute.
+    let lasts = Duration::from_secs(tokens.expires_in.saturating_sub(300));
+    Ok((tokens.access_token, tokens.account_id, lasts))
+}
+async fn renewed(profile: &std::path::Path, cancel: Arc<AtomicBool>) -> Result<(Client, Tokens)> {
+    use bohca_platform_windows::epic_auth;
+    let refresh = epic_auth::refresh(profile)?.ok_or(AccountFailure::Expired)?;
+    let client = Client {
+        http: reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(Duration::from_secs(8))
+            .timeout(Duration::from_secs(20))
+            .build()?,
+        cancel: cancel.clone(),
+    };
+    let tokens: Tokens = client
+        .json(
+            client
+                .http
+                .post(format!("{ACCOUNT}/oauth/token"))
+                .basic_auth(CLIENT_ID, Some(COMPATIBILITY_KEY))
+                .form(&[
+                    ("grant_type", "refresh_token"),
+                    ("refresh_token", refresh.as_str()),
+                    ("token_type", "eg1"),
+                ]),
+            false,
+        )
+        .await?;
+    ensure!(
+        tokens.client_id == CLIENT_ID
+            && tokens.account_id.len() == 32
+            && !tokens.refresh_token.is_empty()
+            && tokens.refresh_token.len() <= 2560,
+        AccountFailure::InvalidData
+    );
+    ensure!(!cancel.load(Ordering::Relaxed), AccountFailure::Cancelled);
+    epic_auth::save_refresh(profile, &tokens.refresh_token)?;
+    Ok((client, tokens))
 }
 async fn cancelled(cancel: &AtomicBool) {
     while !cancel.load(Ordering::Relaxed) {

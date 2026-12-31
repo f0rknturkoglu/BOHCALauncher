@@ -252,6 +252,7 @@ impl Collector {
 struct Parent {
     id: String,
 }
+pub(crate) mod friends;
 pub(crate) mod installed;
 mod oauth;
 pub fn probe(profile: PathBuf, cancel: Arc<AtomicBool>) -> Result<NativeAccountIdentity> {

@@ -1080,6 +1080,8 @@ enum Task {
     Friends {
         round: usize,
         source: Source,
+        /// It used the sign-in of the library.
+        guarded: bool,
         result: Result<friends::Answer>,
     },
     WishesOnSale {
@@ -1884,13 +1886,13 @@ async fn run(
                                     if (value.language,&value.steam_id,&value.steam_roots,&value.retro_name)!=(settings.language,&settings.steam_id,&settings.steam_roots,&settings.retro_name) {achievements.start_over();achievement_accounts.start_over();}
                                     if value.offline {metadata_plan=None;health_pending.suspend();emit(&events,&ctx,Event::MetadataActivity(false));}
                                     if value.offline && !settings.offline {for source in [Source::Steam,Source::Epic,Source::Gog,Source::Amazon,Source::Xbox,Source::Itch] {if let Some(cancel)=scans.get(&source){cancel.store(true,Ordering::Relaxed);}}}db.save_settings(&value)?;if (value.jobs_paused && !settings.jobs_paused) || (value.offline && !settings.offline){abort_jobs(&mut jobs,None);db.pause_jobs()?;}let emulation_changed=(&value.rom_folders,&value.emulator_programs,&value.emulator_ways)!=(&settings.rom_folders,&settings.emulator_programs,&settings.emulator_ways);
-                                    let before=std::mem::replace(&mut settings,value);bohca_core::i18n::set_language(settings.language);wished.settings_changed(&before,&settings,&mut db,&mut tasks)?;if (before.friends,before.xbox_friends,&before.steam_id)!=(settings.friends,settings.xbox_friends,&settings.steam_id) {friends.start_over();}
+                                    let before=std::mem::replace(&mut settings,value);bohca_core::i18n::set_language(settings.language);wished.settings_changed(&before,&settings,&mut db,&mut tasks)?;friends.settings_changed(&before,&settings);
                                     if before.discord!=settings.discord {tell_discord(&mut discord,&db,&settings);}emit(&events,&ctx,Event::Notice(t!("worker.settings_saved").into()));
                                     if emulation_changed {scan_emulated(&settings,&mut db,&mut scans,&mut tasks,&mut emulated_again)?;}
                                 },
                                 Command::Secret{slot,value}=>{
                                     platform::save_secret(&slot,&value)?;credentials(&events,&ctx);
-                                    if slot=="steam_key" {friends.start_over();}
+                                    if slot=="steam_key" {friends.start_over(Source::Steam);}
                                     credential_revision=credential_revision.wrapping_add(1);
                                     if matches!(slot.as_str(),"steamgriddb"|"igdb_client_id"|"igdb_token"){retry_failed_before=Some(now());}
                                     let id=if slot.starts_with("igdb_"){"igdb"}else{slot.as_str()};
@@ -1992,11 +1994,11 @@ async fn run(
                                 let result=if cancelled{Err(AccountFailure::Cancelled.into())}else{result};
                                 let (state,message)=match result {
                                     Ok(Some(identity))=>{
-                                        if source==Source::Xbox {friends.xbox_signed_in();}
+                                        friends.signed_in(source);
                                         if source==Source::Steam && settings.steam_id.is_empty(){settings.steam_id=identity.id.clone();db.save_settings(&settings)?;health_pending.invalidate("steam_key");emit(&events,&ctx,Event::Settings(settings.clone()));}
                                         (AccountState::AuthenticatedLimited,t!("worker.signed_in_as_verified_provider_id", label = identity.label, id = identity.id))},
                                     Ok(None)=>{
-                                        if matches!(source,Source::Steam|Source::Xbox) {friends.start_over();}
+                                        friends.start_over(source);
                                         (AccountState::NotConnected,t!("worker.bohca_session_cleared_other").into())},
                                     Err(error)=>(match error.downcast_ref::<AccountFailure>(){Some(AccountFailure::Expired)=>AccountState::Expired,Some(AccountFailure::Cancelled)=>AccountState::NeedsUserAction,_=>AccountState::TemporarilyUnavailable},format!("{error:#}")),
                                 };
@@ -2005,7 +2007,7 @@ async fn run(
                             },
                             Task::AccountDisconnected{source,result}=>{
                                 scans.remove(&source);emit(&events,&ctx,Event::AccountActivity{source,busy:false});
-                                if matches!(source,Source::Steam|Source::Xbox) {friends.start_over();}
+                                friends.start_over(source);
                                 db.disconnect_snapshot(source)?;
                                 let health=ConnectionHealth{id:source.key().into(),source:Some(source),label:source.name().into(),status:ConnectionStatus::Unchecked,message:t!("worker.disconnected_from_bohca_historical").into(),checked_at:now()};
                                 health_pending.observe(health.clone());emit(&events,&ctx,Event::ConnectionHealth(health));
@@ -2017,7 +2019,7 @@ async fn run(
                             },
                             Task::AccountSync{run,source,result}=>{
                                 cached_identity = None;
-                                if source==Source::Xbox && result.is_ok() {friends.xbox_signed_in();}
+                                if result.is_ok() {friends.signed_in(source);}
                                 active_accounts.remove(&source);
                                 let cancelled=scans.remove(&source).is_some_and(|c|c.load(Ordering::Relaxed));
                                 if source==Source::Gog {gog_verify=None;}
@@ -2182,7 +2184,10 @@ async fn run(
                                 return Ok(false);
                             },
                             Task::WishesMatched{round,matches,trouble}=>{wished.matched(round,matches,trouble,&mut db)?;return Ok(false);},
-                            Task::Friends{source,round,result}=>{friends.answered(source,round,result);return Ok(false);},
+                            Task::Friends{source,round,guarded,result}=>{
+                                if guarded {scans.remove(&source);emit(&events,&ctx,Event::AccountActivity{source,busy:false});}
+                                friends.answered(source,round,result);return Ok(false);
+                            },
                             Task::WishesOnSale{round,shop,page,result}=>{wished.on_sale(round,shop,page,result);return Ok(false);},
                             Task::WishesFound{number,result}=>{wished.found(number,result);return Ok(false);},
                             Task::ModList(list)=>{
@@ -2496,7 +2501,13 @@ async fn run(
                         if let Some(state)=wished.news() {
                             emit(&events,&ctx,Event::Wishes(Box::new(state)));
                         }
-                        friends.turn(&settings,&paths.root.join("auth"),&mut tasks);
+                        match friends.turn(&settings,&db,&paths.root.join("auth"),|source|scans.contains_key(&source),&mut tasks) {
+                            Ok(used)=>for (source,cancel) in used {
+                                scans.insert(source,cancel);
+                                emit(&events,&ctx,Event::AccountActivity{source,busy:true});
+                            },
+                            Err(error)=>tracing::warn!(error=%error,"Asking for friends failed"),
+                        }
                         if let Some(state)=friends.news() {
                             emit(&events,&ctx,Event::Friends(state));
                         }

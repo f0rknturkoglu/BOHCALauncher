@@ -701,18 +701,19 @@ switch that on at each PC.
 
 ### Friends
 
-Switch on **Show my Steam friends on the home page** or **Show my Xbox friends on the home page**
-under **Settings**, beside the switch for news. The home page then shows who is online and what
-they play, and the page of a game says who plays it now. A click on a friend opens the game if you
-have it, otherwise their profile at Steam or Xbox.
+Under **Settings → General**, at **Show my friends on the home page**, switch on the stores whose
+friends you want to see: Steam, Xbox, Epic Games, GOG. The home page then shows who is online and
+what they play, and the page of a game says who plays it now. A click on a friend opens the game if
+you have it, otherwise their profile at the store.
 
 - **Steam** needs your own Steam Web API key (**Settings → Metadata & keys**) and your friends list
   set to public in the privacy settings of your Steam profile. Friends with a private profile look
   offline.
-- **Xbox** uses the sign-in that you made for your Xbox library under **Connections**. There is
-  nothing else to set up.
+- **Xbox, Epic Games and GOG** use the sign-in that you made for your library under **Connections**.
+  There is nothing else to set up. For GOG, a friend that you add shows up after up to six hours.
 
-BOHCA asks every two minutes and saves nothing about your friends.
+BOHCA asks every two minutes and saves nothing about your friends. It only looks: it does not tell
+the stores or your friends that you are online, and there is no chat.
 
 ### Notifications
 

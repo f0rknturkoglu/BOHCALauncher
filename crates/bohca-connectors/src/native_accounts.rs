@@ -27,7 +27,7 @@ const AMAZON_AUTH_AGENT: &str = "AGSLauncher/1.0.0";
 const AMAZON_LIBRARY_AGENT: &str = "com.amazon.agslauncher.win/3.0.9495.3";
 const STEAM_RETURN: &str = "http://127.0.0.1:43821/bohca/steam";
 pub mod achievements;
-pub mod friends;
+pub(crate) mod friends;
 mod inventory;
 pub use inventory::sync;
 

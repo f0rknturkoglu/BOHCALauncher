@@ -1,16 +1,19 @@
-//! Friends at Steam and Xbox: a shelf on the home page with those who are there, and on the page of a
+//! Friends at the stores: a shelf on the home page with those who are there, and on the page of a
 //! game a word about who plays it.
 use super::{
     BohcaApp,
-    components::{provider_mark, section_title, tip},
+    components::{checkbox, provider_mark, section_title, tip},
     home::{SHELF_GAP, grid_metrics},
     reach::Reach,
     theme::{GUTTER, RADIUS_CARD, SPACE_2, SPACE_3, TEXT_BASE, TEXT_SM, ThemeTokens},
 };
-use crate::worker::friends::{Side, State};
+use crate::worker::{
+    Command,
+    friends::{Side, State},
+};
 use bohca_core::{
     Game, Source,
-    friends::{Friend, Presence},
+    friends::{Friend, Presence, STORES, store_name},
     saves::title_key,
     t,
 };
@@ -29,9 +32,10 @@ pub(super) struct FriendsShelf {
     pub(super) state: State,
     /// Those who are there, each with the game of the library they play.
     there: Vec<(Friend, Option<String>)>,
-    /// The library by the numbers of Steam.
-    games: HashMap<u64, String>,
-    /// And by their names, for Xbox. Nothing where two games are called the same.
+    /// The library by the numbers of the stores.
+    games: HashMap<(Source, String), String>,
+    /// And by their names, where a store tells no number. Nothing where two games are called the
+    /// same.
     named: HashMap<String, Option<String>>,
 }
 
@@ -42,11 +46,12 @@ impl FriendsShelf {
             .filter(Friend::is_there)
             .map(|friend| {
                 let game = friend.playing.as_ref().and_then(|playing| {
-                    if friend.source == Source::Xbox {
-                        self.named.get(&title_key(&playing.title)).cloned()?
-                    } else {
-                        self.games.get(&playing.app?).cloned()
+                    let app = playing.app.clone();
+                    let known = app.and_then(|app| self.games.get(&(friend.source, app)));
+                    if known.is_some() || friend.source == Source::Steam {
+                        return known.cloned();
                     }
+                    self.named.get(&title_key(&playing.title)).cloned()?
                 });
                 (friend, game)
             })
@@ -56,8 +61,8 @@ impl FriendsShelf {
     pub(super) fn library_changed(&mut self, games: &[Game]) {
         self.games = (games.iter())
             .flat_map(|game| game.records.iter().map(move |record| (game, record)))
-            .filter(|(_, record)| record.source == Source::Steam)
-            .filter_map(|(game, record)| Some((record.source_id.parse().ok()?, game.id.clone())))
+            .filter(|(_, record)| STORES.contains(&record.source))
+            .map(|(game, record)| ((record.source, record.source_id.clone()), game.id.clone()))
             .collect();
         self.named.clear();
         for game in games {
@@ -109,25 +114,58 @@ fn in_address(name: &str) -> String {
     text
 }
 
+/// The profile at the store.
+fn page(friend: &Friend) -> String {
+    let (id, name) = (&friend.id, in_address(&friend.name));
+    match friend.source {
+        Source::Xbox => format!("https://www.xbox.com/play/user/{name}"),
+        Source::Epic => format!("https://store.epicgames.com/u/{id}"),
+        Source::Gog => format!("https://www.gog.com/u/{name}"),
+        _ => format!("https://steamcommunity.com/profiles/{id}"),
+    }
+}
+
 impl BohcaApp {
-    /// Below a switch: how many there are, or why nobody can be seen.
-    pub(super) fn friends_note(
-        &self,
-        side: &Side,
-        asking: &'static str,
-        theme: &ThemeTokens,
-    ) -> Div {
+    /// A switch for each store, and below it how many friends there are or why none can be seen.
+    pub(super) fn friends_switches(&self, theme: &ThemeTokens, cx: &mut Context<Self>) -> Div {
+        let mut all = div().flex().flex_col().gap(SPACE_2).child(
+            div()
+                .text_size(px(13.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(t!("friends.on_the_home_page")),
+        );
+        for source in STORES {
+            let shows = self.settings.shows_friends(source);
+            let id = SharedString::from(format!("set-friends-{}", source.key()));
+            all = all.child(
+                checkbox(id, theme, store_name(source), shows).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.settings.show_friends(source, !shows);
+                        this.send(Command::Settings(this.settings.clone()));
+                        cx.notify();
+                    },
+                )),
+            );
+            if shows {
+                all = all.child(self.friends_note(self.friends.state.side(source), theme));
+            }
+        }
+        all
+    }
+
+    fn friends_note(&self, side: &Side, theme: &ThemeTokens) -> Div {
         let (told, colour) = match &side.trouble {
             Some(trouble) => (trouble.clone(), theme.warning_text),
-            None if self.settings.offline => (t!("wishes.offline").into(), theme.text_muted),
-            None if !side.known => (asking.into(), theme.text_muted),
+            None if self.settings.offline => (t!("friends.offline").into(), theme.text_muted),
+            None if !side.known => (t!("friends.asking").into(), theme.text_muted),
             None => {
                 let count = side.friends.len();
                 (t!("friends.know_so_many", count = count), theme.text_muted)
             }
         };
         div()
-            .px(SPACE_2)
+            // Below the name, beside the switch.
+            .pl(px(54.0))
             .text_size(px(13.0))
             .text_color(colour)
             .child(told)
@@ -239,20 +277,11 @@ impl BohcaApp {
         let is_playing = plays.is_some();
         let label = SharedString::from(format!("{}: {does}", friend.name));
         let hover = theme.glass_hover;
-        let (open, page) = if friend.source == Source::Xbox {
-            let page = format!(
-                "https://www.xbox.com/play/user/{}",
-                in_address(&friend.name)
-            );
-            (t!("friends.open_at_xbox"), page)
-        } else {
-            let page = format!("https://steamcommunity.com/profiles/{}", friend.id);
-            (t!("friends.open_at_steam"), page)
-        };
+        let page = page(friend);
         let open = if game.is_some() {
             t!("friends.open_the_game")
         } else {
-            open
+            t!("friends.open_the_profile")
         };
         div()
             .id(SharedString::from(format!(
@@ -325,40 +354,54 @@ mod tests {
     }
 
     #[test]
-    fn a_game_at_xbox_is_found_by_a_name_that_only_one_has() {
+    fn a_game_is_found_by_its_number_or_a_name_that_only_one_has() {
         let mut shelf = FriendsShelf {
+            games: HashMap::from([
+                ((Source::Epic, "Sugar".to_owned()), "rocket".to_owned()),
+                ((Source::Gog, "1207658924".to_owned()), "witcher".to_owned()),
+            ]),
             named: HashMap::from([
                 (title_key("Sea of Thieves"), Some("sea".to_owned())),
                 (title_key("Twice"), None),
             ]),
             ..Default::default()
         };
-        let friend = |name: &str, title: &str| Friend {
-            source: Source::Xbox,
+        let friend = |source, name: &str, app: Option<&str>, title: &str| Friend {
+            source,
             name: name.into(),
             playing: Some(Playing {
-                app: None,
+                app: app.map(str::to_owned),
                 title: title.into(),
             }),
             ..Default::default()
         };
-        shelf.told(State {
-            xbox: Side {
-                friends: vec![
-                    friend("Ada", "Sea of Thieves"),
-                    friend("Bo", "Twice"),
-                    friend("Cy", "Unknown"),
-                ],
-                ..Default::default()
-            },
-            ..Default::default()
-        });
-        let games: Vec<_> = shelf
-            .there
-            .iter()
+        let mut state = State::default();
+        state.side_mut(Source::Xbox).friends = vec![
+            friend(Source::Xbox, "Ada", None, "Sea of Thieves"),
+            friend(Source::Xbox, "Bo", None, "Twice"),
+        ];
+        state.side_mut(Source::Epic).friends = vec![
+            friend(Source::Epic, "Cy", Some("Sugar"), "Rocket League"),
+            friend(Source::Epic, "Di", Some("other"), "Sea of Thieves"),
+        ];
+        state.side_mut(Source::Gog).friends =
+            vec![friend(Source::Gog, "Ed", Some("1207658924"), "The Witcher")];
+        // Steam calls programs that somebody added like games.
+        state.side_mut(Source::Steam).friends =
+            vec![friend(Source::Steam, "Fi", None, "Sea of Thieves")];
+        shelf.told(state);
+        let games: Vec<_> = (shelf.there.iter())
             .map(|(_, game)| game.as_deref())
             .collect();
-        assert_eq!(games, [Some("sea"), None, None]);
+        let expected = [
+            Some("sea"),
+            None,
+            Some("rocket"),
+            Some("sea"),
+            Some("witcher"),
+            None,
+        ];
+        assert_eq!(games, expected);
         assert!(
             shelf
                 .who_plays("sea")

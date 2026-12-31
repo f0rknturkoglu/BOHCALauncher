@@ -1,6 +1,7 @@
 //! Friends at Xbox, through the sign-in of the library. Only asked when the person switched it
 //! on. The address is the one the Xbox app uses; Microsoft describes it nowhere.
 use super::*;
+use crate::friends::text;
 use achievements::xbox::small;
 use bohca_core::{
     friends::{Friend, Playing, Presence, sort},
@@ -20,73 +21,45 @@ pub struct Pass {
     until: Instant,
 }
 
-/// The pass is given back to be used again.
-pub async fn ask(
-    profile: PathBuf,
-    pass: Option<Pass>,
-    language: Language,
-    cancel: Arc<AtomicBool>,
-) -> Result<(Pass, Vec<Friend>)> {
-    let client = Client {
-        http: reqwest::Client::builder()
-            .https_only(true)
-            .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(30))
-            .user_agent(concat!("BOHCA/", env!("CARGO_PKG_VERSION")))
-            .build()?,
-        cancel,
-    };
-    if let Some(pass) = pass.filter(|pass| Instant::now() < pass.until) {
-        match read(&client, &pass, language).await {
-            Ok(friends) => return Ok((pass, friends)),
-            // It ran out earlier than thought.
-            Err(error)
-                if matches!(
-                    error.downcast_ref::<AccountFailure>(),
-                    Some(AccountFailure::Expired)
-                ) => {}
-            Err(error) => return Err(error),
-        }
+impl Pass {
+    pub(crate) fn is_fresh(&self) -> bool {
+        Instant::now() < self.until
     }
-    let pass = renew(&client, profile).await?;
-    let friends = read(&client, &pass, language).await?;
-    Ok((pass, friends))
 }
 
-async fn renew(client: &Client, profile: PathBuf) -> Result<Pass> {
+pub(crate) async fn renew(profile: PathBuf, cancel: Arc<AtomicBool>) -> Result<Pass> {
+    let client = Client {
+        http: crate::friends::client()?,
+        cancel,
+    };
     let slot = slot(Source::Xbox, &profile)?;
     let before = platform::read_secret(&slot)?.ok_or(AccountFailure::Expired)?;
     let saved: Saved = serde_json::from_str(&before).map_err(|_| AccountFailure::InvalidData)?;
-    let session = xbox(client, profile, Some(&saved)).await?;
+    let session = xbox(&client, profile, Some(&saved)).await?;
     ensure!(
         saved.id == session.identity.id,
         t!("connectors.provider_identity_changed_reconnect")
     );
-    // The person may have signed out in the meantime, or a sync kept a newer one.
-    if platform::read_secret(&slot)?.as_ref() == Some(&before) {
-        platform::save_secret(
-            &slot,
-            &serde_json::to_string(&Saved {
-                refresh: session.refresh,
-                ..saved
-            })?,
-        )?;
-    }
+    platform::save_secret(
+        &slot,
+        &serde_json::to_string(&Saved {
+            refresh: session.refresh,
+            ..saved
+        })?,
+    )?;
     Ok(Pass {
         header: session.header,
         until: Instant::now() + PASS_LASTS,
     })
 }
 
-async fn read(client: &Client, pass: &Pass, language: Language) -> Result<Vec<Friend>> {
-    let request = client
-        .http
+pub(crate) async fn read(pass: &Pass, language: Language) -> Result<Vec<Friend>> {
+    let request = crate::friends::client()?
         .get(FRIENDS)
         .header("x-xbl-contract-version", "7")
         .header("Accept-Language", language.code())
         .header("Authorization", pass.header.as_str());
-    friends(&client.json(request).await?)
+    friends(&crate::friends::json(Source::Xbox, request).await?)
 }
 
 fn friends(answer: &Value) -> Result<Vec<Friend>> {
@@ -98,11 +71,6 @@ fn friends(answer: &Value) -> Result<Vec<Friend>> {
 }
 
 fn friend(person: &Value) -> Option<Friend> {
-    let text = |value: Option<&Value>| {
-        let text = value.and_then(Value::as_str).map(str::trim);
-        let text = text.filter(|text| !text.is_empty() && text.len() <= 1000);
-        text.map(str::to_owned)
-    };
     let presence = match text(person.get("presenceState")).as_deref() {
         Some("Online") => Presence::Online,
         Some("Away") => Presence::Away,

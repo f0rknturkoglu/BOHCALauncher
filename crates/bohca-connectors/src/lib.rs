@@ -8,6 +8,7 @@ pub mod ea;
 pub mod emulated;
 pub mod emulator_files;
 pub mod epic;
+pub mod friends;
 pub mod game_files;
 pub mod gog_downloads;
 pub mod itch;
