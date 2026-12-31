@@ -14,7 +14,7 @@ the measure.
 
 ## Where we are
 
-- **Version 0.6.3**, library schema 14, about 109,000 lines of Rust. Phases 1 to 6, steps 7.1 to
+- **Version 0.6.3**, library schema 14, about 117,000 lines of Rust. Phases 1 to 6, steps 7.1 to
   7.6, Phase 9 (9.1 to 9.3), and the first Phase 10 items (10.1 to 10.3) are built. The interface
   speaks 20 languages (English, Turkish, German, French, Spanish, Brazilian Portuguese, Italian,
   Russian, Polish, Japanese, Korean, Simplified Chinese, Traditional Chinese, Dutch, Ukrainian,
@@ -34,12 +34,10 @@ the measure.
 In this order. Sizes are relative: S, M, L. Each step ends with tests, the documents and a look at
 the screen.
 
-### Phase 9: Over the game (finished)
-
-The owner postponed Phase 8 (public release) on 2026-12-29 to close the remaining matrix gaps
-first. Steps 9.1 to 9.3 are built; see [Finished steps](#finished-steps).
-
 ### Phase 8: Let people have it (postponed)
+
+The owner postponed this phase on 2026-12-29 to close the gaps in the comparison first. Those of
+Phase 9 and steps 10.1 to 10.3 are closed now, so it waits only for the owner's word to go on.
 
 The largest gap. All nine launchers in the comparison can be downloaded.
 
@@ -71,6 +69,7 @@ Independent items; order by what users ask for.
 
 | Step | Size | Notes |
 | --- | :-: | --- |
+| Plurals of Polish, Czech, Ukrainian and others | S | There are only two forms, for one and for the rest, so "2 gier" is wrong. Russian mostly avoids it by wording. As far as is known, no native speaker has read the 18 new languages |
 | More mods | L | Thunderstore now covers 6 loaders and local `.zip` installs (10.1). Additional external sources such as Nexus Mods remain a separate decision of the owner |
 | Owned games of EA, Ubisoft and Battle.net | L | Only installed ones are listed today. BOHCA already has sign-ins of its own for EA and Ubisoft achievements to begin with. Look at the terms first |
 | Epic, look again | S | When the preview of Epic's new launcher ends. It began on 2026-10-14 and still runs |
@@ -100,7 +99,8 @@ Built and tested with stand-ins, made-up games or made-up answers, but not with 
 | In-game panel | Real borderless and exclusive full-screen games, and beside anti-cheat software |
 | Couch trailers and music | Real storefront trailers and looping local audio files in couch mode |
 | Emulators | A played game in any of the five |
-| Mods | A real game |
+| Mods | A real game, for each of the six loaders |
+| Save backups by themselves | A real game, one with files and one with saves in the registry |
 | Sync between PCs | Two PCs and a real cloud drive |
 | Friends and wish list at Steam | A real account |
 | Uninstalling through Steam or Windows | The buttons were never pressed |
