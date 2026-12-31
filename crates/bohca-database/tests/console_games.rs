@@ -61,7 +61,10 @@ fn games_whose_files_are_gone_stay_only_if_they_were_played() -> Result<()> {
     // The emulator does not say what it plays, and the files are where they should be.
     let locations = db.game_locations()?;
     assert!(locations.folders.is_empty() && locations.executables.is_empty());
-    assert!(db.installation_findings(&db.source_states()?)?.is_empty());
+    assert!(
+        db.installation_findings(&db.source_states()?, std::path::Path::exists)?
+            .is_empty()
+    );
 
     let one = games.iter().find(|g| g.title == "One").context("no game")?;
     let session = db.start_session(&one.id, None, true)?;
@@ -75,6 +78,11 @@ fn games_whose_files_are_gone_stay_only_if_they_were_played() -> Result<()> {
         titles(&db)?,
         [("One".into(), false), ("Three".into(), true)]
     );
+    // A backup with console games can be restored.
+    let backup = temp.path().join("backup.sqlite3");
+    db.backup(&backup)?;
+    db.restore(&backup, &temp.path().join("recovery.sqlite3"))?;
+    assert_eq!(db.library()?.len(), 2);
     // Back again, it is the same game with its playtime.
     apply(&mut db, &[&files[0], &files[1], &files[2]])?;
     let games = db.library()?;

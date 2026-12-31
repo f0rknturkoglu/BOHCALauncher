@@ -147,10 +147,7 @@ impl Providers {
         game: &str,
         kind: ArtworkKind,
     ) -> Result<MetadataResult> {
-        ensure!(
-            app.parse::<u32>().is_ok(),
-            t!("metadata.invalid_steam_app_id")
-        );
+        let number: u32 = app.parse().context(t!("metadata.invalid_steam_app_id"))?;
         let files: &[&str] = match kind {
             ArtworkKind::Grid => &["library_600x900_2x.jpg", "library_600x900.jpg"],
             ArtworkKind::Hero => &["library_hero_2x.jpg", "library_hero.jpg"],
@@ -164,7 +161,33 @@ impl Providers {
                 Err(e)=>error=e,
             }
         }
-        Err(error)
+        // Pictures of newer games are only at addresses that Steam has to tell.
+        let Ok(Some(url)) = self.steam_picture(number, kind).await else {
+            return Err(error);
+        };
+        let mut result = self.download_asset(&url, root, game, kind).await?;
+        result.provider = "steam".into();
+        Ok(result)
+    }
+    async fn steam_picture(&self, app: u32, kind: ArtworkKind) -> Result<Option<String>> {
+        self.throttle().await;
+        let question = serde_json::json!({
+            "ids": [{ "appid": app }],
+            "context": { "language": "english", "country_code": "US" },
+            "data_request": { "include_assets": true },
+        });
+        let response = self
+            .client
+            .get("https://api.steampowered.com/IStoreBrowseService/GetItems/v1/")
+            .query(&[("input_json", question.to_string())])
+            .send()
+            .await
+            .map_err(safe_http)?;
+        Ok(picture_address(
+            &self.receive_json(response).await?,
+            app,
+            kind,
+        ))
     }
     pub async fn igdb_cover(
         &self,
@@ -339,6 +362,26 @@ impl Providers {
     }
 }
 
+/// Where Steam says the cover or the wide picture of a game is.
+fn picture_address(answer: &Value, app: u32, kind: ArtworkKind) -> Option<String> {
+    let items = answer["response"]["store_items"].as_array()?;
+    let game = items
+        .iter()
+        .find(|item| item["appid"].as_u64() == Some(app.into()))?;
+    let names = match kind {
+        ArtworkKind::Grid => ["library_capsule_2x", "library_capsule"],
+        ArtworkKind::Hero => ["library_hero_2x", "library_hero"],
+        _ => return None,
+    };
+    let assets = &game["assets"];
+    let file = names.iter().find_map(|name| assets[name].as_str())?;
+    let place = assets["asset_url_format"].as_str()?.split('?').next()?;
+    let whole = place.replace("${FILENAME}", file);
+    let plain = |c: char| c.is_ascii_alphanumeric() || "/._-".contains(c);
+    (whole.starts_with("steam/apps/") && !whole.contains("..") && whole.chars().all(plain))
+        .then(|| format!("https://shared.fastly.steamstatic.com/store_item_assets/{whole}"))
+}
+
 fn normalize_alnum(input: &str) -> String {
     input
         .chars()
@@ -489,7 +532,9 @@ fn parse_steam_media_bundle(app_id: u32, data: &Value) -> GameMediaBundle {
                 .filter(|s| !s.is_empty())
                 .map(str::to_owned)
                 .unwrap_or_else(|| t!("metadata.trailer_idx", idx = idx + 1));
+            // Steam gives a stream now. Files are what it gave until 2025.
             let video_url = [
+                movie["hls_h264"].as_str(),
                 movie["mp4"]["max"].as_str(),
                 movie["mp4"]["480"].as_str(),
                 movie["webm"]["max"].as_str(),
@@ -664,6 +709,13 @@ mod tests {
                 "path_full": "http://shared.fastly.steamstatic.com/ss_full.jpg"
             }]
         });
+        let stream = "https://video.akamai.steamstatic.com/store_trailers/1/hls_264_master.m3u8";
+        let mut newer = payload.clone();
+        newer["movies"][0] = json!({"name": "New", "hls_h264": stream,
+            "thumbnail": "https://shared.fastly.steamstatic.com/thumb.jpg"});
+        let newer = super::parse_steam_media_bundle(48700, &newer);
+        assert_eq!(newer.trailers[0].video_url.as_deref(), Some(stream));
+
         let bundle = super::parse_steam_media_bundle(48700, &payload);
         assert_eq!(bundle.steam_app_id, Some(48700));
         assert_eq!(bundle.metacritic_score, Some(78));
@@ -679,5 +731,40 @@ mod tests {
             bundle.screenshots[0].full_url,
             "https://shared.fastly.steamstatic.com/ss_full.jpg"
         );
+    }
+    #[test]
+    fn a_newer_game_has_its_pictures_where_steam_says() {
+        let answer = json!({"response": {"store_items": [{"appid": 5, "assets": {
+            "asset_url_format": "steam/apps/5/${FILENAME}?t=1798685363",
+            "library_capsule": "ab/library_capsule.jpg",
+            "library_capsule_2x": "ab/library_capsule_2x.jpg",
+            "library_hero": "cd/library_hero.jpg"}}]}});
+        let place = |kind| super::picture_address(&answer, 5, kind);
+        let begin = "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/5";
+        assert_eq!(
+            place(super::ArtworkKind::Grid),
+            Some(format!("{begin}/ab/library_capsule_2x.jpg"))
+        );
+        assert_eq!(
+            place(super::ArtworkKind::Hero),
+            Some(format!("{begin}/cd/library_hero.jpg"))
+        );
+        assert_eq!(place(super::ArtworkKind::Logo), None);
+        assert_eq!(
+            super::picture_address(&answer, 6, super::ArtworkKind::Grid),
+            None
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "asks Steam"]
+    async fn the_cover_of_a_new_game_is_found() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let game = bohca_core::Uuid::new_v4().to_string();
+        let cover = crate::Providers::new()?
+            .steam_artwork("5582460", dir.path(), &game, super::ArtworkKind::Grid)
+            .await?;
+        assert!(cover.artwork.is_some());
+        Ok(())
     }
 }

@@ -8,7 +8,7 @@ use super::{
         provider_mark, spinner, surface_card, text_input::TextInput, tip,
     },
     reach::Reach,
-    settings::CREDENTIAL_SLOTS,
+    settings::{CREDENTIAL_SLOTS, CredentialSlot},
     sources::{account_state, key_id},
     state::Surface,
     theme::{
@@ -191,7 +191,7 @@ impl BohcaApp {
     /// Opens it where it was left, or at the start.
     pub(super) fn open_setup(&mut self, cx: &mut Context<Self>) {
         let app = cx.entity().downgrade();
-        let keys = CREDENTIAL_SLOTS.iter().map(|&(slot, _, _)| {
+        let keys = CREDENTIAL_SLOTS.map(|CredentialSlot { id: slot, .. }| {
             let app = app.clone();
             cx.new(|cx| {
                 TextInput::new(cx, "app.paste_api_key_or_token")
@@ -205,7 +205,7 @@ impl BohcaApp {
                     })
             })
         });
-        let keys = keys.collect();
+        let keys = keys.into();
         let step = if self.settings.setup_complete {
             0
         } else {
@@ -280,17 +280,10 @@ impl BohcaApp {
     }
 
     fn save_typed_key(&mut self, slot: &'static str, window: &mut Window, cx: &mut Context<Self>) {
-        let place = CREDENTIAL_SLOTS.iter().position(|(s, _, _)| *s == slot);
+        let place = CREDENTIAL_SLOTS.iter().position(|s| s.id == slot);
         let field = (self.welcome.as_ref()).and_then(|w| w.keys.get(place?).cloned());
         let Some(field) = field else { return };
         let value = field.read(cx).text().trim().to_owned();
-        if !value.is_empty() {
-            self.send(Command::Secret {
-                slot: slot.into(),
-                value,
-            });
-            field.update(cx, |field, cx| field.clear(window, cx));
-        }
         // The names that belong to a key are kept with the same click.
         let name = self.retro_name_input.read(cx).text().trim().to_owned();
         let steam = self.steam_id_input.read(cx).text().trim().to_owned();
@@ -305,6 +298,14 @@ impl BohcaApp {
         }
         if kept.0 != self.settings.retro_name || kept.1 != self.settings.steam_id {
             self.send(Command::Settings(self.settings.clone()));
+        }
+        // After the names, because the key is tried out at once.
+        if !value.is_empty() {
+            self.send(Command::Secret {
+                slot: slot.into(),
+                value,
+            });
+            field.update(cx, |field, cx| field.clear(window, cx));
         }
         cx.notify();
     }
@@ -1208,91 +1209,104 @@ impl BohcaApp {
         room: f32,
         cx: &mut Context<Self>,
     ) -> Div {
-        let rows =
-            (CREDENTIAL_SLOTS.iter().zip(&welcome.keys)).map(|(&(slot, label, url), field)| {
-                let (brings, logo) = about_key(slot);
-                let saved = self.has_key(slot);
-                // Some keys work only together with a name.
-                let name = match slot {
-                    "retro_key" => Some(&self.retro_name_input),
-                    "steam_key" if self.settings.steam_id.is_empty() => Some(&self.steam_id_input),
-                    _ => None,
-                };
-                surface_card(theme)
-                    .flex_1()
-                    .min_w_0()
-                    .p(SPACE_4)
-                    .gap(SPACE_3)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(SPACE_3)
-                            .child(match logo {
-                                Some(path) => img(SharedString::from(path))
-                                    .size(px(28.0))
-                                    .object_fit(ObjectFit::Contain)
-                                    .flex_shrink_0()
-                                    .into_any_element(),
-                                None => icon_svg(Icon::Trophy, 28.0, theme.accent_text)
-                                    .into_any_element(),
-                            })
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .gap(px(2.0))
-                                    .child(strong(theme, text(label)))
-                                    .child(quiet(theme, brings).line_height(px(18.0))),
-                            )
-                            .when(saved, |d| {
-                                d.child(self.render_connection_badge(theme, key_id(slot)))
-                                    .child(icon_svg(Icon::Installed, 20.0, theme.installed_green))
-                            }),
+        let rows = (CREDENTIAL_SLOTS.into_iter().zip(&welcome.keys)).map(|(slot, field)| {
+            let CredentialSlot {
+                id: slot,
+                label,
+                url,
+                how,
+            } = slot;
+            let (brings, logo) = about_key(slot);
+            let saved = self.has_key(slot);
+            // Some keys work only together with a name.
+            let name = match slot {
+                "retro_key" => Some(&self.retro_name_input),
+                "steam_key" if self.settings.steam_id.is_empty() => Some(&self.steam_id_input),
+                _ => None,
+            };
+            surface_card(theme)
+                .flex_1()
+                .min_w_0()
+                .p(SPACE_4)
+                .gap(SPACE_3)
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(SPACE_3)
+                        .child(match logo {
+                            Some(path) => img(SharedString::from(path))
+                                .size(px(28.0))
+                                .object_fit(ObjectFit::Contain)
+                                .flex_shrink_0()
+                                .into_any_element(),
+                            None => {
+                                icon_svg(Icon::Trophy, 28.0, theme.accent_text).into_any_element()
+                            }
+                        })
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .flex_1()
+                                .min_w_0()
+                                .gap(px(2.0))
+                                .child(strong(theme, text(label)))
+                                .child(quiet(theme, brings).line_height(px(18.0))),
+                        )
+                        .when(saved, |d| {
+                            d.child(self.render_connection_badge(theme, key_id(slot)))
+                                .child(icon_svg(Icon::Installed, 20.0, theme.installed_green))
+                        }),
+                )
+                .when(!saved, |d| {
+                    d.child(
+                        quiet(theme, text(how))
+                            .text_size(TEXT_BASE)
+                            .line_height(px(20.0)),
                     )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .flex_wrap()
-                            .items_center()
-                            .gap(SPACE_2)
-                            .children(name.map(|name| div().w(px(210.0)).child(name.clone())))
-                            .child(div().flex_1().min_w(px(180.0)).child(field.clone()))
-                            .child(
-                                btn_standard(
-                                    SharedString::from(format!("welcome-save-{slot}")),
-                                    theme,
-                                    if saved {
-                                        t!("welcome.replace")
-                                    } else {
-                                        t!("welcome.save")
-                                    },
-                                    None,
-                                    false,
-                                )
-                                .on_click(cx.listener(
-                                    move |this, _, window, cx| {
-                                        this.save_typed_key(slot, window, cx);
-                                    },
-                                )),
+                })
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(SPACE_2)
+                        .children(name.map(|name| div().w(px(210.0)).child(name.clone())))
+                        .child(div().flex_1().min_w(px(180.0)).child(field.clone()))
+                        .child(
+                            btn_standard(
+                                SharedString::from(format!("welcome-save-{slot}")),
+                                theme,
+                                if saved {
+                                    t!("welcome.replace")
+                                } else {
+                                    t!("welcome.save")
+                                },
+                                None,
+                                false,
                             )
-                            .child(
-                                btn_standard(
-                                    SharedString::from(format!("welcome-get-{slot}")),
-                                    theme,
-                                    t!("settings.get_key"),
-                                    Some(Icon::External),
-                                    false,
-                                )
-                                .on_click(cx.listener(move |_, _, _, cx| cx.open_url(url))),
-                            ),
-                    )
-                    .into_any_element()
-            });
+                            .on_click(cx.listener(
+                                move |this, _, window, cx| {
+                                    this.save_typed_key(slot, window, cx);
+                                },
+                            )),
+                        )
+                        .child(
+                            btn_standard(
+                                SharedString::from(format!("welcome-get-{slot}")),
+                                theme,
+                                t!("settings.get_key"),
+                                Some(Icon::External),
+                                false,
+                            )
+                            .on_click(cx.listener(move |_, _, _, cx| cx.open_url(url))),
+                        ),
+                )
+                .into_any_element()
+        });
         let rows = rows.collect();
         div()
             .flex()
@@ -1401,7 +1415,7 @@ impl BohcaApp {
             .filter(|account| is_connected(account.state))
             .count();
         let keys = (CREDENTIAL_SLOTS.iter())
-            .filter(|(slot, _, _)| self.has_key(slot))
+            .filter(|slot| self.has_key(slot.id))
             .count();
         let counts = [
             (Icon::Library, self.data.games.len(), t!("welcome.games")),

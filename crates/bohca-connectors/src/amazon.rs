@@ -66,11 +66,8 @@ impl Connector for Amazon {
         };
         match fs::symlink_metadata(&self.database) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                snapshot.complete = false;
-                snapshot
-                    .warnings
-                    .push(t!("connectors.amazon_installation_database_is_absent").into());
-                return Ok(snapshot);
+                let told = t!("connectors.amazon_installation_database_is_absent");
+                return Err(StoreAbsent(told.into()).into());
             }
             Err(e) => {
                 return Err(e).context(t!("connectors.cannot_access_amazon_installation"));

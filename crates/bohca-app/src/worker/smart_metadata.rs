@@ -68,8 +68,8 @@ pub(super) fn clean_search_title(title: &str) -> String {
 
 pub(super) fn strip_edition(title: &str) -> String {
     let cleaned = clean_search_title(title);
-    let mut lower = cleaned.clone();
-    for suffix in [
+    let mut short = cleaned.clone();
+    let suffixes = [
         "game of the year edition",
         "game of the year",
         "definitive edition",
@@ -84,23 +84,39 @@ pub(super) fn strip_edition(title: &str) -> String {
         "standard edition",
         "complete edition",
         "digital deluxe",
+        "goty edition",
+        "deluxe",
         "goty",
-    ] {
-        if let Some(pos) = lower
-            .to_ascii_lowercase()
-            .strip_suffix(suffix)
-            .map(str::len)
-        {
-            lower.truncate(pos);
-            break;
-        }
+    ];
+    // There may be more than one: "GOTY Deluxe".
+    while let Some(end) = suffixes.iter().find_map(|suffix| {
+        let lower = short.to_ascii_lowercase();
+        let rest = lower.strip_suffix(suffix)?;
+        rest.is_empty().then_some(0).or_else(|| {
+            let whole_word = rest.ends_with(|c: char| !c.is_alphanumeric());
+            whole_word.then_some(rest.len())
+        })
+    }) {
+        short.truncate(end);
+        let kept = short.trim_end().trim_end_matches(['-', ':', '–', '—']);
+        short.truncate(kept.trim_end().len());
     }
-    let result = lower.trim().trim_end_matches(['-', ':', '–', '—']).trim();
+    let result = short.trim();
     if result.is_empty() {
         cleaned
     } else {
         result.to_string()
     }
+}
+
+/// What to ask a provider for: the name, and the name without its edition, which many leave out.
+fn search_titles(title: &str) -> Vec<String> {
+    let mut titles = vec![clean_search_title(title)];
+    let short = strip_edition(title);
+    if short != titles[0] {
+        titles.push(short);
+    }
+    titles
 }
 
 pub(super) fn best_match(title: &str, rows: &[ProviderMatch]) -> Option<u64> {
@@ -157,10 +173,14 @@ pub(super) fn best_match(title: &str, rows: &[ProviderMatch]) -> Option<u64> {
                 return None;
             }
             let b: HashSet<_> = r_words.iter().cloned().collect();
-            let score = if r_words == title_words {
-                1.0
+            // The same name comes before the game without its edition, that before another edition
+            // of it, and all of them before a name that is only similar.
+            let (rank, score) = if r_words == title_words {
+                (3, 1.0)
+            } else if r_words == stripped_words {
+                (2, 1.0)
             } else if words(&strip_edition(&r.title)) == stripped_words {
-                0.96
+                (1, 1.0)
             } else {
                 let common = a.intersection(&b).count() as f32;
                 let dice = (2.0 * common) / (a.len() + b.len()).max(1) as f32;
@@ -168,17 +188,23 @@ pub(super) fn best_match(title: &str, rows: &[ProviderMatch]) -> Option<u64> {
                 let common_strip = a_stripped.intersection(&b).count() as f32;
                 let dice_strip = (2.0 * common_strip) / (a_stripped.len() + b.len()).max(1) as f32;
 
-                dice.max(dice_strip).min(0.9)
+                (0, dice.max(dice_strip))
             };
-            (score >= 0.85).then_some((r.id, score))
+            (score >= 0.85).then_some((r.id, rank, score))
         })
         .collect();
-    scored.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    let &(id, score) = scored.first()?;
+    scored.sort_by(|a, b| {
+        (b.1.cmp(&a.1))
+            .then_with(|| b.2.total_cmp(&a.2))
+            .then_with(|| a.0.cmp(&b.0))
+    });
+    let &(id, rank, score) = scored.first()?;
     if scored
         .iter()
         .skip(1)
-        .any(|&(other, other_score)| other != id && score - other_score < 0.035)
+        .any(|&(other, other_rank, other_score)| {
+            other != id && other_rank == rank && score - other_score < 0.035
+        })
     {
         return None;
     }
@@ -337,16 +363,23 @@ pub(super) async fn process(
     root: &Path,
 ) -> Result<Output> {
     if job.provider == "hltb" {
-        let rows = client.search_hltb(&game.title).await?;
-        let ids: Vec<_> = rows
-            .iter()
-            .filter(|r| !r.times.is_empty())
-            .map(|r| ProviderMatch {
-                id: r.id,
-                title: r.title.clone(),
-            })
-            .collect();
-        let id = best_match(&game.title, &ids).ok_or_else(|| {
+        let mut found = None;
+        for title in search_titles(&game.title) {
+            let rows = client.search_hltb(&title).await?;
+            let ids: Vec<_> = rows
+                .iter()
+                .filter(|r| !r.times.is_empty())
+                .map(|r| ProviderMatch {
+                    id: r.id,
+                    title: r.title.clone(),
+                })
+                .collect();
+            if let Some(id) = best_match(&game.title, &ids) {
+                found = Some((id, rows));
+                break;
+            }
+        }
+        let (id, rows) = found.ok_or_else(|| {
             MissingMetadata(t!("worker.no_suitable_howlongtobeat_match_select").into())
         })?;
         let times = rows
@@ -384,9 +417,19 @@ pub(super) async fn process(
             || game.metadata_locked.iter().any(|key| key == "description");
         if let (Some(id), Some(token)) = (&inputs.igdb_client, &inputs.igdb_token) {
             if igdb_id.is_none() {
-                match search_igdb(client, id, token, &game.title, console).await {
-                    Ok(rows) => igdb_id = best_match(&game.title, &rows).map(|id| id.to_string()),
-                    Err(error) => errors.push(format!("IGDB: {error:#}")),
+                for title in search_titles(&game.title) {
+                    match search_igdb(client, id, token, &title, console).await {
+                        Ok(rows) => {
+                            igdb_id = best_match(&game.title, &rows).map(|id| id.to_string())
+                        }
+                        Err(error) => {
+                            errors.push(format!("IGDB: {error:#}"));
+                            break;
+                        }
+                    }
+                    if igdb_id.is_some() {
+                        break;
+                    }
                 }
             }
             if let Some(game_id) = &igdb_id {
@@ -480,9 +523,17 @@ pub(super) async fn process(
     }
     if let Some(key) = &inputs.sgdb_key {
         if sgdb_id.is_none() && steam.is_none() {
-            match search_sgdb(client, key, &game.title, console).await {
-                Ok(rows) => sgdb_id = best_match(&game.title, &rows).map(|id| id.to_string()),
-                Err(e) => errors.push(format!("SteamGridDB: {e:#}")),
+            for title in search_titles(&game.title) {
+                match search_sgdb(client, key, &title, console).await {
+                    Ok(rows) => sgdb_id = best_match(&game.title, &rows).map(|id| id.to_string()),
+                    Err(error) => {
+                        errors.push(format!("SteamGridDB: {error:#}"));
+                        break;
+                    }
+                }
+                if sgdb_id.is_some() {
+                    break;
+                }
             }
         }
         if let Some(id) = sgdb_id.as_deref().or(steam) {
@@ -535,9 +586,17 @@ pub(super) async fn process(
         && let (Some(id), Some(token)) = (&inputs.igdb_client, &inputs.igdb_token)
     {
         if igdb_id.is_none() {
-            match search_igdb(client, id, token, &game.title, console).await {
-                Ok(rows) => igdb_id = best_match(&game.title, &rows).map(|id| id.to_string()),
-                Err(e) => errors.push(format!("IGDB: {e:#}")),
+            for title in search_titles(&game.title) {
+                match search_igdb(client, id, token, &title, console).await {
+                    Ok(rows) => igdb_id = best_match(&game.title, &rows).map(|id| id.to_string()),
+                    Err(error) => {
+                        errors.push(format!("IGDB: {error:#}"));
+                        break;
+                    }
+                }
+                if igdb_id.is_some() {
+                    break;
+                }
             }
         }
         if let Some(game_id) = igdb_id {
@@ -628,6 +687,34 @@ mod tests {
             best_match("DOOM Eternal - Deluxe Edition", &only("DOOM Eternal")),
             Some(1)
         );
+        let oblivion = "The Elder Scrolls IV: Oblivion";
+        for edition in ["GOTY Deluxe", "- Game of the Year Edition", "GOTY Edition"] {
+            let title = format!("{oblivion} {edition}");
+            assert_eq!(strip_edition(&title), oblivion);
+            assert_eq!(best_match(&title, &only(oblivion)), Some(1), "{title}");
+        }
+        let both = [
+            ProviderMatch {
+                id: 1,
+                title: oblivion.into(),
+            },
+            ProviderMatch {
+                id: 2,
+                title: format!("{oblivion} - Game of the Year Edition"),
+            },
+        ];
+        assert_eq!(
+            best_match(&format!("{oblivion} GOTY Deluxe"), &both),
+            Some(1)
+        );
+        assert_eq!(
+            best_match(&format!("{oblivion}: Game of the Year Edition"), &both),
+            Some(2)
+        );
+        assert_eq!(best_match(oblivion, &both), Some(1));
+        assert_eq!(strip_edition("Deluxe"), "Deluxe");
+        assert_eq!(strip_edition("Megagoty"), "Megagoty");
+        assert_eq!(search_titles("Portal 2"), ["Portal 2"]);
         assert_eq!(
             best_match("Grand Theft Auto IV", &only("Grand Theft Auto 4")),
             Some(1)

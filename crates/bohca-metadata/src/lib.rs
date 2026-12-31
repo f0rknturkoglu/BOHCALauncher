@@ -19,11 +19,13 @@ pub mod emulators;
 pub mod fetch;
 pub mod friends;
 pub mod hltb;
+mod igdb;
 pub mod news;
 pub mod save_locations;
 pub mod shops;
 mod storefront;
 pub mod thunderstore;
+pub mod trailer;
 pub mod updates;
 
 #[derive(Clone, Debug)]
@@ -80,6 +82,7 @@ pub struct Providers {
     client: Client,
     gate: Arc<Mutex<tokio::time::Instant>>,
     hltb_auth: Arc<Mutex<Option<hltb::SearchAuth>>>,
+    igdb_pass: igdb::Pass,
     console_lists: consoles::Lists,
 }
 impl Providers {
@@ -94,6 +97,7 @@ impl Providers {
                 .build()?,
             gate: Arc::new(Mutex::new(tokio::time::Instant::now())),
             hltb_auth: Arc::new(Mutex::new(None)),
+            igdb_pass: Default::default(),
             console_lists: Default::default(),
         })
     }
@@ -346,25 +350,6 @@ impl Providers {
             artwork: None,
             fields,
         })
-    }
-    async fn igdb_request<T: DeserializeOwned>(
-        &self,
-        id: &str,
-        token: &str,
-        body: String,
-    ) -> Result<T> {
-        self.throttle().await;
-        self.receive_json(
-            self.client
-                .post("https://api.igdb.com/v4/games")
-                .header("Client-ID", id)
-                .bearer_auth(token)
-                .body(body)
-                .send()
-                .await
-                .map_err(safe_http)?,
-        )
-        .await
     }
     pub async fn download_artwork(
         &self,

@@ -22,9 +22,11 @@ the measure.
 - **Nobody can download it yet.** There is no release and no version tag; the version number has not
   been raised since 0.6.3, although much has been added.
 - Work happens on the branch `feat/gpui-sahne`. `main` follows it once GitHub's checks pass.
-- The last full run on 2026-12-31: 524 tests passed, 11 left out because they ask real services,
+- The last full run on 2026-12-31: 542 tests passed, 14 left out because they ask real services,
   clippy without a warning.
-- **Last thing done:** expanded mod support to all 6 Thunderstore loaders plus local `.zip` installs
+- **Last thing done, on 2026-12-31:** a look through everything that was taken over from the time
+  before GPUI. What it found and repaired is under [The look through the old code](#the-look-through-the-old-code).
+- **Before that:** expanded mod support to all 6 Thunderstore loaders plus local `.zip` installs
   (10.1), added user-defined custom fields (10.2), and expanded the interface to 20 languages (10.3).
   Then two repairs: loaders without a switch no longer stay beside the game when it runs without
   mods, and registry saves can no longer reach into `Windows NT` or a key above a protected one.
@@ -36,8 +38,8 @@ the screen.
 
 ### Phase 8: Let people have it (postponed)
 
-The owner postponed this phase on 2026-12-29 to close the gaps in the comparison first. Those of
-Phase 9 and steps 10.1 to 10.3 are closed now, so it waits only for the owner's word to go on.
+The owner postponed this phase on 2026-12-29 to close the gaps in the comparison first, and again on
+2026-12-31. It waits only for the owner's word to go on. Do not propose it as the next step.
 
 The largest gap. All nine launchers in the comparison can be downloaded.
 
@@ -69,9 +71,10 @@ Independent items; order by what users ask for.
 
 | Step | Size | Notes |
 | --- | :-: | --- |
-| Plurals of Polish, Czech, Ukrainian and others | S | There are only two forms, for one and for the rest, so "2 gier" is wrong. Russian mostly avoids it by wording. As far as is known, no native speaker has read the 18 new languages |
+| Wording of the 18 new languages | S | As far as is known, no native speaker has read them |
 | More mods | L | Thunderstore now covers 6 loaders and local `.zip` installs (10.1). Additional external sources such as Nexus Mods remain a separate decision of the owner |
 | Owned games of EA, Ubisoft and Battle.net | L | Only installed ones are listed today. BOHCA already has sign-ins of its own for EA and Ubisoft achievements to begin with. Look at the terms first |
+| Playnite's own library | M | Playnite keeps its games in LiteDB files; only JSON exports are read today, which few people have. Needs a reader for LiteDB in Rust, or a small export add-on for Playnite |
 | Epic, look again | S | When the preview of Epic's new launcher ends. It began on 2026-10-14 and still runs |
 | Replay and clips | L | Kuro shows the demand. A project of its own |
 | Community themes and metadata sources | L | After the first release; needs a stable format |
@@ -97,7 +100,9 @@ Built and tested with stand-ins, made-up games or made-up answers, but not with 
 | Library sync | Live sign-in at Amazon and itch.io; GOG through Google. Xbox was partly confirmed by the owner. Epic (329 entries) and GOG (190) were confirmed |
 | Couch mode | Any real controller, Xbox and PlayStation |
 | In-game panel | Real borderless and exclusive full-screen games, and beside anti-cheat software |
-| Couch trailers and music | Real storefront trailers and looping local audio files in couch mode |
+| Starting EA, Rockstar and Battle.net games | One real game each. The ways to start them were rewritten on 2026-12-31 from what other programs do; none of the three is on this PC |
+| IGDB with a client secret | A real application at Twitch. The answers to wrong values were checked |
+| Couch trailers and music | Looping local audio files in couch mode. Trailers of today were seen on the game page only |
 | Emulators | A played game in any of the five |
 | Mods | A real game, for each of the six loaders |
 | Save backups by themselves | A real game, one with files and one with saves in the registry |
@@ -344,21 +349,22 @@ Learned from the stores' files and pages, mostly undocumented, and therefore the
 
 | Source | Installed games from | Owned games from | Started with |
 | --- | --- | --- | --- |
-| Steam | Registry, `libraryfolders.vdf`, app manifests | Web API with the person's key and SteamID | `steam://` link |
+| Steam | Registry, `libraryfolders.vdf`, app manifests; not the redistributables and dedicated servers | Web API with the person's key and SteamID | `steam://` link |
 | Epic | `%LOCALAPPDATA%\com.epicgames.eglv2\installations.jsonl` (new launcher) and `%PROGRAMDATA%\Epic\EpicGamesLauncher\Data\Manifests` (old) | OAuth and Epic's library service, all pages, account checked before and after | `com.epicgames.launcher://apps/…` |
-| GOG | Registry, 32 and 64 bit | The website's product list in BOHCA's own session, visible and hidden apart | The game's program |
+| GOG | Registry, 32 and 64 bit; entries with `dependsOn` are add-ons | The website's product list in BOHCA's own session, visible and hidden apart | The game's program with `launchParam` in `workingDir` |
 | Xbox | Windows packages that the person picks | Microsoft Store collections; PC Game Pass and Ultimate apart, good for 24 hours | Windows app activation |
 | Amazon | `GameInstallInfo.sqlite` of the launcher | Entitlements, all pages; only `state = "LIVE"` counts | `amazon-games://play/<id>` |
 | Ubisoft | Registry `Ubisoft\Launcher\Installs\<id>`, names from the launcher's `configurations` file | — | `uplay://launch/<id>/0` |
-| Battle.net | `product.db`, which is Protobuf and not SQLite, and the uninstall list | — | `battlenet://<code>` |
-| EA | Registry `EA Games`, then the uninstall list with EA as publisher | — | `origin2://` link |
-| Rockstar | Registry `Rockstar Games\<title>` | — | `rockstar://launch/…` |
+| Battle.net | `product.db`, which is Protobuf and not SQLite, and the uninstall list | — | `battlenet://<code>` for the page, then `Battle.net.exe --exec="launch <code>"` |
+| EA | Registry `EA Games`, then the uninstall list with EA as publisher | — | `origin2://` link with the content id from `__Installer\installerdata.xml` |
+| Rockstar | Registry `Rockstar Games\<title>` | — | `Launcher.exe -launchTitleInFolder <folder>`; there are no links |
 | itch.io | `butler.db` of the itch app, `.itch.toml` | Official API with a key or PKCE, until an empty page | The game's program |
-| Playnite | JSON export or library folder | — | The imported program |
+| Playnite | JSON exports, one file or a folder of them | — | The imported program |
 
 - Databases of launchers are copied and read as a copy. Nothing is ever written there, and their files
   with sign-ins (`auth\`, `device.json`, `secure.sqlite`, GOG Galaxy's registry key) are not opened.
 - A scan that could not read something is partial and removes nothing.
+- A launcher that is not there is no error, unless games of it are known as installed (`StoreAbsent`).
 - An answer that is empty, cut off, contradictory or from another account is refused as a whole.
 - Epic's own notes: the new list has no names, so they come from its `catalog-cache.json`. The new
   launcher's record wins over the old one.
@@ -517,8 +523,27 @@ compared. Services that collect prices are not used, because they need a key.
 Measured on the owner's laptop: Windows 11, i7-7700HQ, 32 GB, GTX 1050 Ti and HD 630.
 
 **Budget:** idle CPU at most 0.1 % of a core, a window within 500 ms, at most 200 MiB while browsing
-1,000 games, pictures released in the tray. **Not measured again since step 1.9**, and much has been
-added; do it before the first release:
+1,000 games, pictures released in the tray. Measured again on 2026-12-31, and kept:
+
+| Games | Idle CPU of one core | Window | Library on screen | Memory, idle / peak |
+| ---: | ---: | ---: | ---: | ---: |
+| 0 | 0.05 % | 0.2–0.3 s | 1.0 s | 69 / 71 MiB |
+| 2,000 | 0.06 % | 0.2–0.3 s | 1.0 s | 96 / 107 MiB |
+| 10,000 | 0.07 % | 0.2–0.3 s | 1.0 s | 138 / 153 MiB |
+
+One run each. Scrolling 1,000 covers took 163 MiB at most, at 68 frames per second. In the database,
+reading 10,000 games takes 116 ms, a search 2.7 ms and one with a typing error 30 ms.
+
+While covers and texts are being downloaded, BOHCA takes about 5 % of one core with 2,000 games and
+15 % with 10,000. It was 14 % and 31 %: after every single download it read the whole library again,
+and asked the drives again whether each game is still there. Now one download reads one game
+(`Database::game`), the window is told about several downloads at once, more rarely the longer that
+takes (`TOGETHER` and `REST` in `worker.rs`), and what the drives said counts for ten minutes there
+(`KNOWN`). Everything the person does, and every scan, still asks the drives. The peak is 138 MiB
+with 2,000 games and 219 MiB with 10,000.
+
+How to measure, with nothing compiling. The made-up libraries are offline, otherwise BOHCA looks for
+their covers and is not idle:
 
 ```powershell
 cargo run --release --locked -p bohca-database --example benchmark -- --export-dir target\bench-fixtures
@@ -698,6 +723,31 @@ mod sources.
 - **Torrent and debrid downloads.** Too close to piracy.
 - **System "boost" tweaks and patching of programs.** Small, hard-to-prove gains with real risk.
 - **Own server, cloud account, telemetry, ads.**
+
+## The look through the old code
+
+On 2026-12-31 everything from before GPUI was read again: connectors, metadata, health, keys, welcome.
+Repaired, each with a test unless it says otherwise:
+
+| Part | What was wrong |
+| --- | --- |
+| Languages | Polish, Czech, Ukrainian and Romanian had one plural too few: "2 gier" |
+| All stores | One field that the library did not know, or a product that its store sorted anew, made a whole scan or restore fail |
+| Steam | Games moved between libraries came twice; redistributables and dedicated servers were listed |
+| Epic | Unreal Engine and its parts came as games |
+| GOG | Add-ons came as games; games in DOSBox started without their settings |
+| EA, Rockstar, Battle.net | The links did not start a game. Not tried with real games |
+| Amazon, Steam, Epic | A launcher that is not installed was shown as an error for ever |
+| Playnite | "Twitch" and "Switch" became itch.io, "Dreamcast" became EA; `{InstallDir}` and quotation marks in arguments were not understood; exports above 8 MiB were refused |
+| IGDB | Wanted a token that Twitch only gives to programs. Now the client secret |
+| Steam trailers | Steam stopped giving files and only streams. None played. `trailer.rs` puts the pieces together |
+| Steam covers | Games of 2026 have them only at addresses that Steam has to be asked for |
+| Matching names | "GOTY Deluxe" found nothing; the game and its other edition cancelled each other out |
+| Downloads | Every finished picture read the whole library again |
+
+Read without a finding: storage page, connection health, credentials, HowLongToBeat, RetroAchievements,
+downloads of GOG and itch.io. Not read again: achievements of Epic, GOG, EA, Ubisoft, Xbox and Steam,
+the lists for consoles, `fetch.rs`.
 
 ## Older documents
 

@@ -45,7 +45,12 @@ fn safe_target(value: Option<&LaunchTarget>) -> Option<String> {
 }
 
 impl Database {
-    pub fn installation_findings(&self, sources: &[SourceState]) -> Result<Vec<Finding>> {
+    /// `exists` tells whether a folder is there.
+    pub fn installation_findings(
+        &self,
+        sources: &[SourceState],
+        exists: impl Fn(&Path) -> bool,
+    ) -> Result<Vec<Finding>> {
         let outages: HashSet<_> = sources
             .iter()
             .filter(|s| {
@@ -57,7 +62,7 @@ impl Database {
         let mut q=self.conn.prepare("SELECT c.source,i.path FROM installations i JOIN catalog_entries c ON c.id=i.catalog_id WHERE i.present=1 LIMIT 100000")?;
         for row in q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
             let (source, path) = row?;
-            if !outages.contains(source.as_str()) && !Path::new(&path).exists() {
+            if !outages.contains(source.as_str()) && !exists(Path::new(&path)) {
                 let value = missing.entry(source).or_default();
                 value.0 += 1;
                 if value.1.len() < 3 {
@@ -83,6 +88,10 @@ impl Database {
             .collect();
         findings.sort_by(|a, b| a.id.cmp(&b.id));
         Ok(findings)
+    }
+    /// Whether games of a store are installed as far as the library knows.
+    pub fn has_installed(&self, source: Source) -> Result<bool> {
+        Ok(self.conn.query_row("SELECT EXISTS(SELECT 1 FROM installations i JOIN catalog_entries c ON c.id=i.catalog_id WHERE c.source=?1 AND i.present=1)",[source.key()],|r|r.get(0))?)
     }
     pub fn begin_sync(&self, source: Source, scope: SnapshotScope) -> Result<i64> {
         let tx = self.conn.unchecked_transaction()?;
@@ -397,6 +406,13 @@ impl Database {
         }
         let matches:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM sync_runs WHERE id=?1 AND source=?2 AND scope=?3 AND state='running')",params![run,snapshot.source.key(),format!("{:?}",snapshot.scope)],|r|r.get(0))?;
         ensure!(matches, t!("database.snapshot_does_not_match_an_active"));
+        if snapshot.source == Source::Steam && snapshot.scope == SnapshotScope::Local {
+            // Earlier versions took these for games. As long as they still count as installed,
+            // no scan has run since; the person can show them again later.
+            for id in STEAM_NO_GAMES {
+                tx.execute("INSERT INTO user_overrides(game_id,field,value,locked) SELECT DISTINCT c.game_id,'hidden','true',1 FROM catalog_entries c JOIN installations i ON i.catalog_id=c.id AND i.present=1 WHERE c.source='steam' AND c.source_id=?1 ON CONFLICT(game_id,field) DO NOTHING",[id.to_string()])?;
+            }
+        }
         let mut summaries: HashMap<String, (&str, bool)> = HashMap::new();
         let mut seen = HashSet::new();
         for record in &snapshot.games {
@@ -426,19 +442,8 @@ impl Database {
             if !identities.is_empty() {
                 for (key, value) in identities {
                     ensure!(
-                        matches!(
-                            key.as_str(),
-                            "namespace"
-                                | "catalog_id"
-                                | "product_id"
-                                | "content_type"
-                                | "subscription_valid_until"
-                                | "subscription_account"
-                                | "itch_claim_type"
-                                | "battlenet_region"
-                                | "battlenet_branch"
-                                | "platform"
-                        ) && !value.is_empty()
+                        IDENTITY_FIELDS.contains(&key.as_str())
+                            && !value.is_empty()
                             && value.len() <= 256
                             && !value.chars().any(char::is_control),
                         t!("database.invalid_catalog_identity")
@@ -458,11 +463,12 @@ impl Database {
                             || old.is_some(),
                         t!("database.existing_epic_copy_has_no_confirmed")
                     );
-                    // Content classification is provider metadata. Native Epic
-                    // may correct a legacy helper fallback after matching the
-                    // immutable namespace/catalog ID in this same transaction.
+                    // Stores sort their products anew at times. That must not stop a sync,
+                    // now and each time after it; the numbers of a product never change.
                     let classification = (key == "content_type"
-                        && connected.is_some_and(|c| c.mode == ConnectionMode::EpicNative))
+                        && (connected.is_some() || snapshot.scope == SnapshotScope::Local))
+                        // BOHCA's own table gives Battle.net games their codes.
+                        || (key == "product_id" && snapshot.source == Source::BattleNet)
                         || (matches!(
                             key.as_str(),
                             "subscription_valid_until" | "subscription_account"

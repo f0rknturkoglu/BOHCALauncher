@@ -49,38 +49,54 @@ pub(super) const SYNC_TAB: usize = 7;
 /// The order in which they are shown.
 const SHOWN_TABS: [usize; 8] = [0, 1, 2, EMULATORS_TAB, 3, SYNC_TAB, 4, SETUP_TAB];
 
-/// Its name, the text that names it, and where to get it.
-pub(super) const CREDENTIAL_SLOTS: [(&str, &str, &str); 6] = [
-    (
-        "steamgriddb",
-        "settings.steamgriddb_api_key",
-        "https://www.steamgriddb.com/profile/preferences/api",
-    ),
-    (
-        "igdb_client_id",
-        "settings.igdb_twitch_client_id",
-        "https://dev.twitch.tv/console/apps",
-    ),
-    (
-        "igdb_token",
-        "settings.igdb_twitch_access_token",
-        "https://dev.twitch.tv/docs/authentication/getting-tokens-oauth/#client-credentials-grant-flow",
-    ),
-    (
-        "steam_key",
-        "settings.steam_web_api_key",
-        "https://steamcommunity.com/dev/apikey",
-    ),
-    (
-        "itch_key",
-        "settings.itch_io_personal_api_key",
-        "https://itch.io/user/settings/api-keys",
-    ),
-    (
-        "retro_key",
-        "settings.retro_achievements_key",
-        "https://retroachievements.org/controlpanel.php",
-    ),
+pub(super) struct CredentialSlot {
+    pub id: &'static str,
+    /// The name of its text.
+    pub label: &'static str,
+    /// The page of the service that gives it.
+    pub url: &'static str,
+    /// The name of the text that tells how to get it there.
+    pub how: &'static str,
+}
+
+pub(super) const CREDENTIAL_SLOTS: [CredentialSlot; 6] = [
+    CredentialSlot {
+        id: "steamgriddb",
+        label: "settings.steamgriddb_api_key",
+        url: "https://www.steamgriddb.com/profile/preferences/api",
+        how: "how_to.steamgriddb",
+    },
+    CredentialSlot {
+        id: "igdb_client_id",
+        label: "settings.igdb_twitch_client_id",
+        url: "https://dev.twitch.tv/console/apps",
+        how: "how_to.igdb_client_id",
+    },
+    // Before, this had to be a pass from Twitch, which it still may be.
+    CredentialSlot {
+        id: "igdb_token",
+        label: "settings.igdb_twitch_client_secret",
+        url: "https://dev.twitch.tv/console/apps",
+        how: "how_to.igdb_client_secret",
+    },
+    CredentialSlot {
+        id: "steam_key",
+        label: "settings.steam_web_api_key",
+        url: "https://steamcommunity.com/dev/apikey",
+        how: "how_to.steam",
+    },
+    CredentialSlot {
+        id: "itch_key",
+        label: "settings.itch_io_personal_api_key",
+        url: "https://itch.io/user/settings/api-keys",
+        how: "how_to.itch",
+    },
+    CredentialSlot {
+        id: "retro_key",
+        label: "settings.retro_achievements_key",
+        url: "https://retroachievements.org/settings",
+        how: "how_to.retro_achievements",
+    },
 ];
 
 const MARKET_PRESETS: [&str; 10] = ["US", "GB", "DE", "FR", "TR", "CA", "AU", "JP", "BR", "PL"];
@@ -1390,11 +1406,16 @@ impl BohcaApp {
 
     fn render_settings_keys(&self, theme: &ThemeTokens, cx: &mut Context<Self>) -> gpui::Div {
         let mut status_list = div().flex().flex_col().gap(SPACE_2);
-        for (slot, label, url) in CREDENTIAL_SLOTS {
+        for slot in CREDENTIAL_SLOTS {
+            let CredentialSlot {
+                id: slot,
+                label,
+                url,
+                ..
+            } = slot;
             let label = text(label);
             let saved = self.credentials.get(slot).copied().unwrap_or(false);
             let active_slot = self.secret_slot == slot;
-            let url_open = url.to_string();
 
             status_list = status_list.child(
                 div()
@@ -1464,8 +1485,11 @@ impl BohcaApp {
                                     false,
                                 )
                                 .on_click(cx.listener(
-                                    move |_this, _, _, cx| {
-                                        cx.open_url(&url_open);
+                                    move |this, _, _, cx| {
+                                        // The steps on that page are told below.
+                                        this.secret_slot = slot.into();
+                                        cx.open_url(url);
+                                        cx.notify();
                                     },
                                 )),
                             )
@@ -1508,11 +1532,12 @@ impl BohcaApp {
             );
         }
 
-        let selected_label = CREDENTIAL_SLOTS
-            .iter()
-            .find(|(s, _, _)| *s == self.secret_slot)
-            .map(|(_, l, _)| text(l))
-            .unwrap_or(t!("settings.credential"));
+        let selected = (CREDENTIAL_SLOTS.iter()).find(|slot| slot.id == self.secret_slot);
+        let selected_label = selected.map_or(t!("settings.credential"), |slot| text(slot.label));
+        let how = selected.map_or(t!("settings.click_a_credential_row_above_to"), |slot| {
+            text(slot.how)
+        });
+        let needs_steam_id = self.secret_slot == "steam_key";
 
         div()
             .flex()
@@ -1531,15 +1556,24 @@ impl BohcaApp {
                 section_group(
                     theme,
                     t!("settings.update_label", label = selected_label),
-                    t!("settings.click_a_credential_row_above_to"),
+                    how,
                 )
                 .child(
                     div()
                         .flex()
                         .flex_row()
+                        .flex_wrap()
                         .items_center()
                         .gap(SPACE_2)
-                        .child(div().flex_1().child(self.secret_value_input.clone()))
+                        .when(needs_steam_id, |d| {
+                            d.child(div().w(px(230.0)).child(self.steam_id_input.clone()))
+                        })
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(220.0))
+                                .child(self.secret_value_input.clone()),
+                        )
                         .child(
                             btn_primary(
                                 "key-save-btn",
@@ -1551,6 +1585,15 @@ impl BohcaApp {
                                 |this, _, window, cx| {
                                     let val =
                                         this.secret_value_input.read(cx).text().trim().to_string();
+                                    let steam_id =
+                                        this.steam_id_input.read(cx).text().trim().to_owned();
+                                    if this.secret_slot == "steam_key"
+                                        && steam_id != this.settings.steam_id
+                                    {
+                                        this.settings.steam_id = steam_id;
+                                        this.send(Command::Settings(this.settings.clone()));
+                                        cx.notify();
+                                    }
                                     if !val.is_empty() {
                                         this.send(Command::Secret {
                                             slot: this.secret_slot.clone(),

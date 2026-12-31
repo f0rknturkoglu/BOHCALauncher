@@ -144,7 +144,7 @@ fn failed_empty_conflicting_and_switched_accounts_apply_nothing() -> Result<()> 
     let mut conflict = good.clone();
     conflict.inventory.snapshot.games[0]
         .identities
-        .insert("content_type".into(), "dlc".into());
+        .insert("product_id".into(), "102".into());
     conflict.inventory.identities.insert(
         "101".into(),
         conflict.inventory.snapshot.games[0].identities.clone(),
@@ -152,6 +152,21 @@ fn failed_empty_conflicting_and_switched_accounts_apply_nothing() -> Result<()> 
     assert!(apply(&mut db, &conflict).is_err());
     assert_eq!(db.library()?.len(), 1);
     assert_eq!(db.library()?[0].id, old);
+    // Shops sort their products anew. If that was an error, each later sync would fail too.
+    let mut sorted = good.clone();
+    sorted.inventory.snapshot.games[0]
+        .identities
+        .insert("content_type".into(), "demo".into());
+    sorted.inventory.identities.insert(
+        "101".into(),
+        sorted.inventory.snapshot.games[0].identities.clone(),
+    );
+    apply(&mut db, &sorted)?;
+    assert_eq!(db.library()?[0].id, old);
+    assert_eq!(
+        db.library()?[0].records[0].identities["content_type"],
+        "demo"
+    );
     db.account_failure(
         Source::Gog,
         AccountState::Expired,

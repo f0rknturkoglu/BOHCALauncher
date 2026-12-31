@@ -438,7 +438,7 @@ impl Connector for BattleNet {
                                         .unwrap_or_else(|| source_id.clone());
 
                                     let launch = Some(LaunchTarget::BattleNet {
-                                        product: uri_product.clone(),
+                                        product: launch_product(&source_id, &uri_product),
                                     });
                                     if let Some(target) = &launch
                                         && let Err(e) = target.validate()
@@ -558,7 +558,7 @@ impl Connector for BattleNet {
             }
             let launch = known
                 .map(|k| LaunchTarget::BattleNet {
-                    product: k.uri_code.to_owned(),
+                    product: launch_product(&source_id, k.uri_code),
                 })
                 .or_else(|| {
                     executable.as_ref().map(|exe| LaunchTarget::Executable {
@@ -600,6 +600,15 @@ impl Connector for BattleNet {
 
         snapshot.games.sort_by(|a, b| a.source_id.cmp(&b.source_id));
         Ok(snapshot)
+    }
+}
+
+/// Classic and test versions share the code of their game, so they are told apart by their name.
+fn launch_product(source_id: &str, code: &str) -> String {
+    if battlenet_is_branch(source_id) {
+        source_id.to_ascii_lowercase()
+    } else {
+        code.to_owned()
     }
 }
 
@@ -968,7 +977,7 @@ mod tests {
         assert_eq!(
             wow.launch,
             Some(LaunchTarget::BattleNet {
-                product: "WoW".into()
+                product: "wow_classic".into()
             })
         );
         Ok(())

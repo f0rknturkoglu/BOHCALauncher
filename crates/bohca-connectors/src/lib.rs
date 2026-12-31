@@ -32,7 +32,7 @@ pub use itch::Itch;
 pub use rockstar::Rockstar;
 use serde::Deserialize;
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     io::Read,
     path::{Component, Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
@@ -165,6 +165,17 @@ fn child_path(root: &Path, relative: &str) -> Result<PathBuf> {
     Ok(root.join(path))
 }
 
+/// The launcher is not on this PC, or its data lies elsewhere. No problem unless the library
+/// has games of it that are installed.
+#[derive(Debug)]
+pub struct StoreAbsent(pub String);
+impl std::fmt::Display for StoreAbsent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for StoreAbsent {}
+
 pub struct Steam {
     pub roots: Vec<PathBuf>,
 }
@@ -182,7 +193,7 @@ impl Connector for Steam {
         }
         ensure!(
             !roots.is_empty(),
-            t!("connectors.steam_installation_not_detected_choose")
+            StoreAbsent(t!("connectors.steam_installation_not_detected_choose").into())
         );
         let mut snapshot = Snapshot {
             source: Source::Steam,
@@ -191,7 +202,15 @@ impl Connector for Steam {
             complete: true,
             warnings: vec![],
         };
-        let mut libraries = HashSet::new();
+        // Steam writes its own folder in more than one way.
+        let mut libraries: Vec<PathBuf> = Vec::new();
+        let mut known = HashSet::new();
+        let mut add = |path: PathBuf| {
+            let same = path.to_string_lossy().replace('/', "\\").to_lowercase();
+            if known.insert(same.trim_end_matches('\\').to_owned()) {
+                libraries.push(path);
+            }
+        };
         for root in roots {
             check_cancel(cancel)?;
             if !root.join("steamapps").is_dir() {
@@ -202,7 +221,7 @@ impl Connector for Steam {
                 ));
                 continue;
             }
-            libraries.insert(root.clone());
+            add(root.clone());
             let folders = root.join("steamapps/libraryfolders.vdf");
             if folders.exists() {
                 match read_bounded(&folders).and_then(|s| vdf::parse(&s)) {
@@ -214,7 +233,7 @@ impl Connector for Steam {
                                         .text()
                                         .or_else(|| value.get("path").and_then(vdf::Value::text));
                                     if let Some(path) = path {
-                                        libraries.insert(PathBuf::from(path));
+                                        add(PathBuf::from(path));
                                     }
                                 }
                             }
@@ -227,7 +246,7 @@ impl Connector for Steam {
                 }
             }
         }
-        let mut seen = HashSet::new();
+        let mut seen = HashMap::new();
         for library in libraries {
             check_cancel(cancel)?;
             let steamapps = library.join("steamapps");
@@ -256,9 +275,18 @@ impl Connector for Steam {
                     continue;
                 }
                 match steam_manifest(&path, &steamapps) {
+                    Ok(game) if is_no_steam_game(&game) => {}
                     Ok(game) => {
-                        if seen.insert(game.source_id.clone()) {
-                            snapshot.games.push(game);
+                        // A library can keep the file of a game that has moved to another one.
+                        match seen.get(&game.source_id).copied() {
+                            None => {
+                                seen.insert(game.source_id.clone(), snapshot.games.len());
+                                snapshot.games.push(game);
+                            }
+                            Some(index) if snapshot.games[index].install_path.is_none() => {
+                                snapshot.games[index] = game;
+                            }
+                            Some(_) => {}
                         }
                     }
                     Err(e) => {
@@ -270,6 +298,10 @@ impl Connector for Steam {
         }
         Ok(snapshot)
     }
+}
+fn is_no_steam_game(game: &DiscoveredGame) -> bool {
+    (game.source_id.parse()).is_ok_and(|id: u32| STEAM_NO_GAMES.contains(&id))
+        || game.title.ends_with(" Dedicated Server")
 }
 fn steam_manifest(path: &Path, steamapps: &Path) -> Result<DiscoveredGame> {
     let vdf = vdf::parse(&read_bounded(path)?)?;
@@ -403,6 +435,16 @@ struct EpicManifest {
     catalog_item_id: String,
     #[serde(default)]
     installation_guid: String,
+    #[serde(default)]
+    app_categories: Vec<String>,
+}
+impl EpicManifest {
+    /// Unreal Engine and what belongs to it. Without categories it is taken for a game.
+    fn is_no_game(&self) -> bool {
+        !self.app_categories.is_empty()
+            && !(self.app_categories.iter())
+                .any(|path| path == "games" || path.starts_with("games/"))
+    }
 }
 impl Connector for Epic {
     fn source(&self) -> Source {
@@ -415,10 +457,10 @@ impl Connector for Epic {
         let launcher = self.launcher.as_deref().filter(|data| data.is_dir());
         ensure!(
             launcher.is_some() || self.manifests.is_dir(),
-            t!(
+            StoreAbsent(t!(
                 "connectors.epic_manifests_not_found_at",
                 manifests = self.manifests.display()
-            )
+            ))
         );
         let mut snapshot = Snapshot {
             source: Source::Epic,
@@ -448,6 +490,7 @@ impl Connector for Epic {
                 let manifest: EpicManifest = serde_json::from_str(&read_bounded(&path)?)?;
                 if !manifest.main_game_app_name.is_empty()
                     && manifest.main_game_app_name != manifest.app_name
+                    || manifest.is_no_game()
                 {
                     return Ok(None);
                 }
@@ -539,8 +582,8 @@ impl Connector for Gog {
                 .as_ref()
                 .map(|path| LaunchTarget::Executable {
                     path: path.clone(),
-                    args: vec![],
-                    working_dir: Some(game.path.clone()),
+                    args: game.arguments.clone(),
+                    working_dir: (game.working_dir.clone()).or_else(|| Some(game.path.clone())),
                 });
             if let Some(target) = &launch
                 && let Err(e) = target.validate()

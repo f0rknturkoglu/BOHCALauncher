@@ -153,7 +153,7 @@ any of them, go back or jump to another one:
 4. **Accounts:** sign in to Steam, Epic, GOG, Xbox and Amazon on their own pages, and choose
    your Microsoft Store region.
 5. **Keys:** SteamGridDB, IGDB, Steam, itch.io and RetroAchievements, each with a link to where
-   you get it. All are optional.
+   you get it and what to do there. All are optional.
 6. **Preferences:** what BOHCA may do by itself.
 7. **Ready:** what you have now, and where to go on.
 
@@ -271,7 +271,8 @@ and your rating: click the stars to rate a game and the same star again to clear
 Uninstalled games never show a fake Play button; they offer to install or open the
 store instead. The tabs below are:
 
-- **Overview:** trailers and screenshots, the description, installation details and facts.
+- **Overview:** trailers and screenshots, the description, installation details and facts. Trailers
+  play in the page after their first seconds have arrived; **Theater** opens a larger window.
 - **News:** what the makers of the game wrote lately. See [News of your games](#news-of-your-games).
 - **Achievements:** shown when BOHCA found any. See [Achievements](#achievements).
 - **Gallery:** your screenshots and clips of the game, when there are any.
@@ -319,8 +320,8 @@ shows progress and lets you pause, resume, retry or cancel; **Cancel all** also 
 come next. Offline mode stops all of it.
 
 - **SteamGridDB** (your key): covers, backgrounds, logos and icons.
-- **IGDB** (your Twitch client ID and access token): descriptions, genres, makers, dates, ratings and
-  covers. The token expires after a while and has to be replaced by hand.
+- **IGDB** (client ID and client secret of an application you make at Twitch): descriptions, genres,
+  makers, dates, ratings and covers. BOHCA fetches the passes it needs from Twitch by itself.
 - Without keys, the public pages of Steam and GOG fill what they can.
 
 BOHCA takes the best title that is similar enough. If it is the wrong one, open **Edit game** and
@@ -782,14 +783,14 @@ Turning BOHCA off in Task Manager's startup list works too.
 ### Migrate from Playnite
 
 In **Settings → Library & storage → Migrate from Playnite**, choose a Playnite
-JSON export file or your Playnite library folder. BOHCA reads it read-only and
+JSON export file (up to 128 MiB) or a folder with such files. BOHCA reads it read-only and
 shows a preview of new, linked and already-imported records before writing
 anything. On **Apply import**, BOHCA creates a recovery backup and applies the
 records in one transaction. Existing canonical games, favourites, locks, artwork
 and play history are preserved, and re-importing the same export does not create
 duplicates. Playnite credentials, cookies and authentication data are never
-imported. If your Playnite build stores games in an internal database, export the
-library to JSON first.
+imported. Playnite itself keeps its games in a database that BOHCA cannot read, so
+export the library to JSON first.
 
 ### Frame rate and cache
 

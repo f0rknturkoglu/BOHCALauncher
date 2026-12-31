@@ -3,8 +3,8 @@
 //! Honest capability boundary:
 //! - Discovers locally installed games from Windows registry:
 //!   `HKLM\SOFTWARE\Rockstar Games` and `SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall` entries.
-//! - Launch target is `LaunchTarget::Rockstar { title_id }` launching via `rockstar://launch/...`
-//!   or direct executable launch.
+//! - Launch target is `LaunchTarget::Rockstar { title_id }` started with Rockstar's launcher,
+//!   which is told the folder of the game.
 //! - Live Rockstar account ownership is not claimed; discovery is local installation only.
 use super::*;
 use bohca_core::t;
@@ -78,7 +78,7 @@ impl Connector for Rockstar {
             }
 
             let mut identities = BTreeMap::new();
-            identities.insert("title_id".into(), id.clone());
+            identities.insert("product_id".into(), id.clone());
 
             snapshot.games.push(DiscoveredGame {
                 identities,

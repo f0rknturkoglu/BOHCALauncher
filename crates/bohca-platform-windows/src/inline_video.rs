@@ -6,12 +6,12 @@ use bohca_core::t;
 use std::{
     collections::VecDeque,
     ffi::c_void,
+    path::PathBuf,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
-        mpsc::{self, Receiver, Sender},
+        mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
-    thread::JoinHandle,
     time::{Duration, Instant},
 };
 use windows::{
@@ -88,18 +88,39 @@ struct SharedPlayerState {
     latest_frame: Option<VideoFrame>,
 }
 
+/// A trailer in files, for one that Windows cannot open by its address.
+#[derive(Clone, Debug)]
+pub struct VideoFiles {
+    pub picture: PathBuf,
+    /// Only where it is not in the file of the picture.
+    pub sound: Option<PathBuf>,
+    /// Else these hold only the beginning, and others follow.
+    pub whole: bool,
+    /// How long the whole trailer is, where the files do not say it.
+    pub seconds: f64,
+}
+
+/// Fetches the files of a trailer on a thread of its own and hands them over: first the beginning,
+/// so that it can start, then the whole. Should end early once the flag is set.
+pub type Prepare = Box<dyn FnOnce(&AtomicBool, &dyn Fn(VideoFiles)) -> Result<()> + Send>;
+
 /// Thread-safe handle to an inline Media Foundation video decoder session.
-/// Dropping the handle cleanly stops the background decoding thread.
+/// Dropping the handle stops the thread that decodes, without waiting for it: that thread may be in
+/// the middle of a request, and the handle belongs to the one that draws.
 pub struct InlineVideoPlayer {
     url: String,
     cmd_tx: Sender<PlayerCmd>,
     stop: Arc<AtomicBool>,
     shared: Arc<Mutex<SharedPlayerState>>,
-    thread: Option<JoinHandle<()>>,
 }
 
 impl InlineVideoPlayer {
-    pub fn start(url: String, muted: bool, wakeup: Arc<dyn Fn() + Send + Sync>) -> Result<Self> {
+    pub fn start(
+        url: String,
+        prepare: Option<Prepare>,
+        muted: bool,
+        wakeup: Arc<dyn Fn() + Send + Sync>,
+    ) -> Result<Self> {
         let validated = validate_video_url(&url)?;
         let (cmd_tx, cmd_rx) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
@@ -121,10 +142,36 @@ impl InlineVideoPlayer {
         let url_bg = validated.clone();
         let stop_bg = stop.clone();
         let shared_bg = shared.clone();
-        let thread = std::thread::Builder::new()
+        let (files_tx, files_rx) = mpsc::channel();
+        match prepare {
+            None => {
+                let _ = files_tx.send(Ok(VideoFiles {
+                    picture: url_bg.into(),
+                    sound: None,
+                    whole: true,
+                    seconds: 0.0,
+                }));
+            }
+            Some(prepare) => {
+                let stop = stop.clone();
+                std::thread::Builder::new()
+                    .name("bohca-trailer-files".into())
+                    .spawn(move || {
+                        let hand_over = |files| {
+                            let _ = files_tx.send(Ok(files));
+                        };
+                        if let Err(error) = prepare(&stop, &hand_over) {
+                            let _ = files_tx.send(Err(error));
+                        }
+                    })
+                    .context(t!("windows.spawn_inline_video_decoder_thread"))?;
+            }
+        }
+        std::thread::Builder::new()
             .name("bohca-inline-video".into())
             .spawn(move || {
-                if let Err(err) = run_decoder(url_bg, muted, cmd_rx, stop_bg, &shared_bg, &wakeup) {
+                let played = run_decoder(&files_rx, muted, cmd_rx, stop_bg, &shared_bg, &wakeup);
+                if let Err(err) = played {
                     if let Ok(mut guard) = shared_bg.lock() {
                         guard.snapshot.state = InlineVideoState::Error;
                         guard.snapshot.error = Some(format!("{err:#}"));
@@ -139,7 +186,6 @@ impl InlineVideoPlayer {
             cmd_tx,
             stop,
             shared,
-            thread: Some(thread),
         })
     }
 
@@ -200,9 +246,6 @@ impl InlineVideoPlayer {
 impl Drop for InlineVideoPlayer {
     fn drop(&mut self) {
         self.stop();
-        if let Some(handle) = self.thread.take() {
-            let _ = handle.join();
-        }
     }
 }
 
@@ -425,8 +468,115 @@ fn read_duration_secs(reader: &IMFSourceReader) -> f64 {
     }
 }
 
+fn open(url: &str) -> Result<IMFSourceReader> {
+    let mut attrs = None;
+    unsafe { MFCreateAttributes(&mut attrs, 2)? };
+    let attrs = attrs.context(t!("windows.create_mf_attributes"))?;
+    unsafe {
+        attrs.SetUINT32(&MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1)?;
+        attrs.SetUINT32(&MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, 1)?;
+        Ok(MFCreateSourceReaderFromURL(&HSTRING::from(url), &attrs)?)
+    }
+}
+
+/// The next files, or nothing once the player is stopped.
+fn next_files(
+    files: &Receiver<Result<VideoFiles>>,
+    stop: &AtomicBool,
+) -> Result<Option<VideoFiles>> {
+    while !stop.load(Ordering::Relaxed) {
+        match files.recv_timeout(Duration::from_millis(50)) {
+            Ok(next) => return next.map(Some),
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => bail!(t!("windows.video_state_unavailable")),
+        }
+    }
+    Ok(None)
+}
+
+/// Opened files, ready to be read.
+struct Media {
+    reader: IMFSourceReader,
+    /// The same one where the sound is in the file of the picture.
+    sound: Option<IMFSourceReader>,
+    audio_out: Option<AudioOutput>,
+    size: (usize, usize),
+    stride: i32,
+}
+
+impl Media {
+    fn open(files: &VideoFiles) -> Result<Self> {
+        let reader = open(&files.picture.to_string_lossy())?;
+        // A trailer whose sound does not open is still worth seeing.
+        let sound = match &files.sound {
+            Some(sound) => open(&sound.to_string_lossy()).ok(),
+            None => Some(reader.clone()),
+        };
+        // Configure video stream to RGB32 (BGRA layout).
+        let stream = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
+        let shown = unsafe {
+            let video_type = MFCreateMediaType()?;
+            video_type.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
+            video_type.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_RGB32)?;
+            reader.SetCurrentMediaType(stream, None, &video_type)?;
+            reader.GetCurrentMediaType(stream)?
+        };
+        let (width, height, stride) = parse_video_geometry(&shown)?;
+        let audio_out = sound.as_ref().and_then(open_sound);
+        Ok(Self {
+            reader,
+            sound,
+            audio_out,
+            size: (width, height),
+            stride,
+        })
+    }
+
+    fn go_to(&self, pos_100ns: i64) {
+        let prop = PROPVARIANT::from(pos_100ns);
+        let apart = self.sound.as_ref().filter(|sound| **sound != self.reader);
+        for reader in std::iter::once(&self.reader).chain(apart) {
+            unsafe {
+                let _ = reader.SetCurrentPosition(&GUID::zeroed(), &prop);
+            }
+        }
+    }
+
+    /// Decoders fill up a picture until its sides divide by 16. The filling is not shown.
+    fn change_size(&mut self, width: usize, height: usize, stride: i32) {
+        let filled = |new: usize, old: usize| new > old && new == old.next_multiple_of(16);
+        if !filled(width, self.size.0) {
+            self.size.0 = width;
+        }
+        // From the bottom up the filling would come first.
+        if stride < 0 || !filled(height, self.size.1) {
+            self.size.1 = height;
+        }
+        self.stride = stride;
+    }
+}
+
+/// Configures the sound as PCM with 16 bits and opens the speakers for it.
+fn open_sound(sound: &IMFSourceReader) -> Option<AudioOutput> {
+    let stream = MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32;
+    unsafe {
+        let wanted = MFCreateMediaType().ok()?;
+        wanted.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio).ok()?;
+        wanted.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_PCM).ok()?;
+        wanted.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16).ok()?;
+        sound.SetCurrentMediaType(stream, None, &wanted).ok()?;
+        let actual = sound.GetCurrentMediaType(stream).ok()?;
+        let number = |key: &GUID, else_: u32| actual.GetUINT32(key).unwrap_or(else_);
+        AudioOutput::open(
+            number(&MF_MT_AUDIO_SAMPLES_PER_SECOND, 44_100),
+            number(&MF_MT_AUDIO_NUM_CHANNELS, 2) as u16,
+            number(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16) as u16,
+        )
+    }
+}
+
 fn run_decoder(
-    url: String,
+    files_rx: &Receiver<Result<VideoFiles>>,
     initial_muted: bool,
     cmd_rx: Receiver<PlayerCmd>,
     stop: Arc<AtomicBool>,
@@ -436,90 +586,30 @@ fn run_decoder(
     let _com = ComGuard::new()?;
     let _mf = MfGuard::new()?;
 
-    let mut attrs = None;
-    unsafe { MFCreateAttributes(&mut attrs, 2)? };
-    let attrs = attrs.context(t!("windows.create_mf_attributes"))?;
-    unsafe {
-        attrs.SetUINT32(&MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1)?;
-        attrs.SetUINT32(&MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, 1)?;
-    }
+    let Some(mut files) = next_files(files_rx, &stop)? else {
+        return Ok(());
+    };
+    let mut media = Media::open(&files)?;
 
-    let reader = unsafe { MFCreateSourceReaderFromURL(&HSTRING::from(url.as_str()), &attrs)? };
-
-    // Configure video stream to RGB32 (BGRA layout).
-    let video_type = unsafe { MFCreateMediaType()? };
-    unsafe {
-        video_type.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
-        video_type.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_RGB32)?;
-        reader.SetCurrentMediaType(
-            MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32,
-            None,
-            &video_type,
-        )?;
-    }
-
-    let actual_video_type =
-        unsafe { reader.GetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32)? };
-    let (mut src_w, mut src_h, mut stride) = parse_video_geometry(&actual_video_type)?;
-
-    // Configure optional audio stream (PCM 16-bit).
-    let mut has_audio = false;
-    let mut audio_out: Option<AudioOutput> = None;
-    if let Ok(audio_type) = unsafe { MFCreateMediaType() } {
-        let configured = unsafe {
-            audio_type
-                .SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)
-                .is_ok()
-                && audio_type
-                    .SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_PCM)
-                    .is_ok()
-                && audio_type
-                    .SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)
-                    .is_ok()
-                && reader
-                    .SetCurrentMediaType(
-                        MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32,
-                        None,
-                        &audio_type,
-                    )
-                    .is_ok()
-        };
-        if configured
-            && let Ok(actual_audio) =
-                unsafe { reader.GetCurrentMediaType(MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32) }
-        {
-            let rate = unsafe {
-                actual_audio
-                    .GetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND)
-                    .unwrap_or(44_100)
-            };
-            let ch = unsafe {
-                actual_audio
-                    .GetUINT32(&MF_MT_AUDIO_NUM_CHANNELS)
-                    .unwrap_or(2) as u16
-            };
-            let bits = unsafe {
-                actual_audio
-                    .GetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE)
-                    .unwrap_or(16) as u16
-            };
-            audio_out = AudioOutput::open(rate, ch, bits);
-            has_audio = audio_out.is_some();
-        }
-    }
-
-    let duration_secs = read_duration_secs(&reader);
+    let duration_secs = match read_duration_secs(&media.reader) {
+        known if files.whole && known > 0.0 => known,
+        _ => files.seconds,
+    };
     let mut muted = initial_muted;
     let mut paused = false;
     let mut ended = false;
     let mut frame_seq: u64 = 0;
     let mut playback_anchor: Option<(Instant, f64)> = None;
+    // What lies before the place that was asked for is decoded, but neither shown nor heard.
+    let mut begin_100ns = 0i64;
+    // Where to go on once the files with the beginning are through.
+    let mut next_100ns = 0i64;
 
     if let Ok(mut guard) = shared.lock() {
         guard.snapshot.state = InlineVideoState::Playing;
         guard.snapshot.duration_secs = duration_secs;
-        guard.snapshot.width = src_w.min(MAX_VIDEO_W) as u32;
-        guard.snapshot.height = src_h.min(MAX_VIDEO_H) as u32;
+        guard.snapshot.width = media.size.0.min(MAX_VIDEO_W) as u32;
+        guard.snapshot.height = media.size.1.min(MAX_VIDEO_H) as u32;
     }
     wakeup();
 
@@ -540,7 +630,7 @@ fn run_decoder(
                 PlayerCmd::Pause => {
                     paused = true;
                     playback_anchor = None;
-                    if let Some(out) = audio_out.as_mut() {
+                    if let Some(out) = media.audio_out.as_mut() {
                         out.reset();
                     }
                 }
@@ -555,7 +645,7 @@ fn run_decoder(
                     } else {
                         paused = true;
                         playback_anchor = None;
-                        if let Some(out) = audio_out.as_mut() {
+                        if let Some(out) = media.audio_out.as_mut() {
                             out.reset();
                         }
                     }
@@ -580,14 +670,13 @@ fn run_decoder(
         }
 
         if let Some(secs) = seek_target {
-            if let Some(out) = audio_out.as_mut() {
+            if let Some(out) = media.audio_out.as_mut() {
                 out.reset();
             }
             let pos_100ns = (secs * 10_000_000.0) as i64;
-            let prop = PROPVARIANT::from(pos_100ns);
-            unsafe {
-                let _ = reader.SetCurrentPosition(&GUID::zeroed(), &prop);
-            }
+            media.go_to(pos_100ns);
+            next_100ns = pos_100ns;
+            begin_100ns = pos_100ns;
             playback_anchor = None;
             if let Ok(mut guard) = shared.lock() {
                 guard.snapshot.position_secs = secs;
@@ -613,24 +702,26 @@ fn run_decoder(
         }
 
         // Pump audio slightly ahead if available.
-        if has_audio
-            && let Some(out) = audio_out.as_mut()
+        if let Some(sound) = &media.sound
+            && let Some(out) = media.audio_out.as_mut()
             && out.pending.len() < 6
         {
             let mut flags = 0u32;
+            let mut at_100ns = 0i64;
             let mut sample = None;
             let read_ok = unsafe {
-                reader.ReadSample(
+                sound.ReadSample(
                     MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32,
                     0,
                     None,
                     Some(&mut flags),
-                    None,
+                    Some(&mut at_100ns),
                     Some(&mut sample),
                 )
             };
             if read_ok.is_ok()
                 && (flags & MF_SOURCE_READERF_ERROR.0 as u32) == 0
+                && at_100ns >= begin_100ns
                 && let Some(s) = sample
                 && let Ok(buf) = unsafe { s.ConvertToContiguousBuffer() }
             {
@@ -657,7 +748,7 @@ fn run_decoder(
         let mut timestamp_100ns = 0i64;
         let mut sample = None;
         unsafe {
-            reader.ReadSample(
+            media.reader.ReadSample(
                 MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32,
                 0,
                 None,
@@ -671,13 +762,27 @@ fn run_decoder(
             bail!(t!("windows.media_foundation_encountered_a_stream"));
         }
         if (flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED.0 as u32) != 0
-            && let Ok(updated) =
-                unsafe { reader.GetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32) }
-            && let Ok((w, h, s)) = parse_video_geometry(&updated)
+            && let Ok(updated) = unsafe {
+                (media.reader).GetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32)
+            }
+            && let Ok((width, height, stride)) = parse_video_geometry(&updated)
         {
-            src_w = w;
-            src_h = h;
-            stride = s;
+            media.change_size(width, height, stride);
+        }
+        if (flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32) != 0 && !files.whole {
+            if let Ok(mut guard) = shared.lock() {
+                guard.snapshot.state = InlineVideoState::Loading;
+            }
+            wakeup();
+            let Some(next) = next_files(files_rx, &stop)? else {
+                return Ok(());
+            };
+            files = next;
+            media = Media::open(&files)?;
+            media.go_to(next_100ns);
+            begin_100ns = next_100ns;
+            playback_anchor = None;
+            continue;
         }
         if (flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32) != 0 {
             ended = true;
@@ -692,10 +797,11 @@ fn run_decoder(
             continue;
         }
 
-        let Some(sample) = sample else {
+        let Some(sample) = sample.filter(|_| timestamp_100ns >= begin_100ns) else {
             continue;
         };
 
+        next_100ns = timestamp_100ns + 1;
         let pts_secs = (timestamp_100ns.max(0) as f64) / 10_000_000.0;
         let (anchor_time, anchor_pts) = *playback_anchor.get_or_insert((Instant::now(), pts_secs));
         let elapsed = anchor_time.elapsed().as_secs_f64();
@@ -710,7 +816,12 @@ fn run_decoder(
         unsafe { buf.Lock(&mut ptr, None, Some(&mut cur_len))? };
         let frame_result = if !ptr.is_null() && cur_len > 0 {
             let slice = unsafe { std::slice::from_raw_parts(ptr, cur_len as usize) };
-            Some(convert_rgb32_to_bounded_bgra(slice, src_w, src_h, stride))
+            Some(convert_rgb32_to_bounded_bgra(
+                slice,
+                media.size.0,
+                media.size.1,
+                media.stride,
+            ))
         } else {
             None
         };

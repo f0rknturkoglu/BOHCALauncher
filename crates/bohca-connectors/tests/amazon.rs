@@ -82,8 +82,8 @@ fn missing_inaccessible_invalid_schema_and_cancellation_are_distinct() -> Result
     let reader = Amazon {
         database: path.clone(),
     };
-    let s = reader.discover(&cancel)?;
-    assert!(!s.complete && s.games.is_empty());
+    let error = reader.discover(&cancel).err();
+    assert!(error.is_some_and(|e| e.is::<bohca_connectors::StoreAbsent>()));
     assert!(!path.exists());
     assert!(reader.discover(&AtomicBool::new(true)).is_err());
     std::fs::create_dir(&path)?;

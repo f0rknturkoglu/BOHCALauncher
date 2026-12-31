@@ -28,7 +28,7 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 /// library's `sources.json` is unavailable; all other sources are resolved from
 /// names, never guessed from a plugin GUID.
 const PLAYNOTE_STEAM_PLUGIN: &str = "cb91dfc9-b977-43bf-8e70-55f46e410fab";
-const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
+const MAX_FILE_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_GAMES: usize = 100_000;
 const MAX_FILES: usize = 200_000;
 const LOOKUP_FILES: [&str; 9] = [
@@ -154,28 +154,31 @@ fn existing(path: Option<&str>, base: Option<&Path>) -> Option<PathBuf> {
     // Only reference real local files; URLs and Playnite database ids are skipped.
     candidate.is_file().then_some(candidate)
 }
+/// The names are free text that people change, so they are compared word by word: "Twitch" and
+/// "Switch" are not itch.io, and "Dreamcast" is not EA.
 fn map_source(name: &str) -> Option<Source> {
-    let name = name.to_ascii_lowercase();
-    if name.contains("steam") {
+    let name = name.to_lowercase();
+    let words: Vec<&str> = name.split(|c: char| !c.is_alphanumeric()).collect();
+    let has = |wanted: &[&str]| words.iter().any(|word| wanted.contains(word));
+    if has(&["steam"]) {
         Some(Source::Steam)
-    } else if name.contains("epic") {
+    } else if has(&["epic"]) {
         Some(Source::Epic)
-    } else if name.contains("gog") {
+    } else if has(&["gog"]) {
         Some(Source::Gog)
-    } else if name.contains("amazon") {
+    } else if has(&["amazon"]) {
         Some(Source::Amazon)
-    } else if name.contains("xbox") || name.contains("microsoft") {
+    } else if has(&["xbox", "microsoft"]) {
         Some(Source::Xbox)
-    } else if name.contains("ubisoft") || name.contains("uplay") {
+    } else if has(&["ubisoft", "uplay"]) {
         Some(Source::Ubisoft)
-    } else if name.contains("battle.net") || name.contains("battlenet") || name.contains("blizzard")
-    {
+    } else if name.contains("battle.net") || has(&["battlenet", "blizzard"]) {
         Some(Source::BattleNet)
-    } else if name.contains("itch") {
+    } else if has(&["itch", "itchio"]) {
         Some(Source::Itch)
-    } else if name.contains("ea") || name.contains("origin") {
+    } else if has(&["ea", "origin"]) || name.contains("electronic arts") {
         Some(Source::Ea)
-    } else if name.contains("rockstar") {
+    } else if has(&["rockstar"]) {
         Some(Source::Rockstar)
     } else {
         None
@@ -242,48 +245,36 @@ fn game_from(
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .filter(|v| v.is_absolute());
+    // Playnite writes the folder of the game as a variable.
+    let place = |text: &str| {
+        let folder = install_directory.as_deref().map(Path::to_string_lossy);
+        let text = text
+            .trim()
+            .replace("{InstallDir}", folder.as_deref().unwrap_or("{InstallDir}"));
+        // What is still a variable then is no path.
+        if text.is_empty() || text.contains('{') {
+            return None;
+        }
+        let path = PathBuf::from(&text);
+        Some(match install_directory.as_deref() {
+            Some(base) if path.is_relative() => base.join(path),
+            _ => path,
+        })
+    };
     let (executable, working_dir, arguments) = value
         .game_actions
         .iter()
         .find(|action| action.is_play_action && action.r#type.eq_ignore_ascii_case("File"))
         .map_or((None, None, vec![]), |action| {
-            let executable = action
-                .path
-                .as_deref()
-                .map(str::trim)
-                .filter(|v| !v.is_empty())
-                .map(PathBuf::from)
-                .map(|path| {
-                    if path.is_absolute() {
-                        path
-                    } else if let Some(base) = install_directory.as_deref() {
-                        base.join(path)
-                    } else {
-                        path
-                    }
-                });
-            let working_dir = action
-                .working_dir
-                .as_deref()
-                .map(str::trim)
-                .filter(|v| !v.is_empty())
-                .map(PathBuf::from)
-                .map(|path| {
-                    if path.is_absolute() {
-                        path
-                    } else if let Some(base) = install_directory.as_deref() {
-                        base.join(path)
-                    } else {
-                        path
-                    }
-                });
-            let arguments = action
-                .arguments
-                .as_deref()
-                .into_iter()
-                .flat_map(str::split_whitespace)
-                .map(str::to_owned)
-                .collect();
+            let folder = install_directory.as_deref().map(Path::to_string_lossy);
+            let arguments = action.arguments.as_deref().unwrap_or_default();
+            let arguments = match folder {
+                Some(folder) => arguments.replace("{InstallDir}", &folder),
+                None => arguments.to_owned(),
+            };
+            let executable = action.path.as_deref().and_then(place);
+            let working_dir = action.working_dir.as_deref().and_then(place);
+            let arguments = bohca_platform_windows::arguments_of(&arguments);
             (executable, working_dir, arguments)
         });
     let source_name = value
@@ -369,13 +360,14 @@ fn read_value(path: &Path) -> Result<Option<Value>> {
     ensure!(
         metadata.len() <= MAX_FILE_BYTES,
         t!(
-            "connectors.exceeds_the_8_mib_playnite_file",
+            "connectors.playnite_file_is_too_large",
             path = path.display()
         )
     );
     let text = std::fs::read_to_string(path)
         .with_context(|| t!("connectors.read_playnite_file", path = path.display()))?;
-    Ok(serde_json::from_str(&text).ok())
+    // Programs for .NET like to begin a file with a mark of its encoding.
+    Ok(serde_json::from_str(text.trim_start_matches('\u{feff}')).ok())
 }
 fn walk(
     root: &Path,
@@ -445,12 +437,8 @@ pub fn read(path: &Path, cancel: &AtomicBool) -> Result<PlayniteLibrary> {
         push_games(value, base, &lookups, &mut library);
     } else {
         let lookups = load_lookups(path);
-        let nested = path.join("library");
         let mut visited = 0;
         walk(path, &lookups, &mut library, &mut visited, cancel)?;
-        if nested.is_dir() {
-            walk(&nested, &lookups, &mut library, &mut visited, cancel)?;
-        }
     }
     library.games.sort_by(|a, b| {
         a.name
@@ -474,6 +462,55 @@ mod tests {
     use super::*;
     fn write(path: &Path, value: Value) -> Result<()> {
         std::fs::write(path, serde_json::to_vec(&value)?)?;
+        Ok(())
+    }
+    #[test]
+    fn sources_are_told_apart_by_whole_words() {
+        for (name, source) in [
+            ("Steam", Some(Source::Steam)),
+            ("Ubisoft Connect", Some(Source::Ubisoft)),
+            ("Battle.net", Some(Source::BattleNet)),
+            ("itch.io", Some(Source::Itch)),
+            ("EA app", Some(Source::Ea)),
+            ("Rockstar Games", Some(Source::Rockstar)),
+            ("Twitch", None),
+            ("Nintendo Switch", None),
+            ("Dreamcast", None),
+        ] {
+            assert_eq!(map_source(name), source, "{name}");
+        }
+    }
+    #[test]
+    fn a_program_is_found_in_the_folder_of_its_game() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join("games.json");
+        let action = |path: &str| {
+            serde_json::json!([{"Type":"File","Path":path,"WorkingDir":"{InstallDir}",
+                "Arguments":"-mod \"{InstallDir}\\My Mod\" -w","IsPlayAction":true}])
+        };
+        let games = serde_json::json!([
+            {"Id":"1","Name":"A","InstallDirectory":"C:\\Games\\A","GameActions":action("{InstallDir}\\a.exe")},
+            {"Id":"2","Name":"B","InstallDirectory":"C:\\Games\\B","GameActions":action("bin\\b.exe")},
+            {"Id":"3","Name":"C","GameActions":action("{EmulatorDir}\\c.exe")},
+        ]);
+        std::fs::write(&file, format!("\u{feff}{games}"))?;
+        let library = read(&file, &AtomicBool::new(false))?;
+        let programs: Vec<_> = (library.games.iter())
+            .map(|game| game.executable.clone())
+            .collect();
+        assert_eq!(
+            programs,
+            [
+                Some("C:\\Games\\A\\a.exe".into()),
+                Some("C:\\Games\\B\\bin\\b.exe".into()),
+                None
+            ]
+        );
+        assert_eq!(library.games[0].working_dir, Some("C:\\Games\\A".into()));
+        assert_eq!(
+            library.games[0].arguments,
+            ["-mod", "C:\\Games\\A\\My Mod", "-w"]
+        );
         Ok(())
     }
     #[test]
@@ -549,7 +586,7 @@ mod tests {
         let dir = tempfile::tempdir()?;
         assert!(read(&dir.path().join("missing.json"), &AtomicBool::new(false)).is_err());
         let big = dir.path().join("big.json");
-        std::fs::write(&big, vec![b' '; (MAX_FILE_BYTES + 1) as usize])?;
+        std::fs::File::create(&big)?.set_len(MAX_FILE_BYTES + 1)?;
         assert!(read(&big, &AtomicBool::new(false)).is_err());
         let empty = dir.path().join("empty");
         std::fs::create_dir(&empty)?;

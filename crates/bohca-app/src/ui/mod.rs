@@ -1396,7 +1396,29 @@ impl BohcaApp {
         let wakeup_fn: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
             notify.notify_one();
         });
-        match bohca_platform_windows::InlineVideoPlayer::start(url.to_owned(), muted, wakeup_fn) {
+        // A stream has to be put together first. The player does that on its own thread.
+        let prepare = bohca_metadata::trailer::is_stream(url).then(|| {
+            let (url, folder) = (url.to_owned(), self.paths.root.join("trailers"));
+            Box::new(
+                move |leave: &AtomicBool, ready: &dyn Fn(bohca_platform_windows::VideoFiles)| {
+                    bohca_metadata::trailer::fetch(&url, &folder, leave, &|files| {
+                        ready(bohca_platform_windows::VideoFiles {
+                            picture: files.picture,
+                            sound: files.sound,
+                            whole: files.whole,
+                            seconds: files.seconds,
+                        });
+                    })
+                },
+            ) as bohca_platform_windows::PrepareVideo
+        });
+        let player = bohca_platform_windows::InlineVideoPlayer::start(
+            url.to_owned(),
+            prepare,
+            muted,
+            wakeup_fn,
+        );
+        match player {
             Ok(player) => {
                 self.inline_video_url = Some(url.to_owned());
                 self.inline_video_muted = muted;

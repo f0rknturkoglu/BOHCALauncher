@@ -677,12 +677,12 @@ impl BohcaApp {
                     owned = if r.owned {
                         t!("health.observed_positive")
                     } else {
-                        "unknown"
+                        t!("details.unknown")
                     },
                     subscription = if r.subscription {
                         t!("health.observed_access")
                     } else {
-                        "unknown"
+                        t!("details.unknown")
                     }
                 )));
             }

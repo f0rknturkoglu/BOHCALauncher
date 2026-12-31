@@ -6,7 +6,9 @@ mod language;
 mod launch_state;
 pub mod storage;
 mod storage_context;
-pub use launch_state::{cached_launch_availability, clear_launch_cache, launch_availability};
+pub use launch_state::{
+    FRESH, cached_exists, cached_launch_availability, clear_launch_cache, launch_availability,
+};
 use std::{
     path::{Path, PathBuf},
     process::{Child, Command},
@@ -83,7 +85,10 @@ pub mod page_session;
 #[cfg(windows)]
 pub use entitlement_data::unprotect_amazon_entitlement;
 #[cfg(windows)]
-pub use inline_video::{InlineVideoPlayer, InlineVideoSnapshot, InlineVideoState, VideoFrame};
+pub use inline_video::{
+    InlineVideoPlayer, InlineVideoSnapshot, InlineVideoState, Prepare as PrepareVideo, VideoFiles,
+    VideoFrame,
+};
 #[cfg(windows)]
 pub use media_player::open_trailer_player;
 #[cfg(not(windows))]
@@ -203,8 +208,7 @@ pub fn launch(target: &LaunchTarget, records: &[CatalogRecord]) -> Result<Option
             Ok(None)
         }
         LaunchTarget::BattleNet { product } => {
-            let product = bohca_core::battlenet_uri_product(product);
-            launch_uri(&format!("battlenet://{product}"))?;
+            launch_with_battlenet(product)?;
             Ok(None)
         }
         LaunchTarget::Ea { content_id } => {
@@ -212,7 +216,7 @@ pub fn launch(target: &LaunchTarget, records: &[CatalogRecord]) -> Result<Option
             Ok(None)
         }
         LaunchTarget::Rockstar { title_id } => {
-            launch_uri(&format!("rockstar://launch/{title_id}"))?;
+            launch_with_rockstar(title_id)?;
             Ok(None)
         }
         LaunchTarget::Amazon { product_id } => {
@@ -335,6 +339,12 @@ pub fn open_install_target(
             launch_uri(&format!("battlenet://{product}"))
         }
         bohca_core::Source::Ea => {
+            let known = LaunchTarget::Ea {
+                content_id: source_id.into(),
+            };
+            if known.validate().is_err() {
+                return open_store(source);
+            }
             launch_uri(&format!("origin2://game/launch?offerIds={source_id}"))
         }
         bohca_core::Source::Gog => launch_uri("https://www.gog.com/account"),
@@ -401,23 +411,99 @@ fn install_with_amazon(product_id: &str) -> Result<()> {
 }
 
 fn amazon_is_ready() -> bool {
-    let paths: Vec<_> = (process_monitor::process_ids().into_iter())
+    amazon_runs(&running_programs())
+}
+
+fn running_programs() -> Vec<String> {
+    (process_monitor::process_ids().into_iter())
         .filter_map(process_monitor::process_path)
-        .collect();
-    amazon_runs(&paths)
+        .collect()
+}
+
+fn count_of(paths: &[String], name: &str) -> usize {
+    (paths.iter())
+        .filter(|path| {
+            Path::new(path)
+                .file_name()
+                .is_some_and(|file| file.eq_ignore_ascii_case(name))
+        })
+        .count()
 }
 
 fn amazon_runs(paths: &[String]) -> bool {
-    let count = |name: &str| {
-        (paths.iter())
-            .filter(|path| {
-                Path::new(path)
-                    .file_name()
-                    .is_some_and(|file| file.eq_ignore_ascii_case(name))
-            })
-            .count()
+    count_of(paths, "Amazon Games Services.exe") > 0 && count_of(paths, "Amazon Games UI.exe") >= 4
+}
+
+/// The link only opens the page of the game in Battle.net. The game itself starts when the
+/// program is told so, which it only hears once all of it runs.
+fn launch_with_battlenet(product: &str) -> Result<()> {
+    let page = bohca_core::battlenet_uri_product(product);
+    let runs = || count_of(&running_programs(), "Battle.net.exe") >= 5;
+    let ready = runs();
+    launch_uri(&format!("battlenet://{page}"))?;
+    // How to start test and classic versions directly is not known; their page has a button.
+    if bohca_core::battlenet_is_branch(product) {
+        return Ok(());
+    }
+    let Some(program) = launch_state::protocol_program("battlenet")
+        .map(|path| path.with_file_name("Battle.net.exe"))
+        .filter(|path| path.is_file())
+    else {
+        return Ok(());
     };
-    count("Amazon Games Services.exe") > 0 && count("Amazon Games UI.exe") >= 4
+    let command = format!("--exec=\"launch {page}\"");
+    std::thread::Builder::new()
+        .name("bohca-battlenet-launch".into())
+        .spawn(move || {
+            if !ready {
+                let second = std::time::Duration::from_secs(1);
+                let mut waited = 0;
+                while !runs() {
+                    std::thread::sleep(second);
+                    waited += 1;
+                    if waited >= 90 {
+                        return;
+                    }
+                }
+                // It signs in before it listens.
+                std::thread::sleep(second * 5);
+            }
+            if let Err(error) = start_with_raw(&program, &command) {
+                tracing::warn!(%error, "Battle.net could not be told to start the game");
+            }
+        })
+        .context(t!("windows.no_installed_store_client_accepted_the"))?;
+    Ok(())
+}
+
+/// For programs that look for quotation marks in their command line by themselves.
+#[cfg(windows)]
+fn start_with_raw(program: &Path, arguments: &str) -> Result<()> {
+    use std::os::windows::process::CommandExt;
+    Command::new(program)
+        .raw_arg(arguments)
+        .spawn()
+        .context(t!("windows.windows_could_not_start_the_executable"))?;
+    Ok(())
+}
+#[cfg(not(windows))]
+fn start_with_raw(_: &Path, _: &str) -> Result<()> {
+    anyhow::bail!(t!("windows.store_protocol_launching_requires"))
+}
+
+/// Rockstar's launcher has no links. It starts the game that lies in the folder it is given.
+fn launch_with_rockstar(title_id: &str) -> Result<()> {
+    let launcher =
+        rockstar_launcher().context(t!("windows.no_installed_store_client_accepted_the"))?;
+    let game = (rockstar_installs()?.into_iter())
+        .find(|game| game.id.eq_ignore_ascii_case(title_id))
+        .context(t!("windows.no_installed_store_client_accepted_the"))?;
+    Command::new(launcher)
+        .arg("-launchTitleInFolder")
+        .arg(game.path)
+        .spawn()
+        .context(t!("windows.windows_could_not_start_the_executable"))?;
+    Ok(())
 }
 
 pub fn open_itch_api_keys_page() -> Result<()> {
@@ -713,6 +799,9 @@ pub struct GogInstall {
     pub title: String,
     pub path: PathBuf,
     pub executable: Option<PathBuf>,
+    /// What the program is started with; games in DOSBox find their settings this way.
+    pub arguments: Vec<String>,
+    pub working_dir: Option<PathBuf>,
 }
 #[cfg(windows)]
 pub fn gog_installs() -> Result<Vec<GogInstall>> {
@@ -727,28 +816,33 @@ pub fn gog_installs() -> Result<Vec<GogInstall>> {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
                 Err(e) => return Err(e).context(t!("windows.read_gog_installed_game_registry")),
             };
-            for id in key.enum_keys() {
-                let id = id?;
-                let game = key.open_subkey(&id)?;
-                let path: PathBuf = game
-                    .get_value::<String, _>("path")
-                    .with_context(|| t!("windows.gog_has_no_installation_path", id = id))?
-                    .into();
-                let title = game
-                    .get_value::<String, _>("gameName")
-                    .or_else(|_| game.get_value("GAMENAME"))
-                    .unwrap_or_else(|_| format!("GOG {id}"));
-                let executable = game
-                    .get_value::<String, _>("exe")
-                    .ok()
-                    .filter(|s| !s.is_empty())
-                    .map(PathBuf::from)
-                    .map(|p| if p.is_absolute() { p } else { path.join(p) });
+            for id in key.enum_keys().flatten() {
+                let Ok(game) = key.open_subkey(&id) else {
+                    continue;
+                };
+                let text = |name: &str| {
+                    (game.get_value::<String, _>(name).ok())
+                        .map(|text| text.trim().to_owned())
+                        .filter(|text| !text.is_empty())
+                };
+                // An add-on names the game it belongs to. Without a folder it is a leftover.
+                let Some(path) = text("path").map(PathBuf::from) else {
+                    continue;
+                };
+                if text("dependsOn").is_some() {
+                    continue;
+                }
+                let inside = |p: PathBuf| if p.is_absolute() { p } else { path.join(p) };
                 games.push(GogInstall {
+                    title: text("gameName").unwrap_or_else(|| format!("GOG {id}")),
                     id,
-                    title,
+                    executable: text("exe").map(PathBuf::from).map(inside),
+                    arguments: text("launchParam")
+                        .map(|line| arguments_of(&line))
+                        .unwrap_or_default(),
+                    working_dir: (text("workingDir").map(PathBuf::from).map(inside))
+                        .filter(|dir| dir.is_dir()),
                     path,
-                    executable,
                 });
             }
         }
@@ -756,6 +850,38 @@ pub fn gog_installs() -> Result<Vec<GogInstall>> {
     games.sort_by(|a, b| a.id.cmp(&b.id));
     games.dedup_by(|a, b| a.id == b.id);
     Ok(games)
+}
+/// Takes a command line apart in the way that programs on Windows do.
+#[cfg(windows)]
+pub fn arguments_of(line: &str) -> Vec<String> {
+    use windows::{
+        Win32::{
+            Foundation::{HLOCAL, LocalFree},
+            UI::Shell::CommandLineToArgvW,
+        },
+        core::HSTRING,
+    };
+    // The first word is taken for the program, which has rules of its own.
+    let line = HSTRING::from(format!("x {line}"));
+    let mut count = 0;
+    // SAFETY: `line` ends with a zero, and Windows returns `count` strings that it owns until
+    // they are freed below.
+    unsafe {
+        let list = CommandLineToArgvW(&line, &mut count);
+        if list.is_null() {
+            return Vec::new();
+        }
+        let all = std::slice::from_raw_parts(list, usize::try_from(count).unwrap_or(0));
+        let words = (all.iter().skip(1))
+            .filter_map(|word| word.to_string().ok())
+            .collect();
+        LocalFree(Some(HLOCAL(list.cast())));
+        words
+    }
+}
+#[cfg(not(windows))]
+pub fn arguments_of(line: &str) -> Vec<String> {
+    line.split_whitespace().map(str::to_owned).collect()
 }
 #[cfg(not(windows))]
 pub fn gog_installs() -> Result<Vec<GogInstall>> {
@@ -772,7 +898,10 @@ pub struct UbisoftInstall {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EaInstall {
+    /// The number that EA knows the game by, else its name in the registry.
     pub id: String,
+    /// Whether `id` is such a number, with which the EA app can start the game.
+    pub known: bool,
     pub title: Option<String>,
     pub path: PathBuf,
     pub executable: Option<PathBuf>,
@@ -1054,6 +1183,56 @@ fn is_ea(publisher: &str) -> bool {
             .any(|word| word == "EA")
 }
 
+/// Steam lists its games among the programs of Windows too, with the publisher of the game.
+#[cfg(windows)]
+const STEAM_APP: &str = "Steam App ";
+
+/// Steam's copy of a game is found with Steam, even if the publisher's program knows it too.
+#[cfg(windows)]
+fn is_in_steam(key: &str, folder: &Path) -> bool {
+    key.starts_with(STEAM_APP)
+        || (folder.components()).any(|part| part.as_os_str().eq_ignore_ascii_case("steamapps"))
+}
+
+/// The same for all ways to write a folder. A game can be listed in two places.
+#[cfg(windows)]
+fn same_folder(path: &Path) -> String {
+    (path.to_string_lossy().replace('/', "\\"))
+        .trim_end_matches('\\')
+        .to_lowercase()
+}
+
+/// The number of a game stands in a file that its installer leaves behind.
+#[cfg(windows)]
+fn ea_content_id(folder: &Path) -> Option<String> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    std::fs::File::open(folder.join("__Installer").join("installerdata.xml"))
+        .ok()?
+        .take(4 * 1024 * 1024)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    first_content_id(&bytes)
+}
+
+#[cfg(windows)]
+fn first_content_id(bytes: &[u8]) -> Option<String> {
+    let text = match bytes.strip_prefix(b"\xFF\xFE") {
+        Some(wide) => String::from_utf16_lossy(
+            &(wide.as_chunks::<2>().0.iter())
+                .map(|pair| u16::from_le_bytes(*pair))
+                .collect::<Vec<_>>(),
+        ),
+        None => String::from_utf8_lossy(bytes).into_owned(),
+    };
+    let start = text.find("<contentID>")? + "<contentID>".len();
+    let id = text[start..].split('<').next()?.trim();
+    let target = LaunchTarget::Ea {
+        content_id: id.into(),
+    };
+    target.validate().is_ok().then(|| id.to_owned())
+}
+
 #[cfg(windows)]
 pub fn ea_installs() -> Result<Vec<EaInstall>> {
     use std::collections::BTreeMap;
@@ -1091,18 +1270,22 @@ pub fn ea_installs() -> Result<Vec<EaInstall>> {
                         .filter(|s| !s.is_empty())
                         .unwrap_or_else(|| title_key.clone());
 
+                    if is_in_steam(&title_key, &path) {
+                        continue;
+                    }
                     let id = entry
                         .get_value::<String, _>("OriginOfferId")
                         .or_else(|_| entry.get_value::<String, _>("ContentID"))
                         .ok()
                         .map(|s| s.trim().to_owned())
                         .filter(|s| !s.is_empty())
-                        .unwrap_or_else(|| title_key.clone());
+                        .or_else(|| ea_content_id(&path));
 
                     let exe = find_candidate_exe(&path, &title);
 
-                    games.entry(id.clone()).or_insert(EaInstall {
-                        id,
+                    games.entry(same_folder(&path)).or_insert(EaInstall {
+                        known: id.is_some(),
+                        id: id.unwrap_or(title_key),
                         title: Some(title),
                         path,
                         executable: exe,
@@ -1126,7 +1309,7 @@ pub fn ea_installs() -> Result<Vec<EaInstall>> {
                 let publisher = entry
                     .get_value::<String, _>("Publisher")
                     .unwrap_or_default();
-                if !is_ea(&publisher) {
+                if !is_ea(&publisher) || sub.starts_with(STEAM_APP) {
                     continue;
                 }
                 let Some(title) = entry
@@ -1154,9 +1337,13 @@ pub fn ea_installs() -> Result<Vec<EaInstall>> {
                     .and_then(|s| clean_icon_exe(&s))
                     .or_else(|| find_candidate_exe(&path, &title));
 
-                let id = sub.trim().to_owned();
-                games.entry(id.clone()).or_insert(EaInstall {
-                    id,
+                if is_in_steam(&sub, &path) {
+                    continue;
+                }
+                let id = ea_content_id(&path);
+                games.entry(same_folder(&path)).or_insert(EaInstall {
+                    known: id.is_some(),
+                    id: id.unwrap_or_else(|| title.clone()),
                     title: Some(title),
                     path,
                     executable: exe,
@@ -1171,61 +1358,68 @@ pub fn ea_installs() -> Result<Vec<EaInstall>> {
     anyhow::bail!(t!("windows.ea_app_registry_discovery_requires"))
 }
 
+/// The part of the command that uninstalls a game with which Rockstar names it, like "gta5".
+#[cfg(any(windows, test))]
+fn rockstar_title_id(uninstall: &str) -> Option<String> {
+    let (_, id) = uninstall.split_once("uninstall=")?;
+    let id = id.trim().trim_matches('"').trim();
+    (!id.is_empty() && (id.bytes()).all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'))
+        .then(|| id.to_owned())
+}
+
+/// Rockstar's own program, which has to start its games.
+#[cfg(windows)]
+pub(crate) fn rockstar_launcher() -> Option<PathBuf> {
+    use winreg::{RegKey, enums::*};
+    for flag in [KEY_WOW64_32KEY, KEY_WOW64_64KEY] {
+        let machine = RegKey::predef(HKEY_LOCAL_MACHINE);
+        let folder = (machine
+            .open_subkey_with_flags("SOFTWARE\\Rockstar Games\\Launcher", KEY_READ | flag))
+        .and_then(|key| key.get_value::<String, _>("InstallFolder"))
+        .or_else(|_| {
+            (machine.open_subkey_with_flags(
+                "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Rockstar Games Launcher",
+                KEY_READ | flag,
+            ))
+            .and_then(|key| key.get_value::<String, _>("InstallLocation"))
+        });
+        if let Ok(folder) = folder {
+            let program = Path::new(folder.trim().trim_matches('"')).join("Launcher.exe");
+            if program.is_file() {
+                return Some(program);
+            }
+        }
+    }
+    None
+}
+#[cfg(not(windows))]
+pub(crate) fn rockstar_launcher() -> Option<PathBuf> {
+    None
+}
+
 #[cfg(windows)]
 pub fn rockstar_installs() -> Result<Vec<RockstarInstall>> {
     use std::collections::BTreeMap;
     use winreg::{RegKey, enums::*};
 
+    let folder_of = |text: String| {
+        let text = (text.trim().trim_matches('"').replace('/', "\\"))
+            .trim_end_matches('\\')
+            .to_owned();
+        (!text.is_empty())
+            .then(|| PathBuf::from(text))
+            .filter(|path| path.is_dir())
+    };
+    // Only these characters are allowed in the name of a game that is to be started.
+    let plain = |text: &str| -> String {
+        (text.chars())
+            .filter(|c| c.is_ascii_alphanumeric() || "-_ .".contains(*c))
+            .collect::<String>()
+            .trim()
+            .to_owned()
+    };
     let mut games: BTreeMap<String, RockstarInstall> = BTreeMap::new();
-    for hive in [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER] {
-        for flag in [KEY_WOW64_32KEY, KEY_WOW64_64KEY] {
-            let key = match RegKey::predef(hive)
-                .open_subkey_with_flags("SOFTWARE\\Rockstar Games", KEY_READ | flag)
-            {
-                Ok(k) => k,
-                Err(_) => continue,
-            };
-            for title_key in key.enum_keys().flatten() {
-                if title_key.eq_ignore_ascii_case("Launcher")
-                    || title_key.eq_ignore_ascii_case("Social Club")
-                {
-                    continue;
-                }
-                let Ok(entry) = key.open_subkey(&title_key) else {
-                    continue;
-                };
-                let dir = entry
-                    .get_value::<String, _>("InstallFolder")
-                    .or_else(|_| entry.get_value::<String, _>("InstallFolderLocation"))
-                    .or_else(|_| entry.get_value::<String, _>("InstallDir"))
-                    .ok()
-                    .map(|s| s.replace('/', "\\").trim_end_matches('\\').to_owned())
-                    .filter(|s| !s.is_empty())
-                    .map(PathBuf::from);
-                let Some(path) = dir.filter(|p| p.is_dir()) else {
-                    continue;
-                };
-
-                let title = entry
-                    .get_value::<String, _>("DisplayName")
-                    .or_else(|_| entry.get_value::<String, _>("Title"))
-                    .ok()
-                    .map(|s| s.trim().to_owned())
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or_else(|| title_key.clone());
-
-                let id = title_key.clone();
-                let exe = find_candidate_exe(&path, &title);
-
-                games.entry(id.clone()).or_insert(RockstarInstall {
-                    id,
-                    title: Some(title),
-                    path,
-                    executable: exe,
-                });
-            }
-        }
-    }
+    // The list of programs comes first, because it has the name that Rockstar uses.
     for hive in [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER] {
         for flag in [KEY_WOW64_32KEY, KEY_WOW64_64KEY] {
             let Ok(uninstall) = RegKey::predef(hive).open_subkey_with_flags(
@@ -1238,51 +1432,87 @@ pub fn rockstar_installs() -> Result<Vec<RockstarInstall>> {
                 let Ok(entry) = uninstall.open_subkey(&sub) else {
                     continue;
                 };
-                let publisher = entry
-                    .get_value::<String, _>("Publisher")
-                    .unwrap_or_default();
-                if !publisher.contains("Rockstar") {
+                let text = |name: &str| {
+                    (entry.get_value::<String, _>(name).ok())
+                        .map(|text| text.trim().to_owned())
+                        .filter(|text| !text.is_empty())
+                };
+                if !text("Publisher").is_some_and(|name| name.contains("Rockstar")) {
                     continue;
                 }
-                let Some(title) = entry
-                    .get_value::<String, _>("DisplayName")
-                    .ok()
-                    .map(|s| s.trim().to_owned())
-                    .filter(|s| !s.is_empty())
-                else {
+                let (Some(title), Some(path)) = (
+                    text("DisplayName"),
+                    text("InstallLocation").and_then(folder_of),
+                ) else {
                     continue;
                 };
-                if title.contains("Social Club") || title.contains("Rockstar Games Launcher") {
+                if title.contains("Social Club")
+                    || title.contains("Rockstar Games Launcher")
+                    || is_in_steam(&sub, &path)
+                {
                     continue;
                 }
-                let Some(path) = entry
-                    .get_value::<String, _>("InstallLocation")
-                    .ok()
-                    .map(|s| s.replace('/', "\\").trim_end_matches('\\').to_owned())
-                    .filter(|s| !s.is_empty())
-                    .map(PathBuf::from)
-                    .filter(|p| p.is_dir())
-                else {
-                    continue;
-                };
-
-                let exe = entry
-                    .get_value::<String, _>("DisplayIcon")
-                    .ok()
-                    .and_then(|s| clean_icon_exe(&s))
+                let id = text("UninstallString")
+                    .and_then(|command| rockstar_title_id(&command))
+                    .unwrap_or_else(|| plain(&title));
+                let executable = text("DisplayIcon")
+                    .and_then(|icon| clean_icon_exe(&icon))
                     .or_else(|| find_candidate_exe(&path, &title));
-
-                let id = sub.trim().to_owned();
-                games.entry(id.clone()).or_insert(RockstarInstall {
+                games.entry(same_folder(&path)).or_insert(RockstarInstall {
                     id,
                     title: Some(title),
                     path,
-                    executable: exe,
+                    executable,
                 });
             }
         }
     }
-    Ok(games.into_values().collect())
+    for hive in [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER] {
+        for flag in [KEY_WOW64_32KEY, KEY_WOW64_64KEY] {
+            let Ok(key) = RegKey::predef(hive)
+                .open_subkey_with_flags("SOFTWARE\\Rockstar Games", KEY_READ | flag)
+            else {
+                continue;
+            };
+            for name in key.enum_keys().flatten() {
+                let program = ["Launcher", "Social Club", "Rockstar Games Social Club"];
+                if program.iter().any(|own| name.eq_ignore_ascii_case(own)) {
+                    continue;
+                }
+                let Ok(entry) = key.open_subkey(&name) else {
+                    continue;
+                };
+                let Some(path) = ["InstallFolder", "InstallFolderLocation", "InstallDir"]
+                    .iter()
+                    .find_map(|value| entry.get_value::<String, _>(value).ok())
+                    .and_then(folder_of)
+                else {
+                    continue;
+                };
+                if is_in_steam(&name, &path) {
+                    continue;
+                }
+                let title = entry
+                    .get_value::<String, _>("DisplayName")
+                    .or_else(|_| entry.get_value::<String, _>("Title"))
+                    .ok()
+                    .map(|s| s.trim().to_owned())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| name.clone());
+                let executable = find_candidate_exe(&path, &title);
+                games.entry(same_folder(&path)).or_insert(RockstarInstall {
+                    id: plain(&name),
+                    title: Some(title),
+                    path,
+                    executable,
+                });
+            }
+        }
+    }
+    Ok(games
+        .into_values()
+        .filter(|game| !game.id.is_empty())
+        .collect())
 }
 #[cfg(not(windows))]
 pub fn rockstar_installs() -> Result<Vec<RockstarInstall>> {
@@ -1337,6 +1567,14 @@ mod tests {
     }
 
     #[test]
+    fn rockstar_names_a_game_where_it_is_uninstalled() {
+        let command = r#""C:\Program Files\Rockstar Games\Launcher\Launcher.exe" -enableFullMode -uninstall=gta5_gen9"#;
+        assert_eq!(rockstar_title_id(command).as_deref(), Some("gta5_gen9"));
+        assert_eq!(rockstar_title_id(r"C:\Game\unins000.exe"), None);
+        assert_eq!(rockstar_title_id("Launcher.exe -uninstall=a b"), None);
+    }
+
+    #[test]
     fn only_a_marked_folder_is_portable() -> Result<()> {
         let folder = tempfile::tempdir()?;
         assert_eq!(portable_root(folder.path()), None);
@@ -1359,6 +1597,53 @@ mod tests {
 
 #[cfg(all(test, windows))]
 mod ea_tests {
+    #[test]
+    fn the_number_of_a_game_is_read_from_its_installer() {
+        let text = "<?xml version=\"1.0\"?><DiPManifest><contentIDs>\r\n<contentID>1026023</contentID>\
+            <contentID>71314</contentID></contentIDs></DiPManifest>";
+        assert_eq!(
+            super::first_content_id(text.as_bytes()).as_deref(),
+            Some("1026023")
+        );
+        let mut wide = vec![0xFF, 0xFE];
+        wide.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
+        assert_eq!(super::first_content_id(&wide).as_deref(), Some("1026023"));
+        for none in [
+            "",
+            "<contentID></contentID>",
+            "<contentID>a b&c</contentID>",
+        ] {
+            assert_eq!(super::first_content_id(none.as_bytes()), None, "{none}");
+        }
+    }
+
+    #[test]
+    fn a_game_of_steam_is_left_to_steam() {
+        let folder = std::path::Path::new(r"D:\SteamLibrary\steamapps\common\Game");
+        assert!(super::is_in_steam("Game", folder));
+        assert!(super::is_in_steam(
+            "Steam App 10",
+            std::path::Path::new(r"D:\Game")
+        ));
+        assert!(!super::is_in_steam(
+            "Game",
+            std::path::Path::new(r"D:\Game")
+        ));
+        assert_eq!(
+            super::same_folder(std::path::Path::new("D:/Game/")),
+            r"d:\game"
+        );
+    }
+
+    #[test]
+    fn a_command_line_is_taken_apart_like_windows_does() {
+        assert_eq!(
+            super::arguments_of(r#"-conf "..\dosbox game.conf" -noconsole -c "exit""#),
+            ["-conf", r"..\dosbox game.conf", "-noconsole", "-c", "exit"]
+        );
+        assert!(super::arguments_of("").is_empty());
+    }
+
     #[test]
     fn only_electronic_arts_is_taken_for_ea() {
         for name in ["Electronic Arts, Inc.", "EA", "EA Swiss Sarl", "DICE / EA"] {

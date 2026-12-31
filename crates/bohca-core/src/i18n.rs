@@ -14,8 +14,10 @@ use std::{
     },
 };
 
-/// Marks the text to use when the first value is exactly one.
+/// Marks the text to use when the first value is one, or counts as one in the language.
 const ONE: &str = "#one";
+/// Marks the text for a few, in languages that tell them from many. The plain text is for many.
+const FEW: &str = "#few";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -326,6 +328,21 @@ impl Language {
         }
     }
 
+    /// Which form a counted thing takes, after the plural rules of Unicode's CLDR.
+    fn form_of(self, count: u64) -> Option<&'static str> {
+        let (ten, hundred) = (count % 10, count % 100);
+        let is_few = (2..=4).contains(&ten) && !(12..=14).contains(&hundred);
+        match self {
+            Self::Russian | Self::Ukrainian if ten == 1 && hundred != 11 => Some(ONE),
+            Self::French if count == 0 => Some(ONE),
+            _ if count == 1 => Some(ONE),
+            Self::Polish | Self::Russian | Self::Ukrainian if is_few => Some(FEW),
+            Self::Czech if (2..=4).contains(&count) => Some(FEW),
+            Self::Romanian if count == 0 || (1..=19).contains(&hundred) => Some(FEW),
+            _ => None,
+        }
+    }
+
     fn texts(self) -> &'static HashMap<String, String> {
         static TEXTS: [OnceLock<HashMap<String, String>>; Language::ALL.len()] =
             [const { OnceLock::new() }; Language::ALL.len()];
@@ -535,17 +552,21 @@ pub fn text_with_in(
     key: &'static str,
     values: &[(&str, &dyn Display)],
 ) -> String {
-    let mut one = None;
-    if let Some((_, first)) = values.first()
-        && first.to_string() == "1"
-    {
-        // Only this language's own form: Turkish has none and needs none.
-        one = language
-            .texts()
-            .get(&format!("{key}{ONE}"))
-            .map(String::as_str);
-    }
-    fill(one.unwrap_or_else(|| text_in(language, key)), values)
+    // Only this language's own form: Turkish has none and needs none.
+    let form = values
+        .first()
+        .and_then(|(_, first)| first.to_string().parse().ok())
+        .and_then(|count| language.form_of(count))
+        .and_then(|form| language.texts().get(&format!("{key}{form}")));
+    let text = form.map_or_else(|| text_in(language, key), String::as_str);
+    fill(text, values)
+}
+
+/// The name of a text without the mark of its form.
+fn plain(key: &str) -> &str {
+    key.strip_suffix(ONE)
+        .or_else(|| key.strip_suffix(FEW))
+        .unwrap_or(key)
 }
 
 fn fill(text: &str, values: &[(&str, &dyn Display)]) -> String {
@@ -593,7 +614,7 @@ fn retell_in(language: Language, message: &str) -> String {
             })
             .max_by_key(|(own, key, _)| (*own, std::cmp::Reverse(*key)));
         if let Some((_, key, values)) = best {
-            let key = key.strip_suffix(ONE).unwrap_or(key);
+            let key = plain(key);
             // A value can be a message itself, or the name of a kind of artwork.
             let values: Vec<(&str, String)> = values
                 .into_iter()
@@ -785,8 +806,15 @@ mod tests {
             for key in english.keys().filter(|key| !key.ends_with(ONE)) {
                 assert!(texts.contains_key(key), "{language:?} lacks {key}");
             }
+            if language.form_of(2) == Some(FEW) && language != Language::Russian {
+                // Russian is worded so that it needs no form for a few.
+                for key in english.keys().filter_map(|key| key.strip_suffix(ONE)) {
+                    let few = format!("{key}{FEW}");
+                    assert!(texts.contains_key(&few), "{language:?} lacks {few}");
+                }
+            }
             for (key, text) in texts {
-                let plain = key.strip_suffix(ONE).unwrap_or(key);
+                let plain = plain(key);
                 assert!(english.contains_key(plain), "only {language:?} has {key}");
                 assert!(!text.trim().is_empty(), "{language:?} leaves {key} empty");
                 assert_eq!(
@@ -812,7 +840,10 @@ mod tests {
                 continue;
             }
             let texts = language.texts();
-            let plain: Vec<_> = texts.iter().filter(|(k, _)| !k.ends_with(ONE)).collect();
+            let plain: Vec<_> = texts
+                .iter()
+                .filter(|(k, _)| plain(k) == k.as_str())
+                .collect();
             let translated = plain
                 .iter()
                 .filter(|(k, v)| v.as_str() != english[*k].as_str())
@@ -850,6 +881,56 @@ mod tests {
             );
         }
         Ok(())
+    }
+
+    #[test]
+    fn counted_things_take_the_form_of_their_language() {
+        let count =
+            |language, n: i64| text_with_in(language, "collections.count_games", &[("count", &n)]);
+        for (language, expected) in [
+            (
+                Language::Polish,
+                ["1 gra", "2 gry", "5 gier", "12 gier", "22 gry", "21 gier"],
+            ),
+            (
+                Language::Czech,
+                ["1 hra", "2 hry", "5 her", "12 her", "22 her", "21 her"],
+            ),
+            (
+                Language::Ukrainian,
+                ["1 гра", "2 гри", "5 ігор", "12 ігор", "22 гри", "21 гра"],
+            ),
+            (
+                Language::Romanian,
+                [
+                    "1 joc",
+                    "2 jocuri",
+                    "5 jocuri",
+                    "12 jocuri",
+                    "22 de jocuri",
+                    "21 de jocuri",
+                ],
+            ),
+            (
+                Language::Russian,
+                [
+                    "1 игра",
+                    "Игр: 2",
+                    "Игр: 5",
+                    "Игр: 12",
+                    "Игр: 22",
+                    "21 игра",
+                ],
+            ),
+        ] {
+            assert_eq!([1, 2, 5, 12, 22, 21].map(|n| count(language, n)), expected);
+        }
+        assert_eq!(count(Language::French, 0), "0 jeu");
+        assert_eq!(count(Language::Romanian, 100), "100 de jocuri");
+        assert_eq!(count(Language::Polish, 112), "112 gier");
+        // Not a whole number, so none of the forms.
+        let hours = |n: f64| text_with_in(Language::Czech, "wishes.hours", &[("count", &n)]);
+        assert_eq!(hours(2.5), "2.5 hodin");
     }
 
     #[test]

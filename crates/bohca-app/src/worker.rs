@@ -745,11 +745,28 @@ fn emit(events: &SyncSender<Event>, ctx: &Wakeup, event: Event) {
     let _ = events.send(event);
     ctx();
 }
+/// What downloads bring within this time is shown at once.
+const TOGETHER: Duration = Duration::from_secs(2);
+/// Reading a large library again takes longer. It rests this many times as long in between.
+const REST: u32 = 20;
+/// Downloads change no installed game, so what the drives told this long ago still counts.
+const KNOWN: Duration = Duration::from_secs(600);
+
 fn refresh(
     db: &Database,
     events: &SyncSender<Event>,
     ctx: &Wakeup,
     cached_identity: &mut Option<bohca_core::identity::CandidateReport>,
+) -> Result<()> {
+    refresh_knowing(db, events, ctx, cached_identity, platform::FRESH)
+}
+/// Answers of the drives that are not older than `known` are used again.
+fn refresh_knowing(
+    db: &Database,
+    events: &SyncSender<Event>,
+    ctx: &Wakeup,
+    cached_identity: &mut Option<bohca_core::identity::CandidateReport>,
+    known: Duration,
 ) -> Result<()> {
     let games = db.library()?;
     let mut counts: HashMap<String, (usize, usize, usize)> = HashMap::new();
@@ -762,9 +779,12 @@ fn refresh(
     let launch_states: HashMap<String, LaunchAvailability> = games
         .iter()
         .flat_map(|g| {
-            g.profiles
-                .iter()
-                .map(move |p| (p.id.clone(), platform::cached_launch_availability(g, p)))
+            g.profiles.iter().map(move |p| {
+                (
+                    p.id.clone(),
+                    platform::cached_launch_availability(g, p, known),
+                )
+            })
         })
         .collect();
     let mut sources = db.source_states()?;
@@ -850,7 +870,8 @@ fn refresh(
             repair: "worker.review_suggestions",
         });
     }
-    findings.extend(db.installation_findings(&sources)?);
+    findings
+        .extend(db.installation_findings(&sources, |path| platform::cached_exists(path, known))?);
     for finding in findings.iter_mut().filter(|f| f.category == "source") {
         if let Some(run) = history
             .iter()
@@ -989,17 +1010,12 @@ fn secret(slot: &str) -> Result<String> {
         .with_context(|| t!("worker.configure_in_settings_first", slot = slot))
 }
 fn find_game(db: &Database, id: &str) -> Result<Game> {
-    db.library()?
-        .into_iter()
-        .find(|g| g.id == id)
-        .context(t!("common.game_no_longer_exists"))
+    db.game(id)?.context(t!("common.game_no_longer_exists"))
 }
 
 /// The game with this store copy.
 fn game_of(db: &Database, source: Source, source_id: &str) -> Result<Game> {
-    db.library()?
-        .into_iter()
-        .find(|g| (g.records.iter()).any(|r| r.source == source && r.source_id == source_id))
+    db.game_of(source, source_id)?
         .context(t!("common.game_no_longer_exists"))
 }
 
@@ -1249,6 +1265,9 @@ async fn run(
     let mut tasks = JoinSet::new();
     let mut health_pending = connection_health::State::default();
     let mut last_health = Instant::now();
+    // Since when the page lacks what a download in the background has brought.
+    let mut behind_since: Option<Instant> = None;
+    let mut together = TOGETHER;
     let mut last_automatic = Instant::now()
         .checked_sub(Duration::from_secs(20))
         .unwrap_or_else(Instant::now);
@@ -1959,7 +1978,7 @@ async fn run(
                                 let result=if cancelled{Err(AccountFailure::Cancelled.into())}else{result};
                                 let (state,message)=match result {
                                     Ok(Some(identity))=>{
-                                        if source==Source::Steam && settings.steam_id.is_empty(){settings.steam_id=identity.id.clone();db.save_settings(&settings)?;emit(&events,&ctx,Event::Settings(settings.clone()));}
+                                        if source==Source::Steam && settings.steam_id.is_empty(){settings.steam_id=identity.id.clone();db.save_settings(&settings)?;health_pending.invalidate("steam_key");emit(&events,&ctx,Event::Settings(settings.clone()));}
                                         (AccountState::AuthenticatedLimited,t!("worker.signed_in_as_verified_provider_id", label = identity.label, id = identity.id))},
                                     Ok(None)=>(AccountState::NotConnected,t!("worker.bohca_session_cleared_other").into()),
                                     Err(error)=>(match error.downcast_ref::<AccountFailure>(){Some(AccountFailure::Expired)=>AccountState::Expired,Some(AccountFailure::Cancelled)=>AccountState::NeedsUserAction,_=>AccountState::TemporarilyUnavailable},format!("{error:#}")),
@@ -2197,6 +2216,7 @@ async fn run(
                                     return Ok(true);
                                 }
                                 let result=if cancelled{Err(anyhow::anyhow!(t!("worker.scan_cancelled_previous_records")))}else{result};
+                                let result=nothing_there(&db,source,result)?;
                                 match result {Ok(snapshot)=>{
                                     let applied=if let Some(id)=steam_id {db.apply_steam_inventory(run,&snapshot,&id)}else{db.apply_snapshot_reviewed(run,&snapshot,allow_large_removals)}; if let Err(e)=applied{db.fail_sync(run,source,&format!("{e:#}"))?;return Err(e);}
                                     if let Some(summary)=db.sync_history()?.into_iter().find(|s|s.id==run){emit(&events,&ctx,Event::Notice(t!("worker.added_updated_unchanged_unavailable", source = source.name(), state = summary.state, added = summary.added, changed = summary.changed, unchanged = summary.unchanged, unavailable = summary.unavailable)));}
@@ -2248,7 +2268,9 @@ async fn run(
                 let health=ConnectionHealth{id:job.provider.clone(),source:None,label:job.provider.clone(),status:ConnectionStatus::NeedsLogin,message:t!("worker.authorization_was_rejected_update_this").into(),checked_at:now()};
                 health_pending.observe(health.clone());emit(&events,&ctx,Event::ConnectionHealth(health));
             }
-        }}},
+        }}
+        // Many end shortly after each other, and showing one reads the whole library again.
+        if job.selected_url.is_none() {behind_since.get_or_insert_with(Instant::now);return Ok(false);}},
                             Task::AutoMatch{generation,request,result}=>{
                                 let Some(plan)=metadata_plan.as_mut().filter(|p|p.generation==generation) else{return Ok(false);};
                                 plan.active=false;plan.handle=None;
@@ -2409,6 +2431,12 @@ async fn run(
                         match result {Ok(true)=>{if let Err(e)=refresh(&db,&events,&ctx,&mut cached_identity){emit(&events,&ctx,Event::Error(format!("{e:#}")));}},Ok(false)=>{},Err(e)=>emit(&events,&ctx,Event::Error(format!("{e:#}")))}
                     },
                     _=interval.tick()=>{
+                        if behind_since.is_some_and(|since|since.elapsed()>=together) {
+                            behind_since=None;
+                            let began=Instant::now();
+                            refresh_knowing(&db,&events,&ctx,&mut cached_identity,KNOWN)?;
+                            together=(began.elapsed()*REST).clamp(TOGETHER,TOGETHER*10);
+                        }
                         if !cfg!(test) && (settings.check_connections_on_start || health_pending.has_requested()) && last_health.elapsed()>=Duration::from_secs(5) {
                             if let Err(error)=connection_health::start((&paths,&settings),&db,&mut tasks,&mut scans,(&providers,&events,&ctx),&mut health_pending,connection_health::Request::Automatic) {
                                 emit(&events,&ctx,Event::Error(t!("worker.connection_checks_unavailable", error = format_args!("{:#}", error))));
@@ -2790,6 +2818,28 @@ fn scan_emulated(
     start_scan(Source::Emulated, settings, db, scans, tasks, true)
 }
 
+/// Hardly anyone has every launcher. One that is missing has no games, and only if the library
+/// knows some that are installed is something wrong.
+fn nothing_there(
+    db: &Database,
+    source: Source,
+    result: Result<Snapshot>,
+) -> Result<Result<Snapshot>> {
+    match result {
+        Err(error)
+            if error.is::<bohca_connectors::StoreAbsent>() && !db.has_installed(source)? =>
+        {
+            Ok(Ok(Snapshot {
+                source,
+                scope: SnapshotScope::Local,
+                games: vec![],
+                complete: true,
+                warnings: vec![],
+            }))
+        }
+        result => Ok(result),
+    }
+}
 fn start_scan(
     source: Source,
     settings: &Settings,
@@ -2822,6 +2872,33 @@ fn start_scan(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_launcher_that_is_not_there_is_only_a_problem_for_installed_games() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut db = Database::open(&dir.path().join("library.sqlite3"))?;
+        let absent = || Err(bohca_connectors::StoreAbsent("no launcher".into()).into());
+        let nothing = nothing_there(&db, Source::Amazon, absent())??;
+        assert!(nothing.complete && nothing.games.is_empty());
+        let broken = nothing_there(&db, Source::Amazon, Err(anyhow::anyhow!("broken")))?;
+        assert!(broken.is_err());
+        let run = db.begin_sync(Source::Amazon, SnapshotScope::Local)?;
+        let game = DiscoveredGame {
+            identities: Default::default(),
+            source_id: "one".into(),
+            title: "One".into(),
+            install_path: Some(dir.path().into()),
+            executable: None,
+            launch: None,
+            owned: false,
+            subscription: false,
+            imported_playtime_seconds: None,
+        };
+        let games = vec![game];
+        db.apply_snapshot(run, &Snapshot { games, ..nothing })?;
+        assert!(nothing_there(&db, Source::Amazon, absent())?.is_err());
+        assert!(nothing_there(&db, Source::Epic, absent())?.is_ok());
+        Ok(())
+    }
     #[test]
     fn identity_and_history_commands_use_the_existing_worker_and_merge_flow() -> Result<()> {
         let dir = tempfile::tempdir()?;

@@ -865,11 +865,9 @@ impl Connector for Itch {
                     continue;
                 }
                 let source_id = format!("local:{folder_name}");
-                let mut identities = BTreeMap::new();
-                identities.insert("install_folder".into(), folder_name.to_owned());
                 cave_paths.insert(norm);
                 by_id.entry(source_id.clone()).or_insert(DiscoveredGame {
-                    identities,
+                    identities: BTreeMap::new(),
                     source_id,
                     title: folder_name.replace(['-', '_'], " "),
                     install_path: Some(path),

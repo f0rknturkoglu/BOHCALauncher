@@ -2,6 +2,7 @@
 use bohca_core::{Game, LaunchAvailability as State, LaunchProfile, LaunchTarget};
 use std::{
     collections::HashMap,
+    path::{Path, PathBuf},
     sync::{Mutex, OnceLock},
     time::{Duration, Instant},
 };
@@ -10,12 +11,44 @@ fn cache() -> &'static Mutex<Cache> {
     static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
+/// Folders that were looked for, and whether they were there.
+fn folders() -> &'static Mutex<HashMap<PathBuf, (Instant, bool)>> {
+    static FOLDERS: OnceLock<Mutex<HashMap<PathBuf, (Instant, bool)>>> = OnceLock::new();
+    FOLDERS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+/// How long an answer of the drive counts as fresh.
+pub const FRESH: Duration = Duration::from_secs(5);
+/// Whether something is at this place. An answer that is not older than `at_most` is used again.
+pub fn cached_exists(path: &Path, at_most: Duration) -> bool {
+    if let Ok(known) = folders().lock()
+        && let Some((time, there)) = known.get(path)
+        && time.elapsed() < at_most
+    {
+        return *there;
+    }
+    let there = path.exists();
+    if let Ok(mut known) = folders().lock() {
+        if known.len() > 20_000 {
+            known.clear();
+        }
+        known.insert(path.to_owned(), (Instant::now(), there));
+    }
+    there
+}
 pub fn clear_launch_cache() {
+    if let Ok(mut known) = folders().lock() {
+        known.clear();
+    }
     if let Ok(mut c) = cache().lock() {
         c.clear();
     }
 }
-pub fn cached_launch_availability(game: &Game, profile: &LaunchProfile) -> State {
+/// An answer that is not older than `at_most` is used again.
+pub fn cached_launch_availability(
+    game: &Game,
+    profile: &LaunchProfile,
+    at_most: Duration,
+) -> State {
     // Identity is always checked, even when the filesystem result is cached.
     if !game.launchable(profile) {
         return launch_availability(game, profile);
@@ -31,7 +64,7 @@ pub fn cached_launch_availability(game: &Game, profile: &LaunchProfile) -> State
     );
     if let Ok(c) = cache().lock()
         && let Some((time, state)) = c.get(&key)
-        && time.elapsed() < Duration::from_secs(5)
+        && time.elapsed() < at_most
     {
         return *state;
     }
@@ -112,30 +145,36 @@ pub fn launch_availability(game: &Game, profile: &LaunchProfile) -> State {
                 LaunchTarget::Ubisoft { .. } => Some("uplay"),
                 LaunchTarget::BattleNet { .. } => Some("battlenet"),
                 LaunchTarget::Ea { .. } => Some("origin2"),
-                LaunchTarget::Rockstar { .. } => Some("rockstar"),
                 LaunchTarget::Amazon { .. } => Some("amazon-games"),
                 _ => None,
             };
-            if scheme.is_some_and(|s| !protocol_registered(s)) {
+            let no_launcher = matches!(target, LaunchTarget::Rockstar { .. })
+                && crate::rockstar_launcher().is_none();
+            if no_launcher || scheme.is_some_and(|s| !protocol_registered(s)) {
                 return State::ClientUnavailable;
             }
         }
     }
     State::Ready
 }
-#[cfg(windows)]
 pub(crate) fn protocol_registered(scheme: &str) -> bool {
+    protocol_program(scheme).is_some()
+}
+/// The program that opens such links, if it is still there.
+#[cfg(windows)]
+pub(crate) fn protocol_program(scheme: &str) -> Option<PathBuf> {
     use winreg::{RegKey, enums::*};
-    RegKey::predef(HKEY_CLASSES_ROOT)
+    let command = RegKey::predef(HKEY_CLASSES_ROOT)
         .open_subkey(format!("{scheme}\\shell\\open\\command"))
         .and_then(|key| key.get_value::<String, _>(""))
-        .is_ok_and(|command| protocol_command_available(&command))
+        .ok()?;
+    protocol_command_program(&command)
 }
 #[cfg(any(windows, test))]
-fn protocol_command_available(command: &str) -> bool {
+fn protocol_command_program(command: &str) -> Option<PathBuf> {
     let command = command.trim();
     if command.len() > 32768 {
-        return false;
+        return None;
     }
     let executable = if let Some(quoted) = command.strip_prefix('"') {
         quoted.split_once('"').map(|(path, _)| path)
@@ -145,10 +184,7 @@ fn protocol_command_available(command: &str) -> bool {
             .find(".exe")
             .map(|end| &command[..end + 4])
     };
-    let Some(executable) = executable else {
-        return false;
-    };
-    let mut executable = executable.to_owned();
+    let mut executable = executable?.to_owned();
     for _ in 0..16 {
         let Some(start) = executable.find('%') else {
             break;
@@ -166,22 +202,37 @@ fn protocol_command_available(command: &str) -> bool {
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("exe"))
     {
-        return false;
+        return None;
     }
     if path.is_absolute() {
-        path.is_file()
+        path.is_file().then(|| path.to_path_buf())
     } else {
-        std::env::var_os("PATH")
-            .is_some_and(|paths| std::env::split_paths(&paths).any(|p| p.join(path).is_file()))
+        std::env::split_paths(&std::env::var_os("PATH")?)
+            .map(|folder| folder.join(path))
+            .find(|program| program.is_file())
     }
 }
 #[cfg(not(windows))]
-pub(crate) fn protocol_registered(_scheme: &str) -> bool {
-    false
+pub(crate) fn protocol_program(_scheme: &str) -> Option<PathBuf> {
+    None
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_known_folder_is_only_looked_for_again_when_asked() -> anyhow::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let folder = temp.path().join("game");
+        std::fs::create_dir(&folder)?;
+        let long = Duration::from_secs(600);
+        assert!(cached_exists(&folder, long));
+        std::fs::remove_dir(&folder)?;
+        assert!(cached_exists(&folder, long));
+        assert!(!cached_exists(&folder, Duration::ZERO));
+        // The newer answer counts from now on.
+        assert!(!cached_exists(&folder, long));
+        Ok(())
+    }
     #[test]
     fn stale_executable_and_working_directory_are_not_ready() -> anyhow::Result<()> {
         let temp = tempfile::tempdir()?;
@@ -202,9 +253,12 @@ mod tests {
         };
         assert_eq!(launch_availability(&game, &p), State::Ready);
         let protocol_command = format!("\"{}\" \"%1\"", exe.display());
-        assert!(protocol_command_available(&protocol_command));
+        assert_eq!(
+            protocol_command_program(&protocol_command),
+            Some(exe.clone())
+        );
         std::fs::remove_file(exe)?;
-        assert!(!protocol_command_available(&protocol_command));
+        assert_eq!(protocol_command_program(&protocol_command), None);
         assert_eq!(launch_availability(&game, &p), State::MissingExecutable);
         if let LaunchTarget::Executable {
             path, working_dir, ..

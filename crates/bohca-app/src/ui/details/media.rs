@@ -550,6 +550,8 @@ impl BohcaApp {
                             .gap(SPACE_2)
                             .child(
                                 div()
+                                    .min_w_0()
+                                    .truncate()
                                     .px(px(10.0))
                                     .py(px(4.0))
                                     .rounded(RADIUS_SM)
@@ -563,6 +565,7 @@ impl BohcaApp {
                                 div()
                                     .flex()
                                     .flex_row()
+                                    .flex_shrink_0()
                                     .items_center()
                                     .gap(SPACE_1)
                                     .when(

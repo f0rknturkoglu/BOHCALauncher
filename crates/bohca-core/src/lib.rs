@@ -160,10 +160,40 @@ pub fn battlenet_uri_product(product: &str) -> &str {
         "Fen"
     } else if product.eq_ignore_ascii_case("D2R") {
         "OSI"
+    } else if battlenet_is_branch(product) {
+        // The page has a choice of versions.
+        if product.eq_ignore_ascii_case("d3t") {
+            "D3"
+        } else {
+            "WoW"
+        }
     } else {
         product
     }
 }
+/// A classic or test version. Its game has one code for all versions, so the target of such a
+/// one is the name that Battle.net gives to the version itself.
+pub fn battlenet_is_branch(product: &str) -> bool {
+    let product = product.to_ascii_lowercase();
+    product == "d3t" || product == "wowt" || product.starts_with("wow_")
+}
+/// Parts that Steam installs next to games: shared redistributables and SteamVR.
+pub const STEAM_NO_GAMES: [u32; 3] = [228_980, 1007, 250_820];
+/// What a record can say about itself besides its number. The library takes nothing else, so a
+/// source that adds a field has to add it here.
+pub const IDENTITY_FIELDS: [&str; 11] = [
+    "namespace",
+    "catalog_id",
+    "product_id",
+    "content_type",
+    "subscription_valid_until",
+    "subscription_account",
+    "playnite_id",
+    "itch_claim_type",
+    "battlenet_region",
+    "battlenet_branch",
+    "platform",
+];
 impl LaunchTarget {
     pub fn matches_record(&self, r: &CatalogRecord) -> bool {
         match self {

@@ -357,9 +357,40 @@ impl Database {
 
     /// Console games whose file is gone are only listed if they were played.
     pub fn library(&self) -> Result<Vec<Game>> {
-        let mut statement=self.conn.prepare("SELECT g.id,COALESCE((SELECT value FROM user_overrides WHERE game_id=g.id AND field='title'),(SELECT value FROM metadata_values WHERE game_id=g.id AND field='title' AND provider='igdb' ORDER BY fetched_at DESC LIMIT 1),g.title),g.favorite,COALESCE((SELECT value FROM user_overrides WHERE game_id=g.id AND field='description'),(SELECT value FROM metadata_values WHERE game_id=g.id AND field='description' AND provider<>'generated' AND trim(value)<>'' ORDER BY fetched_at DESC LIMIT 1),''),COALESCE((SELECT sum(duration_seconds) FROM play_sessions WHERE game_id=g.id AND state='complete'),0),(SELECT max(started_at) FROM play_sessions WHERE game_id=g.id),EXISTS(SELECT 1 FROM user_overrides WHERE game_id=g.id AND field='title'),COALESCE((SELECT sum(idle_seconds) FROM play_sessions WHERE game_id=g.id AND state='complete'),0) FROM games g WHERE NOT EXISTS(SELECT 1 FROM user_overrides u WHERE u.game_id=g.id AND u.field='hidden') AND EXISTS(SELECT 1 FROM catalog_entries c WHERE c.game_id=g.id AND (c.source<>'emulated' OR EXISTS(SELECT 1 FROM installations i WHERE i.catalog_id=c.id AND i.present=1) OR EXISTS(SELECT 1 FROM play_sessions s WHERE s.game_id=g.id))) ORDER BY g.normalized_title,g.id")?;
+        self.read_games(None)
+    }
+    /// One game as the library has it, without reading all the others.
+    pub fn game(&self, id: &str) -> Result<Option<Game>> {
+        Ok(self.read_games(Some(id))?.pop())
+    }
+    /// The game with this copy of a store.
+    pub fn game_of(&self, source: Source, source_id: &str) -> Result<Option<Game>> {
+        let id: Option<String> = (self.conn)
+            .query_row(
+                "SELECT game_id FROM catalog_entries WHERE source=?1 AND source_id=?2",
+                params![source.key(), source_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        match id {
+            Some(id) => self.game(&id),
+            None => Ok(None),
+        }
+    }
+    fn read_games(&self, only: Option<&str>) -> Result<Vec<Game>> {
+        // Every query below is told the one game, or takes all.
+        let one = |column: &str| match only {
+            Some(_) => format!("{column}=?1"),
+            None => "TRUE".to_owned(),
+        };
+        let copies = match only {
+            Some(_) => "catalog_id IN(SELECT id FROM catalog_entries WHERE game_id=?1)",
+            None => "TRUE",
+        };
+        let bound = || rusqlite::params_from_iter(only);
+        let mut statement=self.conn.prepare(&format!("SELECT g.id,COALESCE((SELECT value FROM user_overrides WHERE game_id=g.id AND field='title'),(SELECT value FROM metadata_values WHERE game_id=g.id AND field='title' AND provider='igdb' ORDER BY fetched_at DESC LIMIT 1),g.title),g.favorite,COALESCE((SELECT value FROM user_overrides WHERE game_id=g.id AND field='description'),(SELECT value FROM metadata_values WHERE game_id=g.id AND field='description' AND provider<>'generated' AND trim(value)<>'' ORDER BY fetched_at DESC LIMIT 1),''),COALESCE((SELECT sum(duration_seconds) FROM play_sessions WHERE game_id=g.id AND state='complete'),0),(SELECT max(started_at) FROM play_sessions WHERE game_id=g.id),EXISTS(SELECT 1 FROM user_overrides WHERE game_id=g.id AND field='title'),COALESCE((SELECT sum(idle_seconds) FROM play_sessions WHERE game_id=g.id AND state='complete'),0) FROM games g WHERE {} AND NOT EXISTS(SELECT 1 FROM user_overrides u WHERE u.game_id=g.id AND u.field='hidden') AND EXISTS(SELECT 1 FROM catalog_entries c WHERE c.game_id=g.id AND (c.source<>'emulated' OR EXISTS(SELECT 1 FROM installations i WHERE i.catalog_id=c.id AND i.present=1) OR EXISTS(SELECT 1 FROM play_sessions s WHERE s.game_id=g.id))) ORDER BY g.normalized_title,g.id", one("g.id")))?;
         let mut games = statement
-            .query_map([], |r| {
+            .query_map(bound(), |r| {
                 let title: String = r.get(1)?;
                 Ok(Game {
                     id: r.get(0)?,
@@ -391,8 +422,8 @@ impl Database {
             .enumerate()
             .map(|(i, g)| (g.id.clone(), i))
             .collect();
-        let mut q=self.conn.prepare("SELECT c.game_id,c.id,c.source,c.source_id,c.title,EXISTS(SELECT 1 FROM installations i WHERE i.catalog_id=c.id AND present=1),EXISTS(SELECT 1 FROM entitlements e WHERE e.catalog_id=c.id AND kind='owned' AND active=1),EXISTS(SELECT 1 FROM entitlements e WHERE e.catalog_id=c.id AND kind='subscription' AND active=1),c.imported_playtime_seconds FROM catalog_entries c")?;
-        for row in q.query_map([], |r| {
+        let mut q=self.conn.prepare(&format!("SELECT c.game_id,c.id,c.source,c.source_id,c.title,EXISTS(SELECT 1 FROM installations i WHERE i.catalog_id=c.id AND present=1),EXISTS(SELECT 1 FROM entitlements e WHERE e.catalog_id=c.id AND kind='owned' AND active=1),EXISTS(SELECT 1 FROM entitlements e WHERE e.catalog_id=c.id AND kind='subscription' AND active=1),c.imported_playtime_seconds FROM catalog_entries c WHERE {} ORDER BY c.rowid", one("c.game_id")))?;
+        for row in q.query_map(bound(), |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
@@ -443,8 +474,8 @@ impl Database {
                     .map(move |(ri, r)| (r.id.clone(), (gi, ri)))
             })
             .collect();
-        let mut q=self.conn.prepare("SELECT catalog_id,kind,origin,account_key,first_observed,last_observed FROM entitlement_observations")?;
-        for row in q.query_map([], |r| {
+        let mut q=self.conn.prepare(&format!("SELECT catalog_id,kind,origin,account_key,first_observed,last_observed FROM entitlement_observations WHERE {} ORDER BY rowid", copies))?;
+        for row in q.query_map(bound(), |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 EntitlementObservation {
@@ -461,19 +492,23 @@ impl Database {
                 games[gi].records[ri].observations.push(obs);
             }
         }
-        let mut q = self
-            .conn
-            .prepare("SELECT catalog_id,path FROM installations WHERE present=1")?;
-        for row in q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
+        let mut q = self.conn.prepare(&format!(
+            "SELECT catalog_id,path FROM installations WHERE present=1 AND {} ORDER BY rowid",
+            copies
+        ))?;
+        for row in q.query_map(bound(), |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })? {
             let (id, path) = row?;
             if let Some(&(gi, ri)) = catalog_indices.get(&id) {
                 games[gi].records[ri].installations.push(path.into());
             }
         }
-        let mut q = self
-            .conn
-            .prepare("SELECT catalog_id,field,value FROM catalog_identity")?;
-        for row in q.query_map([], |r| {
+        let mut q = self.conn.prepare(&format!(
+            "SELECT catalog_id,field,value FROM catalog_identity WHERE {}",
+            copies
+        ))?;
+        for row in q.query_map(bound(), |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
@@ -518,8 +553,8 @@ impl Database {
                         .is_none_or(|key| key == &o.account_key)
             });
         }
-        let mut q=self.conn.prepare("SELECT game_id,id,label,target_json,preferred FROM launch_profiles WHERE source_available=1 ORDER BY preferred DESC,label")?;
-        for row in q.query_map([], |r| {
+        let mut q=self.conn.prepare(&format!("SELECT game_id,id,label,target_json,preferred FROM launch_profiles WHERE source_available=1 AND {} ORDER BY preferred DESC,label", one("game_id")))?;
+        for row in q.query_map(bound(), |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
@@ -538,8 +573,10 @@ impl Database {
                 });
             }
         }
-        let mut q=self.conn.prepare("SELECT gt.game_id,t.name FROM game_tags gt JOIN tags t ON gt.tag_id=t.id ORDER BY t.name")?;
-        for row in q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
+        let mut q=self.conn.prepare(&format!("SELECT gt.game_id,t.name FROM game_tags gt JOIN tags t ON gt.tag_id=t.id WHERE {} ORDER BY t.name", one("gt.game_id")))?;
+        for row in q.query_map(bound(), |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })? {
             let (gid, tag) = row?;
             if let Some(&i) = indices.get(&gid) {
                 games[i].tags.push(tag);
@@ -547,8 +584,8 @@ impl Database {
         }
         let mut q = self
             .conn
-            .prepare("SELECT a.game_id,a.path,a.thumbnail,a.kind,EXISTS(SELECT 1 FROM user_overrides u WHERE u.game_id=a.game_id AND u.field='artwork.'||a.kind) FROM artwork_assets a WHERE (a.provider<>'bohca_procedural' AND a.source_url NOT LIKE 'procedural:%') OR EXISTS(SELECT 1 FROM user_overrides u WHERE u.game_id=a.game_id AND u.field='artwork.'||a.kind)")?;
-        for row in q.query_map([], |r| {
+            .prepare(&format!("SELECT a.game_id,a.path,a.thumbnail,a.kind,EXISTS(SELECT 1 FROM user_overrides u WHERE u.game_id=a.game_id AND u.field='artwork.'||a.kind) FROM artwork_assets a WHERE {} AND ((a.provider<>'bohca_procedural' AND a.source_url NOT LIKE 'procedural:%') OR EXISTS(SELECT 1 FROM user_overrides u WHERE u.game_id=a.game_id AND u.field='artwork.'||a.kind)) ORDER BY a.rowid", one("a.game_id")))?;
+        for row in q.query_map(bound(), |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
@@ -574,8 +611,8 @@ impl Database {
         }
         let mut fields = self
             .conn
-            .prepare("SELECT game_id,field,value FROM metadata_values WHERE provider IN('igdb','steam','gog') AND trim(value)<>'' ORDER BY CASE provider WHEN 'igdb' THEN 0 ELSE 1 END,fetched_at DESC")?;
-        for row in fields.query_map([], |r| {
+            .prepare(&format!("SELECT game_id,field,value FROM metadata_values WHERE {} AND provider IN('igdb','steam','gog') AND trim(value)<>'' ORDER BY CASE provider WHEN 'igdb' THEN 0 ELSE 1 END,fetched_at DESC", one("game_id")))?;
+        for row in fields.query_map(bound(), |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
@@ -589,10 +626,11 @@ impl Database {
                 games[i].metadata.entry(field).or_insert(value);
             }
         }
-        let mut imported = self
-            .conn
-            .prepare("SELECT game_id,field,value FROM metadata_values WHERE provider='playnite'")?;
-        for row in imported.query_map([], |r| {
+        let mut imported = self.conn.prepare(&format!(
+            "SELECT game_id,field,value FROM metadata_values WHERE {} AND provider='playnite'",
+            one("game_id")
+        ))?;
+        for row in imported.query_map(bound(), |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
@@ -606,10 +644,11 @@ impl Database {
                 games[i].metadata.entry(field).or_insert(value);
             }
         }
-        let mut fields = self
-            .conn
-            .prepare("SELECT game_id,field,value FROM user_overrides")?;
-        for row in fields.query_map([], |r| {
+        let mut fields = self.conn.prepare(&format!(
+            "SELECT game_id,field,value FROM user_overrides WHERE {} ORDER BY rowid",
+            one("game_id")
+        ))?;
+        for row in fields.query_map(bound(), |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
@@ -630,10 +669,8 @@ impl Database {
                 }
             }
         }
-        let mut completion = self.conn.prepare(
-            "SELECT game_id,style,seconds,source,source_url,confidence,provided_by,updated_at FROM completion_times",
-        )?;
-        for row in completion.query_map([], |r| {
+        let mut completion = self.conn.prepare(&format!("SELECT game_id,style,seconds,source,source_url,confidence,provided_by,updated_at FROM completion_times WHERE {} ORDER BY rowid", one("game_id")))?;
+        for row in completion.query_map(bound(), |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
@@ -1799,7 +1836,8 @@ fn validate_domain_rows(conn: &Connection) -> Result<()> {
         }
         let bad:i64=conn.query_row("SELECT count(*) FROM entitlement_observations WHERE first_observed<0 OR last_observed<first_observed OR length(account_key)>256",[],|r|r.get(0))?;
         ensure!(bad == 0, t!("database.invalid_entitlement_observation"));
-        let bad:i64=conn.query_row("SELECT count(*) FROM catalog_identity WHERE field NOT IN('namespace','catalog_id','product_id','content_type','subscription_valid_until','subscription_account','playnite_id','itch_claim_type','battlenet_region') OR length(value)=0 OR length(value)>256",[],|r|r.get(0))?;
+        let known = IDENTITY_FIELDS.map(|field| format!("'{field}'")).join(",");
+        let bad:i64=conn.query_row(&format!("SELECT count(*) FROM catalog_identity WHERE field NOT IN({known}) OR length(value)=0 OR length(value)>256"),[],|r|r.get(0))?;
         ensure!(bad == 0, t!("database.invalid_catalog_identity"));
     }
     if conn.pragma_query_value::<i64, _>(None, "user_version", |r| r.get(0))? >= 8 {

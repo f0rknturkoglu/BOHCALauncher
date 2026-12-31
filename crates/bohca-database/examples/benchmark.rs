@@ -80,6 +80,12 @@ fn main() -> Result<()> {
             if !file.exists() {
                 db.backup(&file)?;
             }
+            // Otherwise BOHCA looks for covers of these games while it is being measured.
+            Database::open(&file)?.save_settings(&Settings {
+                offline: true,
+                setup_complete: true,
+                ..Default::default()
+            })?;
         }
     }
     Ok(())

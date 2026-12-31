@@ -4,8 +4,8 @@
 //! - Discovers locally installed games from Windows registry:
 //!   `HKLM\SOFTWARE\Electronic Arts\EA Games` / `SOFTWARE\EA Games` and
 //!   `SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall` entries.
-//! - Launch target is `LaunchTarget::Ea { content_id }` launching via `origin2://game/launch?offerIds=...`
-//!   or direct executable launch.
+//! - Launch target is `LaunchTarget::Ea { content_id }` started with `origin2://game/launch?offerIds=...`,
+//!   or the program of the game where its number is not known.
 //! - Live EA account ownership is not claimed; discovery is local installation only.
 use super::*;
 use bohca_core::t;
@@ -67,9 +67,21 @@ impl Connector for Ea {
                 continue;
             }
 
-            let launch = Some(LaunchTarget::Ea {
-                content_id: id.clone(),
-            });
+            // Without its number the EA app cannot be asked for the game. Its program starts the
+            // app by itself.
+            let launch = if item.known {
+                Some(LaunchTarget::Ea {
+                    content_id: id.clone(),
+                })
+            } else {
+                item.executable
+                    .clone()
+                    .map(|path| LaunchTarget::Executable {
+                        path,
+                        args: vec![],
+                        working_dir: Some(item.path.clone()),
+                    })
+            };
             if let Some(target) = &launch
                 && let Err(e) = target.validate()
             {
@@ -79,7 +91,7 @@ impl Connector for Ea {
             }
 
             let mut identities = BTreeMap::new();
-            identities.insert("content_id".into(), id.clone());
+            identities.insert("product_id".into(), id.clone());
 
             snapshot.games.push(DiscoveredGame {
                 identities,
@@ -113,6 +125,7 @@ mod tests {
         let connector = Ea {
             installs: Some(vec![EaInstall {
                 id: "Origin.OFR.50.0002694".into(),
+                known: true,
                 title: Some("Apex Legends".into()),
                 path: game_dir.clone(),
                 executable: Some(exe.clone()),
@@ -143,6 +156,7 @@ mod tests {
         let connector = Ea {
             installs: Some(vec![EaInstall {
                 id: "Origin.OFR.50.0001234".into(),
+                known: true,
                 title: Some("Missing Game".into()),
                 path: missing,
                 executable: None,
