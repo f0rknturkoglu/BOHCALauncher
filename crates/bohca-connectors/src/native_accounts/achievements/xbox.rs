@@ -153,9 +153,10 @@ async fn get(
     address: String,
     query: &[(&str, &str)],
 ) -> Result<Value> {
-    let languages = match language {
-        Language::English => "en-US",
-        Language::Turkish => "tr-TR,en-US;q=0.5",
+    let languages = if language == Language::English {
+        "en-US".to_owned()
+    } else {
+        format!("{},en-US;q=0.5", language.code())
     };
     client
         .json(

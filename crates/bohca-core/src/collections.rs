@@ -60,6 +60,12 @@ pub enum Rule {
         over: bool,
         rating: u8,
     },
+    /// A user-defined custom field. Empty `value` checks whether the field is set.
+    CustomField {
+        field: String,
+        value: String,
+        is: bool,
+    },
     /// Written by a newer BOHCA. It is left out, so that the settings stay readable.
     #[serde(other)]
     Unknown,
@@ -92,6 +98,16 @@ impl Rule {
             Self::Rating { over, rating } => game
                 .rating()
                 .is_some_and(|own| fits(*over, i64::from(own), i64::from(*rating))),
+            Self::CustomField { field, value, is } => {
+                let wanted = value.trim();
+                let matches = if wanted.is_empty() {
+                    game.custom_field(field).is_some()
+                } else {
+                    game.custom_field(field)
+                        .is_some_and(|actual| same_word(actual, wanted))
+                };
+                matches == *is
+            }
             Self::Unknown => false,
         }
     }
@@ -99,9 +115,9 @@ impl Rule {
     /// Whether everything it needs was chosen.
     pub fn is_complete(&self) -> bool {
         match self {
-            Self::Tag { tag: name, .. } | Self::Genre { genre: name, .. } => {
-                !name.trim().is_empty()
-            }
+            Self::Tag { tag: name, .. }
+            | Self::Genre { genre: name, .. }
+            | Self::CustomField { field: name, .. } => !name.trim().is_empty(),
             Self::Unknown => false,
             _ => true,
         }
@@ -414,5 +430,53 @@ mod tests {
             is: false,
         };
         assert_eq!(collection.rules, [renamed]);
+    }
+
+    #[test]
+    fn custom_field_rule_checks_presence_and_value() -> serde_json::Result<()> {
+        let mut game = game()?;
+        game.metadata
+            .insert("custom.engine".into(), "Godot 4".into());
+        assert!(
+            Rule::CustomField {
+                field: "engine".into(),
+                value: String::new(),
+                is: true,
+            }
+            .accepts(&game, NOW)
+        );
+        assert!(
+            Rule::CustomField {
+                field: "engine".into(),
+                value: "godot 4".into(),
+                is: true,
+            }
+            .accepts(&game, NOW)
+        );
+        assert!(
+            Rule::CustomField {
+                field: "engine".into(),
+                value: "unity".into(),
+                is: false,
+            }
+            .accepts(&game, NOW)
+        );
+        assert!(
+            Rule::CustomField {
+                field: "edition".into(),
+                value: String::new(),
+                is: false,
+            }
+            .accepts(&game, NOW)
+        );
+        assert!(
+            !Rule::CustomField {
+                field: String::new(),
+                value: String::new(),
+                is: true,
+            }
+            .is_complete()
+        );
+        Ok(())
     }
 }

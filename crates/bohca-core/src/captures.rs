@@ -6,14 +6,16 @@ use std::{collections::HashMap, path::PathBuf};
 pub enum Origin {
     Steam,
     GameBar,
+    Bohca,
 }
 
 impl Origin {
-    /// Both go by their own names in every language.
+    /// All go by their own names in every language.
     pub fn label(self) -> &'static str {
         match self {
             Self::Steam => "Steam",
             Self::GameBar => "Game Bar",
+            Self::Bohca => "BOHCA",
         }
     }
 }
@@ -92,6 +94,28 @@ impl Owners {
     }
 }
 
+/// Filename for a screenshot saved by BOHCA's in-game panel.
+/// Format matches `window_title` so the gallery always attributes it back to the game.
+pub fn screenshot_filename(
+    title: &str,
+    year: i32,
+    month: u32,
+    day: u32,
+    hour: u32,
+    minute: u32,
+    second: u32,
+) -> String {
+    let clean: String = title
+        .chars()
+        .filter(|c| {
+            !c.is_control() && !matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
+        })
+        .collect();
+    let clean = clean.trim().trim_end_matches(['.', ' ']);
+    let base = if clean.is_empty() { "BOHCA" } else { clean };
+    format!("{base} {year:04}-{month:02}-{day:02} {hour:02}-{minute:02}-{second:02}.png")
+}
+
 /// "Halo Infinite 2026-01-05 20-11-05" is "Halo Infinite"; how the date is
 /// written depends on the settings of Windows.
 fn window_title(name: &str) -> &str {
@@ -168,5 +192,27 @@ mod tests {
             Some((None, "Desktop".into()))
         );
         assert_eq!(owners.of_steam("620"), Some((None, String::new())));
+    }
+
+    #[test]
+    fn screenshot_filename_sanitizes_and_round_trips_owner() {
+        let name = screenshot_filename("DOOM: Eternal / DLC?", 2026, 12, 29, 23, 5, 9);
+        assert_eq!(name, "DOOM Eternal  DLC 2026-12-29 23-05-09.png");
+        assert_eq!(
+            screenshot_filename("...:***", 2026, 12, 29, 23, 5, 9),
+            "BOHCA 2026-12-29 23-05-09.png"
+        );
+        let game = Game {
+            id: "portal".into(),
+            title: "Portal 2".into(),
+            ..Game::default()
+        };
+        let owners = Owners::new(&[game], &[]);
+        let file = screenshot_filename("Portal 2", 2026, 12, 29, 23, 5, 9);
+        let stem = file.strip_suffix(".png").unwrap_or(&file);
+        assert_eq!(
+            owners.of_file(stem),
+            Some((Some("portal".into()), "Portal 2".into()))
+        );
     }
 }

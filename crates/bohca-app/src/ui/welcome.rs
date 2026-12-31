@@ -680,8 +680,8 @@ impl BohcaApp {
                 .aria_selected(is_chosen)
                 .items_center()
                 .justify_between()
-                .h(px(64.0))
-                .px(SPACE_4)
+                .h(px(44.0))
+                .px(SPACE_3)
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))
                 .when(is_chosen, |d| {
@@ -740,7 +740,7 @@ impl BohcaApp {
                     .flex_col()
                     .gap(SPACE_3)
                     .child(strong(theme, t!("welcome.choose_a_language")).text_center())
-                    .child(grid(room, 200.0, languages.into())),
+                    .child(grid(room, 165.0, languages.into())),
             )
             .child(grid(room, 200.0, promises.into()))
     }

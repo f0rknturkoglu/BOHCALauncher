@@ -23,6 +23,7 @@ mod modals;
 mod names;
 mod news;
 mod notifications;
+mod overlay;
 mod palette;
 mod pc_sync;
 mod quick_view;
@@ -232,6 +233,7 @@ pub struct BohcaApp {
     show_new_collection: bool,
     new_collection_input: Entity<TextInput>,
     smart_name_input: Entity<TextInput>,
+    custom_field_input: Entity<TextInput>,
     smart_editor: Option<smart::SmartEditor>,
     suggestions: Option<suggest::Suggestions>,
     review: Option<review::ReviewDialog>,
@@ -410,6 +412,11 @@ pub struct BohcaApp {
     couch_due: bool,
     /// Games that run now, by their ids.
     playing: Vec<String>,
+    overlay_hotkey: bohca_platform_windows::overlay::OverlayHotKey,
+    overlay_trigger_rx: mpsc::Receiver<()>,
+    overlay_window: Option<gpui::WindowHandle<overlay::GameOverlay>>,
+    overlay_game_id: Option<String>,
+    overlay_preview: bool,
     gamepad_stop: Arc<AtomicBool>,
     gamepad_active: bool,
     gamepad_focus_index: Option<usize>,
@@ -429,6 +436,7 @@ pub struct BohcaApp {
 impl Drop for BohcaApp {
     fn drop(&mut self) {
         self.gamepad_stop.store(true, Ordering::Relaxed);
+        let _ = self.overlay_hotkey.arm(None);
         if let Some(player) = self.inline_video.take() {
             player.stop();
         }
@@ -500,6 +508,17 @@ impl BohcaApp {
             TextInput::new(cx, "app.collection_name").on_submit(move |_, window, cx| {
                 let _ = weak.update(cx, |app, cx| {
                     app.commit_new_collection(window, cx);
+                });
+            })
+        });
+
+        let weak_cf = cx.entity().downgrade();
+        let custom_field_input = cx.new(move |cx| {
+            let weak = weak_cf.clone();
+            TextInput::new(cx, "custom_fields.placeholder").on_submit(move |_, _, cx| {
+                let _ = weak.update(cx, |app, cx| {
+                    let label = app.custom_field_input.read(cx).text().to_owned();
+                    app.add_custom_field(&label, cx);
                 });
             })
         });
@@ -601,6 +620,14 @@ impl BohcaApp {
             _ => 0,
         };
         let (tray_tx, tray_rx) = mpsc::channel();
+        let (overlay_tx, overlay_trigger_rx) = mpsc::channel();
+        let overlay_hotkey = {
+            let wakeup = wakeup.clone();
+            bohca_platform_windows::overlay::OverlayHotKey::new(Arc::new(move || {
+                let _ = overlay_tx.send(());
+                wakeup.notify_one();
+            }))
+        };
         // Test windows stay out of the user's tray unless one is being tested.
         let tray = (!smoke.enabled || start_in_tray)
             .then(|| {
@@ -740,6 +767,8 @@ impl BohcaApp {
                         cache_evictions = app.images.evictions,
                         "GPUI smoke run completed; exiting cleanly"
                     );
+                    app.close_overlay(false, cx);
+                    let _ = app.overlay_hotkey.arm(None);
                     app.tray = None;
                     cx.quit();
                 });
@@ -755,6 +784,8 @@ impl BohcaApp {
                     app.keep_notes(cx);
                     let hidden = app.settings.close_to_tray && app.hide_to_tray();
                     if !hidden {
+                        app.close_overlay(false, cx);
+                        let _ = app.overlay_hotkey.arm(None);
                         app.tray = None;
                     }
                     !hidden
@@ -825,6 +856,7 @@ impl BohcaApp {
             show_new_collection: false,
             new_collection_input,
             smart_name_input,
+            custom_field_input,
             smart_editor: None,
             suggestions: None,
             review: None,
@@ -974,6 +1006,11 @@ impl BohcaApp {
             couch: None,
             couch_due: start_in_couch && !start_in_tray,
             playing: Vec::new(),
+            overlay_hotkey,
+            overlay_trigger_rx,
+            overlay_window: None,
+            overlay_game_id: None,
+            overlay_preview: false,
             gamepad_stop,
             gamepad_active: false,
             gamepad_focus_index: None,
@@ -1005,12 +1042,17 @@ impl BohcaApp {
                 TrayEvent::Open => self.leave_tray(window, cx),
                 TrayEvent::Quit => {
                     self.keep_notes(cx);
+                    self.close_overlay(false, cx);
+                    let _ = self.overlay_hotkey.arm(None);
                     self.tray = None;
                     cx.quit();
                 }
             }
         }
-        if self.in_tray || self.couch.is_some() {
+        while self.overlay_trigger_rx.try_recv().is_ok() {
+            self.toggle_overlay_from_hotkey(cx);
+        }
+        if self.in_tray || self.couch.is_some() || self.overlay_window.is_some() {
             // Nothing is drawn now, or a game covers it, and a full queue would stop the worker.
             self.drain_worker_events(Some(window), cx);
         }
@@ -1286,6 +1328,12 @@ impl BohcaApp {
             let val = game.metadata.get(key).cloned().unwrap_or_default();
             let input = cx.new(|cx| TextInput::new(cx, "").with_text(val));
             inputs.push((key.to_owned(), input));
+        }
+        for def in &self.settings.custom_fields {
+            let storage_key = bohca_core::custom_field_storage_key(&def.key);
+            let val = game.metadata.get(&storage_key).cloned().unwrap_or_default();
+            let input = cx.new(|cx| TextInput::new(cx, "").with_text(val));
+            inputs.push((storage_key, input));
         }
         self.metadata_field_inputs = inputs;
         self.metadata_editor = Some(MetadataEditorState {
@@ -1587,7 +1635,19 @@ impl BohcaApp {
                 Event::Care(work) => self.care.work = work,
                 Event::MoveFolder(folder) => self.on_move_folder(folder, cx),
                 Event::Storage(storage) => self.storage_context = Some(storage),
-                Event::Playing(games) => self.on_playing(games),
+                Event::OverlayPrepared(prepared) => self.open_overlay_window(prepared, cx),
+                Event::OverlayBlocked { preview, reason } => {
+                    tracing::info!(preview, reason = %reason, "In-game panel blocked");
+                    if preview {
+                        self.show_toast(reason, None, cx);
+                    }
+                }
+                Event::OverlayScreenshot(result) => self.on_overlay_screenshot(result, cx),
+                Event::GameMusic { game, path } => {
+                    self.settings.game_music.insert(game, path);
+                    self.send(Command::Settings(self.settings.clone()));
+                }
+                Event::Playing(games) => self.on_playing(games, cx),
                 Event::StartsWithWindows(enabled) => self.starts_with_windows = enabled,
                 Event::Update(state) => self.update = state,
                 Event::MetadataActivity(busy) => self.metadata_busy = busy,
@@ -1720,6 +1780,7 @@ impl BohcaApp {
                             self.settings.library_sort_ascending,
                         ) != (settings.library_sort, settings.library_sort_ascending);
                     self.settings = settings;
+                    self.sync_overlay_hotkey();
                     if moved {
                         self.look_for_free_space(cx);
                     }

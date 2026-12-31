@@ -176,9 +176,10 @@ impl Money {
     }
 
     fn show_in(&self, language: Language) -> String {
-        let (thousands, point) = match language {
-            Language::English => (',', '.'),
-            Language::Turkish => ('.', ','),
+        let (thousands, point) = if language.decimal_sign() == "," {
+            ('.', ',')
+        } else {
+            (',', '.')
         };
         let whole = (self.amount / 100).to_string();
         let mut text = String::new();

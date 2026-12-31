@@ -225,6 +225,20 @@ impl BohcaApp {
                     .into_any_element(),
             ));
         }
+        for def in &self.settings.custom_fields {
+            let Some(value) = game.custom_field(&def.key) else {
+                continue;
+            };
+            any = true;
+            card = card.child(fact_row(
+                theme,
+                def.label.clone(),
+                div()
+                    .text_color(theme.text)
+                    .child(value.to_owned())
+                    .into_any_element(),
+            ));
+        }
         if let Some(features) = media.map(|m| &m.categories).filter(|c| !c.is_empty()) {
             any = true;
             card = card.child(fact_row(
@@ -320,7 +334,7 @@ impl BohcaApp {
     }
 }
 
-fn fact_row(theme: &ThemeTokens, label: &'static str, value: AnyElement) -> gpui::Div {
+fn fact_row(theme: &ThemeTokens, label: impl Into<SharedString>, value: AnyElement) -> gpui::Div {
     div()
         .flex()
         .flex_row()
@@ -334,7 +348,7 @@ fn fact_row(theme: &ThemeTokens, label: &'static str, value: AnyElement) -> gpui
                 .w(px(92.0))
                 .flex_shrink_0()
                 .text_color(theme.text_muted)
-                .child(label),
+                .child(label.into()),
         )
         .child(div().flex_1().min_w_0().child(value))
 }

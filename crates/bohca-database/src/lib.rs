@@ -618,7 +618,7 @@ impl Database {
         })? {
             let (game, field, value) = row?;
             if let Some(&i) = indices.get(&game) {
-                if METADATA_FIELDS.contains(&field.as_str()) {
+                if METADATA_FIELDS.contains(&field.as_str()) || is_custom_field(&field) {
                     games[i].metadata_locked.push(field.clone());
                     games[i].metadata.insert(field, value);
                 } else if field == "description" {

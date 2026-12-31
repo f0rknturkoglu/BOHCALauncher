@@ -223,12 +223,19 @@ fn switched_off_mods_are_out_of_the_way() -> Result<()> {
 fn the_game_stays_plain_unless_the_command_says_otherwise() -> Result<()> {
     let mut trial = Trial::new()?;
     let game = trial.game()?;
-    assert!(trial.home.ready(&mut trial.state, &game).is_err());
+    assert!(
+        trial
+            .home
+            .ready(&mut trial.state, LoaderKind::BepInEx, &game)
+            .is_err()
+    );
     trial.put_loader()?;
     let place = trial.home.place(&trial.profile);
     let settings = place.join("BepInEx/config/BepInEx.cfg");
     assert_eq!(fs::read_to_string(settings)?, "theirs");
-    let command = trial.home.ready(&mut trial.state, &game)?;
+    let command = trial
+        .home
+        .ready(&mut trial.state, LoaderKind::BepInEx, &game)?;
     assert_eq!(
         command[..3],
         ["--doorstop-enabled", "true", "--doorstop-target-assembly"]
@@ -251,21 +258,33 @@ fn the_game_stays_plain_unless_the_command_says_otherwise() -> Result<()> {
     // Nothing else came into the game, and all of it goes again.
     assert_eq!(fs::read_dir(&beside)?.count(), 4);
     assert!(trial.state.is_in_game() && !game.join("winhttp.dll").exists());
-    trial.home.ready(&mut trial.state, &game)?;
+    trial
+        .home
+        .ready(&mut trial.state, LoaderKind::BepInEx, &game)?;
     trial.home.turn(&mut trial.state, true)?;
+    // It is switched off there, so it may stay.
+    assert_eq!(trial.home.take_back_active(&mut trial.state)?, 0);
+    assert!(trial.state.is_in_game() && beside.join("winhttp.dll").exists());
     assert_eq!(trial.home.take_back(&mut trial.state)?, 0);
     assert_eq!(fs::read_dir(&beside)?.count(), 2);
     assert!(!trial.home.load()?.is_in_game() && trial.state.on);
 
     // Older loaders are told in another way.
     fs::remove_file(place.join(".doorstop_version"))?;
-    let command = trial.home.ready(&mut trial.state, &game)?;
+    let command = trial
+        .home
+        .ready(&mut trial.state, LoaderKind::BepInEx, &game)?;
     assert_eq!(command[0], "--doorstop-enable");
     // What was changed meanwhile is no longer BOHCA's to delete.
     fs::write(&config, "changed")?;
     assert_eq!(trial.home.take_back(&mut trial.state)?, 1);
     fs::write(beside.join("winhttp.dll"), "of another tool")?;
-    assert!(trial.home.ready(&mut trial.state, &game).is_err());
+    assert!(
+        trial
+            .home
+            .ready(&mut trial.state, LoaderKind::BepInEx, &game)
+            .is_err()
+    );
     assert_eq!(fs::read(beside.join("winhttp.dll"))?, b"of another tool");
     assert!(!trial.state.is_in_game());
     Ok(())
@@ -315,5 +334,137 @@ fn profiles_can_be_handed_on() -> Result<()> {
     trial.home.delete_profile(&mut trial.state, &id)?;
     assert_eq!(trial.state.active, profile);
     assert!(!trial.home.place(&id).exists());
+    Ok(())
+}
+
+#[test]
+fn non_bepinex_loaders_prepare_command_args_and_clean_up() -> Result<()> {
+    let cases = [
+        (
+            LoaderKind::MelonLoader,
+            "version.dll",
+            "--melonloader.basedir",
+        ),
+        (LoaderKind::Shimloader, "dwmapi.dll", "--mod-dir"),
+        (
+            LoaderKind::ReturnOfModding,
+            "version.dll",
+            "--rom_modding_root_folder",
+        ),
+        (
+            LoaderKind::GdWeave,
+            "winmm.dll",
+            "--gdweave-folder-override=",
+        ),
+        (LoaderKind::Lovely, "version.dll", "--mod-dir"),
+    ];
+    for (kind, proxy, expected_flag) in cases {
+        let mut trial = Trial::new()?;
+        let game = trial.place.path().join("non-unity");
+        fs::create_dir_all(&game)?;
+        fs::write(game.join("Game.exe"), "")?;
+        let archive = trial.place.path().join("loader.zip");
+        let files = vec![
+            ("manifest.json".to_owned(), b"{}".to_vec()),
+            (format!("Pack/{proxy}"), b"proxy".to_vec()),
+        ];
+        fs::write(&archive, zipped::pack(&files)?)?;
+        let loaders = [(LOADER.to_owned(), "Pack".to_owned())].into();
+        let layout = Layout {
+            rules: &rules(),
+            loaders: &loaders,
+        };
+        let get = get(LOADER, "1.0.0");
+        trial.home.put(
+            &mut trial.state,
+            &trial.profile,
+            &get,
+            &archive,
+            &layout,
+            &Pace::default(),
+        )?;
+        let args = trial.home.ready(&mut trial.state, kind, &game)?;
+        assert!(
+            args.iter().any(|a| a.starts_with(expected_flag)),
+            "{kind:?}: {args:?}"
+        );
+        let profile_dir = trial
+            .home
+            .place(&trial.profile)
+            .to_string_lossy()
+            .into_owned();
+        assert!(
+            args.iter().filter(|a| a.contains(&profile_dir)).count() >= 1,
+            "{kind:?}: args should point into profile dir: {args:?}"
+        );
+        assert!(game.join(proxy).is_file());
+        // It would load with every start, so it does not stay there between them.
+        assert_eq!(trial.home.take_back_active(&mut trial.state)?, 0);
+        assert!(!game.join(proxy).exists());
+        assert!(!trial.home.load()?.is_in_game());
+        trial.home.ready(&mut trial.state, kind, &game)?;
+        assert!(game.join(proxy).is_file());
+        assert_eq!(trial.home.take_back(&mut trial.state)?, 0);
+        assert!(!game.join(proxy).exists());
+        // Foreign file must not be overwritten.
+        fs::write(game.join(proxy), b"foreign")?;
+        assert!(trial.home.ready(&mut trial.state, kind, &game).is_err());
+        assert_eq!(fs::read(game.join(proxy))?, b"foreign");
+    }
+    Ok(())
+}
+
+#[test]
+fn local_zip_installs_with_and_without_manifest() -> Result<()> {
+    let mut trial = Trial::new()?;
+    let loaders = BTreeMap::new();
+    let layout = Layout {
+        rules: &rules(),
+        loaders: &loaders,
+    };
+    let with_manifest = trial.place.path().join("cool-mod.zip");
+    fs::write(
+        &with_manifest,
+        zipped::pack(&[
+            (
+                "manifest.json".to_owned(),
+                br#"{"name":"Cool Mod!","version_number":"2.3.4","description":"Handy"}"#.to_vec(),
+            ),
+            ("CoolMod.dll".to_owned(), b"code".to_vec()),
+        ])?,
+    )?;
+    let installed = trial.home.put_local_zip(
+        &mut trial.state,
+        &trial.profile,
+        &with_manifest,
+        &layout,
+        &Pace::default(),
+    )?;
+    assert_eq!(installed, "Local-Cool_Mod");
+    let m = trial.state.profiles[0]
+        .get(&installed)
+        .context("missing installed local mod")?;
+    assert_eq!(m.version, "2.3.4");
+    assert_eq!(m.about, "Handy");
+    assert!(m.whole && m.chosen && !m.loader);
+
+    let without_manifest = trial.place.path().join("My Custom (Pack).zip");
+    fs::write(
+        &without_manifest,
+        zipped::pack(&[("Thing.dll".to_owned(), b"code".to_vec())])?,
+    )?;
+    let fallback = trial.home.put_local_zip(
+        &mut trial.state,
+        &trial.profile,
+        &without_manifest,
+        &layout,
+        &Pace::default(),
+    )?;
+    assert_eq!(fallback, "Local-My_Custom_Pack");
+    let m = trial.state.profiles[0]
+        .get(&fallback)
+        .context("missing fallback local mod")?;
+    assert_eq!(m.version, "1.0.0");
+    assert!(m.whole && m.chosen);
     Ok(())
 }

@@ -129,6 +129,24 @@ impl Session {
         let locale = match question.language {
             Language::English => "US",
             Language::Turkish => "TR",
+            Language::German => "DE",
+            Language::French => "FR",
+            Language::Spanish => "ES",
+            Language::PortugueseBrazil => "BR",
+            Language::Italian => "IT",
+            Language::Russian => "RU",
+            Language::Polish => "PL",
+            Language::Japanese => "JP",
+            Language::Korean => "KR",
+            Language::ChineseSimplified => "CN",
+            Language::ChineseTraditional => "TW",
+            Language::Dutch => "NL",
+            Language::Ukrainian => "UA",
+            Language::Czech => "CZ",
+            Language::Swedish => "SE",
+            Language::Hungarian => "HU",
+            Language::Romanian => "RO",
+            Language::Vietnamese => "VN",
         };
         let mut owned = Vec::new();
         let mut next = Value::Null;

@@ -9,7 +9,10 @@ use crate::{
 use anyhow::{Context, Result, bail, ensure};
 use aws_lc_rs::digest;
 use bohca_core::{
-    mods::{Get, ModGame, ModList, Package, Rule, Shelf, compare_versions, is_name, is_version},
+    mods::{
+        Get, LoaderKind, ModGame, ModList, Package, Rule, Shelf, compare_versions, is_name,
+        is_version,
+    },
     t,
 };
 use flate2::read::GzDecoder;
@@ -390,9 +393,8 @@ fn read_part(name: String, bytes: &[u8]) -> Result<Part> {
     })
 }
 
-/// Only games whose mods are loaded by BepInEx are kept; that is most of them.
+/// Keeps games whose mods are loaded by one of the supported Thunderstore loaders.
 fn games(json: &[u8]) -> Result<ModList> {
-    const LOADER: &str = "bepinex";
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct Raw {
@@ -442,14 +444,24 @@ fn games(json: &[u8]) -> Result<ModList> {
         loader: String,
     }
     let raw: Raw = serde_json::from_slice(json).context(t!("mods.unknown_answer"))?;
-    let loaders = (raw.modloader_packages.into_iter())
-        .filter(|package| package.loader == LOADER && is_name(&package.package_id))
-        .map(|package| (package.package_id, package.root_folder))
-        .collect();
+    let mut loaders = BTreeMap::new();
+    let mut loader_kinds = BTreeMap::new();
+    for package in raw.modloader_packages {
+        let Some(kind) = LoaderKind::parse_thunderstore(&package.loader) else {
+            continue;
+        };
+        if is_name(&package.package_id) {
+            loaders.insert(package.package_id.clone(), package.root_folder);
+            loader_kinds.insert(package.package_id, kind);
+        }
+    }
     let mut games = Vec::new();
     for entry in raw.games.into_values().filter_map(|game| game.r2modman) {
-        let fits = |e: &RawEntry| e.package_loader == LOADER && e.game_instance_type == "game";
-        let Some(entry) = entry.into_iter().find(fits) else {
+        let found = entry.into_iter().find_map(|e| {
+            let kind = LoaderKind::parse_thunderstore(&e.package_loader)?;
+            (e.game_instance_type == "game").then_some((e, kind))
+        });
+        let Some((entry, loader)) = found else {
             continue;
         };
         let key = (entry.package_index.split("/c/").nth(1)).and_then(|rest| rest.split('/').next());
@@ -470,10 +482,15 @@ fn games(json: &[u8]) -> Result<ModList> {
             key: key.to_owned(),
             name: entry.meta.display_name,
             steam: steam.collect(),
+            loader,
             rules: rules.collect(),
         });
     }
-    Ok(ModList { games, loaders })
+    Ok(ModList {
+        games,
+        loaders,
+        loader_kinds,
+    })
 }
 
 #[cfg(test)]
@@ -652,15 +669,15 @@ mod tests {
     }
 
     #[test]
-    fn only_games_with_the_usual_loader_are_kept() -> Result<()> {
-        let entry = |loader: &str, kind: &str| {
+    fn supported_loaders_are_kept_and_unknown_ones_skipped() -> Result<()> {
+        let entry = |key: &str, loader: &str, kind: &str| {
             json!({
                 "meta": { "displayName": "Some Game" },
                 "distributions": [
                     { "platform": "steam", "identifier": "12" },
                     { "platform": "other", "identifier": null },
                 ],
-                "packageIndex": "https://thunderstore.io/c/some-game/api/v1/package-listing-index/",
+                "packageIndex": format!("https://thunderstore.io/c/{key}/api/v1/package-listing-index/"),
                 "gameInstanceType": kind, "packageLoader": loader,
                 "installRules": [
                     { "route": "BepInEx/plugins", "defaultFileExtensions": [".dll"],
@@ -671,25 +688,62 @@ mod tests {
         };
         let list = json!({
             "games": {
-                "one": { "r2modman": [entry("bepinex", "server"), entry("bepinex", "game")] },
-                "two": { "r2modman": [entry("melonloader", "game")] },
-                "three": { "r2modman": null },
-                "four": {},
+                "one": { "r2modman": [entry("some-game", "bepinex", "server"), entry("some-game", "bepinex", "game")] },
+                "two": { "r2modman": [entry("melon-game", "melonloader", "game")] },
+                "three": { "r2modman": [entry("shim-game", "shimloader", "game")] },
+                "four": { "r2modman": [entry("rom-game", "returnofmodding", "game")] },
+                "five": { "r2modman": [entry("gd-game", "gdweave", "game")] },
+                "six": { "r2modman": [entry("love-game", "lovely", "game")] },
+                "seven": { "r2modman": [entry("skip-game", "mysteryloader", "game")] },
+                "eight": { "r2modman": null },
+                "nine": {},
             },
             "modloaderPackages": [
                 { "packageId": "a-Loader", "rootFolder": "Pack", "loader": "bepinex" },
                 { "packageId": "b-Loader", "rootFolder": "", "loader": "melonloader" },
+                { "packageId": "c-Loader", "rootFolder": "", "loader": "lovely" },
+                { "packageId": "d-Loader", "rootFolder": "", "loader": "mysteryloader" },
             ],
         });
         let list = games(list.to_string().as_bytes())?;
-        assert_eq!(list.games.len(), 1);
+        assert_eq!(list.games.len(), 6);
+        let by_key = |key: &str| list.games.iter().find(|g| g.key == key);
         assert_eq!(
-            (list.games[0].key.as_str(), &list.games[0].steam[..]),
-            ("some-game", &["12".to_owned()][..])
+            by_key("some-game").map(|g| g.loader),
+            Some(LoaderKind::BepInEx)
         );
-        assert!(list.games[0].rules[0].apart && list.games[0].rules[0].rest);
-        assert!(list.games[0].rules[1].stays);
-        assert_eq!(list.loaders.len(), 1);
+        assert_eq!(
+            by_key("melon-game").map(|g| g.loader),
+            Some(LoaderKind::MelonLoader)
+        );
+        assert_eq!(
+            by_key("shim-game").map(|g| g.loader),
+            Some(LoaderKind::Shimloader)
+        );
+        assert_eq!(
+            by_key("rom-game").map(|g| g.loader),
+            Some(LoaderKind::ReturnOfModding)
+        );
+        assert_eq!(
+            by_key("gd-game").map(|g| g.loader),
+            Some(LoaderKind::GdWeave)
+        );
+        assert_eq!(
+            by_key("love-game").map(|g| g.loader),
+            Some(LoaderKind::Lovely)
+        );
+        assert!(by_key("skip-game").is_none());
+        let first = by_key("some-game").context("missing some-game")?;
+        assert_eq!(&first.steam[..], &["12".to_owned()][..]);
+        assert!(first.rules[0].apart && first.rules[0].rest);
+        assert!(first.rules[1].stays);
+        assert_eq!(list.loaders.len(), 3);
+        assert_eq!(
+            list.loader_kinds.get("b-Loader"),
+            Some(&LoaderKind::MelonLoader)
+        );
+        assert_eq!(list.loader_kinds.get("c-Loader"), Some(&LoaderKind::Lovely));
+        assert!(!list.loaders.contains_key("d-Loader"));
         Ok(())
     }
 

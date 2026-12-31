@@ -661,6 +661,15 @@ impl BohcaApp {
                     files = snap.file_count,
                     size = snap.formatted_size()
                 );
+                if snap.registry_entries > 0 {
+                    detail.push_str(&t!(
+                        "tabs.registry_entries_backed",
+                        entries = snap.registry_entries
+                    ));
+                }
+                if snap.automatic {
+                    detail.push_str(t!("tabs.made_automatically"));
+                }
                 if snap.before_restore {
                     detail.push_str(t!("tabs.made_before_a_restore"));
                 }
@@ -800,7 +809,11 @@ fn render_found_saves(view: Option<&SavesView>, theme: &ThemeTokens) -> gpui::Di
                 ),
             })
         }))
-        .when(found.registry, |d| {
+        .when(!found.registry_keys.is_empty(), |d| {
+            d.child(line(t!("tabs.registry_saves_included").into()))
+                .children(found.registry_keys.iter().map(|key| line(key.clone())))
+        })
+        .when(found.registry && found.registry_keys.is_empty(), |d| {
             d.child(line(t!("tabs.this_game_also_keeps_saves_in").into()))
         })
         .when(!view.has_list, |d| {

@@ -135,10 +135,7 @@ impl Providers {
         language: Language,
         now: i64,
     ) -> Result<AchievementSet> {
-        let locale = match language {
-            Language::English => "en-US",
-            Language::Turkish => "tr",
-        };
+        let locale = language.epic_locale();
         let mut set = AchievementSet {
             source: Source::Epic,
             source_id: app.to_owned(),

@@ -913,11 +913,93 @@ impl BohcaApp {
                     ),
             );
 
+        let music_file = self.settings.game_music.get(&game.id).cloned();
+        let music_name = music_file
+            .as_ref()
+            .and_then(|p| p.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| t!("modals.no_game_music").to_owned());
+        let gid_music = game.id.clone();
+        let gid_music_clear = game.id.clone();
+        let music_sec = div()
+            .flex()
+            .flex_col()
+            .gap(SPACE_2)
+            .p(SPACE_3)
+            .rounded(RADIUS_MD)
+            .bg(theme.faint_bg)
+            .border_1()
+            .border_color(theme.border_subtle)
+            .child(
+                div()
+                    .text_size(px(13.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.text)
+                    .child(t!("modals.couch_music")),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap(SPACE_2)
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(12.5))
+                            .text_color(theme.text_muted)
+                            .child(music_name),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .gap(SPACE_2)
+                            .child(
+                                btn_compact(
+                                    "edit-music-pick",
+                                    theme,
+                                    t!("modals.choose_audio"),
+                                    Some(Icon::Volume),
+                                    false,
+                                )
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| {
+                                        this.send(Command::PickGameMusic(gid_music.clone()));
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                            .when(music_file.is_some(), |d| {
+                                d.child(
+                                    btn_compact(
+                                        "edit-music-remove",
+                                        theme,
+                                        t!("modals.remove_audio"),
+                                        None,
+                                        false,
+                                    )
+                                    .on_click(cx.listener(
+                                        move |this, _, _, cx| {
+                                            this.settings.game_music.remove(&gid_music_clear);
+                                            this.send(Command::Settings(this.settings.clone()));
+                                            cx.notify();
+                                        },
+                                    )),
+                                )
+                            }),
+                    ),
+            );
+
         div()
             .flex()
             .flex_col()
             .gap(SPACE_3)
             .child(art_sec)
+            .child(music_sec)
             .child(hltb_sec)
     }
 
@@ -1588,6 +1670,20 @@ impl BohcaApp {
             .gap(SPACE_2);
 
         for (key, input) in &self.metadata_field_inputs {
+            let label = if bohca_core::is_custom_field(key) {
+                self.settings
+                    .custom_fields
+                    .iter()
+                    .find(|def| bohca_core::custom_field_storage_key(&def.key) == *key)
+                    .map(|def| def.label.clone())
+                    .unwrap_or_else(|| {
+                        key.strip_prefix(bohca_core::CUSTOM_FIELD_PREFIX)
+                            .unwrap_or(key)
+                            .to_owned()
+                    })
+            } else {
+                field_name(key).to_owned()
+            };
             list = list.child(
                 div()
                     .flex()
@@ -1597,7 +1693,7 @@ impl BohcaApp {
                         div()
                             .text_size(px(12.0))
                             .text_color(theme.text_muted)
-                            .child(field_name(key).to_owned()),
+                            .child(label),
                     )
                     .child(input.clone()),
             );
@@ -1645,7 +1741,16 @@ impl BohcaApp {
                                 .iter()
                                 .map(|(k, input)| (k.clone(), input.read(cx).text().to_owned()))
                                 .collect();
-                            let edits = metadata_edits(|field| values.get(field).cloned());
+                            let mut edits = metadata_edits(|field| values.get(field).cloned());
+                            for (key, value) in &values {
+                                if bohca_core::is_custom_field(key) {
+                                    let trimmed = value.trim();
+                                    edits.push(Edit::Field {
+                                        field: key.clone(),
+                                        value: (!trimmed.is_empty()).then(|| trimmed.to_owned()),
+                                    });
+                                }
+                            }
                             this.metadata_editor = None;
                             this.edit_together(&gid, edits, cx);
                         })),

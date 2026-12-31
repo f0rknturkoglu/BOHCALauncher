@@ -39,7 +39,7 @@ impl Key {
 pub(super) fn rows(language: Language) -> Vec<Vec<Key>> {
     let letters = match language {
         Language::Turkish => ["1234567890", "qwertyuıopğü", "asdfghjklşi", "zxcvbnmöç"],
-        Language::English => ["1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm"],
+        _ => ["1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm"],
     };
     letters
         .iter()

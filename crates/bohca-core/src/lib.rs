@@ -1194,6 +1194,49 @@ impl InterfaceSize {
     }
 }
 
+/// Shortcut that opens the panel over a running game.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum OverlayHotkey {
+    #[default]
+    ShiftF9,
+    AltShiftB,
+    CtrlShiftB,
+    ShiftF8,
+}
+impl OverlayHotkey {
+    pub const ALL: [Self; 4] = [
+        Self::ShiftF9,
+        Self::AltShiftB,
+        Self::CtrlShiftB,
+        Self::ShiftF8,
+    ];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::ShiftF9 => "Shift+F9",
+            Self::AltShiftB => "Alt+Shift+B",
+            Self::CtrlShiftB => "Ctrl+Shift+B",
+            Self::ShiftF8 => "Shift+F8",
+        }
+    }
+}
+
+/// Supported local audio formats for per-game couch mode music.
+pub const MUSIC_EXTENSIONS: &[&str] = &["mp3", "wav", "flac", "m4a", "aac", "wma", "ogg"];
+
+/// Checks whether a path is an absolute path with a supported local audio extension.
+pub fn is_supported_music_file(path: &std::path::Path) -> bool {
+    path.is_absolute()
+        && path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|ext| {
+                MUSIC_EXTENSIONS
+                    .iter()
+                    .any(|allowed| ext.eq_ignore_ascii_case(allowed))
+            })
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -1215,6 +1258,17 @@ pub struct Settings {
     pub couch_sounds: bool,
     /// Covers that move, in couch mode and never on battery.
     pub animated_covers: bool,
+    /// Play muted trailers behind the chosen game in couch mode.
+    pub couch_trailers: bool,
+    /// Play custom per-game music in couch mode.
+    pub couch_music: bool,
+    /// Local audio file path chosen per game id for couch mode.
+    pub game_music: BTreeMap<String, PathBuf>,
+    /// Custom fields defined by the user for games in the library.
+    pub custom_fields: Vec<CustomFieldDef>,
+    /// Open BOHCA's own panel over windowed or borderless games.
+    pub game_overlay: bool,
+    pub overlay_hotkey: OverlayHotkey,
     pub grid: bool,
     pub library_sort: listing::SortBy,
     pub library_sort_ascending: bool,
@@ -1241,6 +1295,10 @@ pub struct Settings {
     pub check_for_updates: bool,
     /// Look for newer versions of the games that BOHCA installed, once a day.
     pub check_game_updates: bool,
+    /// Back up a game's saves automatically after playing.
+    pub auto_save_backups: bool,
+    /// Maximum number of automatic save backups kept per game.
+    pub max_auto_save_backups: usize,
     pub automatic_metadata: bool,
     pub automatic_hltb: bool,
     /// Show news of the games on the home page.
@@ -1284,6 +1342,12 @@ impl Default for Settings {
             couch_at_start: false,
             couch_sounds: true,
             animated_covers: true,
+            couch_trailers: true,
+            couch_music: true,
+            game_music: BTreeMap::new(),
+            custom_fields: vec![],
+            game_overlay: true,
+            overlay_hotkey: OverlayHotkey::default(),
             grid: true,
             library_sort: listing::SortBy::Title,
             library_sort_ascending: true,
@@ -1300,6 +1364,8 @@ impl Default for Settings {
             check_connections_on_start: true,
             check_for_updates: true,
             check_game_updates: true,
+            auto_save_backups: true,
+            max_auto_save_backups: 5,
             automatic_metadata: true,
             automatic_hltb: true,
             news: true,
@@ -1393,6 +1459,76 @@ pub struct MetadataResult {
     pub fields: BTreeMap<String, String>,
 }
 
+pub const CUSTOM_FIELD_PREFIX: &str = "custom.";
+
+/// A user-defined metadata field shown on games and usable in filters and smart collections.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CustomFieldDef {
+    pub key: String,
+    pub label: String,
+}
+
+/// Validates a stored override key for a custom field (`custom.<slug>`).
+pub fn is_custom_field(field: &str) -> bool {
+    let Some(slug) = field.strip_prefix(CUSTOM_FIELD_PREFIX) else {
+        return false;
+    };
+    !slug.is_empty()
+        && slug.len() <= 64
+        && slug
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+
+/// Builds a normalized ASCII slug from a user-entered custom field label.
+pub fn custom_field_slug(label: &str) -> String {
+    let mut out = String::new();
+    let mut prev_underscore = true;
+    for ch in label.chars().flat_map(char::to_lowercase) {
+        let mapped = match ch {
+            'ç' => Some('c'),
+            'ğ' => Some('g'),
+            'ı' => Some('i'),
+            'ö' => Some('o'),
+            'ş' => Some('s'),
+            'ü' => Some('u'),
+            c if c.is_ascii_lowercase() || c.is_ascii_digit() => Some(c),
+            _ => None,
+        };
+        if let Some(c) = mapped {
+            out.push(c);
+            prev_underscore = false;
+        } else if !prev_underscore {
+            out.push('_');
+            prev_underscore = true;
+        }
+    }
+    while out.ends_with('_') {
+        out.pop();
+    }
+    if out.len() > 48 {
+        out[..48].trim_end_matches('_').to_owned()
+    } else {
+        out
+    }
+}
+
+pub fn custom_field_storage_key(key: &str) -> String {
+    format!("{CUSTOM_FIELD_PREFIX}{key}")
+}
+
+impl Game {
+    /// Returns the non-empty value of a user-defined custom field, if set.
+    pub fn custom_field(&self, key: &str) -> Option<&str> {
+        let storage_key = custom_field_storage_key(key);
+        self.metadata
+            .get(&storage_key)
+            .map(String::as_str)
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+    }
+}
+
 pub const METADATA_FIELDS: [&str; 8] = [
     "genres",
     "platforms",
@@ -1440,5 +1576,48 @@ mod tests {
             .validate()
             .is_ok()
         );
+    }
+
+    #[test]
+    fn music_file_validation_accepts_absolute_audio_only() {
+        assert!(is_supported_music_file(std::path::Path::new(
+            r"C:\Music\theme.mp3"
+        )));
+        assert!(is_supported_music_file(std::path::Path::new(
+            r"D:\OST\Track.FLAC"
+        )));
+        assert!(is_supported_music_file(std::path::Path::new(
+            r"D:\OST\Loop.ogg"
+        )));
+        assert!(!is_supported_music_file(std::path::Path::new("theme.mp3")));
+        assert!(!is_supported_music_file(std::path::Path::new(
+            r"C:\Music\run.exe"
+        )));
+        assert!(!is_supported_music_file(std::path::Path::new(
+            r"C:\Music\notes.txt"
+        )));
+    }
+
+    #[test]
+    fn custom_field_slug_and_validation_work() {
+        assert_eq!(custom_field_slug("Price Paid"), "price_paid");
+        assert_eq!(custom_field_slug("Ödenen fiyat"), "odenen_fiyat");
+        assert_eq!(custom_field_slug("Sürüm"), "surum");
+        assert_eq!(custom_field_slug("  Engine / API! "), "engine_api");
+        assert_eq!(custom_field_slug("!!!"), "");
+        let key = custom_field_storage_key("price_paid");
+        assert_eq!(key, "custom.price_paid");
+        assert!(is_custom_field(&key));
+        assert!(!is_custom_field("custom."));
+        assert!(!is_custom_field("custom.Bad-Key"));
+        assert!(!is_custom_field("genres"));
+
+        let mut game = Game::default();
+        game.metadata
+            .insert("custom.engine".into(), " Unreal 5 ".into());
+        game.metadata.insert("custom.edition".into(), "   ".into());
+        assert_eq!(game.custom_field("engine"), Some("Unreal 5"));
+        assert_eq!(game.custom_field("edition"), None);
+        assert_eq!(game.custom_field("missing"), None);
     }
 }

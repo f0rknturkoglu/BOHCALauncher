@@ -1,14 +1,19 @@
 //! Copies of a game's saves, and putting them back.
-use crate::save_places::{SavePlace, visit};
+use crate::{
+    save_places::{SavePlace, visit},
+    save_registry::{self, RegistryTree},
+};
 use anyhow::{Context, Result, bail, ensure};
 use bohca_core::{i18n::decimal, t};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     path::{Path, PathBuf},
     time::SystemTime,
 };
 
 const DESCRIPTION: &str = "snapshot.json";
+const REGISTRY_FILE: &str = "registry.json";
 /// A copy that is still being made, or was cut off. Never offered for restoring.
 const UNFINISHED: &str = ".unfinished-";
 
@@ -36,6 +41,15 @@ pub struct SaveSnapshot {
     /// The name of the PC these saves are from, if not this one.
     #[serde(default)]
     pub from: Option<String>,
+    /// Exported Windows registry keys stored in `registry.json`.
+    #[serde(default)]
+    pub registry_keys: Vec<String>,
+    /// Number of registry values stored in `registry.json`.
+    #[serde(default)]
+    pub registry_entries: usize,
+    /// Created automatically after a play session ended.
+    #[serde(default)]
+    pub automatic: bool,
 }
 
 impl SaveSnapshot {
@@ -45,6 +59,9 @@ impl SaveSnapshot {
 
     /// Where each part of the backup lies and where it belongs.
     fn parts(&self) -> Vec<(PathBuf, &Path)> {
+        if self.file_count == 0 && self.folders.is_empty() {
+            return Vec::new();
+        }
         let files = self.backup_dir.join("files");
         if self.folders.is_empty() {
             return vec![(files, &self.source_dir)];
@@ -82,25 +99,47 @@ pub fn create_backup(
     let why = Why {
         chosen,
         before_restore: false,
+        automatic: false,
     };
-    make_backup(game_id, title, places, backups_root, why)
+    make_backup(game_id, title, places, &[], backups_root, why)
+}
+
+/// Copies `places` and/or `registry_keys` into a new backup.
+pub fn create_backup_with(
+    game_id: &str,
+    title: &str,
+    places: &[SavePlace],
+    registry_keys: &[String],
+    chosen: bool,
+    automatic: bool,
+    backups_root: &Path,
+) -> Result<SaveSnapshot> {
+    let why = Why {
+        chosen,
+        before_restore: false,
+        automatic,
+    };
+    make_backup(game_id, title, places, registry_keys, backups_root, why)
 }
 
 struct Why {
     chosen: bool,
     before_restore: bool,
+    automatic: bool,
 }
 
 fn make_backup(
     game_id: &str,
     title: &str,
     places: &[SavePlace],
+    registry_keys: &[String],
     backups_root: &Path,
     why: Why,
 ) -> Result<SaveSnapshot> {
-    let first = places
-        .first()
-        .context(t!("windows.there_are_no_saves_to_back"))?;
+    ensure!(
+        !places.is_empty() || !registry_keys.is_empty(),
+        t!("windows.there_are_no_saves_to_back")
+    );
     for place in places {
         ensure!(
             place.folder.is_dir(),
@@ -125,14 +164,17 @@ fn make_backup(
         timestamp: now(),
         file_count: 0,
         total_bytes: 0,
-        source_dir: first.folder.clone(),
+        source_dir: places.first().map(|p| p.folder.clone()).unwrap_or_default(),
         folders: places.iter().map(|place| place.folder.clone()).collect(),
         before_restore: why.before_restore,
         chosen: why.chosen,
         from: None,
+        registry_keys: Vec::new(),
+        registry_entries: 0,
+        automatic: why.automatic,
     };
     finish_backup(snapshot, backups_root, |target, snapshot| {
-        fill(target, places, snapshot)
+        fill(target, places, registry_keys, snapshot)
     })
 }
 
@@ -171,6 +213,9 @@ pub fn receive_backup(
         before_restore: false,
         chosen: false,
         from: Some(saves.from.into()),
+        registry_keys: Vec::new(),
+        registry_entries: 0,
+        automatic: false,
     };
     finish_backup(snapshot, backups_root, |target, snapshot| {
         let files = target.join("files");
@@ -220,7 +265,14 @@ fn finish_backup(
     Ok(snapshot)
 }
 
-fn fill(target: &Path, places: &[SavePlace], snapshot: &mut SaveSnapshot) -> Result<()> {
+fn fill(
+    target: &Path,
+    places: &[SavePlace],
+    registry_keys: &[String],
+    snapshot: &mut SaveSnapshot,
+) -> Result<()> {
+    std::fs::create_dir_all(target)
+        .with_context(|| t!("windows.create_folder", folder = target.display()))?;
     for (index, place) in places.iter().enumerate() {
         let part = target.join("files").join(index.to_string());
         std::fs::create_dir_all(&part)
@@ -232,8 +284,23 @@ fn fill(target: &Path, places: &[SavePlace], snapshot: &mut SaveSnapshot) -> Res
         })
         .with_context(|| t!("windows.back_up_folder", folder = place.folder.display()))?;
     }
+    let mut exported = Vec::new();
+    for key in registry_keys {
+        if let Some(tree) = save_registry::export_key(key)? {
+            snapshot.registry_keys.push(tree.path.clone());
+            exported.push(tree);
+        }
+    }
+    if !exported.is_empty() {
+        let (entries, bytes) = save_registry::count_entries(&exported);
+        snapshot.registry_entries = entries;
+        snapshot.total_bytes += bytes;
+        let data = serde_json::to_vec_pretty(&exported)?;
+        std::fs::write(target.join(REGISTRY_FILE), data)
+            .context(t!("windows.describe_the_save_backup"))?;
+    }
     ensure!(
-        snapshot.file_count > 0,
+        snapshot.file_count > 0 || snapshot.registry_entries > 0,
         t!("windows.the_save_folder_is_empty")
     );
     describe(target, snapshot)
@@ -302,6 +369,13 @@ pub fn restore_backup(
             t!("windows.the_backup_does_not_say_where")
         );
     }
+    let reg_file = snapshot.backup_dir.join(REGISTRY_FILE);
+    let trees: Vec<RegistryTree> = if reg_file.is_file() {
+        let bytes = std::fs::read(&reg_file)?;
+        serde_json::from_slice(&bytes)?
+    } else {
+        Vec::new()
+    };
     let mut current = Vec::new();
     for (part, folder) in &parts {
         let mut only = Vec::new();
@@ -318,17 +392,20 @@ pub fn restore_backup(
             });
         }
     }
-    let safety = if current.is_empty() {
+    let current_reg = save_registry::existing_keys(&snapshot.registry_keys);
+    let safety = if current.is_empty() && current_reg.is_empty() {
         None
     } else {
         let why = Why {
             chosen: false,
             before_restore: true,
+            automatic: false,
         };
         let copy = make_backup(
             &snapshot.game_id,
             &snapshot.title,
             &current,
+            &current_reg,
             backups_root,
             why,
         );
@@ -340,7 +417,103 @@ pub fn restore_backup(
             Ok(true)
         })?;
     }
+    for tree in &trees {
+        save_registry::import_tree(tree)?;
+    }
     Ok(safety)
+}
+
+/// Removes the oldest automatic backups beyond `keep`.
+/// Manual backups, pre-restore safety copies and backups from other PCs are never removed.
+pub fn prune_automatic_backups(game_id: &str, backups_root: &Path, keep: usize) -> Result<usize> {
+    let list = list_backups(game_id, backups_root)?;
+    let mut removed = 0usize;
+    let mut seen_auto = 0usize;
+    for snap in list {
+        if !snap.automatic || snap.before_restore || snap.from.is_some() {
+            continue;
+        }
+        seen_auto += 1;
+        if seen_auto > keep {
+            delete_backup(&snap, backups_root)?;
+            removed += 1;
+        }
+    }
+    Ok(removed)
+}
+
+fn digest_places(places: &[SavePlace]) -> Result<Vec<u8>> {
+    let mut hasher = Sha256::new();
+    for (idx, place) in places.iter().enumerate() {
+        let mut files = Vec::new();
+        visit(place, &mut |inside, _| {
+            files.push(inside.to_path_buf());
+            Ok(true)
+        })?;
+        files.sort();
+        hasher.update((idx as u64).to_le_bytes());
+        for rel in files {
+            let text = rel.to_string_lossy().replace('\\', "/");
+            hasher.update((text.len() as u64).to_le_bytes());
+            hasher.update(text.as_bytes());
+            let bytes = std::fs::read(place.folder.join(&rel))?;
+            hasher.update((bytes.len() as u64).to_le_bytes());
+            hasher.update(&bytes);
+        }
+    }
+    Ok(hasher.finalize().to_vec())
+}
+
+fn digest_snapshot_files(snapshot: &SaveSnapshot) -> Result<Vec<u8>> {
+    let mut hasher = Sha256::new();
+    for (idx, (part, _)) in snapshot.parts().into_iter().enumerate() {
+        let mut files = Vec::new();
+        visit(&whole(&part), &mut |inside, _| {
+            files.push(inside.to_path_buf());
+            Ok(true)
+        })?;
+        files.sort();
+        hasher.update((idx as u64).to_le_bytes());
+        for rel in files {
+            let text = rel.to_string_lossy().replace('\\', "/");
+            hasher.update((text.len() as u64).to_le_bytes());
+            hasher.update(text.as_bytes());
+            let bytes = std::fs::read(part.join(&rel))?;
+            hasher.update((bytes.len() as u64).to_le_bytes());
+            hasher.update(&bytes);
+        }
+    }
+    Ok(hasher.finalize().to_vec())
+}
+
+/// Returns whether the live save files and registry keys are byte-identical to `latest`.
+pub fn matches_latest_backup(
+    places: &[SavePlace],
+    registry_keys: &[String],
+    latest: &SaveSnapshot,
+) -> bool {
+    if places.len() != latest.folders.len() && !(places.is_empty() && latest.file_count == 0) {
+        return false;
+    }
+    if digest_places(places).ok() != digest_snapshot_files(latest).ok() {
+        return false;
+    }
+    let reg_file = latest.backup_dir.join(REGISTRY_FILE);
+    let saved_trees: Vec<RegistryTree> = if reg_file.is_file() {
+        std::fs::read(&reg_file)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let mut live_trees = Vec::new();
+    for key in registry_keys {
+        if let Ok(Some(tree)) = save_registry::export_key(key) {
+            live_trees.push(tree);
+        }
+    }
+    live_trees == saved_trees
 }
 
 fn whole(folder: &Path) -> SavePlace {
@@ -483,6 +656,106 @@ mod tests {
         forged.backup_dir = saves.clone();
         assert!(delete_backup(&forged, &backups).is_err());
         assert!(saves.join("a.sav").is_file());
+        Ok(())
+    }
+
+    #[test]
+    fn prune_keeps_only_newest_automatic_backups() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let backups = temp.path().join("Backups");
+        let saves = temp.path().join("Saves");
+        write(&saves.join("a.sav"), "v0")?;
+        let manual =
+            create_backup_with("g", "Game", &[whole(&saves)], &[], false, false, &backups)?;
+        for n in 1..=5 {
+            write(&saves.join("a.sav"), &format!("v{n}"))?;
+            create_backup_with("g", "Game", &[whole(&saves)], &[], false, true, &backups)?;
+        }
+        let safety = restore_backup(&manual, &backups)?.context("safety copy")?;
+        let deleted = prune_automatic_backups("g", &backups, 3)?;
+        assert_eq!(deleted, 2);
+        let remaining = list_backups("g", &backups)?;
+        assert!(remaining.iter().any(|s| s.id == manual.id));
+        assert!(remaining.iter().any(|s| s.id == safety.id));
+        assert_eq!(
+            remaining
+                .iter()
+                .filter(|s| s.automatic && !s.before_restore)
+                .count(),
+            3
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn matches_latest_backup_detects_changes() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let backups = temp.path().join("Backups");
+        let saves = temp.path().join("Saves");
+        write(&saves.join("a.sav"), "same")?;
+        let snap = create_backup("g", "Game", &[whole(&saves)], false, &backups)?;
+        assert!(matches_latest_backup(&[whole(&saves)], &[], &snap));
+        write(&saves.join("a.sav"), "changed")?;
+        assert!(!matches_latest_backup(&[whole(&saves)], &[], &snap));
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn registry_only_backup_and_restore_round_trip() -> Result<()> {
+        use winreg::{
+            RegKey,
+            enums::{HKEY_CURRENT_USER, KEY_ALL_ACCESS},
+        };
+        struct Guard(String);
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                let _ = RegKey::predef(HKEY_CURRENT_USER).delete_subkey_all(&self.0);
+            }
+        }
+        let temp = tempfile::tempdir()?;
+        let backups = temp.path().join("Backups");
+        let subkey = format!(
+            "Software\\BOHCA_Backup_Test_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        );
+        let full = format!("HKEY_CURRENT_USER\\{subkey}");
+        let _guard = Guard(subkey.clone());
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        let (key, _) = hkcu.create_subkey_with_flags(&subkey, KEY_ALL_ACCESS)?;
+        key.set_value("Stage", &7u32)?;
+
+        let snap = create_backup_with(
+            "reg-game",
+            "Reg Game",
+            &[],
+            std::slice::from_ref(&full),
+            false,
+            true,
+            &backups,
+        )?;
+        assert_eq!(snap.registry_entries, 1);
+        assert_eq!(snap.file_count, 0);
+        assert!(matches_latest_backup(
+            &[],
+            std::slice::from_ref(&full),
+            &snap
+        ));
+
+        key.set_value("Stage", &99u32)?;
+        assert!(!matches_latest_backup(
+            &[],
+            std::slice::from_ref(&full),
+            &snap
+        ));
+        let safety = restore_backup(&snap, &backups)?.context("expected safety copy")?;
+        assert_eq!(safety.registry_entries, 1);
+        let restored: u32 = hkcu.open_subkey(&subkey)?.get_value("Stage")?;
+        assert_eq!(restored, 7);
         Ok(())
     }
 }

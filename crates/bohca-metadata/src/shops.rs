@@ -112,10 +112,7 @@ impl Shops {
     }
 
     fn steam_language(&self) -> &'static str {
-        match self.language {
-            Language::English => "english",
-            Language::Turkish => "turkish",
-        }
+        self.language.steam_name()
     }
 
     /// The numbers and days of a public wish list. One that is private looks empty.

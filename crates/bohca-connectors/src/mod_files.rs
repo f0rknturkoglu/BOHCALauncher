@@ -1,13 +1,14 @@
 //! The mods of a game. They live in a folder of BOHCA, apart from the game, so that the game
-//! itself stays as its store installed it. Only what loads them goes beside the game's program,
-//! switched off: a start without mods is still the plain game.
+//! itself stays as its store installed it. Only what loads them goes beside the game's program:
+//! switched off if it can be, otherwise only while the game runs with mods. A start without mods
+//! is still the plain game.
 use crate::{
     game_files::{Pace, delete, inside, key, read, rename, write},
     zipped,
 };
 use anyhow::{Context, Result, bail, ensure};
 use bohca_core::{
-    mods::{Get, Mod, Profile, Rule},
+    mods::{Get, LoaderKind, Mod, Profile, Rule},
     t,
 };
 use bohca_platform_windows::game_setup::free_space;
@@ -43,6 +44,9 @@ struct Placed {
     folder: PathBuf,
     /// With the checksums of all that was put there under this name.
     files: BTreeMap<String, Vec<String>>,
+    /// They load with every start of the game, not only with the command of BOHCA.
+    #[serde(default)]
+    always_loads: bool,
 }
 
 /// What there is for one game.
@@ -174,6 +178,34 @@ impl Home {
     pub fn turn(&self, state: &mut State, on: bool) -> Result<()> {
         state.on = on;
         self.save(state)
+    }
+
+    /// Installs a local `.zip` mod archive into `profile`. Reads optional `manifest.json`
+    /// metadata inside the archive and stores the mod as `Local-<sanitized_name>`.
+    pub fn put_local_zip(
+        &self,
+        state: &mut State,
+        profile: &str,
+        archive: &Path,
+        layout: &Layout,
+        pace: &Pace,
+    ) -> Result<String> {
+        let fallback_name = archive
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Mod");
+        let (raw_name, version, about) = read_local_manifest(archive, fallback_name);
+        let name = format!("Local-{}", sanitize_local_name(&raw_name));
+        let get = Get {
+            name: name.clone(),
+            version,
+            size: 0,
+            about,
+            needs: Vec::new(),
+            chosen: true,
+        };
+        self.put(state, profile, &get, archive, layout, pace)?;
+        Ok(name)
     }
 
     /// Unpacks a mod and puts it in the place of an older version of it.
@@ -411,29 +443,17 @@ impl Home {
 
     /// Puts what loads the mods beside the program of the game. Returns what has to be added to
     /// its command, without which it does nothing.
-    pub fn ready(&self, state: &mut State, installed: &Path) -> Result<Vec<String>> {
-        const STARTS: [&str; 4] = [
-            "BepInEx.Unity.Mono.Preloader.dll",
-            "BepInEx.Unity.IL2CPP.dll",
-            "BepInEx.Preloader.dll",
-            "BepInEx.IL2CPP.dll",
-        ];
+    pub fn ready(
+        &self,
+        state: &mut State,
+        loader_kind: LoaderKind,
+        installed: &Path,
+    ) -> Result<Vec<String>> {
         let profile = state.profile().context(t!("mods.no_profile"))?;
         let loader = (profile.mods.iter())
             .find(|m| m.loader && m.on && m.whole)
             .context(t!("mods.no_loader"))?;
         let place = self.place(&profile.id);
-        let core = place.join("BepInEx").join("core");
-        let start = (STARTS.iter().map(|name| core.join(name)))
-            .find(|path| path.is_file())
-            .context(t!("mods.no_loader"))?;
-        let version = fs::read_to_string(place.join(".doorstop_version")).unwrap_or_default();
-        let version = version
-            .trim()
-            .split('.')
-            .next()
-            .and_then(|n| n.parse().ok());
-        let is_new = version.is_some_and(|version: u32| version >= 4);
         let mut wanted = Vec::new();
         for file in loader.files.iter().filter(|file| !file.contains('/')) {
             if key(file).ends_with(".dll") {
@@ -441,18 +461,81 @@ impl Home {
             }
         }
         ensure!(!wanted.is_empty(), t!("mods.no_loader"));
-        let config = fs::read(place.join(CONFIG)).unwrap_or_default();
-        wanted.push((CONFIG.to_owned(), switched_off(&config, &place)));
-
-        let folder = program_folder(installed).context(t!("mods.no_program"))?;
-        self.place_beside(state, folder, wanted)?;
-        let (on, target) = if is_new {
-            ("--doorstop-enabled", "--doorstop-target-assembly")
-        } else {
-            ("--doorstop-enable", "--doorstop-target")
-        };
-        let start = start.to_str().context(t!("mods.no_loader"))?;
-        Ok([on, "true", target, start].map(str::to_owned).into())
+        let folder = program_folder_for(installed, loader_kind).context(t!("mods.no_program"))?;
+        let always_loads = !loader_kind.waits_for_command();
+        let place_str = place.to_str().context(t!("mods.no_loader"))?;
+        match loader_kind {
+            LoaderKind::BepInEx => {
+                const STARTS: [&str; 4] = [
+                    "BepInEx.Unity.Mono.Preloader.dll",
+                    "BepInEx.Unity.IL2CPP.dll",
+                    "BepInEx.Preloader.dll",
+                    "BepInEx.IL2CPP.dll",
+                ];
+                let core = place.join("BepInEx").join("core");
+                let start = (STARTS.iter().map(|name| core.join(name)))
+                    .find(|path| path.is_file())
+                    .context(t!("mods.no_loader"))?;
+                let version =
+                    fs::read_to_string(place.join(".doorstop_version")).unwrap_or_default();
+                let version = version
+                    .trim()
+                    .split('.')
+                    .next()
+                    .and_then(|n| n.parse().ok());
+                let is_new = version.is_some_and(|version: u32| version >= 4);
+                let config = fs::read(place.join(CONFIG)).unwrap_or_default();
+                wanted.push((CONFIG.to_owned(), switched_off(&config, &place)));
+                self.place_beside(state, folder, wanted, always_loads)?;
+                let (on, target) = if is_new {
+                    ("--doorstop-enabled", "--doorstop-target-assembly")
+                } else {
+                    ("--doorstop-enable", "--doorstop-target")
+                };
+                let start = start.to_str().context(t!("mods.no_loader"))?;
+                Ok([on, "true", target, start].map(str::to_owned).into())
+            }
+            LoaderKind::MelonLoader => {
+                self.place_beside(state, folder, wanted, always_loads)?;
+                Ok(vec![
+                    "--melonloader.basedir".to_owned(),
+                    place_str.to_owned(),
+                ])
+            }
+            LoaderKind::Shimloader => {
+                self.place_beside(state, folder, wanted, always_loads)?;
+                let root = place.join("shimloader");
+                Ok(vec![
+                    "--mod-dir".to_owned(),
+                    root.join("mod").to_string_lossy().into_owned(),
+                    "--pak-dir".to_owned(),
+                    root.join("pak").to_string_lossy().into_owned(),
+                    "--cfg-dir".to_owned(),
+                    root.join("cfg").to_string_lossy().into_owned(),
+                ])
+            }
+            LoaderKind::ReturnOfModding => {
+                self.place_beside(state, folder, wanted, always_loads)?;
+                Ok(vec![
+                    "--rom_modding_root_folder".to_owned(),
+                    place.join("ReturnOfModding").to_string_lossy().into_owned(),
+                ])
+            }
+            LoaderKind::GdWeave => {
+                self.place_beside(state, folder, wanted, always_loads)?;
+                Ok(vec![format!(
+                    "--gdweave-folder-override={}",
+                    place.join("GDWeave").to_string_lossy()
+                )])
+            }
+            LoaderKind::Lovely => {
+                self.place_beside(state, folder, wanted, always_loads)?;
+                Ok(vec![
+                    "--mod-dir".to_owned(),
+                    place.join("Mods").to_string_lossy().into_owned(),
+                ])
+            }
+        }
     }
 
     fn place_beside(
@@ -460,10 +543,12 @@ impl Home {
         state: &mut State,
         folder: PathBuf,
         wanted: Vec<(String, Vec<u8>)>,
+        always_loads: bool,
     ) -> Result<()> {
         let at = state.placed.iter().position(|p| p.folder == folder);
         let mut record = at.map_or_else(Placed::default, |at| state.placed.remove(at));
         record.folder.clone_from(&folder);
+        record.always_loads = always_loads;
         let mut missing = Vec::new();
         for (name, bytes) in wanted {
             let target = folder.join(&name);
@@ -499,8 +584,21 @@ impl Home {
     /// Takes everything out of the folders of the game again. Returns how many files are no
     /// longer as BOHCA put them; those stay.
     pub fn take_back(&self, state: &mut State) -> Result<usize> {
+        self.take_out(state, |_| true)
+    }
+
+    /// Takes out only what would load without being asked for, so that a start from the store is
+    /// the plain game. What waits for the command of BOHCA stays. Returns the same as `take_back`.
+    pub fn take_back_active(&self, state: &mut State) -> Result<usize> {
+        if !state.placed.iter().any(|placed| placed.always_loads) {
+            return Ok(0);
+        }
+        self.take_out(state, |placed| placed.always_loads)
+    }
+
+    fn take_out(&self, state: &mut State, goes: impl Fn(&Placed) -> bool) -> Result<usize> {
         let mut changed = 0;
-        for placed in &state.placed {
+        for placed in state.placed.iter().filter(|placed| goes(placed)) {
             for (name, sums) in &placed.files {
                 let Some(path) = inside(&placed.folder, name).filter(|path| path.is_file()) else {
                     continue;
@@ -512,7 +610,7 @@ impl Home {
                 }
             }
         }
-        state.placed.clear();
+        state.placed.retain(|placed| !goes(placed));
         self.save(state)?;
         Ok(changed)
     }
@@ -582,6 +680,119 @@ fn sum_of(bytes: &[u8]) -> String {
     (Sha256::digest(bytes).iter())
         .map(|byte| format!("{byte:02x}"))
         .collect()
+}
+
+fn sanitize_local_name(raw: &str) -> String {
+    let mut out = String::new();
+    let mut prev_underscore = true;
+    for ch in raw.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch);
+            prev_underscore = false;
+        } else if !prev_underscore {
+            out.push('_');
+            prev_underscore = true;
+        }
+    }
+    while out.ends_with('_') {
+        out.pop();
+    }
+    if out.is_empty() {
+        "Mod".to_owned()
+    } else if out.len() > 100 {
+        out[..100].trim_end_matches('_').to_owned()
+    } else {
+        out
+    }
+}
+
+fn read_local_manifest(archive: &Path, fallback_name: &str) -> (String, String, String) {
+    #[derive(Deserialize)]
+    struct Manifest {
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        version_number: Option<String>,
+        #[serde(default)]
+        description: Option<String>,
+    }
+    const MAX_MANIFEST: u64 = 64 * 1024;
+    let parsed = (|| -> Option<Manifest> {
+        let mut file = File::open(archive).ok()?;
+        let entries = zipped::entries(&mut file)?;
+        let manifest = entries.into_iter().find(|entry| {
+            let norm = entry.name.replace('\\', "/");
+            let depth = norm.trim_matches('/').split('/').count();
+            depth <= 2
+                && entry.size <= MAX_MANIFEST
+                && norm
+                    .rsplit('/')
+                    .next()
+                    .is_some_and(|n| n.eq_ignore_ascii_case("manifest.json"))
+        })?;
+        let mut reader = zipped::open(&mut file, &manifest)?.take(MAX_MANIFEST);
+        let mut buf = Vec::new();
+        reader.read_to_end(&mut buf).ok()?;
+        let text = String::from_utf8_lossy(&buf);
+        let text = text.trim_start_matches('\u{feff}');
+        serde_json::from_str::<Manifest>(text).ok()
+    })();
+    match parsed {
+        Some(m) => {
+            let name = m
+                .name
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| fallback_name.to_owned());
+            let version = m
+                .version_number
+                .map(|s| s.trim().to_owned())
+                .filter(|s| bohca_core::mods::is_version(s))
+                .unwrap_or_else(|| "1.0.0".to_owned());
+            let about = m
+                .description
+                .map(|s| s.trim().chars().take(260).collect())
+                .unwrap_or_default();
+            (name, version, about)
+        }
+        None => (fallback_name.to_owned(), "1.0.0".to_owned(), String::new()),
+    }
+}
+
+fn program_folder_for(installed: &Path, loader_kind: LoaderKind) -> Option<PathBuf> {
+    if let Some(found) = program_folder(installed) {
+        return Some(found);
+    }
+    if loader_kind == LoaderKind::BepInEx {
+        return None;
+    }
+    let has_exe = |folder: &Path| {
+        (fs::read_dir(folder).into_iter().flatten().flatten()).any(|entry| {
+            let path = entry.path();
+            path.is_file()
+                && (path.extension()).is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+                && !path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(|stem| {
+                        let lower = stem.to_ascii_lowercase();
+                        lower.starts_with("unins") || lower.starts_with("setup")
+                    })
+        })
+    };
+    let mut folders = vec![installed.to_path_buf()];
+    for _ in 0..3 {
+        if let Some(found) = folders.iter().find(|folder| has_exe(folder)) {
+            return Some(found.clone());
+        }
+        folders = (folders.iter())
+            .flat_map(|folder| fs::read_dir(folder).into_iter().flatten().flatten())
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+            .map(|entry| entry.path())
+            .take(500)
+            .collect();
+    }
+    None
 }
 
 /// The folder with the program of a Unity game: `Name.exe` lies beside `Name_Data`.

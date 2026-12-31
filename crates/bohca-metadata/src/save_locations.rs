@@ -21,7 +21,7 @@ const SOURCE: &str =
     "https://raw.githubusercontent.com/mtkennerly/ludusavi-manifest/master/data/manifest.yaml";
 const MAX_BYTES: usize = 96 * 1024 * 1024;
 /// Raised when the index has to be built again after an update of BOHCA.
-const FORMAT: u32 = 1;
+const FORMAT: u32 = 2;
 
 /// First line of the index file; one [`GameSaves`] per line follows.
 #[derive(Debug, Serialize, Deserialize)]
@@ -318,12 +318,36 @@ fn game_saves(title: &str, entry: &Node) -> GameSaves {
         }));
     }
     let registry = entry.get("registry").map_or(&[][..], Node::entries);
+    let mut registry_keys = Vec::new();
+    let mut any_registry_save = false;
+    for (path, key) in registry {
+        if !is_save(key) {
+            continue;
+        }
+        let conditions = key.get("when").map_or(&[][..], Node::items);
+        let windows_ok = conditions.is_empty()
+            || conditions.iter().any(|c| {
+                c.get("os")
+                    .and_then(Node::text)
+                    .is_none_or(|os| os == "windows")
+            });
+        if !windows_ok {
+            continue;
+        }
+        any_registry_save = true;
+        if let Some((full, _)) = bohca_core::saves::normalize_registry_key(path) {
+            registry_keys.push(full);
+        }
+    }
+    registry_keys.sort();
+    registry_keys.dedup();
     GameSaves {
         titles: vec![title_key(title)],
         steam: id("steam").into_iter().chain(more("steamExtra")).collect(),
         gog: id("gog").into_iter().chain(more("gogExtra")).collect(),
         rules,
-        registry: registry.iter().any(|(_, key)| is_save(key)),
+        registry: any_registry_save,
+        registry_keys,
     }
 }
 
@@ -402,6 +426,10 @@ Remake:
             ]
         );
         assert!(games[1].registry && games[1].rules.is_empty());
+        assert_eq!(
+            games[1].registry_keys,
+            vec!["HKEY_CURRENT_USER\\Software\\Reg".to_owned()]
+        );
         Ok(())
     }
 

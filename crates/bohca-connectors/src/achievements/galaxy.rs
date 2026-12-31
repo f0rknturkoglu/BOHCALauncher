@@ -78,10 +78,7 @@ impl Galaxy {
         now: i64,
     ) -> Result<Vec<(usize, AchievementSet)>> {
         let conn = self.open()?;
-        let code = match language {
-            Language::English => "en",
-            Language::Turkish => "tr",
-        };
+        let code = language.galaxy_code();
         // Several people may use Galaxy here; the one with the most unlocked is meant.
         let person: Option<rusqlite::types::Value> = conn
             .query_row("SELECT userId FROM UserAchievements GROUP BY userId ORDER BY sum(isUnlocked) DESC LIMIT 1",[],|r| r.get(0))

@@ -86,8 +86,15 @@ impl BohcaApp {
         };
         let in_front = window.is_window_active();
         let waiting = self.follow_choice(stage.now, cx);
+        self.poll_inline_video(Some(window));
         let game =
             (self.couch_game()).and_then(|id| self.data.games.iter().find(|g| g.id == id).cloned());
+        self.follow_media(
+            game.as_ref().map(|g| g.id.clone()),
+            stage.now,
+            in_front,
+            window,
+        );
         // Always dark: this is for a screen across the room, and the artwork lights it.
         let contrast = cx.try_global::<ThemeTokens>().is_some_and(|t| t.contrast);
         let base = ThemeTokens::resolve(
@@ -275,6 +282,14 @@ impl BohcaApp {
                 .child(img(image).size_full().object_fit(ObjectFit::Cover))
         };
         let has_picture = shown.is_some();
+        let trailer_frame = if self.settings.couch_trailers
+            && couch.trailer_game.is_some()
+            && couch.trailer_game == couch.art.shown
+        {
+            self.inline_video_frame.clone()
+        } else {
+            None
+        };
         let fade = SharedString::from(format!(
             "couch-art-{}",
             couch.art.shown.as_deref().unwrap_or_default()
@@ -296,6 +311,9 @@ impl BohcaApp {
                     Animation::new(Duration::from_millis(460)).with_easing(ease_out_quint()),
                     |el, delta| el.opacity(delta),
                 ))
+            })
+            .when_some(trailer_frame.filter(|_| !theme.contrast), |d, frame| {
+                d.child(art(frame))
             })
             .when(dim > 0.0, |d| {
                 d.child(div().absolute().inset_0().bg(ink.opacity(dim)))
@@ -1225,6 +1243,8 @@ impl BohcaApp {
             let (icon, label) = match item {
                 MenuItem::Volume => (Icon::Volume, t!("couch.volume")),
                 MenuItem::Sounds => (Icon::Bell, t!("couch.sounds")),
+                MenuItem::Trailers => (Icon::Play, t!("couch.trailers")),
+                MenuItem::Music => (Icon::Volume, t!("couch.music")),
                 MenuItem::Sleep => (Icon::Moon, t!("couch.sleep")),
                 MenuItem::Restart => (Icon::Refresh, t!("couch.restart")),
                 MenuItem::ShutDown => (Icon::Power, t!("couch.shut_down")),
@@ -1238,6 +1258,16 @@ impl BohcaApp {
                     None => t!("couch.no_sound_device").into(),
                 }),
                 MenuItem::Sounds => Some(if self.settings.couch_sounds {
+                    t!("couch.on").into()
+                } else {
+                    t!("couch.off").into()
+                }),
+                MenuItem::Trailers => Some(if self.settings.couch_trailers {
+                    t!("couch.on").into()
+                } else {
+                    t!("couch.off").into()
+                }),
+                MenuItem::Music => Some(if self.settings.couch_music {
                     t!("couch.on").into()
                 } else {
                     t!("couch.off").into()

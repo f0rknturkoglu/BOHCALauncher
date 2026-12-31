@@ -179,10 +179,7 @@ impl Providers {
         }
         let player: PlayerAnswer = self.receive_json(response).await?;
         self.throttle().await;
-        let words = match language {
-            Language::English => "english",
-            Language::Turkish => "turkish",
-        };
+        let words = language.steam_name();
         let response = self
             .client
             .get(format!("{API}/GetSchemaForGame/v2/"))

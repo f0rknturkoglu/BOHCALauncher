@@ -85,6 +85,8 @@ pub struct LibraryFilters {
     pub tag: String,
     pub favorite: bool,
     pub minimum_rating: u8,
+    /// Optional `(field_key, value)` custom field filter. Empty value checks presence.
+    pub custom_field: Option<(String, String)>,
     /// The smart collection that is shown.
     pub smart: Option<SmartCollection>,
 }
@@ -97,6 +99,7 @@ impl LibraryFilters {
             || !self.tag.is_empty()
             || self.favorite
             || self.minimum_rating > 0
+            || self.custom_field.is_some()
             || self.smart.is_some()
     }
 
@@ -116,6 +119,15 @@ impl LibraryFilters {
             && (self.tag.is_empty() || game.tags.contains(&self.tag))
             && (!self.favorite || game.favorite)
             && (self.minimum_rating == 0 || game.rating().is_some_and(|v| v >= self.minimum_rating))
+            && (self.custom_field.as_ref()).is_none_or(|(field, value)| {
+                let wanted = value.trim();
+                if wanted.is_empty() {
+                    game.custom_field(field).is_some()
+                } else {
+                    game.custom_field(field)
+                        .is_some_and(|actual| actual.eq_ignore_ascii_case(wanted))
+                }
+            })
             && (self.smart.as_ref()).is_none_or(|smart| smart.accepts(game, now))
     }
 }

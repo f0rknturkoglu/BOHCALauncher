@@ -646,3 +646,45 @@ fn played_time_is_put_on_the_days_it_was_played() -> Result<()> {
     assert!(db.activity(today - 6, today + 1)?.days.is_empty());
     Ok(())
 }
+
+#[test]
+fn custom_fields_persist_and_undo_through_edit_games() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut db = Database::open(&dir.path().join("library.db"))?;
+    apply(
+        &mut db,
+        &snapshot(Source::Steam, "42", "Custom Field Game", true),
+    )?;
+    let game = db.library()?.remove(0);
+
+    let key = bohca_core::custom_field_storage_key("engine");
+    let undo = db.edit_games(&[Change {
+        games: vec![game.id.clone()],
+        edit: Edit::Field {
+            field: key.clone(),
+            value: Some("Godot 4".into()),
+        },
+    }])?;
+    let updated = db.library()?.remove(0);
+    assert_eq!(updated.custom_field("engine"), Some("Godot 4"));
+    assert!(updated.metadata_locked.contains(&key));
+
+    // Invalid custom field key must be rejected.
+    assert!(
+        db.edit_games(&[Change {
+            games: vec![game.id.clone()],
+            edit: Edit::Field {
+                field: "custom.Bad-Key".into(),
+                value: Some("Nope".into()),
+            },
+        }])
+        .is_err()
+    );
+
+    // Undo restores absence.
+    db.edit_games(&undo)?;
+    let restored = db.library()?.remove(0);
+    assert_eq!(restored.custom_field("engine"), None);
+    assert!(!restored.metadata_locked.contains(&key));
+    Ok(())
+}

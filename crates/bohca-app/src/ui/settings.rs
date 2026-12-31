@@ -18,8 +18,8 @@ use crate::{
     worker::{Command, discord::is_possible},
 };
 use bohca_core::{
-    Assist, GameAmbienceMode, InterfaceSize, SavedFilter, Settings, Source, ThemeMode,
-    ThemePalette, TrailerAutoplayMode,
+    Assist, CustomFieldDef, GameAmbienceMode, InterfaceSize, OverlayHotkey, SavedFilter, Settings,
+    Source, ThemeMode, ThemePalette, TrailerAutoplayMode, custom_field_slug,
 };
 use bohca_core::{
     i18n::{LanguageChoice, text},
@@ -86,6 +86,25 @@ pub(super) const CREDENTIAL_SLOTS: [(&str, &str, &str); 6] = [
 const MARKET_PRESETS: [&str; 10] = ["US", "GB", "DE", "FR", "TR", "CA", "AU", "JP", "BR", "PL"];
 
 impl BohcaApp {
+    pub(super) fn add_custom_field(&mut self, raw_label: &str, cx: &mut Context<Self>) {
+        let label = raw_label.trim();
+        let slug = custom_field_slug(label);
+        if label.is_empty()
+            || slug.is_empty()
+            || self.settings.custom_fields.iter().any(|f| f.key == slug)
+        {
+            return;
+        }
+        self.settings.custom_fields.push(CustomFieldDef {
+            key: slug,
+            label: label.to_owned(),
+        });
+        self.custom_field_input
+            .update(cx, |input, cx| input.set_text(String::new(), cx));
+        self.send(Command::Settings(self.settings.clone()));
+        cx.notify();
+    }
+
     pub(super) fn render_settings(
         &self,
         theme: &ThemeTokens,
@@ -486,7 +505,7 @@ impl BohcaApp {
         let mut languages = div().flex().flex_row().flex_wrap().gap(SPACE_2);
         for choice in LanguageChoice::ALL {
             languages = languages.child(
-                btn_standard(
+                btn_compact(
                     ("language", choice as usize),
                     theme,
                     choice.label(),
@@ -723,6 +742,92 @@ impl BohcaApp {
                     this.send(Command::Settings(this.settings.clone()));
                     cx.notify();
                 })),
+            )
+            .child(
+                checkbox(
+                    "set-couch-trailers",
+                    theme,
+                    t!("couch.play_trailers"),
+                    self.settings.couch_trailers,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.settings.couch_trailers = !this.settings.couch_trailers;
+                    this.send(Command::Settings(this.settings.clone()));
+                    cx.notify();
+                })),
+            )
+            .child(
+                checkbox(
+                    "set-couch-music",
+                    theme,
+                    t!("couch.play_music"),
+                    self.settings.couch_music,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.settings.couch_music = !this.settings.couch_music;
+                    this.send(Command::Settings(this.settings.clone()));
+                    cx.notify();
+                })),
+            );
+        let mut hotkey_row = div().flex().flex_row().flex_wrap().gap(SPACE_2);
+        for key in OverlayHotkey::ALL {
+            let active = self.settings.overlay_hotkey == key;
+            hotkey_row = hotkey_row.child(
+                btn_compact(
+                    ("overlay-hotkey", key as usize),
+                    theme,
+                    key.label(),
+                    None,
+                    active,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.settings.overlay_hotkey = key;
+                    this.sync_overlay_hotkey();
+                    this.send(Command::Settings(this.settings.clone()));
+                    cx.notify();
+                })),
+            );
+        }
+        let overlay = section_group(theme, t!("overlay.title"), t!("overlay.note"))
+            .child(
+                checkbox(
+                    "set-game-overlay",
+                    theme,
+                    t!("overlay.enable"),
+                    self.settings.game_overlay,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.settings.game_overlay = !this.settings.game_overlay;
+                    this.sync_overlay_hotkey();
+                    this.send(Command::Settings(this.settings.clone()));
+                    cx.notify();
+                })),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .text_size(px(12.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.text)
+                            .child(t!("overlay.shortcut")),
+                    )
+                    .child(hotkey_row),
+            )
+            .child(
+                div().flex().child(
+                    btn_standard(
+                        "preview-overlay",
+                        theme,
+                        t!("overlay.preview"),
+                        Some(Icon::Picture),
+                        false,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.preview_overlay(cx))),
+                ),
             );
         let accessibility = section_group(
             theme,
@@ -871,6 +976,53 @@ impl BohcaApp {
                 cx.notify();
             })),
         )
+        .child(
+            checkbox(
+                "set-auto-save-backups",
+                theme,
+                t!("settings.auto_save_backups"),
+                self.settings.auto_save_backups,
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.settings.auto_save_backups = !this.settings.auto_save_backups;
+                this.send(Command::Settings(this.settings.clone()));
+                cx.notify();
+            })),
+        )
+        .when(self.settings.auto_save_backups, |d| {
+            let mut row = div().flex().flex_row().flex_wrap().gap(SPACE_2);
+            for keep in [3usize, 5, 10, 20] {
+                let active = self.settings.max_auto_save_backups == keep;
+                row = row.child(
+                    btn_compact(
+                        ("auto-save-keep", keep),
+                        theme,
+                        keep.to_string(),
+                        None,
+                        active,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.settings.max_auto_save_backups = keep;
+                        this.send(Command::Settings(this.settings.clone()));
+                        cx.notify();
+                    })),
+                );
+            }
+            d.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .pl(SPACE_6)
+                    .child(
+                        div()
+                            .text_size(px(12.0))
+                            .text_color(theme.text_muted)
+                            .child(t!("settings.keep_auto_backups")),
+                    )
+                    .child(row),
+            )
+        })
         .child(
             checkbox(
                 "set-news",
@@ -1059,6 +1211,116 @@ impl BohcaApp {
             ),
         );
 
+        let custom_fields = {
+            let mut body =
+                section_group(theme, t!("custom_fields.title"), t!("custom_fields.note")).child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(SPACE_2)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(180.0))
+                                .child(self.custom_field_input.clone()),
+                        )
+                        .child(
+                            btn_standard(
+                                "cf-add",
+                                theme,
+                                t!("custom_fields.add"),
+                                Some(Icon::Plus),
+                                false,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                let label = this.custom_field_input.read(cx).text().to_owned();
+                                this.add_custom_field(&label, cx);
+                            })),
+                        ),
+                );
+            let presets = [
+                t!("custom_fields.preset_engine"),
+                t!("custom_fields.preset_price"),
+                t!("custom_fields.preset_edition"),
+            ];
+            let missing_presets: Vec<&'static str> = presets
+                .into_iter()
+                .filter(|label| {
+                    let slug = custom_field_slug(label);
+                    !slug.is_empty() && !self.settings.custom_fields.iter().any(|f| f.key == slug)
+                })
+                .collect();
+            if !missing_presets.is_empty() {
+                let mut row = div()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(SPACE_1);
+                for (i, label) in missing_presets.into_iter().enumerate() {
+                    row = row.child(
+                        btn_compact(("cf-preset", i), theme, label, Some(Icon::Plus), false)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.add_custom_field(label, cx);
+                            })),
+                    );
+                }
+                body = body.child(row);
+            }
+            if !self.settings.custom_fields.is_empty() {
+                let mut list = div()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(SPACE_2);
+                for (i, def) in self.settings.custom_fields.iter().enumerate() {
+                    let key = def.key.clone();
+                    list = list.child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(SPACE_1)
+                            .pl(SPACE_2)
+                            .pr(px(4.0))
+                            .py(px(3.0))
+                            .rounded(RADIUS_SM)
+                            .bg(theme.glass)
+                            .border_1()
+                            .border_color(theme.border_subtle)
+                            .child(
+                                div()
+                                    .text_size(px(12.5))
+                                    .text_color(theme.text)
+                                    .child(def.label.clone()),
+                            )
+                            .child(
+                                btn_compact(("cf-remove", i), theme, "", Some(Icon::Close), false)
+                                    .named(t!("custom_fields.remove"))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.settings.custom_fields.retain(|f| f.key != key);
+                                        if this
+                                            .filters
+                                            .custom_field
+                                            .as_ref()
+                                            .is_some_and(|(k, _)| k == &key)
+                                        {
+                                            this.filters.custom_field = None;
+                                            this.refilter();
+                                        }
+                                        this.send(Command::Settings(this.settings.clone()));
+                                        cx.notify();
+                                    })),
+                            ),
+                    );
+                }
+                body = body.child(list);
+            }
+            body
+        };
+
         div()
             .flex()
             .flex_col()
@@ -1067,6 +1329,8 @@ impl BohcaApp {
             .child(language)
             .child(appearance)
             .child(couch)
+            .child(overlay)
+            .child(custom_fields)
             .child(accessibility)
             .child(connectivity)
             .child(self.render_download_settings(theme, cx))

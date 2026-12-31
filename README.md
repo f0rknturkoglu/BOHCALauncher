@@ -28,7 +28,14 @@ on your PC and opens without a connection.
 - **Stay up to date:** news and patch notes of the games you play, to be read in BOHCA.
 - **Keep your PCs the same:** library, playtime and saves go through a folder you choose, such as
   one in your cloud drive, encrypted with your password. No account, no server.
-- **Look back:** screenshots and clips from Steam and the Game Bar, sorted by game and month.
+- **Look back:** screenshots and clips from Steam, the Game Bar and BOHCA's in-game panel, sorted by game and month.
+- **In-game panel:** press Shift+F9 (configurable) over windowed and borderless games for live
+  playtime, achievements, notes, system volume, a screenshot and a quick way back to BOHCA.
+  Nothing is put into the game's process, and it stays off in exclusive full screen and beside
+  anti-cheat software.
+- **Automatic save backups:** after a game closes, BOHCA backs up changed saves automatically (with
+  a retention limit you choose in Settings) and also backs up and restores safe
+  `HKEY_CURRENT_USER\Software` registry saves.
 - **Install from GOG and itch.io without their apps:** pick the version and folder, and BOHCA
   downloads, checks and installs your game. Downloads can be paused and survive a restart.
   Later you can update, repair, move and uninstall those games, and your saves stay.
@@ -37,13 +44,17 @@ on your PC and opens without a connection.
   the version before. Covers fit the console and need no key. BOHCA brings no games, BIOS files
   or keys.
 - **Storage map:** see which games fill your drives, and which of them you have not played for long.
-- **Play from the couch:** F11 or a controller opens a fullscreen view with big covers, an
-  on-screen keyboard and a menu for volume, sleep and shutdown. Xbox, PlayStation and
-  other controllers work, each with its own button icons.
+- **Play from the couch:** F11 or a controller opens a fullscreen view with big covers, muted
+  trailers behind the chosen game, optional per-game music, an on-screen keyboard and a menu for
+  volume, sleep and shutdown. Xbox, PlayStation and other controllers work, each with its own
+  button icons.
 - **Use it your way:** everything works from the keyboard, with a larger interface, high
   contrast, less motion and names for screen readers.
-- **Use it in English or Turkish:** BOHCA follows the language of Windows, or the one you
-  choose in **Settings → General**, and changes at once.
+- **Use it in 20 languages:** BOHCA follows the language of Windows, or the one you choose in
+  **Settings → General**, and changes at once.
+- **Custom fields:** define your own game details (such as Engine, Price paid or Edition) in
+  **Settings → General**, edit them per game, view them on the sidebar, filter the library by them
+  and use them in smart collections.
 - **Same game, one entry:** BOHCA suggests which copies belong together and shows why. It never
   merges by title alone, and you can always split them again.
 - **Know where a value is from:** every title, picture and description has a visible source. What you
@@ -399,14 +410,19 @@ is about to replace, so it can be undone, and it is refused while BOHCA sees the
 running. Files that are not in the backup stay where they are. **Delete** asks once more and
 removes only the backup.
 
-Not covered: saves in the Windows registry (the tab says so when a game uses them), saves
-that exist only online, and automatic backups.
+Saves in the Windows registry are backed up and restored too, if they lie in the game's own key
+below `HKEY_CURRENT_USER\Software`. After a game closes, changed saves are backed up by themselves;
+**Settings → General** turns this off and says how many of these backups are kept.
+
+Not covered: registry saves anywhere else, and saves that exist only online.
 
 ### Mods
 
 Games that have mods at [Thunderstore](https://thunderstore.io) show a **Mods** tab on their
-page once they are installed. This covers its games that use BepInEx, bought on Steam, GOG or
-itch.io or added by hand. Copies from Epic and Xbox cannot be started with mods yet.
+page once they are installed. This covers games using BepInEx, MelonLoader, Shimloader,
+ReturnOfModding, GDWeave or Lovely, bought on Steam, GOG or itch.io or added by hand. Copies from
+Epic and Xbox cannot be started with mods yet. You can also install local `.zip` mod archives
+with **Install from file…**.
 
 Search or browse the list and click **Install**. BOHCA first shows everything that would come,
 also what the mod needs besides, and nothing is downloaded before you agree. Mods are programs
@@ -421,6 +437,8 @@ updated or removed. Mods cannot be changed while the game runs.
 - **Share** uploads the list of the profile and its settings to Thunderstore, and gives you a
   code. Anyone with the code can see both. **Enter a code** makes a profile out of a friend's
   code, also one from r2modman or the Thunderstore app.
+- Started from its store, the game runs without mods. Loaders other than BepInEx would load with
+  every start, so BOHCA puts them beside the game only while it runs with mods.
 - **Clean the game folder** takes out the files that load the mods. Everything else of the mods
   is in BOHCA's own data folder, and BOHCA never changes a file of the game.
 
@@ -743,11 +761,13 @@ All three follow Windows at first: its text size, contrast themes and animation 
 
 ### Language
 
-BOHCA speaks English and Turkish. It follows the language of Windows until you choose one
+BOHCA speaks 20 languages: English, Türkçe, Deutsch, Français, Español, Português (Brasil),
+Italiano, Русский, Polski, 日本語, 한국어, 简体中文, 繁體中文, Nederlands, Українська, Čeština,
+Svenska, Magyar, Română and Tiếng Việt. It follows the language of Windows until you choose one
 under **Settings → General → Language**, or press **Ctrl+K** and type `language` or `dil`.
 The change shows at once. Names, descriptions, genres and dates from the stores stay in the
-language they arrive in. Log files and the command line options are always in English. In
-Turkish, the palette also finds pages and actions by their English names.
+language they arrive in. Log files and the command line options are always in English. In other
+languages, the palette also finds pages and actions by their English names.
 
 ### Tray and starting with Windows
 

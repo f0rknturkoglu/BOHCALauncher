@@ -22,15 +22,72 @@ const ONE: &str = "#one";
 pub enum Language {
     English,
     Turkish,
+    German,
+    French,
+    Spanish,
+    PortugueseBrazil,
+    Italian,
+    Russian,
+    Polish,
+    Japanese,
+    Korean,
+    ChineseSimplified,
+    ChineseTraditional,
+    Dutch,
+    Ukrainian,
+    Czech,
+    Swedish,
+    Hungarian,
+    Romanian,
+    Vietnamese,
 }
 
 impl Language {
-    pub const ALL: [Self; 2] = [Self::English, Self::Turkish];
+    pub const ALL: [Self; 20] = [
+        Self::English,
+        Self::Turkish,
+        Self::German,
+        Self::French,
+        Self::Spanish,
+        Self::PortugueseBrazil,
+        Self::Italian,
+        Self::Russian,
+        Self::Polish,
+        Self::Japanese,
+        Self::Korean,
+        Self::ChineseSimplified,
+        Self::ChineseTraditional,
+        Self::Dutch,
+        Self::Ukrainian,
+        Self::Czech,
+        Self::Swedish,
+        Self::Hungarian,
+        Self::Romanian,
+        Self::Vietnamese,
+    ];
 
     pub fn code(self) -> &'static str {
         match self {
             Self::English => "en",
             Self::Turkish => "tr",
+            Self::German => "de",
+            Self::French => "fr",
+            Self::Spanish => "es",
+            Self::PortugueseBrazil => "pt-BR",
+            Self::Italian => "it",
+            Self::Russian => "ru",
+            Self::Polish => "pl",
+            Self::Japanese => "ja",
+            Self::Korean => "ko",
+            Self::ChineseSimplified => "zh-CN",
+            Self::ChineseTraditional => "zh-TW",
+            Self::Dutch => "nl",
+            Self::Ukrainian => "uk",
+            Self::Czech => "cs",
+            Self::Swedish => "sv",
+            Self::Hungarian => "hu",
+            Self::Romanian => "ro",
+            Self::Vietnamese => "vi",
         }
     }
 
@@ -39,17 +96,208 @@ impl Language {
         match self {
             Self::English => "English",
             Self::Turkish => "Türkçe",
+            Self::German => "Deutsch",
+            Self::French => "Français",
+            Self::Spanish => "Español",
+            Self::PortugueseBrazil => "Português (Brasil)",
+            Self::Italian => "Italiano",
+            Self::Russian => "Русский",
+            Self::Polish => "Polski",
+            Self::Japanese => "日本語",
+            Self::Korean => "한국어",
+            Self::ChineseSimplified => "简体中文",
+            Self::ChineseTraditional => "繁體中文",
+            Self::Dutch => "Nederlands",
+            Self::Ukrainian => "Українська",
+            Self::Czech => "Čeština",
+            Self::Swedish => "Svenska",
+            Self::Hungarian => "Magyar",
+            Self::Romanian => "Română",
+            Self::Vietnamese => "Tiếng Việt",
         }
     }
 
-    /// The language for a tag such as `tr-TR`. English stands in for every
+    /// Decimal separator used by this language.
+    pub fn decimal_sign(self) -> &'static str {
+        match self {
+            Self::English
+            | Self::Japanese
+            | Self::Korean
+            | Self::ChineseSimplified
+            | Self::ChineseTraditional
+            | Self::Vietnamese => ".",
+            Self::Turkish
+            | Self::German
+            | Self::French
+            | Self::Spanish
+            | Self::PortugueseBrazil
+            | Self::Italian
+            | Self::Russian
+            | Self::Polish
+            | Self::Dutch
+            | Self::Ukrainian
+            | Self::Czech
+            | Self::Swedish
+            | Self::Hungarian
+            | Self::Romanian => ",",
+        }
+    }
+
+    /// Steam API language name (`l=` query parameter and VDF keys).
+    pub fn steam_name(self) -> &'static str {
+        match self {
+            Self::English => "english",
+            Self::Turkish => "turkish",
+            Self::German => "german",
+            Self::French => "french",
+            Self::Spanish => "spanish",
+            Self::PortugueseBrazil => "brazilian",
+            Self::Italian => "italian",
+            Self::Russian => "russian",
+            Self::Polish => "polish",
+            Self::Japanese => "japanese",
+            Self::Korean => "koreana",
+            Self::ChineseSimplified => "schinese",
+            Self::ChineseTraditional => "tchinese",
+            Self::Dutch => "dutch",
+            Self::Ukrainian => "ukrainian",
+            Self::Czech => "czech",
+            Self::Swedish => "swedish",
+            Self::Hungarian => "hungarian",
+            Self::Romanian => "romanian",
+            Self::Vietnamese => "vietnamese",
+        }
+    }
+
+    /// Epic GraphQL locale tag.
+    pub fn epic_locale(self) -> &'static str {
+        match self {
+            Self::English => "en-US",
+            Self::Turkish => "tr",
+            Self::German => "de",
+            Self::French => "fr",
+            Self::Spanish => "es-ES",
+            Self::PortugueseBrazil => "pt-BR",
+            Self::Italian => "it",
+            Self::Russian => "ru",
+            Self::Polish => "pl",
+            Self::Japanese => "ja",
+            Self::Korean => "ko",
+            Self::ChineseSimplified => "zh-CN",
+            Self::ChineseTraditional => "zh-Hant",
+            Self::Dutch => "nl",
+            Self::Ukrainian => "uk",
+            Self::Czech => "cs",
+            Self::Swedish => "sv",
+            Self::Hungarian => "hu",
+            Self::Romanian => "ro",
+            Self::Vietnamese => "vi",
+        }
+    }
+
+    /// GOG Galaxy SQLite language code prefix.
+    pub fn galaxy_code(self) -> &'static str {
+        match self {
+            Self::English => "en",
+            Self::Turkish => "tr",
+            Self::German => "de",
+            Self::French => "fr",
+            Self::Spanish => "es",
+            Self::PortugueseBrazil => "pt",
+            Self::Italian => "it",
+            Self::Russian => "ru",
+            Self::Polish => "pl",
+            Self::Japanese => "ja",
+            Self::Korean => "ko",
+            Self::ChineseSimplified => "zh-Hans",
+            Self::ChineseTraditional => "zh-Hant",
+            Self::Dutch => "nl",
+            Self::Ukrainian => "uk",
+            Self::Czech => "cs",
+            Self::Swedish => "sv",
+            Self::Hungarian => "hu",
+            Self::Romanian => "ro",
+            Self::Vietnamese => "vi",
+        }
+    }
+
+    /// Lowercase language names used by GOG offline installer editions.
+    pub fn gog_names(self) -> &'static [&'static str] {
+        match self {
+            Self::English => &[],
+            Self::Turkish => &["türkçe", "turkish"],
+            Self::German => &["deutsch", "german"],
+            Self::French => &["français", "french"],
+            Self::Spanish => &["español", "spanish"],
+            Self::PortugueseBrazil => &[
+                "português do brasil",
+                "português",
+                "brazilian portuguese",
+                "portuguese",
+            ],
+            Self::Italian => &["italiano", "italian"],
+            Self::Russian => &["русский", "russian"],
+            Self::Polish => &["polski", "polish"],
+            Self::Japanese => &["日本語", "japanese"],
+            Self::Korean => &["한국어", "korean"],
+            Self::ChineseSimplified => &[
+                "中文(简体)",
+                "简体中文",
+                "chinese (simplified)",
+                "simplified chinese",
+                "chinese",
+            ],
+            Self::ChineseTraditional => &[
+                "中文(繁體)",
+                "繁體中文",
+                "chinese (traditional)",
+                "traditional chinese",
+            ],
+            Self::Dutch => &["nederlands", "dutch"],
+            Self::Ukrainian => &["українська", "ukrainian"],
+            Self::Czech => &["čeština", "czech"],
+            Self::Swedish => &["svenska", "swedish"],
+            Self::Hungarian => &["magyar", "hungarian"],
+            Self::Romanian => &["română", "romanian"],
+            Self::Vietnamese => &["tiếng việt", "vietnamese"],
+        }
+    }
+
+    /// The language for a tag such as `tr-TR` or `zh-Hant`. English stands in for every
     /// language without a file of its own.
     pub fn from_tag(tag: &str) -> Self {
-        let main = tag.split(['-', '_']).next().unwrap_or_default();
-        if main.eq_ignore_ascii_case("tr") {
-            Self::Turkish
-        } else {
-            Self::English
+        let mut parts = tag.split(['-', '_']);
+        let main = parts.next().unwrap_or_default().to_ascii_lowercase();
+        let rest: Vec<String> = parts.map(str::to_ascii_lowercase).collect();
+        match main.as_str() {
+            "tr" => Self::Turkish,
+            "de" => Self::German,
+            "fr" => Self::French,
+            "es" => Self::Spanish,
+            "pt" => Self::PortugueseBrazil,
+            "it" => Self::Italian,
+            "ru" => Self::Russian,
+            "pl" => Self::Polish,
+            "ja" => Self::Japanese,
+            "ko" => Self::Korean,
+            "zh" => {
+                if rest
+                    .iter()
+                    .any(|p| matches!(p.as_str(), "tw" | "hk" | "mo" | "hant"))
+                {
+                    Self::ChineseTraditional
+                } else {
+                    Self::ChineseSimplified
+                }
+            }
+            "nl" => Self::Dutch,
+            "uk" => Self::Ukrainian,
+            "cs" => Self::Czech,
+            "sv" => Self::Swedish,
+            "hu" => Self::Hungarian,
+            "ro" => Self::Romanian,
+            "vi" => Self::Vietnamese,
+            _ => Self::English,
         }
     }
 
@@ -57,6 +305,24 @@ impl Language {
         match self {
             Self::English => include_str!("../locales/en.json"),
             Self::Turkish => include_str!("../locales/tr.json"),
+            Self::German => include_str!("../locales/de.json"),
+            Self::French => include_str!("../locales/fr.json"),
+            Self::Spanish => include_str!("../locales/es.json"),
+            Self::PortugueseBrazil => include_str!("../locales/pt_br.json"),
+            Self::Italian => include_str!("../locales/it.json"),
+            Self::Russian => include_str!("../locales/ru.json"),
+            Self::Polish => include_str!("../locales/pl.json"),
+            Self::Japanese => include_str!("../locales/ja.json"),
+            Self::Korean => include_str!("../locales/ko.json"),
+            Self::ChineseSimplified => include_str!("../locales/zh_cn.json"),
+            Self::ChineseTraditional => include_str!("../locales/zh_tw.json"),
+            Self::Dutch => include_str!("../locales/nl.json"),
+            Self::Ukrainian => include_str!("../locales/uk.json"),
+            Self::Czech => include_str!("../locales/cs.json"),
+            Self::Swedish => include_str!("../locales/sv.json"),
+            Self::Hungarian => include_str!("../locales/hu.json"),
+            Self::Romanian => include_str!("../locales/ro.json"),
+            Self::Vietnamese => include_str!("../locales/vi.json"),
         }
     }
 
@@ -77,16 +343,74 @@ pub enum LanguageChoice {
     System,
     English,
     Turkish,
+    German,
+    French,
+    Spanish,
+    PortugueseBrazil,
+    Italian,
+    Russian,
+    Polish,
+    Japanese,
+    Korean,
+    ChineseSimplified,
+    ChineseTraditional,
+    Dutch,
+    Ukrainian,
+    Czech,
+    Swedish,
+    Hungarian,
+    Romanian,
+    Vietnamese,
 }
 
 impl LanguageChoice {
-    pub const ALL: [Self; 3] = [Self::System, Self::English, Self::Turkish];
+    pub const ALL: [Self; 21] = [
+        Self::System,
+        Self::English,
+        Self::Turkish,
+        Self::German,
+        Self::French,
+        Self::Spanish,
+        Self::PortugueseBrazil,
+        Self::Italian,
+        Self::Russian,
+        Self::Polish,
+        Self::Japanese,
+        Self::Korean,
+        Self::ChineseSimplified,
+        Self::ChineseTraditional,
+        Self::Dutch,
+        Self::Ukrainian,
+        Self::Czech,
+        Self::Swedish,
+        Self::Hungarian,
+        Self::Romanian,
+        Self::Vietnamese,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::System => text("core.same_as_windows"),
             Self::English => Language::English.name(),
             Self::Turkish => Language::Turkish.name(),
+            Self::German => Language::German.name(),
+            Self::French => Language::French.name(),
+            Self::Spanish => Language::Spanish.name(),
+            Self::PortugueseBrazil => Language::PortugueseBrazil.name(),
+            Self::Italian => Language::Italian.name(),
+            Self::Russian => Language::Russian.name(),
+            Self::Polish => Language::Polish.name(),
+            Self::Japanese => Language::Japanese.name(),
+            Self::Korean => Language::Korean.name(),
+            Self::ChineseSimplified => Language::ChineseSimplified.name(),
+            Self::ChineseTraditional => Language::ChineseTraditional.name(),
+            Self::Dutch => Language::Dutch.name(),
+            Self::Ukrainian => Language::Ukrainian.name(),
+            Self::Czech => Language::Czech.name(),
+            Self::Swedish => Language::Swedish.name(),
+            Self::Hungarian => Language::Hungarian.name(),
+            Self::Romanian => Language::Romanian.name(),
+            Self::Vietnamese => Language::Vietnamese.name(),
         }
     }
 
@@ -96,6 +420,24 @@ impl LanguageChoice {
             Self::System => system,
             Self::English => Language::English,
             Self::Turkish => Language::Turkish,
+            Self::German => Language::German,
+            Self::French => Language::French,
+            Self::Spanish => Language::Spanish,
+            Self::PortugueseBrazil => Language::PortugueseBrazil,
+            Self::Italian => Language::Italian,
+            Self::Russian => Language::Russian,
+            Self::Polish => Language::Polish,
+            Self::Japanese => Language::Japanese,
+            Self::Korean => Language::Korean,
+            Self::ChineseSimplified => Language::ChineseSimplified,
+            Self::ChineseTraditional => Language::ChineseTraditional,
+            Self::Dutch => Language::Dutch,
+            Self::Ukrainian => Language::Ukrainian,
+            Self::Czech => Language::Czech,
+            Self::Swedish => Language::Swedish,
+            Self::Hungarian => Language::Hungarian,
+            Self::Romanian => Language::Romanian,
+            Self::Vietnamese => Language::Vietnamese,
         }
     }
 }
@@ -105,6 +447,24 @@ impl From<Language> for LanguageChoice {
         match language {
             Language::English => Self::English,
             Language::Turkish => Self::Turkish,
+            Language::German => Self::German,
+            Language::French => Self::French,
+            Language::Spanish => Self::Spanish,
+            Language::PortugueseBrazil => Self::PortugueseBrazil,
+            Language::Italian => Self::Italian,
+            Language::Russian => Self::Russian,
+            Language::Polish => Self::Polish,
+            Language::Japanese => Self::Japanese,
+            Language::Korean => Self::Korean,
+            Language::ChineseSimplified => Self::ChineseSimplified,
+            Language::ChineseTraditional => Self::ChineseTraditional,
+            Language::Dutch => Self::Dutch,
+            Language::Ukrainian => Self::Ukrainian,
+            Language::Czech => Self::Czech,
+            Language::Swedish => Self::Swedish,
+            Language::Hungarian => Self::Hungarian,
+            Language::Romanian => Self::Romanian,
+            Language::Vietnamese => Self::Vietnamese,
         }
     }
 }
@@ -139,9 +499,11 @@ fn follow(language: Language) {
 /// A number with `places` digits after the decimal sign of the language.
 pub fn decimal(value: f64, places: usize) -> String {
     let number = format!("{value:.places$}");
-    match language() {
-        Language::English => number,
-        Language::Turkish => number.replace('.', ","),
+    let sign = language().decimal_sign();
+    if sign == "." {
+        number
+    } else {
+        number.replace('.', sign)
     }
 }
 
@@ -445,6 +807,22 @@ mod tests {
                 "{key} is still English"
             );
         }
+        for language in Language::ALL {
+            if matches!(language, Language::English | Language::Turkish) {
+                continue;
+            }
+            let texts = language.texts();
+            let plain: Vec<_> = texts.iter().filter(|(k, _)| !k.ends_with(ONE)).collect();
+            let translated = plain
+                .iter()
+                .filter(|(k, v)| v.as_str() != english[*k].as_str())
+                .count();
+            assert!(
+                translated * 100 >= plain.len() * 95,
+                "{language:?}: only {translated}/{} texts differ from English",
+                plain.len()
+            );
+        }
     }
 
     #[test]
@@ -521,7 +899,28 @@ mod tests {
             ("tr-TR", Language::Turkish),
             ("TR", Language::Turkish),
             ("en-GB", Language::English),
-            ("de-DE", Language::English),
+            ("de-DE", Language::German),
+            ("fr-FR", Language::French),
+            ("es-MX", Language::Spanish),
+            ("pt-BR", Language::PortugueseBrazil),
+            ("pt-PT", Language::PortugueseBrazil),
+            ("it-IT", Language::Italian),
+            ("ru-RU", Language::Russian),
+            ("pl-PL", Language::Polish),
+            ("ja-JP", Language::Japanese),
+            ("ko-KR", Language::Korean),
+            ("zh-CN", Language::ChineseSimplified),
+            ("zh-Hans", Language::ChineseSimplified),
+            ("zh-TW", Language::ChineseTraditional),
+            ("zh-HK", Language::ChineseTraditional),
+            ("zh-Hant", Language::ChineseTraditional),
+            ("nl-NL", Language::Dutch),
+            ("uk-UA", Language::Ukrainian),
+            ("cs-CZ", Language::Czech),
+            ("sv-SE", Language::Swedish),
+            ("hu-HU", Language::Hungarian),
+            ("ro-RO", Language::Romanian),
+            ("vi-VN", Language::Vietnamese),
             ("trv-TW", Language::English),
             ("", Language::English),
         ] {

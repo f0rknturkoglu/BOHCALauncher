@@ -9,6 +9,7 @@ const SAVE_EVERY: Duration = Duration::from_secs(10);
 struct Live {
     session: String,
     progress: Arc<PlayProgress>,
+    folders: Vec<PathBuf>,
 }
 
 /// Games whose processes are being followed, by game id. Another launch joins that session.
@@ -38,6 +39,24 @@ impl Sessions {
         !self.live.is_empty()
     }
 
+    /// Current live session seconds, idle seconds, and watched folders for a running game.
+    pub fn live_info(&self, game: &str) -> Option<(i64, i64, Vec<PathBuf>)> {
+        let live = self.live.get(game)?;
+        Some((
+            live.progress.played(),
+            live.progress.idle(),
+            live.folders.clone(),
+        ))
+    }
+
+    /// All folders across currently running games (used for preview anti-cheat checks).
+    pub fn all_folders(&self) -> Vec<PathBuf> {
+        self.live
+            .values()
+            .flat_map(|live| live.folders.iter().cloned())
+            .collect()
+    }
+
     /// The games that run now, if that is not what was told last.
     pub fn news(&mut self) -> Option<Vec<String>> {
         std::mem::take(&mut self.changed).then(|| self.live.keys().cloned().collect())
@@ -62,6 +81,7 @@ impl Sessions {
             Live {
                 session: session.clone(),
                 progress: progress.clone(),
+                folders: folders.clone(),
             },
         );
         tasks.spawn(async move {

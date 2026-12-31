@@ -21,10 +21,13 @@ pub mod game_setup;
 pub mod game_watcher;
 pub mod gamepad;
 pub mod launch_screen;
+pub mod music;
+pub mod overlay;
 pub mod process_monitor;
 pub mod retroarch;
 pub mod save_backup;
 pub mod save_places;
+pub mod save_registry;
 pub mod save_travel;
 mod setup;
 pub mod single_instance;
@@ -114,6 +117,7 @@ pub struct DataPaths {
     pub root: PathBuf,
     pub database: PathBuf,
     pub artwork: PathBuf,
+    pub captures: PathBuf,
     pub logs: PathBuf,
     pub backups: PathBuf,
 }
@@ -135,13 +139,20 @@ impl DataPaths {
         Ok(Self {
             database: root.join("library.sqlite3"),
             artwork: root.join("artwork"),
+            captures: root.join("captures"),
             logs: root.join("logs"),
             backups: root.join("backups"),
             root,
         })
     }
     pub fn create(&self) -> Result<()> {
-        for dir in [&self.root, &self.artwork, &self.logs, &self.backups] {
+        for dir in [
+            &self.root,
+            &self.artwork,
+            &self.captures,
+            &self.logs,
+            &self.backups,
+        ] {
             std::fs::create_dir_all(dir)
                 .with_context(|| t!("windows.create_dir", dir = dir.display()))?;
         }

@@ -60,7 +60,27 @@ pub struct LibraryData {
     pub accounts: Vec<StoreAccount>,
     pub counts: HashMap<String, (usize, usize, usize)>,
 }
+#[derive(Clone, Debug)]
+pub struct OverlayPrepared {
+    pub game: String,
+    pub preview: bool,
+    pub session_seconds: i64,
+    pub idle_seconds: i64,
+    pub achievements: Vec<bohca_core::achievements::AchievementSet>,
+    pub target: platform::overlay::ForegroundTarget,
+}
+
 pub enum Event {
+    OverlayPrepared(OverlayPrepared),
+    OverlayBlocked {
+        preview: bool,
+        reason: String,
+    },
+    OverlayScreenshot(Result<PathBuf, String>),
+    GameMusic {
+        game: String,
+        path: PathBuf,
+    },
     ConnectionHealth(ConnectionHealth),
     Hltb {
         game: String,
@@ -192,6 +212,15 @@ pub enum EditStep {
 }
 
 pub enum Command {
+    PrepareOverlay {
+        game: String,
+        preview: bool,
+    },
+    TakeOverlayScreenshot {
+        title: String,
+        rect: (i32, i32, i32, i32),
+    },
+    PickGameMusic(String),
     StartWithWindows(bool),
     CheckForUpdates,
     InstallUpdate,
@@ -975,6 +1004,20 @@ fn game_of(db: &Database, source: Source, source_id: &str) -> Result<Game> {
 }
 
 enum Task {
+    OverlayCheck {
+        game: String,
+        preview: bool,
+        session_seconds: i64,
+        idle_seconds: i64,
+        achievements: Vec<bohca_core::achievements::AchievementSet>,
+        target: platform::overlay::ForegroundTarget,
+        anticheat: Option<&'static str>,
+    },
+    OverlayScreenshot(Result<PathBuf, String>),
+    GameMusic {
+        game: String,
+        path: Option<PathBuf>,
+    },
     PcSync(pc_sync::Done),
     UpdateChecked(Result<Option<bohca_metadata::updates::Update>>),
     Offer {
@@ -1031,6 +1074,10 @@ enum Task {
         game: String,
         result: Result<mods::Ended>,
         mods: Result<bohca_connectors::mod_files::State>,
+    },
+    ModsFile {
+        game: String,
+        path: Option<PathBuf>,
     },
     EmulatorsLooked {
         asked: bool,
@@ -1237,6 +1284,9 @@ async fn run(
     if let Err(error) = sessions.resume(&db, &mut tasks) {
         tracing::warn!(error=%error, "Playtime from before the restart could not be continued");
     }
+    if !sessions.any() {
+        own_mods.tidy();
+    }
     if let Err(error) = db.forget_deleted() {
         tracing::warn!(error=%error, "Deleted itch.io games could not be looked for");
     }
@@ -1310,9 +1360,45 @@ async fn run(
                                     return Ok(false);
                                 },
                                 Command::PcSync(act)=>{pcs.act(act,&mut tasks)?;return Ok(false);},
+                                Command::PrepareOverlay{game,preview}=>{
+                                    let (session_seconds,idle_seconds,folders)=sessions.live_info(&game).unwrap_or_else(||(0,0,sessions.all_folders()));
+                                    let achievements=db.achievements(&game)?;
+                                    tasks.spawn_blocking(move||{
+                                        let target=platform::overlay::inspect_foreground();
+                                        let anticheat=platform::overlay::active_anticheat(&folders);
+                                        Task::OverlayCheck{game,preview,session_seconds,idle_seconds,achievements,target,anticheat}
+                                    });
+                                    return Ok(false);
+                                },
+                                Command::TakeOverlayScreenshot{title,rect}=>{
+                                    let dir=paths.captures.clone();
+                                    tasks.spawn_blocking(move||{
+                                        let result=(||->Result<PathBuf>{
+                                            let (width,height,rgba)=platform::overlay::capture_region(rect)?;
+                                            std::fs::create_dir_all(&dir)?;
+                                            let (y,mo,d,h,mi,s)=platform::overlay::local_datetime();
+                                            let path=dir.join(bohca_core::captures::screenshot_filename(&title,y,mo,d,h,mi,s));
+                                            image::save_buffer_with_format(&path,&rgba,width,height,image::ColorType::Rgba8,image::ImageFormat::Png)?;
+                                            Ok(path)
+                                        })().map_err(|error|format!("{error:#}"));
+                                        Task::OverlayScreenshot(result)
+                                    });
+                                    return Ok(false);
+                                },
+                                Command::PickGameMusic(game)=>{
+                                    tasks.spawn_blocking(move||Task::GameMusic{
+                                        game,
+                                        path:rfd::FileDialog::new()
+                                            .set_title(t!("modals.choose_game_music"))
+                                            .add_filter(t!("modals.audio_files"),&["mp3","wav","flac","m4a","aac","wma","ogg"])
+                                            .pick_file(),
+                                    });
+                                    return Ok(false);
+                                },
                                 Command::Captures=>{
                                     let owners=bohca_core::captures::Owners::new(&db.library()?,&db.hidden_copies()?);
-                                    tasks.spawn_blocking(move||Task::Captures(captures::find(&owners)));
+                                    let dir=paths.captures.clone();
+                                    tasks.spawn_blocking(move||Task::Captures(captures::find(&owners,&dir)));
                                     return Ok(false);
                                 },
                                 Command::OpenCapture(path)=>{
@@ -2068,6 +2154,11 @@ async fn run(
                                 if let Some(text)=own_mods.done(&game,result,mods) {emit(&events,&ctx,Event::Notice(text));}
                                 return Ok(false);
                             },
+                            Task::ModsFile{game,path}=>{
+                                let runs=sessions.is_followed(&mods_game);
+                                own_mods.picked_file(&game,path,runs,&mut tasks)?;
+                                return Ok(false);
+                            },
                             Task::EmulatorsTidied(result)=>{own_emulators.tidied(result);own_emulators.find(settings.emulator_programs.clone(),&mut tasks);return Ok(false);},
                             Task::EmulatorsLooked{asked,found}=>{own_emulators.looked(asked,found);return Ok(false);},
                             Task::EmulatorDone{emulator,result}=>{
@@ -2224,6 +2315,28 @@ async fn run(
                                 if changed {emit(&events,&ctx,Event::AchievementsChanged);}
                                 return Ok(changed);
                             },
+                            Task::OverlayCheck{game,preview,session_seconds,idle_seconds,achievements,target,anticheat}=>{
+                                if !preview && target.exclusive_fullscreen {
+                                    tracing::info!("In-game panel skipped: exclusive full screen");
+                                    emit(&events,&ctx,Event::OverlayBlocked{preview,reason:t!("overlay.blocked_fullscreen").into()});
+                                } else if let Some(name)=anticheat.filter(|_|!preview) {
+                                    tracing::info!(anticheat=name,"In-game panel skipped: anti-cheat detected");
+                                    emit(&events,&ctx,Event::OverlayBlocked{preview,reason:t!("overlay.blocked_anticheat",name=name)});
+                                } else {
+                                    emit(&events,&ctx,Event::OverlayPrepared(OverlayPrepared{game,preview,session_seconds,idle_seconds,achievements,target}));
+                                }
+                                return Ok(false);
+                            },
+                            Task::OverlayScreenshot(result)=>{
+                                emit(&events,&ctx,Event::OverlayScreenshot(result));
+                                return Ok(false);
+                            },
+                            Task::GameMusic{game,path}=>{
+                                if let Some(path)=path.filter(|p|bohca_core::is_supported_music_file(p)&&p.is_file()) {
+                                    emit(&events,&ctx,Event::GameMusic{game,path});
+                                }
+                                return Ok(false);
+                            },
                             Task::Captures(mut found)=>{
                                 let times:Vec<_>=found.iter().map(|capture|Some(capture.taken_at)).collect();
                                 for (capture,local) in found.iter_mut().zip(db.on_the_clock(&times)?) {capture.taken_local=local;}
@@ -2265,8 +2378,18 @@ async fn run(
                             },
                             Task::Session{game,session,outside,result}=>{let copies=db.copies_of(&game)?;achievements.soon(&copies);achievement_accounts.soon(&copies);if sessions.finish(&db,&game,&session,outside,result)? {
                                 emit(&events,&ctx,Event::Notice(t!("worker.the_game_was_not_seen_running").into()));
-                            } else if pcs.folder().is_some() && let Ok(game)=find_game(&db,&game) {
-                                pcs.share_saves(game.clone(),db.shared_names(&game.id)?,saves.places(),&mut tasks);
+                            } else if let Ok(game)=find_game(&db,&game) {
+                                if let Err(error)=own_mods.played(&game) {
+                                    tracing::warn!(error=%format!("{error:#}"),"What loads mods could not be taken out of the game");
+                                }
+                                if pcs.folder().is_some() {
+                                    pcs.share_saves(game.clone(),db.shared_names(&game.id)?,saves.places(),&mut tasks);
+                                }
+                                if settings.auto_save_backups
+                                    && let Err(error)=saves.start(Box::new(game),saves::Work::AutoBack{keep:settings.max_auto_save_backups},saves::FromOthers::default(),&mut tasks)
+                                {
+                                    tracing::warn!(error=%format!("{error:#}"),"Automatic save backup skipped");
+                                }
                             }},
                             Task::Thumbnail{path,result}=>{emit(&events,&ctx,Event::Thumbnail{path,result:result.map(|(w,h,rgba)|decode_with_ambient(w,h,rgba,false)).map_err(|e|format!("{e:#}"))});return Ok(false);},
                             Task::News{app,language,result}=>{
@@ -2876,9 +2999,45 @@ mod tests {
         assert!((4..=9).contains(&played), "counted {played} s");
         Ok(())
     }
-    /// A game made of the command line of Windows writes down how it was started.
-    #[test]
-    fn games_start_with_their_mods_only_when_wanted() -> Result<()> {
+    /// A game made of the command line of Windows, which writes down how it was started.
+    struct ModdedGame {
+        dir: tempfile::TempDir,
+        paths: DataPaths,
+        home: bohca_connectors::mod_files::Home,
+        mods: bohca_connectors::mod_files::State,
+    }
+
+    impl ModdedGame {
+        fn folder(&self) -> PathBuf {
+            self.dir.path().join("game")
+        }
+
+        fn start(&self, worker: &Worker, game: &Game) -> Result<String> {
+            let said = self.folder().join("said.txt");
+            let _ = std::fs::remove_file(&said);
+            worker.sender.blocking_send(Command::Launch {
+                game: game.id.clone(),
+                profile: game.profiles[0].id.clone(),
+            })?;
+            let until = Instant::now() + Duration::from_secs(20);
+            while Instant::now() < until {
+                // It is there before it is written.
+                if let Ok(text) = std::fs::read_to_string(&said)
+                    && text.ends_with('\n')
+                {
+                    return Ok(text);
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            anyhow::bail!("the game did not start")
+        }
+    }
+
+    fn modded_game(
+        loader: bohca_core::mods::LoaderKind,
+        core: &str,
+        proxy: &str,
+    ) -> Result<ModdedGame> {
         use bohca_connectors::mod_files::{Home, Layout};
         use bohca_core::mods::{Get, ModGame, ModList, Rule};
         let dir = tempfile::tempdir()?;
@@ -2896,6 +3055,7 @@ mod tests {
                 key: "some-game".into(),
                 name: "Some Game".into(),
                 steam: Vec::new(),
+                loader,
                 rules: vec![Rule {
                     folder: "BepInEx/plugins".into(),
                     apart: true,
@@ -2904,19 +3064,17 @@ mod tests {
                 }],
             }],
             loaders: [("a-Loader".to_owned(), String::new())].into(),
+            loader_kinds: [("a-Loader".to_owned(), loader)].into(),
         };
         bohca_metadata::thunderstore::save_games(&mods.join("games.json"), &list)?;
         let home = Home::of(&mods, "some-game");
         let mut state = home.load()?;
         let profile = home.add_profile(&mut state, "One")?;
         let archive = dir.path().join("a.zip");
-        for (name, file) in [
-            ("a-Loader", "BepInEx/core/BepInEx.Preloader.dll"),
-            ("b-Mod", "Mod.dll"),
-        ] {
+        for (name, file) in [("a-Loader", core), ("b-Mod", "Mod.dll")] {
             let mut files = vec![(file.to_owned(), b"code".to_vec())];
             if name == "a-Loader" {
-                files.push(("winhttp.dll".into(), b"proxy".to_vec()));
+                files.push((proxy.into(), b"proxy".to_vec()));
             }
             std::fs::write(&archive, bohca_connectors::zip_of(&files)?)?;
             let get = Get {
@@ -2936,7 +3094,6 @@ mod tests {
         }
 
         let mut db = Database::open(&paths.database)?;
-        let said = game_folder.join("said.txt");
         db.add_manual(
             "Some Game",
             LaunchTarget::Executable {
@@ -2946,31 +3103,29 @@ mod tests {
             },
         )?;
         drop(db);
-        let worker = Worker::start(paths, Arc::new(|| {}))?;
+        Ok(ModdedGame {
+            dir,
+            paths,
+            home,
+            mods: state,
+        })
+    }
+
+    #[test]
+    fn games_start_with_their_mods_only_when_wanted() -> Result<()> {
+        let mut modded = modded_game(
+            bohca_core::mods::LoaderKind::BepInEx,
+            "BepInEx/core/BepInEx.Preloader.dll",
+            "winhttp.dll",
+        )?;
+        let game_folder = modded.folder();
+        let worker = Worker::start(modded.paths.clone(), Arc::new(|| {}))?;
         let library = library_state_until(&worker, |d| d.games.len() == 1)?;
         let game = &library.games[0];
-        let start = || -> Result<String> {
-            let _ = std::fs::remove_file(&said);
-            worker.sender.blocking_send(Command::Launch {
-                game: game.id.clone(),
-                profile: game.profiles[0].id.clone(),
-            })?;
-            let until = Instant::now() + Duration::from_secs(20);
-            while Instant::now() < until {
-                // It is there before it is written.
-                if let Ok(text) = std::fs::read_to_string(&said)
-                    && text.ends_with('\n')
-                {
-                    return Ok(text);
-                }
-                std::thread::sleep(Duration::from_millis(50));
-            }
-            anyhow::bail!("the game did not start")
-        };
-        assert!(!start()?.contains("doorstop"));
+        assert!(!modded.start(&worker, game)?.contains("doorstop"));
         assert!(!game_folder.join("winhttp.dll").exists());
-        home.turn(&mut state, true)?;
-        let text = start()?;
+        modded.home.turn(&mut modded.mods, true)?;
+        let text = modded.start(&worker, game)?;
         assert!(
             text.contains("--doorstop-enable true --doorstop-target"),
             "{text}"
@@ -2979,6 +3134,47 @@ mod tests {
         assert_eq!(std::fs::read(game_folder.join("winhttp.dll"))?, b"proxy");
         let config = std::fs::read_to_string(game_folder.join("doorstop_config.ini"))?;
         assert!(config.contains("enabled=false"));
+        Ok(())
+    }
+
+    /// Such a loader has no switch, so it may only lie there while the game runs with mods.
+    #[test]
+    fn loaders_that_always_load_leave_the_game_again() -> Result<()> {
+        let mut modded = modded_game(
+            bohca_core::mods::LoaderKind::MelonLoader,
+            "MelonLoader/net6/MelonLoader.dll",
+            "version.dll",
+        )?;
+        let proxy = modded.folder().join("version.dll");
+        let is_gone = |seconds| {
+            let until = Instant::now() + Duration::from_secs(seconds);
+            while proxy.exists() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            !proxy.exists()
+        };
+        // BOHCA was closed before the game was.
+        let (home, folder) = (modded.home.clone(), modded.folder());
+        let loader = bohca_core::mods::LoaderKind::MelonLoader;
+        home.turn(&mut modded.mods, true)?;
+        home.ready(&mut modded.mods, loader, &folder)?;
+        assert!(proxy.exists());
+        let worker = Worker::start(modded.paths.clone(), Arc::new(|| {}))?;
+        let library = library_state_until(&worker, |d| d.games.len() == 1)?;
+        let game = &library.games[0];
+        assert!(is_gone(10), "still there after the start of BOHCA");
+
+        let text = modded.start(&worker, game)?;
+        assert!(text.contains("--melonloader.basedir"), "{text}");
+        assert!(proxy.exists());
+        assert!(is_gone(40), "still there after the game");
+
+        // Mods were switched off while the loader was still there.
+        modded.mods = home.load()?;
+        home.ready(&mut modded.mods, loader, &folder)?;
+        home.turn(&mut modded.mods, false)?;
+        assert!(!modded.start(&worker, game)?.contains("melonloader"));
+        assert!(!proxy.exists());
         Ok(())
     }
 

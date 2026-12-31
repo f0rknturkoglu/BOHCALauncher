@@ -131,10 +131,7 @@ impl Providers {
     /// The newest news first. A game that Steam does not know has none.
     pub async fn news(&self, app: u32, language: Language) -> Result<Vec<Story>> {
         self.throttle().await;
-        let language = match language {
-            Language::English => "english",
-            Language::Turkish => "turkish",
-        };
+        let language = language.steam_name();
         let response = (self.client)
             .get(format!(
                 "https://store.steampowered.com/feeds/news/app/{app}/"

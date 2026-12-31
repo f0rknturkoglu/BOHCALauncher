@@ -366,7 +366,17 @@ impl BohcaApp {
                         .flex_1()
                         .min_w(px(240.0))
                         .gap(px(2.0))
-                        .child(title_text(theme).child(t!("mods.installed_mods")))
+                        .child(
+                            row()
+                                .w_auto()
+                                .gap(SPACE_2)
+                                .child(title_text(theme).child(t!("mods.installed_mods")))
+                                .child(pill(
+                                    state.loader.label(),
+                                    theme.accent_text,
+                                    theme.selection_bg,
+                                )),
+                        )
                         .child(note(theme).child(if !has_mods {
                             t!("mods.none_yet")
                         } else if on {
@@ -503,6 +513,7 @@ impl BohcaApp {
         if !idle {
             return bar;
         }
+        let pick_file = self.mods_click(Ask::PickFile, cx);
         let typing = |typing: Typing, id: &'static str, label: &'static str, icon| {
             btn_compact(id, theme, label, icon, self.mods.typing == Some(typing))
                 .on_click(cx.listener(move |this, _, _, cx| this.type_for_mods(typing, cx)))
@@ -519,7 +530,17 @@ impl BohcaApp {
                 "mods-code",
                 t!("mods.enter_code"),
                 None,
-            ));
+            ))
+            .child(
+                btn_compact(
+                    "mods-install-file",
+                    theme,
+                    t!("mods.install_from_file"),
+                    Some(Icon::Folder),
+                    false,
+                )
+                .on_click(pick_file),
+            );
         let Some(profile) = state.mods.profile() else {
             return bar;
         };

@@ -50,6 +50,10 @@ pub enum Work {
     Back {
         folder: Option<PathBuf>,
     },
+    /// Automatic backup after a play session ends, pruned to `keep` copies.
+    AutoBack {
+        keep: usize,
+    },
     Restore(Box<SaveSnapshot>),
     Delete(Box<SaveSnapshot>),
     /// Takes the saves of another PC. Those that are here are backed up first.
@@ -150,16 +154,62 @@ fn run(game: &Game, work: Work, places: &Places, others: &FromOthers) -> Result<
                 None => places.find(game)?,
             };
             ensure!(
-                !found.places.is_empty(),
+                !found.places.is_empty() || !found.registry_keys.is_empty(),
                 t!("worker.no_saves_were_found_for_this")
             );
-            let made =
-                platform::create_backup(&game.id, &game.title, &found.places, chosen, backups)?;
-            Some(t!(
-                "worker.saves_backed_up_files",
-                files = made.file_count,
-                size = made.formatted_size()
-            ))
+            let made = platform::save_backup::create_backup_with(
+                &game.id,
+                &game.title,
+                &found.places,
+                &found.registry_keys,
+                chosen,
+                false,
+                backups,
+            )?;
+            Some(if made.registry_entries > 0 {
+                t!(
+                    "worker.saves_backed_up_with_registry",
+                    files = made.file_count,
+                    entries = made.registry_entries,
+                    size = made.formatted_size()
+                )
+            } else {
+                t!(
+                    "worker.saves_backed_up_files",
+                    files = made.file_count,
+                    size = made.formatted_size()
+                )
+            })
+        }
+        Work::AutoBack { keep } => {
+            let view = look(game, places, others)?;
+            if view.found.places.is_empty() && view.found.registry_keys.is_empty() {
+                return Ok(Outcome { notice: None, view });
+            }
+            if let Some(latest) = view.backups.first()
+                && platform::save_backup::matches_latest_backup(
+                    &view.found.places,
+                    &view.found.registry_keys,
+                    latest,
+                )
+            {
+                return Ok(Outcome { notice: None, view });
+            }
+            platform::save_backup::create_backup_with(
+                &game.id,
+                &game.title,
+                &view.found.places,
+                &view.found.registry_keys,
+                false,
+                true,
+                backups,
+            )?;
+            let _ = platform::save_backup::prune_automatic_backups(&game.id, backups, keep.max(1));
+            let view = look(game, places, others)?;
+            return Ok(Outcome {
+                notice: Some(t!("worker.auto_saves_backed_up", title = &game.title)),
+                view,
+            });
         }
         Work::Restore(snapshot) => Some(match platform::restore_backup(&snapshot, backups)? {
             Some(_) => t!("worker.saves_restored_what_they_replaced_is").into(),
@@ -211,8 +261,12 @@ fn look(game: &Game, places: &Places, others: &FromOthers) -> Result<SavesView> 
             .map(|b| b.source_dir.clone())
     {
         let registry = found.registry;
+        let registry_keys = found.registry_keys;
+        let registry_entries = found.registry_entries;
         found = platform::chosen_saves(folder);
         found.registry = registry;
+        found.registry_keys = registry_keys;
+        found.registry_entries = registry_entries;
     }
     let elsewhere = elsewhere(game, &found, &others.saves)?;
     Ok(SavesView {

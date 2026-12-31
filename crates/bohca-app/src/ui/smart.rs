@@ -117,6 +117,13 @@ fn rules_of(preset: Preset, filters: &LibraryFilters) -> Vec<Rule> {
             rating: filters.minimum_rating,
         });
     }
+    if let Some((field, value)) = &filters.custom_field {
+        rules.push(Rule::CustomField {
+            field: field.clone(),
+            value: value.clone(),
+            is: true,
+        });
+    }
     let mut seen = Vec::new();
     rules.retain(|rule| {
         let first = !seen.contains(rule);
@@ -140,6 +147,7 @@ fn rule_name(rule: &Rule) -> &'static str {
         Rule::LastPlayed { .. } => t!("smart.last_played"),
         Rule::TimeToBeat { .. } => t!("smart.time_to_beat"),
         Rule::Rating { .. } => t!("smart.my_rating"),
+        Rule::CustomField { .. } => t!("custom_fields.title"),
         Rule::Unknown => t!("smart.from_a_newer_version"),
     }
 }
@@ -150,7 +158,8 @@ fn sides(rule: &Rule) -> Option<(&'static str, &'static str, bool)> {
         Rule::Store { is, .. }
         | Rule::Console { is, .. }
         | Rule::Genre { is, .. }
-        | Rule::Status { is, .. } => (t!("smart.is"), t!("smart.is_not"), *is),
+        | Rule::Status { is, .. }
+        | Rule::CustomField { is, .. } => (t!("smart.is"), t!("smart.is_not"), *is),
         Rule::Tag { is, .. } => (t!("smart.has"), t!("smart.has_not"), *is),
         Rule::Installed { is } => (t!("common.installed"), t!("common.not_installed"), *is),
         Rule::Favorite { is } => (t!("smart.yes"), t!("smart.no"), *is),
@@ -170,6 +179,7 @@ fn set_side(rule: &mut Rule, first: bool) {
         | Rule::Tag { is, .. }
         | Rule::Genre { is, .. }
         | Rule::Status { is, .. }
+        | Rule::CustomField { is, .. }
         | Rule::Installed { is }
         | Rule::Favorite { is }
         | Rule::Played { is } => *is = first,
@@ -231,6 +241,13 @@ fn choice(rule: &Rule) -> Option<String> {
             t!("smart.choose").to_owned()
         } else {
             name.clone()
+        }),
+        Rule::CustomField { field, value, .. } => Some(if field.is_empty() {
+            t!("smart.choose").to_owned()
+        } else if value.is_empty() {
+            format!("{field} ({})", t!("custom_fields.any_value"))
+        } else {
+            format!("{field}: {value}")
         }),
         _ => None,
     }
@@ -498,6 +515,13 @@ impl BohcaApp {
             over: true,
             rating: 7,
         });
+        if !self.settings.custom_fields.is_empty() {
+            rules.push(Rule::CustomField {
+                field: String::new(),
+                value: String::new(),
+                is: true,
+            });
+        }
         rules
     }
 
@@ -763,7 +787,23 @@ impl BohcaApp {
                     }))),
             );
         }
-        if let Some(chosen) = choice(rule) {
+        if let Some(mut chosen) = choice(rule) {
+            if let Rule::CustomField { field, value, .. } = rule
+                && !field.is_empty()
+            {
+                let label = self
+                    .settings
+                    .custom_fields
+                    .iter()
+                    .find(|d| d.key == *field)
+                    .map(|d| d.label.as_str())
+                    .unwrap_or(field.as_str());
+                chosen = if value.is_empty() {
+                    format!("{label} ({})", t!("custom_fields.any_value"))
+                } else {
+                    format!("{label}: {value}")
+                };
+            }
             line = line.child(
                 btn_compact(
                     ("smart-choose", index),
@@ -882,6 +922,49 @@ impl BohcaApp {
                     (option.clone(), option == genre, rule)
                 })
                 .collect(),
+            Rule::CustomField { field, value, is } => {
+                let mut opts = Vec::new();
+                for def in &self.settings.custom_fields {
+                    let rule = Rule::CustomField {
+                        field: def.key.clone(),
+                        value: String::new(),
+                        is: *is,
+                    };
+                    opts.push((
+                        def.label.clone(),
+                        *field == def.key && value.is_empty(),
+                        rule,
+                    ));
+                }
+                if !field.is_empty() {
+                    let mut values: Vec<String> = Vec::new();
+                    for game in &self.data.games {
+                        if let Some(actual) = game.custom_field(field)
+                            && !values.iter().any(|v| v.eq_ignore_ascii_case(actual))
+                        {
+                            values.push(actual.to_owned());
+                        }
+                    }
+                    values.sort_by_key(|v| v.to_lowercase());
+                    let label = self
+                        .settings
+                        .custom_fields
+                        .iter()
+                        .find(|d| d.key == *field)
+                        .map(|d| d.label.as_str())
+                        .unwrap_or(field.as_str());
+                    for val in values {
+                        let rule = Rule::CustomField {
+                            field: field.clone(),
+                            value: val.clone(),
+                            is: *is,
+                        };
+                        let selected = value.eq_ignore_ascii_case(&val);
+                        opts.push((format!("{label}: {val}"), selected, rule));
+                    }
+                }
+                opts
+            }
             _ => Vec::new(),
         };
         for (at, (label, chosen, rule)) in options.into_iter().enumerate() {

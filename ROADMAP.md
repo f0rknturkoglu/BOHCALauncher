@@ -1,6 +1,6 @@
 # Roadmap and handover
 
-Brought up to date on 2026-12-29. This file and the [README](README.md) are the only documents:
+Brought up to date on 2026-12-31. This file and the [README](README.md) are the only documents:
 the README is for people who use BOHCA, this one is for whoever works on it next, person or
 agent. [AGENTS.md](AGENTS.md) holds the standing orders and comes first.
 
@@ -14,23 +14,32 @@ the measure.
 
 ## Where we are
 
-- **Version 0.6.3**, library schema 14, about 109,000 lines of Rust. Phases 1 to 6 and steps 7.1 to
-  7.6 are built. The interface is complete in English and Turkish.
+- **Version 0.6.3**, library schema 14, about 109,000 lines of Rust. Phases 1 to 6, steps 7.1 to
+  7.6, Phase 9 (9.1 to 9.3), and the first Phase 10 items (10.1 to 10.3) are built. The interface
+  speaks 20 languages (English, Turkish, German, French, Spanish, Brazilian Portuguese, Italian,
+  Russian, Polish, Japanese, Korean, Simplified Chinese, Traditional Chinese, Dutch, Ukrainian,
+  Czech, Swedish, Hungarian, Romanian and Vietnamese).
 - **Nobody can download it yet.** There is no release and no version tag; the version number has not
   been raised since 0.6.3, although much has been added.
 - Work happens on the branch `feat/gpui-sahne`. `main` follows it once GitHub's checks pass.
-- The last full run on 2026-12-29: 503 tests passed, 11 left out because they ask real services,
+- The last full run on 2026-12-31: 524 tests passed, 11 left out because they ask real services,
   clippy without a warning.
-- **Last thing done:** the welcome for new users (7.6), with two repairs that it brought to light:
-  the EA scan took every program whose publisher has "EA" in its name, and the itch.io scan did not
-  know the present name of a column in the itch app's database.
+- **Last thing done:** expanded mod support to all 6 Thunderstore loaders plus local `.zip` installs
+  (10.1), added user-defined custom fields (10.2), and expanded the interface to 20 languages (10.3).
+  Then two repairs: loaders without a switch no longer stay beside the game when it runs without
+  mods, and registry saves can no longer reach into `Windows NT` or a key above a protected one.
 
 ## What comes next
 
 In this order. Sizes are relative: S, M, L. Each step ends with tests, the documents and a look at
 the screen.
 
-### Phase 8: Let people have it
+### Phase 9: Over the game (finished)
+
+The owner postponed Phase 8 (public release) on 2026-12-29 to close the remaining matrix gaps
+first. Steps 9.1 to 9.3 are built; see [Finished steps](#finished-steps).
+
+### Phase 8: Let people have it (postponed)
 
 The largest gap. All nine launchers in the comparison can be downloaded.
 
@@ -56,24 +65,14 @@ The largest gap. All nine launchers in the comparison can be downloaded.
 - A signature does not remove the warning at once. Reputation grows with downloads under
   the same certificate.
 
-### Phase 9: Over the game
-
-| # | Step | Size | Notes |
-| --- | --- | :-: | --- |
-| 9.1 | Panel over the running game | L | Irori, Heronite and Hex have one; Irori added it on 2026-12-29. A window of BOHCA's own above windowed and borderless games: playtime, achievements, notes, volume, screenshot, back to BOHCA. **Nothing is put into the game's process**, not in exclusive full screen, and never beside a protection against cheating. Must cost nothing while closed |
-| 9.2 | Save backups by themselves | M | After playing, with a limit for how many are kept; then saves in the Windows registry. Closes the ◐ in the comparison |
-| 9.3 | Trailers and music in couch mode | M | Trailers while a game is chosen, music of one's own per game. Music is the most wanted open request at Heronite, and Irori has both since 1.7.0 |
-
 ### Phase 10: Wider
 
 Independent items; order by what users ask for.
 
 | Step | Size | Notes |
 | --- | :-: | --- |
-| More languages | M | One file per language in `crates/bohca-core/locales`. Irori has 19, Hex 12, Heronite 10 |
-| More mods | L | Thunderstore's games with other loaders first, then Nexus Mods through its official interface. Each source is a decision of the owner |
+| More mods | L | Thunderstore now covers 6 loaders and local `.zip` installs (10.1). Additional external sources such as Nexus Mods remain a separate decision of the owner |
 | Owned games of EA, Ubisoft and Battle.net | L | Only installed ones are listed today. BOHCA already has sign-ins of its own for EA and Ubisoft achievements to begin with. Look at the terms first |
-| Fields of one's own | M | Such as the engine or the price paid, usable in filters and smart collections. Heronite 2.5.0 has them |
 | Epic, look again | S | When the preview of Epic's new launcher ends. It began on 2026-10-14 and still runs |
 | Replay and clips | L | Kuro shows the demand. A project of its own |
 | Community themes and metadata sources | L | After the first release; needs a stable format |
@@ -98,6 +97,8 @@ Built and tested with stand-ins, made-up games or made-up answers, but not with 
 | Achievements | Real accounts at Epic, GOG, Xbox, EA, Ubisoft and RetroAchievements. Steam was compared for one game |
 | Library sync | Live sign-in at Amazon and itch.io; GOG through Google. Xbox was partly confirmed by the owner. Epic (329 entries) and GOG (190) were confirmed |
 | Couch mode | Any real controller, Xbox and PlayStation |
+| In-game panel | Real borderless and exclusive full-screen games, and beside anti-cheat software |
+| Couch trailers and music | Real storefront trailers and looping local audio files in couch mode |
 | Emulators | A played game in any of the five |
 | Mods | A real game |
 | Sync between PCs | Two PCs and a real cloud drive |
@@ -158,8 +159,9 @@ Mods (decided by the owner on 2026-12-29): BOHCA may install mods for games in t
   its own.
 - Mods are programs that nobody checked. BOHCA says so plainly before the first one.
 - Mods live in a folder of BOHCA, in profiles. Beside the game go only the few files that load
-  them, switched off, and one click takes them out again. BOHCA never replaces files of the game
-  or of another tool.
+  them, switched off, and one click takes them out again. Loaders that cannot be switched off lie
+  there only while the game runs with mods. BOHCA never replaces files of the game or of another
+  tool.
 - The game can always be started without mods. Protection against cheating is not touched.
 
 **Sign-ins**
@@ -234,9 +236,9 @@ Tests with `#[ignore]` ask real services or need files; run them by name when th
 
 ### Texts and languages
 
-Every visible text is in `crates/bohca-core/locales/en.json` and `tr.json`, the code has the key:
-`t!("common.play")`, `t!("hero.rate_score_10", score = 7)`. Add a key to both files, with the same
-values in it; `key#one` is the singular. Lists keep keys and call `text(key)`. Logs and the console
+Every visible text is in `crates/bohca-core/locales`, one file for each of the 20 languages, and the
+code has the key: `t!("common.play")`, `t!("hero.rate_score_10", score = 7)`. Add a key to all files,
+with the same values in it; `key#one` is the singular and may be left out where a language has none. Lists keep keys and call `text(key)`. Logs and the console
 stay English. Never decide something by comparing a text, and never translate a name from a database or
 protocol: that broke the Amazon scan once. Tests find what is missing, unused or does not match:
 `cargo test --locked -p bohca-core i18n`. A new language is a file there and a line each in `Language`
@@ -425,13 +427,25 @@ discs, Dreamcast, Wii and PC Engine CD are found by name.
 
 ### Mods
 
-Only `thunderstore.io`, for games whose loader is BepInEx (293 at Steam). Lists come in parts named after
-their SHA-256. Mods lie in `mods/<game>/<profile>/`; beside the game go only the loader's `*.dll` and
-`doorstop_config.ini` with `enabled=false`, and only the command that BOHCA starts the game with turns it
-on: `--doorstop-enabled true --doorstop-target-assembly <path>`, before loader version 4
-`--doorstop-enable true --doorstop-target <path>`. Steam games then start with `steam.exe -applaunch`.
-Files that BOHCA did not put are never replaced. Profile codes are the same as those of r2modman. Not
-covered: other loaders, Epic and Xbox copies, installing from a file.
+Only `thunderstore.io` and `.zip` files that the person picks. Lists come in parts named after their
+SHA-256. Mods lie in `mods/<game>/<profile>/`; beside the game go only the `*.dll` files of the loader,
+and the command that BOHCA starts the game with leads them to the profile:
+
+| Loader | Command | Without the command |
+| --- | --- | --- |
+| BepInEx | `--doorstop-enabled true --doorstop-target-assembly <path>`, before loader version 4 `--doorstop-enable true --doorstop-target <path>` | Off, by `doorstop_config.ini` with `enabled=false` |
+| MelonLoader | `--melonloader.basedir <profile>` | Loads |
+| Shimloader | `--mod-dir`, `--pak-dir` and `--cfg-dir` with folders in `shimloader` | Loads |
+| ReturnOfModding | `--rom_modding_root_folder <path>` | Loads |
+| GDWeave | `--gdweave-folder-override=<path>` | Loads |
+| Lovely | `--mod-dir <path>` | Loads |
+
+What would load without the command is put there at the start with mods and taken out when the game has
+closed, when mods are switched off, before a start without mods, and when BOHCA starts, in case it was
+closed before the game. If BOHCA never saw the game run, it stays until the next of these.
+
+Steam games start with `steam.exe -applaunch`. Files that BOHCA did not put are never replaced. Profile
+codes are the same as those of r2modman. Not covered: Epic and Xbox copies, Nexus Mods.
 
 ### Sync between PCs
 
@@ -585,12 +599,12 @@ from, is still at version 10; version 11 is an unfinished alpha as far as could 
 | Playtime for games started in the app | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — |
 | Playtime for games started anywhere | ✅ | — | ✅ | — | — | ◐ | ✅ | ✅ | ✅ | — |
 | Achievements | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — | ✅ | ✅ | — |
-| Local save backups | ◐ | ✅ | ✅ | ✅ | ✅ | — | ◐ | — | — | — |
+| Local save backups | ✅ | ✅ | ✅ | ✅ | ✅ | — | ◐ | — | — | — |
 | Sync between PCs | ✅ | ✅ | ✅ | ✅ | ✅ | — | — | — | — | — |
 | **Couch** | | | | | | | | | | |
 | Controller navigation | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Fullscreen console mode | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Panel over the running game | — | ✅ | ✅ | ✅ | — | — | — | — | — | — |
+| Panel over the running game | ✅ | ✅ | ✅ | ✅ | — | — | — | — | — | — |
 | **Beyond the library** | | | | | | | | | | |
 | Installs or updates some store games itself | ✅ | ✅ | ✅ | ✅ | — | — | — | — | — | — |
 | Emulators and ROMs | ✅ | ✅ | ✅ | ✅ | ✅ | ◐ | — | — | — | ✅ |
@@ -600,17 +614,18 @@ from, is still at version 10; version 11 is an unfinished alpha as far as could 
 | **Product** | | | | | | | | | | |
 | Public download | — | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Updates itself | ◐ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — |
-| Interface languages | 2 | 19 | 10 | 12 | — | 5 | — | — | — | 6 |
+| Interface languages | 20 | 19 | 10 | 12 | — | 5 | — | — | — | 6 |
 | Turkish interface | ✅ | ✅ | ✅ | ✅ | — | — | — | — | — | — |
 | Permissive licence | ✅ | — | — | — | — | — | — | ✅ | — | ✅ |
 
-BOHCA's partial ones: save backups are made by hand, except those for the sync folder, and leave out
-the Windows registry. Mods come from Thunderstore only, for games with BepInEx. Friends are those at
-Steam, without chat. The update check works, but there is no release for it to find.
+BOHCA's partial ones: mods cover Thunderstore (BepInEx, MelonLoader, Shimloader, ReturnOfModding,
+GDWeave, Lovely) plus local `.zip` archives, without Nexus Mods. Friends are those at Steam, without
+chat. The update check works, but there is no release for it to find.
 
-**Ahead:** every value shows its source, nothing is merged or lost silently, prices and achievements
-from many stores, a permissive licence unlike Irori and Heronite. **Behind:** no download, little
-tried with the real thing, no panel over the game, fewer languages and places for mods.
+**Ahead:** every value shows its source, nothing is merged or lost silently, custom fields, 20
+interface languages (ahead of Irori's 19), prices and achievements from many stores, a permissive
+licence unlike Irori and Heronite. **Behind:** no download, little tried with the real thing, fewer
+mod sources.
 
 | Rival | What BOHCA can honestly aim at |
 | --- | --- |
@@ -670,6 +685,12 @@ tried with the real thing, no panel over the game, fewer languages and places fo
 | 7.4 | Deals and wish list | Look for games at Steam, GOG and Epic, see the prices side by side with the discount, its end and the lowest price BOHCA saw, and be told when a game gets cheaper or reaches a price of one's own. The wish list at Steam comes in if wanted. Also what each shop sells for less now, and what Epic gives away. The list goes along in the sync between PCs. No account, no ads, no partner links; buying is done in the shop. **The list at Steam was tried with a stand-in, not with a real account** |
 | 7.5 | Friends at Steam | Who is online and what they play, on the home page, and who plays a game now on its page. Off at first; with the person's own Steam key, and nothing of it is saved. **Tried with a stand-in, not with a real account** |
 | 7.6 | Welcome at the first start | Seven steps over the whole window: language, look, games on this PC, accounts, API keys and preferences. Replaces the eleven steps inside Settings. Any step may be left out, and Settings opens it again |
+| 9.1 | Panel over the running game | A native GPUI window of BOHCA's own above windowed and borderless games (`Shift+F9` by default, configurable in Settings → General): live session and total playtime, achievements with hidden reveal, notes saved straight to the game, system volume, non-injecting desktop screenshot saved to the gallery, and Back to BOHCA. Nothing is put into the game process; refuses to open in exclusive full screen (`SHQueryUserNotificationState`) or beside known anti-cheat software; hotkey thread only exists while a game runs. **Not yet tried with real borderless, exclusive full-screen or anti-cheat games** |
+| 9.2 | Save backups by themselves and registry saves | Saves are backed up automatically after a play session ends (configurable in Settings → General, with a per-game retention limit of 3, 5, 10 or 20 automatic copies; skips identical snapshots and never prunes manual, pre-restore or cross-PC copies). Windows registry saves under validated `HKEY_CURRENT_USER\Software\<Vendor>...` paths outside sensitive Windows subtrees are exported, backed up and restored alongside files, including pre-restore safety copies. Ludusavi index format bumped to 2 |
+| 9.3 | Trailers and music in couch mode | Muted storefront trailers play behind the chosen game after a short settle (never on battery, with less motion, offline, while unfocused or while a game runs). Custom per-game local audio files (`mp3`, `wav`, `flac`, `m4a`, `aac`, `wma`, `ogg`) loop via Windows Media Foundation and `waveOut` with zero new dependencies; toggled in Settings → General and couch system menu, chosen in Edit game → Artwork & meta. **Not yet tried with real audio and video playback** |
+| 10.1 | More mod loaders and local `.zip` installs | Thunderstore support now covers all 6 loaders: BepInEx, MelonLoader, Shimloader, ReturnOfModding, GDWeave and Lovely (per-ecosystem loader filtering, non-Unity executable discovery, profile-scoped launch flags, foreign file protection). Added **Install from file…** to install local `.zip` mod archives (reads optional `manifest.json`, stores as `Local-<name>`, falls back to `1.0.0`). Tested with stand-in games and archives; **not yet tried with real modded games** |
+| 10.2 | Custom fields | User-defined game fields (e.g., Engine, Price paid, Edition) configured under Settings → General, stored in existing `user_overrides` (`custom.<slug>`, no schema migration) with full undo/redo. Editable in Edit game → metadata overrides, shown on the game sidebar, filterable in Library, and usable as `Rule::CustomField` in smart collections |
+| 10.3 | 20 interface languages | Expanded from 2 to 20 LTR languages (`en`, `tr`, `de`, `fr`, `es`, `pt-BR`, `it`, `ru`, `pl`, `ja`, `ko`, `zh-CN`, `zh-TW`, `nl`, `uk`, `cs`, `sv`, `hu`, `ro`, `vi`) — surpassing Irori's 19. Centralized locale metadata (`decimal_sign`, `steam_name`, `epic_locale`, `galaxy_code`, `gog_names`), parameterized `palette.show_bohca_in`, tightened language grids in Settings and Welcome, and automated key/placeholder/translation-coverage tests across all 20 locales |
 
 ## Not planned
 

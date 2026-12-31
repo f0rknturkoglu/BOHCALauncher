@@ -51,7 +51,12 @@ fn changed_at(path: &Path) -> Option<i64> {
 }
 
 /// Everything there is, the newest first.
-pub fn find(steam: &[PathBuf], game_bar: Option<&Path>, owners: &Owners) -> Vec<Capture> {
+pub fn find(
+    steam: &[PathBuf],
+    game_bar: Option<&Path>,
+    bohca: Option<&Path>,
+    owners: &Owners,
+) -> Vec<Capture> {
     let mut found = Vec::new();
     // The registry has the same folder twice, not always spelled the same.
     let mut seen = HashSet::new();
@@ -102,6 +107,23 @@ pub fn find(steam: &[PathBuf], game_bar: Option<&Path>, owners: &Owners) -> Vec<
                 title,
                 origin: Origin::GameBar,
                 video,
+                taken_at,
+                taken_local: taken_at,
+            });
+        }
+    }
+    for path in bohca.into_iter().flat_map(entries).take(MOST) {
+        let (Some(false), Some(taken_at)) = (kind(&path), changed_at(&path)) else {
+            continue;
+        };
+        let name = path.file_stem().unwrap_or_default().to_string_lossy();
+        if let Some((game, title)) = owners.of_file(&name) {
+            found.push(Capture {
+                path,
+                game,
+                title,
+                origin: Origin::Bohca,
+                video: false,
                 taken_at,
                 taken_local: taken_at,
             });
@@ -310,6 +332,11 @@ mod tests {
         fs::write(bar.join("Portal 2 2026-01-05 20-12-05.png"), "x")?;
         fs::write(bar.join("Portal 2 2026-01-05 20-13-05.mp4"), "")?;
 
+        let bohca = dir.path().join("bohca");
+        fs::create_dir_all(&bohca)?;
+        fs::write(bohca.join("Portal 2 2026-12-29 23-05-09.png"), "x")?;
+        fs::write(bohca.join("Portal 2 2026-12-29 23-06-09.mp4"), "x")?;
+
         // Windows does not mind how the letters of a folder are written.
         let same = PathBuf::from(steam.to_string_lossy().to_uppercase().replace('\\', "/"));
         let owners = Owners::new(
@@ -324,12 +351,16 @@ mod tests {
             }],
             &[],
         );
-        let found = find(&[steam, same], Some(&bar), &owners);
-        assert_eq!(found.len(), 3);
+        let found = find(&[steam, same], Some(&bar), Some(&bohca), &owners);
+        assert_eq!(found.len(), 4);
         assert!(found.iter().all(|c| c.game.as_deref() == Some("one")));
         assert_eq!(found.iter().filter(|c| c.video).count(), 1);
         assert_eq!(
             found.iter().filter(|c| c.origin == Origin::Steam).count(),
+            1
+        );
+        assert_eq!(
+            found.iter().filter(|c| c.origin == Origin::Bohca).count(),
             1
         );
         Ok(())

@@ -35,8 +35,12 @@ pub struct FoundSaves {
     pub places: Vec<SavePlace>,
     pub files: usize,
     pub bytes: u64,
-    /// Some saves lie in the Windows registry, which is not backed up.
+    /// Some saves lie in the Windows registry.
     pub registry: bool,
+    /// Existing `HKEY_CURRENT_USER\Software\...` save keys found on this PC.
+    pub registry_keys: Vec<String>,
+    /// Number of registry values under `registry_keys`.
+    pub registry_entries: usize,
 }
 
 /// Folders that placeholders stand for.
@@ -135,6 +139,8 @@ pub fn chosen_saves(folder: PathBuf) -> FoundSaves {
         files,
         bytes,
         registry: false,
+        registry_keys: Vec::new(),
+        registry_entries: 0,
     }
 }
 
@@ -175,6 +181,24 @@ fn find_in(game: &Game, known: Option<&GameSaves>, folders: &Folders) -> FoundSa
         if !found.places.is_empty() {
             found.by = FoundBy::KnownLocation;
         }
+        found.registry_keys = crate::save_registry::existing_keys(&known.registry_keys);
+        if !found.registry_keys.is_empty() {
+            let mut reg_entries = 0usize;
+            let mut reg_bytes = 0u64;
+            for key in &found.registry_keys {
+                if let Ok(Some(tree)) = crate::save_registry::export_key(key) {
+                    let (entries, bytes) =
+                        crate::save_registry::count_entries(std::slice::from_ref(&tree));
+                    reg_entries += entries;
+                    reg_bytes += bytes;
+                }
+            }
+            found.registry_entries = reg_entries;
+            found.bytes += reg_bytes;
+            if found.places.is_empty() {
+                found.by = FoundBy::KnownLocation;
+            }
+        }
     }
     if found.places.is_empty()
         && !found.registry
@@ -186,7 +210,9 @@ fn find_in(game: &Game, known: Option<&GameSaves>, folders: &Folders) -> FoundSa
         });
         found.by = FoundBy::FolderName;
     }
-    (found.files, found.bytes) = measure(&found.places);
+    let (file_count, file_bytes) = measure(&found.places);
+    found.files = file_count;
+    found.bytes += file_bytes;
     found
 }
 

@@ -62,10 +62,8 @@ impl Offer {
                 .iter()
                 .position(|e| names.contains(&e.language.to_lowercase().as_str()))
         };
-        let own = match language {
-            crate::i18n::Language::Turkish => find(&["türkçe", "turkish"]),
-            crate::i18n::Language::English => None,
-        };
+        let names = language.gog_names();
+        let own = (!names.is_empty()).then(|| find(names)).flatten();
         own.or_else(|| find(&["english"])).unwrap_or(0)
     }
 

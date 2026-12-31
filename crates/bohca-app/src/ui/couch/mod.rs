@@ -38,6 +38,8 @@ use std::{
 const HOLD: Duration = Duration::from_millis(1300);
 /// Artwork of games that are only passed by is not loaded.
 const SETTLE: Duration = Duration::from_millis(170);
+/// Trailers start only after resting on a game for a moment.
+const TRAILER_SETTLE: Duration = Duration::from_millis(1200);
 /// A moving cover is drawn at most about thirty times a second.
 const SHORTEST_FRAME: Duration = Duration::from_millis(33);
 const LAUNCH_SCREEN: Duration = Duration::from_secs(20);
@@ -138,6 +140,8 @@ enum GameButton {
 enum MenuItem {
     Volume,
     Sounds,
+    Trailers,
+    Music,
     Sleep,
     Restart,
     ShutDown,
@@ -146,9 +150,11 @@ enum MenuItem {
 }
 
 impl MenuItem {
-    const ORDER: [Self; 7] = [
+    const ORDER: [Self; 9] = [
         Self::Volume,
         Self::Sounds,
+        Self::Trailers,
+        Self::Music,
         Self::Sleep,
         Self::Restart,
         Self::ShutDown,
@@ -208,6 +214,10 @@ pub(super) struct Couch {
     moving_asked: Option<String>,
     /// Ends the reading of a cover that is not chosen any more.
     moving_wanted: Arc<AtomicBool>,
+    trailer_settled: Option<(String, Instant)>,
+    trailer_game: Option<String>,
+    music_player: Option<bohca_platform_windows::music::MusicPlayer>,
+    music_game: Option<String>,
     pub(super) hands: Hands,
     launching: Option<(String, Instant)>,
     /// Games that were started from here. When one closes, BOHCA comes to the front.
@@ -369,6 +379,10 @@ impl BohcaApp {
             moving: None,
             moving_asked: None,
             moving_wanted: Arc::default(),
+            trailer_settled: None,
+            trailer_game: None,
+            music_player: None,
+            music_game: None,
             hands: if self.gamepad_active {
                 Hands::Pad(self.pad_family)
             } else {
@@ -393,13 +407,15 @@ impl BohcaApp {
     }
 
     fn leave_couch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(couch) = self.couch.take() else {
+        let Some(mut couch) = self.couch.take() else {
             return;
         };
+        couch.music_player = None;
         couch.moving_wanted.store(false, Ordering::Relaxed);
         for (image, _) in couch.moving.into_iter().flat_map(|m| m.frames) {
             self.images.retire(image);
         }
+        self.stop_inline_video(Some(window));
         if couch.made_fullscreen && window.is_fullscreen() {
             window.toggle_fullscreen();
         }
@@ -496,7 +512,7 @@ impl BohcaApp {
     }
 
     /// The worker told which games run now.
-    pub(super) fn on_playing(&mut self, playing: Vec<String>) {
+    pub(super) fn on_playing(&mut self, playing: Vec<String>, cx: &mut Context<Self>) {
         if let Some(couch) = &mut self.couch {
             let ended =
                 (couch.started.iter()).any(|id| self.playing.contains(id) && !playing.contains(id));
@@ -511,6 +527,8 @@ impl BohcaApp {
             }
         }
         self.playing = playing;
+        self.sync_overlay_hotkey();
+        self.close_overlay_if_ended(cx);
     }
 
     /// The game whose picture and facts are on the screen.
@@ -926,6 +944,13 @@ impl BohcaApp {
 
     fn couch_launch(&mut self, id: &str, cx: &mut Context<Self>) {
         self.couch_cue(Cue::Launch);
+        self.stop_inline_video(None);
+        if let Some(couch) = &mut self.couch {
+            couch.music_player = None;
+            couch.music_game = None;
+            couch.trailer_game = None;
+            couch.trailer_settled = None;
+        }
         self.launch_game(id);
         let now = Instant::now();
         if let Some(couch) = &mut self.couch {
@@ -983,6 +1008,29 @@ impl BohcaApp {
                 }
                 MenuItem::Sounds => {
                     self.settings.couch_sounds = !self.settings.couch_sounds;
+                    self.send(Command::Settings(self.settings.clone()));
+                    Cue::Select
+                }
+                MenuItem::Trailers => {
+                    self.settings.couch_trailers = !self.settings.couch_trailers;
+                    if !self.settings.couch_trailers {
+                        self.stop_inline_video(None);
+                        if let Some(couch) = &mut self.couch {
+                            couch.trailer_game = None;
+                            couch.trailer_settled = None;
+                        }
+                    }
+                    self.send(Command::Settings(self.settings.clone()));
+                    Cue::Select
+                }
+                MenuItem::Music => {
+                    self.settings.couch_music = !self.settings.couch_music;
+                    if !self.settings.couch_music
+                        && let Some(couch) = &mut self.couch
+                    {
+                        couch.music_player = None;
+                        couch.music_game = None;
+                    }
                     self.send(Command::Settings(self.settings.clone()));
                     Cue::Select
                 }
@@ -1152,6 +1200,125 @@ impl BohcaApp {
         let waiting = couch.art.wanted.is_some();
         self.follow_cover(chosen.filter(|_| !waiting), cx);
         waiting
+    }
+
+    /// Starts or stops the muted backdrop trailer and custom per-game music in couch mode.
+    fn follow_media(
+        &mut self,
+        chosen: Option<String>,
+        now: Instant,
+        in_front: bool,
+        window: &mut Window,
+    ) {
+        let quiet = self.smoke.enabled || !in_front || !self.playing.is_empty();
+        let (launching, searching, menu_open, on_battery) = match &self.couch {
+            Some(couch) => (
+                couch.launching.is_some(),
+                couch.screen == Screen::Search,
+                couch.menu.is_some(),
+                couch.saves_power,
+            ),
+            None => return,
+        };
+
+        // Per-game music
+        let wanted_music = if !quiet && !launching && self.settings.couch_music {
+            chosen.clone().and_then(|id| {
+                let path = self.settings.game_music.get(&id)?;
+                (bohca_core::is_supported_music_file(path) && path.is_file())
+                    .then(|| (id, path.clone()))
+            })
+        } else {
+            None
+        };
+        let wanted_music_id = wanted_music.as_ref().map(|(id, _)| id.clone());
+        if let Some(couch) = &mut self.couch
+            && couch.music_game != wanted_music_id
+        {
+            couch.music_player = None;
+            couch.music_game = wanted_music_id;
+            if let Some((_, path)) = wanted_music {
+                match bohca_platform_windows::music::MusicPlayer::start(path) {
+                    Ok(player) => couch.music_player = Some(player),
+                    Err(error) => {
+                        tracing::warn!(error = %format!("{error:#}"), "Could not play game music");
+                    }
+                }
+            }
+        }
+
+        // Muted backdrop trailer
+        let allow_trailer = !quiet
+            && !launching
+            && !searching
+            && !menu_open
+            && !on_battery
+            && self.settings.couch_trailers
+            && !self.settings.offline
+            && !self.less_motion();
+        let Some(id) = chosen.filter(|_| allow_trailer) else {
+            if let Some(couch) = &mut self.couch {
+                couch.trailer_settled = None;
+                couch.trailer_game = None;
+            }
+            if self.inline_video.is_some() {
+                self.stop_inline_video(Some(window));
+            }
+            return;
+        };
+        let ready = if let Some(couch) = &mut self.couch {
+            match &couch.trailer_settled {
+                Some((prev, at)) if prev == &id => now.duration_since(*at) >= TRAILER_SETTLE,
+                _ => {
+                    couch.trailer_settled = Some((id.clone(), now));
+                    couch.trailer_game = None;
+                    false
+                }
+            }
+        } else {
+            false
+        };
+        if !ready {
+            if self.inline_video.is_some() {
+                self.stop_inline_video(Some(window));
+            }
+            return;
+        }
+        if !self.game_media.contains_key(&id) {
+            if let Some(game) = self.data.games.iter().find(|g| g.id == id).cloned() {
+                self.request_game_media(&game);
+            }
+            return;
+        }
+        let direct_url = self.game_media.get(&id).and_then(|media| {
+            media
+                .trailers
+                .iter()
+                .find_map(|tr| tr.video_url.as_deref())
+                .map(str::to_owned)
+        });
+        match direct_url {
+            Some(url) => {
+                let already = self
+                    .couch
+                    .as_ref()
+                    .is_some_and(|c| c.trailer_game.as_deref() == Some(&id));
+                if !already {
+                    self.start_inline_video(&url, true);
+                    if let Some(couch) = &mut self.couch {
+                        couch.trailer_game = Some(id);
+                    }
+                }
+            }
+            None => {
+                if let Some(couch) = &mut self.couch {
+                    couch.trailer_game = None;
+                }
+                if self.inline_video.is_some() {
+                    self.stop_inline_video(Some(window));
+                }
+            }
+        }
     }
 
     fn follow_cover(&mut self, chosen: Option<String>, cx: &mut Context<Self>) {

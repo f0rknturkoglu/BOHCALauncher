@@ -124,10 +124,7 @@ impl Value {
     }
     /// Texts come once, or as an object with one entry for each language.
     fn told_in(&self, language: Language) -> &str {
-        let wanted = match language {
-            Language::English => "english",
-            Language::Turkish => "turkish",
-        };
+        let wanted = language.steam_name();
         [wanted, "english"]
             .into_iter()
             .filter_map(|name| self.get(name))

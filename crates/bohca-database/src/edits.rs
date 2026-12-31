@@ -3,7 +3,7 @@ use anyhow::{Context, Result, ensure};
 use bohca_core::{
     ArtworkKind, CompletionTime, METADATA_FIELDS,
     edits::{Change, Edit, LONGEST_NOTES, Merged, Picture, Status, UserProfile},
-    t,
+    is_custom_field, t,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::Path;
@@ -47,10 +47,18 @@ pub(super) fn check(edit: &Edit) -> Result<()> {
             tags.iter().try_for_each(|tag| check_tag(tag))?;
         }
         Edit::Field { field, value } => {
+            let custom = is_custom_field(field);
             let known = ["title", "description"].contains(&field.as_str())
-                || METADATA_FIELDS.contains(&field.as_str());
+                || METADATA_FIELDS.contains(&field.as_str())
+                || custom;
             ensure!(known, t!("database.unsupported_override_field"));
-            let longest = if field == "title" { 2048 } else { 65_536 };
+            let longest = if custom {
+                1024
+            } else if field == "title" {
+                2048
+            } else {
+                65_536
+            };
             ensure!(
                 value.as_ref().is_none_or(|value| {
                     value.len() <= longest && (field != "title" || !value.trim().is_empty())

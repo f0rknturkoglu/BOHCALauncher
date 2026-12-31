@@ -797,6 +797,73 @@ impl BohcaApp {
             panel = panel.child(tags_row);
         }
 
+        if !self.settings.custom_fields.is_empty() {
+            let mut cf_row = div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap(SPACE_1)
+                .child(filter_label(theme, t!("custom_fields.title")))
+                .child(
+                    btn_compact(
+                        "flt-cf-all",
+                        theme,
+                        t!("custom_fields.all"),
+                        None,
+                        self.filters.custom_field.is_none(),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.filters.custom_field = None;
+                        this.refilter();
+                        cx.notify();
+                    })),
+                );
+            let mut chip_idx = 0usize;
+            for def in self.settings.custom_fields.clone() {
+                let mut values: Vec<String> = Vec::new();
+                for game in &self.data.games {
+                    if let Some(val) = game.custom_field(&def.key)
+                        && !values.iter().any(|v| v.eq_ignore_ascii_case(val))
+                    {
+                        values.push(val.to_owned());
+                    }
+                }
+                values.sort_by_key(|v| v.to_lowercase());
+                if values.is_empty() {
+                    continue;
+                }
+                for val in values {
+                    let active = self
+                        .filters
+                        .custom_field
+                        .as_ref()
+                        .is_some_and(|(k, v)| k == &def.key && v.eq_ignore_ascii_case(&val));
+                    let key_clone = def.key.clone();
+                    let val_clone = val.clone();
+                    let label = format!("{}: {val}", def.label);
+                    cf_row = cf_row.child(
+                        btn_compact(("flt-cf", chip_idx), theme, label, None, active).on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                if active {
+                                    this.filters.custom_field = None;
+                                } else {
+                                    this.filters.custom_field =
+                                        Some((key_clone.clone(), val_clone.clone()));
+                                }
+                                this.refilter();
+                                cx.notify();
+                            }),
+                        ),
+                    );
+                    chip_idx += 1;
+                }
+            }
+            if chip_idx > 0 {
+                panel = panel.child(cf_row);
+            }
+        }
+
         if self.known_tags.is_empty() {
             return panel;
         }

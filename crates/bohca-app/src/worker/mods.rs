@@ -9,8 +9,8 @@ use bohca_connectors::{
 use bohca_core::{
     Game, LaunchTarget, Source,
     mods::{
-        self, Mod, ModGame, ModList, Plan, Shelf, can_take_mods, names, outdated, with_dependents,
-        with_loader, with_needed,
+        self, LoaderKind, Mod, ModGame, ModList, Plan, Shelf, can_take_mods, names, outdated,
+        with_dependents, with_loader, with_needed,
     },
     t,
 };
@@ -44,6 +44,8 @@ pub enum Want {
 pub enum Act {
     /// Does what was asked for and shown.
     Install,
+    /// Installs a local `.zip` mod archive picked by the user.
+    InstallFile(PathBuf),
     Switch {
         names: Vec<String>,
         on: bool,
@@ -72,6 +74,7 @@ pub enum Ask {
     Want(Want),
     /// Not after all.
     Drop,
+    PickFile,
     Act(Act),
     Stop,
 }
@@ -110,6 +113,7 @@ pub struct State {
     pub library: String,
     /// Its short name at Thunderstore. Empty if it has no mods.
     pub game: String,
+    pub loader: LoaderKind,
     pub mods: mod_files::State,
     pub place: PathBuf,
     /// Of the list of all mods.
@@ -211,6 +215,8 @@ pub(super) struct Mods {
     running: Option<(String, Arc<Shared>)>,
     /// Test windows on copies of real libraries ask nobody.
     held: bool,
+    /// Such a copy also names the folders of the real games, which are left alone.
+    is_smoke: bool,
 }
 
 impl Drop for Mods {
@@ -236,6 +242,7 @@ impl Mods {
     pub(super) fn new(root: &Path) -> Self {
         let folder = root.join("mods");
         let is_test = cfg!(debug_assertions) && std::env::var_os("BOHCA_TEST_MODS").is_some();
+        let is_smoke = std::env::args().any(|arg| arg.starts_with("--smoke"));
         Self {
             list: load_games(&folder.join("games.json")).map(Arc::new),
             folder,
@@ -246,8 +253,8 @@ impl Mods {
             told_shelf: true,
             reading: None,
             running: None,
-            held: !is_test
-                && (cfg!(test) || std::env::args().any(|arg| arg.starts_with("--smoke"))),
+            held: !is_test && (cfg!(test) || is_smoke),
+            is_smoke,
         }
     }
 
@@ -328,11 +335,14 @@ impl Mods {
         if !offline {
             self.refresh_list(tasks);
         }
-        let key = self.entry(&game).map(|entry| entry.key).unwrap_or_default();
+        let entry = self.entry(&game);
+        let key = entry.as_ref().map(|e| e.key.clone()).unwrap_or_default();
+        let loader = entry.map_or(LoaderKind::BepInEx, |e| e.loader);
         if key != self.state.game {
             self.close();
         }
         self.state.library.clone_from(&game.id);
+        self.state.loader = loader;
         self.opened = Some(game);
         if !key.is_empty() {
             let is_busy = self.running.as_ref().is_some_and(|(game, _)| *game == key);
@@ -429,6 +439,19 @@ impl Mods {
             Ask::Close => self.close(),
             Ask::Stop => self.stop(),
             Ask::Drop => self.state.asked = None,
+            Ask::PickFile => {
+                ensure!(!is_running, t!("care.close_the_game_first"));
+                ensure!(self.running.is_none(), t!("mods.one_at_a_time"));
+                ensure!(!self.state.game.is_empty(), t!("mods.no_profile"));
+                let game = self.state.game.clone();
+                tasks.spawn_blocking(move || {
+                    let path = rfd::FileDialog::new()
+                        .set_title(t!("mods.install_from_file"))
+                        .add_filter(t!("mods.mod_archive"), &["zip"])
+                        .pick_file();
+                    Task::ModsFile { game, path }
+                });
+            }
             Ask::Want(want) => {
                 ensure!(!offline && !self.held, t!("mods.offline"));
                 return self.want(want, tasks);
@@ -446,10 +469,25 @@ impl Mods {
         Ok(None)
     }
 
+    pub(super) fn picked_file(
+        &mut self,
+        game: &str,
+        path: Option<PathBuf>,
+        is_running: bool,
+        tasks: &mut JoinSet<Task>,
+    ) -> Result<()> {
+        let Some(path) = path.filter(|_| game == self.state.game) else {
+            return Ok(());
+        };
+        ensure!(!is_running, t!("care.close_the_game_first"));
+        self.act(Act::InstallFile(path), tasks)
+    }
+
     fn want(&mut self, want: Want, tasks: &mut JoinSet<Task>) -> Result<Option<String>> {
         ensure!(self.running.is_none(), t!("mods.one_at_a_time"));
         let list = self.list.clone().context(t!("mods.list_first"))?;
         let shelf = self.shelf.clone().context(t!("mods.list_first"))?;
+        let loaders = list.loaders_for(self.state.loader);
         self.state.trouble = None;
         self.state.code = None;
         let have: Vec<Mod> = (self.state.mods.profile()).map_or(Vec::new(), |p| p.mods.clone());
@@ -470,19 +508,14 @@ impl Mods {
                     let mut plan = mods::plan_exactly(&shelf, &[], &exact);
                     mods::choose_by_need(&mut plan);
                     Ok(Ended::Asked(Asked {
-                        plan: with_loader(&shelf, &list.loaders, &[], plan),
+                        plan: with_loader(&shelf, &loaders, &[], plan),
                         handed: Some(handed),
                     }))
                 })?;
                 return Ok(None);
             }
         };
-        let plan = with_loader(
-            &shelf,
-            &list.loaders,
-            &have,
-            mods::plan(&shelf, &have, &wanted),
-        );
+        let plan = with_loader(&shelf, &loaders, &have, mods::plan(&shelf, &have, &wanted));
         if plan.get.is_empty() && plan.missing.is_empty() {
             return Ok(Some(t!("mods.all_there").into()));
         }
@@ -523,6 +556,17 @@ impl Mods {
                 install(home, &asked, &game, &list, shared)
             })?;
             self.state.asked = None;
+            return Ok(());
+        }
+        if let Act::InstallFile(path) = act {
+            ensure!(self.running.is_none(), t!("mods.one_at_a_time"));
+            let list = self.list.clone().context(t!("mods.list_first"))?;
+            let game = (list.games.iter().find(|game| game.key == self.state.game)).cloned();
+            let game = game.context(t!("mods.list_first"))?;
+            self.state.code = None;
+            self.start(tasks, move |home, shared| {
+                install_file(home, &path, &game, &list, shared)
+            })?;
             return Ok(());
         }
         self.state.code = None;
@@ -599,6 +643,7 @@ impl Mods {
         ensure!(!is_busy, t!("mods.wait_for_the_work"));
         let mut mods = home.load()?;
         if !mods.is_modded() {
+            home.take_back_active(&mut mods)?;
             return Ok(Vec::new());
         }
         let folder = match target {
@@ -611,7 +656,11 @@ impl Mods {
             }
             _ => None,
         };
-        home.ready(&mut mods, &folder.context(t!("mods.no_program"))?)
+        home.ready(
+            &mut mods,
+            entry.loader,
+            &folder.context(t!("mods.no_program"))?,
+        )
     }
 
     /// Takes what is beside the game out of it, before its folder is changed. The next start with
@@ -634,6 +683,50 @@ impl Mods {
             }
         }
         Ok(())
+    }
+
+    /// Takes out what would also load when the game is started from its store. Called when the
+    /// game has closed; the next start with mods puts it there again.
+    pub(super) fn played(&mut self, game: &Game) -> Result<()> {
+        let Some(entry) = self.entry(game).filter(|_| !self.is_smoke) else {
+            return Ok(());
+        };
+        let home = Home::of(&self.folder, &entry.key);
+        let is_busy = self
+            .running
+            .as_ref()
+            .is_some_and(|(key, _)| *key == entry.key);
+        ensure!(!is_busy, t!("mods.wait_for_the_work"));
+        let mut mods = home.load()?;
+        home.take_back_active(&mut mods)?;
+        if self.state.game == entry.key {
+            self.show(mods);
+        }
+        Ok(())
+    }
+
+    /// The same for all games, if BOHCA was closed before they were. No game may run.
+    pub(super) fn tidy(&self) {
+        if self.is_smoke {
+            return;
+        }
+        for folder in std::fs::read_dir(&self.folder)
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let name = folder.file_name();
+            let Some(name) = name.to_str().filter(|_| folder.path().is_dir()) else {
+                continue;
+            };
+            let home = Home::of(&self.folder, name);
+            let tidied = home
+                .load()
+                .and_then(|mut mods| home.take_back_active(&mut mods));
+            if let Err(error) = tidied {
+                tracing::warn!(error = %format!("{error:#}"), "What loads mods could not be taken out of a game");
+            }
+        }
     }
 
     /// The list of all mods, once each time it is new.
@@ -698,9 +791,10 @@ fn install(
     if is_first {
         home.turn(&mut mods, true)?;
     }
+    let loaders = list.loaders_for(game.loader);
     let layout = Layout {
         rules: &game.rules,
-        loaders: &list.loaders,
+        loaders: &loaders,
     };
     for (at, (get, file)) in asked.plan.get.iter().zip(&files).enumerate() {
         shared.on(&get.name, at + 1, all);
@@ -735,11 +829,42 @@ fn install(
     Ok(Ended::Installed(all))
 }
 
+fn install_file(
+    home: &Home,
+    archive: &Path,
+    game: &ModGame,
+    list: &ModList,
+    shared: &Shared,
+) -> Result<Ended> {
+    let mut mods = home.load()?;
+    let is_first = mods.profiles.iter().all(|profile| profile.mods.is_empty());
+    let profile = match mods.profile() {
+        Some(profile) => profile.id.clone(),
+        None => home.add_profile(&mut mods, t!("mods.first_profile"))?,
+    };
+    if is_first {
+        home.turn(&mut mods, true)?;
+    }
+    let loaders = list.loaders_for(game.loader);
+    let layout = Layout {
+        rules: &game.rules,
+        loaders: &loaders,
+    };
+    let name = archive
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("Mod");
+    shared.on(name, 1, 1);
+    shared.phase(Phase::Placing);
+    home.put_local_zip(&mut mods, &profile, archive, &layout, &shared.pace)?;
+    Ok(Ended::Installed(1))
+}
+
 fn carry_out(home: &Home, act: Act, shared: &Shared) -> Result<Ended> {
     let mut mods = home.load()?;
     let active = mods.active.clone();
     match act {
-        Act::Install => {}
+        Act::Install | Act::InstallFile(_) => {}
         Act::Switch { names, on } => {
             let there = mods.profile().map_or(Vec::new(), |p| p.mods.clone());
             let with = if on { with_needed } else { with_dependents };
@@ -764,6 +889,12 @@ fn carry_out(home: &Home, act: Act, shared: &Shared) -> Result<Ended> {
             let profile = mods.profile().context(t!("mods.no_profile"))?;
             let text = home.pack_profile(profile)?;
             return Ok(Ended::Shared(wait_for(Thunderstore::new()?.share(text))?));
+        }
+    }
+    if !mods.is_modded() {
+        let changed = home.take_back_active(&mut mods)?;
+        if changed > 0 {
+            return Ok(Ended::TakenBack { changed });
         }
     }
     Ok(Ended::Done)

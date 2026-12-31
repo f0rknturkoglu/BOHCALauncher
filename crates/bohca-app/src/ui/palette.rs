@@ -68,6 +68,7 @@ enum Action {
     Language(Language),
     Activity,
     Couch,
+    Overlay,
     Quit,
 }
 
@@ -594,6 +595,12 @@ impl BohcaApp {
             say("palette.fullscreen_controller"),
         );
         act(
+            Action::Overlay,
+            Icon::Picture,
+            say("overlay.title"),
+            say("overlay.palette_words"),
+        );
+        act(
             Action::Suggest,
             Icon::Dice,
             say("suggest.what_should_i_play"),
@@ -686,24 +693,36 @@ impl BohcaApp {
         }
         for other in Language::ALL {
             if other != bohca_core::i18n::language() {
-                let label = say(match other {
-                    Language::English => "palette.show_bohca_in_english",
-                    Language::Turkish => "palette.show_bohca_in_turkish",
-                });
+                let label = bohca_core::i18n::text_with_in(
+                    language,
+                    "palette.show_bohca_in",
+                    &[("language", &other.name())],
+                );
                 let also = say("palette.language_words");
-                act(Action::Language(other), Icon::Filter, label, also);
+                add(
+                    Group::Actions,
+                    Target::Do(Action::Language(other)),
+                    Icon::Filter,
+                    label.into(),
+                    "",
+                    also,
+                );
             }
         }
-        act(
-            Action::Activity,
+        add(
+            Group::Actions,
+            Target::Do(Action::Activity),
             Icon::Bell,
-            say("palette.show_activity"),
+            say("palette.show_activity").into(),
+            "",
             say("palette.notifications_errors_messages"),
         );
-        act(
-            Action::Quit,
+        add(
+            Group::Actions,
+            Target::Do(Action::Quit),
             Icon::Close,
-            say("palette.quit_bohca"),
+            say("palette.quit_bohca").into(),
+            "",
             say("palette.exit_close"),
         );
         places
@@ -799,8 +818,10 @@ impl BohcaApp {
             Action::Language(language) => self.choose_language(language.into(), cx),
             Action::Activity => self.notifications_open = true,
             Action::Couch => self.couch_due = true,
+            Action::Overlay => self.toggle_overlay_from_ui(cx),
             Action::Quit => {
                 self.keep_notes(cx);
+                self.close_overlay(false, cx);
                 self.tray = None;
                 cx.quit();
             }

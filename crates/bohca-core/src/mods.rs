@@ -6,6 +6,61 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
 };
 
+/// Which mod loader a game uses on Thunderstore.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum LoaderKind {
+    #[default]
+    BepInEx,
+    MelonLoader,
+    Shimloader,
+    ReturnOfModding,
+    GdWeave,
+    Lovely,
+}
+
+impl LoaderKind {
+    pub const ALL: [Self; 6] = [
+        Self::BepInEx,
+        Self::MelonLoader,
+        Self::Shimloader,
+        Self::ReturnOfModding,
+        Self::GdWeave,
+        Self::Lovely,
+    ];
+
+    pub fn parse_thunderstore(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "bepinex" => Some(Self::BepInEx),
+            "melonloader" => Some(Self::MelonLoader),
+            "shimloader" => Some(Self::Shimloader),
+            "returnofmodding" => Some(Self::ReturnOfModding),
+            "gdweave" => Some(Self::GdWeave),
+            "lovely" => Some(Self::Lovely),
+            _ => None,
+        }
+    }
+
+    /// Whether its files beside the game do nothing until the command of the game asks for it.
+    /// The others load with every start of the game, also one from the store.
+    pub fn waits_for_command(self) -> bool {
+        self == Self::BepInEx
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::BepInEx => "BepInEx",
+            Self::MelonLoader => "MelonLoader",
+            Self::Shimloader => "Shimloader",
+            Self::ReturnOfModding => "ReturnOfModding",
+            Self::GdWeave => "GDWeave",
+            Self::Lovely => "Lovely",
+        }
+    }
+}
+
 /// A game that mods are made for.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModGame {
@@ -14,6 +69,8 @@ pub struct ModGame {
     pub name: String,
     #[serde(default)]
     pub steam: Vec<String>,
+    #[serde(default)]
+    pub loader: LoaderKind,
     pub rules: Vec<Rule>,
 }
 
@@ -42,9 +99,27 @@ pub struct ModList {
     pub games: Vec<ModGame>,
     /// The packages that load others, and the folder in them that counts.
     pub loaders: BTreeMap<String, String>,
+    /// Which loader ecosystem each package in `loaders` belongs to.
+    #[serde(default)]
+    pub loader_kinds: BTreeMap<String, LoaderKind>,
 }
 
 impl ModList {
+    /// Loader packages belonging to the requested ecosystem.
+    pub fn loaders_for(&self, kind: LoaderKind) -> BTreeMap<String, String> {
+        self.loaders
+            .iter()
+            .filter(|(name, _)| {
+                self.loader_kinds
+                    .get(*name)
+                    .copied()
+                    .unwrap_or(LoaderKind::BepInEx)
+                    == kind
+            })
+            .map(|(name, root)| (name.clone(), root.clone()))
+            .collect()
+    }
+
     /// The entry of a game in the library.
     pub fn game(&self, game: &Game) -> Option<&ModGame> {
         let own = |source| game.records.iter().filter(move |r| r.source == source);
@@ -642,5 +717,56 @@ mod tests {
         assert_eq!(find("biglobby"), ["a-Big_Lobby"]);
         assert_eq!(find(""), ["b-Other", "a-Big_Lobby"]);
         assert!(find("nothing").is_empty());
+    }
+
+    #[test]
+    fn loader_kinds_parse_and_filter_properly() {
+        assert_eq!(
+            LoaderKind::parse_thunderstore("bepinex"),
+            Some(LoaderKind::BepInEx)
+        );
+        assert_eq!(
+            LoaderKind::parse_thunderstore("MelonLoader"),
+            Some(LoaderKind::MelonLoader)
+        );
+        assert_eq!(
+            LoaderKind::parse_thunderstore("shimloader"),
+            Some(LoaderKind::Shimloader)
+        );
+        assert_eq!(
+            LoaderKind::parse_thunderstore("returnofmodding"),
+            Some(LoaderKind::ReturnOfModding)
+        );
+        assert_eq!(
+            LoaderKind::parse_thunderstore("gdweave"),
+            Some(LoaderKind::GdWeave)
+        );
+        assert_eq!(
+            LoaderKind::parse_thunderstore("lovely"),
+            Some(LoaderKind::Lovely)
+        );
+        assert_eq!(LoaderKind::parse_thunderstore("unknown"), None);
+
+        let list = ModList {
+            games: Vec::new(),
+            loaders: [
+                ("a-Bep".to_owned(), "Bep".to_owned()),
+                ("b-Melon".to_owned(), String::new()),
+                ("c-Legacy".to_owned(), String::new()),
+            ]
+            .into(),
+            loader_kinds: [
+                ("a-Bep".to_owned(), LoaderKind::BepInEx),
+                ("b-Melon".to_owned(), LoaderKind::MelonLoader),
+            ]
+            .into(),
+        };
+        let bep = list.loaders_for(LoaderKind::BepInEx);
+        assert_eq!(bep.len(), 2);
+        assert!(bep.contains_key("a-Bep") && bep.contains_key("c-Legacy"));
+        let melon = list.loaders_for(LoaderKind::MelonLoader);
+        assert_eq!(melon.len(), 1);
+        assert!(melon.contains_key("b-Melon"));
+        assert!(list.loaders_for(LoaderKind::Lovely).is_empty());
     }
 }

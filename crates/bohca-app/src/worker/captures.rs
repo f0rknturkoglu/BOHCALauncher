@@ -5,17 +5,22 @@ use bohca_core::captures::{Capture, Owners};
 use bohca_platform_windows::captures;
 use std::path::Path;
 
-pub(super) fn find(owners: &Owners) -> Vec<Capture> {
+pub(super) fn find(owners: &Owners, bohca: &Path) -> Vec<Capture> {
     // Lets a development build show sample folders in place of those of this PC.
     #[cfg(debug_assertions)]
     if let Some(folder) = std::env::var_os("BOHCA_SAMPLE_CAPTURES").map(std::path::PathBuf::from) {
-        let (steam, game_bar) = (folder.join("steam"), folder.join("game-bar"));
-        return captures::find(&[steam], Some(&game_bar), owners);
+        let (steam, game_bar, own) = (
+            folder.join("steam"),
+            folder.join("game-bar"),
+            folder.join("bohca"),
+        );
+        return captures::find(&[steam], Some(&game_bar), Some(&own), owners);
     }
     let game_bar = captures::game_bar_folder();
     captures::find(
         &bohca_platform_windows::steam_roots(),
         game_bar.as_deref(),
+        Some(bohca),
         owners,
     )
 }

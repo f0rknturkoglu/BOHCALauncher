@@ -146,6 +146,24 @@ impl Session {
         let locale = match question.language {
             Language::English => "en-US",
             Language::Turkish => "tr-TR",
+            Language::German => "de-DE",
+            Language::French => "fr-FR",
+            Language::Spanish => "es-ES",
+            Language::PortugueseBrazil => "pt-BR",
+            Language::Italian => "it-IT",
+            Language::Russian => "ru-RU",
+            Language::Polish => "pl-PL",
+            Language::Japanese => "ja-JP",
+            Language::Korean => "ko-KR",
+            Language::ChineseSimplified => "zh-CN",
+            Language::ChineseTraditional => "zh-TW",
+            Language::Dutch => "nl-NL",
+            Language::Ukrainian => "uk-UA",
+            Language::Czech => "cs-CZ",
+            Language::Swedish => "sv-SE",
+            Language::Hungarian => "hu-HU",
+            Language::Romanian => "ro-RO",
+            Language::Vietnamese => "vi-VN",
         };
         let request = self.request(client, reqwest::Method::GET, GAMES, "en-US");
         let owned = games(&client.json(request).await?);
