@@ -1,6 +1,6 @@
 //! Stores also list what belongs to a game: soundtracks, art books, additions, editors. They are
 //! kept apart from the games, never removed.
-use crate::{CatalogRecord, Game, Source, search::plain_words};
+use crate::{ArtworkKind, CatalogRecord, Game, Source, search::plain_words};
 
 /// What stores call things that nobody plays by themselves.
 const KINDS: [&str; 7] = [
@@ -71,6 +71,64 @@ impl Game {
             && self.status.is_none()
             && self.last_played.is_none()
             && self.records.iter().all(CatalogRecord::is_extra)
+    }
+
+    /// What BOHCA could still look for. A soundtrack only wants a cover and information.
+    pub fn gaps(&self) -> Gaps {
+        let lacks = |kind| !self.assets.iter().any(|asset| asset.kind == kind);
+        let game = !self.is_extra();
+        Gaps {
+            cover: lacks(ArtworkKind::Grid),
+            information: self.needs_information(),
+            time: game && self.completion_times.is_empty(),
+            icon: game && lacks(ArtworkKind::Icon),
+            background: game && lacks(ArtworkKind::Hero),
+            logo: game && lacks(ArtworkKind::Logo),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Gaps {
+    pub cover: bool,
+    pub information: bool,
+    pub time: bool,
+    pub icon: bool,
+    pub background: bool,
+    pub logo: bool,
+}
+
+impl Gaps {
+    pub fn any(self) -> bool {
+        self != Self::default()
+    }
+}
+
+/// How many games lack something, and how many lack each thing.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct GapCounts {
+    pub games: usize,
+    pub covers: usize,
+    pub information: usize,
+    pub times: usize,
+    pub icons: usize,
+    pub backgrounds: usize,
+    pub logos: usize,
+}
+
+impl GapCounts {
+    pub fn of(games: &[Game]) -> Self {
+        let mut counts = Self::default();
+        for gaps in games.iter().map(Game::gaps) {
+            counts.games += usize::from(gaps.any());
+            counts.covers += usize::from(gaps.cover);
+            counts.information += usize::from(gaps.information);
+            counts.times += usize::from(gaps.time);
+            counts.icons += usize::from(gaps.icon);
+            counts.backgrounds += usize::from(gaps.background);
+            counts.logos += usize::from(gaps.logo);
+        }
+        counts
     }
 }
 

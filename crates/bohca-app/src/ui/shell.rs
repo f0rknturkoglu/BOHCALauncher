@@ -522,7 +522,7 @@ impl BohcaApp {
         };
 
         let failed_jobs = self.summary.failed_jobs;
-        let alerts = failed_jobs + self.summary.connection_alerts;
+        let (unread, alarm) = self.bell.unread();
         let bell = div()
             .relative()
             .flex_shrink_0()
@@ -534,7 +534,7 @@ impl BohcaApp {
                     38.0,
                     self.notifications_open,
                 )
-                .named(t!("common.activity"))
+                .named(t!("notifications.notifications"))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.notifications_open = !this.notifications_open;
                     if this.notifications_open {
@@ -543,7 +543,7 @@ impl BohcaApp {
                     cx.notify();
                 })),
             )
-            .when(alerts > 0, |d| {
+            .when(unread > 0, |d| {
                 d.child(
                     div()
                         .absolute()
@@ -556,11 +556,19 @@ impl BohcaApp {
                         .items_center()
                         .justify_center()
                         .rounded(RADIUS_PILL)
-                        .bg(theme.bell_error_bg)
+                        .bg(if alarm {
+                            theme.bell_error_bg
+                        } else {
+                            theme.accent
+                        })
                         .text_size(px(10.0))
                         .font_weight(FontWeight::BOLD)
-                        .text_color(rgb_u8(255, 255, 255))
-                        .child(alerts.min(99).to_string()),
+                        .text_color(if alarm {
+                            rgb_u8(255, 255, 255)
+                        } else {
+                            theme.accent_contrast
+                        })
+                        .child(unread.min(99).to_string()),
                 )
             });
 

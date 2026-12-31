@@ -4,6 +4,7 @@ use bohca_core::downloads::Why;
 use bohca_core::edits::{Change, Edit, Picture, UserProfile};
 use bohca_core::emulation::{Emulator, Installed, RomFolder};
 use bohca_core::i18n::{Language, language};
+use bohca_core::notices::{NewNotice, Notice, NoticeKind};
 use bohca_core::t;
 use bohca_core::*;
 use bohca_database::{Database, health};
@@ -39,6 +40,7 @@ pub mod emulators;
 pub mod friends;
 mod matching;
 pub mod mods;
+pub mod noticing;
 mod outside_play;
 pub mod pc_sync;
 pub mod review;
@@ -149,6 +151,10 @@ pub enum Event {
     Notice(String),
     /// How something the person waited for has ended.
     Told(String),
+    /// The same, and the bell keeps it.
+    Happened(NewNotice),
+    /// Everything the bell keeps.
+    Notices(Vec<Notice>),
     Executable {
         editing: Option<String>,
         path: PathBuf,
@@ -213,6 +219,8 @@ pub enum EditStep {
 }
 
 pub enum Command {
+    /// What is done with the entries of the bell.
+    Notices(noticing::Act),
     PrepareOverlay {
         game: String,
         preview: bool,
@@ -1071,6 +1079,7 @@ enum Task {
     },
     Friends {
         round: usize,
+        source: Source,
         result: Result<friends::Answer>,
     },
     WishesOnSale {
@@ -1301,6 +1310,9 @@ async fn run(
     let network = Arc::new(Semaphore::new(6));
     emit(&events, &ctx, Event::Settings(settings.clone()));
     credentials(&events, &ctx);
+    noticing::show(&db, &events, &ctx);
+    let mut unlocked = noticing::Unlocked::known(&db);
+    let mut search = noticing::Search::default();
     if let Err(error) = sessions.resume(&db, &mut tasks) {
         tracing::warn!(error=%error, "Playtime from before the restart could not be continued");
     }
@@ -1379,6 +1391,7 @@ async fn run(
                                     });
                                     return Ok(false);
                                 },
+                                Command::Notices(act)=>{noticing::act(&mut db,&act,&events,&ctx);return Ok(false);},
                                 Command::PcSync(act)=>{pcs.act(act,&mut tasks)?;return Ok(false);},
                                 Command::PrepareOverlay{game,preview}=>{
                                     let (session_seconds,idle_seconds,folders)=sessions.live_info(&game).unwrap_or_else(||(0,0,sessions.all_folders()));
@@ -1871,7 +1884,7 @@ async fn run(
                                     if (value.language,&value.steam_id,&value.steam_roots,&value.retro_name)!=(settings.language,&settings.steam_id,&settings.steam_roots,&settings.retro_name) {achievements.start_over();achievement_accounts.start_over();}
                                     if value.offline {metadata_plan=None;health_pending.suspend();emit(&events,&ctx,Event::MetadataActivity(false));}
                                     if value.offline && !settings.offline {for source in [Source::Steam,Source::Epic,Source::Gog,Source::Amazon,Source::Xbox,Source::Itch] {if let Some(cancel)=scans.get(&source){cancel.store(true,Ordering::Relaxed);}}}db.save_settings(&value)?;if (value.jobs_paused && !settings.jobs_paused) || (value.offline && !settings.offline){abort_jobs(&mut jobs,None);db.pause_jobs()?;}let emulation_changed=(&value.rom_folders,&value.emulator_programs,&value.emulator_ways)!=(&settings.rom_folders,&settings.emulator_programs,&settings.emulator_ways);
-                                    let before=std::mem::replace(&mut settings,value);bohca_core::i18n::set_language(settings.language);wished.settings_changed(&before,&settings,&mut db,&mut tasks)?;if (before.friends,&before.steam_id)!=(settings.friends,&settings.steam_id) {friends.start_over();}
+                                    let before=std::mem::replace(&mut settings,value);bohca_core::i18n::set_language(settings.language);wished.settings_changed(&before,&settings,&mut db,&mut tasks)?;if (before.friends,before.xbox_friends,&before.steam_id)!=(settings.friends,settings.xbox_friends,&settings.steam_id) {friends.start_over();}
                                     if before.discord!=settings.discord {tell_discord(&mut discord,&db,&settings);}emit(&events,&ctx,Event::Notice(t!("worker.settings_saved").into()));
                                     if emulation_changed {scan_emulated(&settings,&mut db,&mut scans,&mut tasks,&mut emulated_again)?;}
                                 },
@@ -1979,9 +1992,12 @@ async fn run(
                                 let result=if cancelled{Err(AccountFailure::Cancelled.into())}else{result};
                                 let (state,message)=match result {
                                     Ok(Some(identity))=>{
+                                        if source==Source::Xbox {friends.xbox_signed_in();}
                                         if source==Source::Steam && settings.steam_id.is_empty(){settings.steam_id=identity.id.clone();db.save_settings(&settings)?;health_pending.invalidate("steam_key");emit(&events,&ctx,Event::Settings(settings.clone()));}
                                         (AccountState::AuthenticatedLimited,t!("worker.signed_in_as_verified_provider_id", label = identity.label, id = identity.id))},
-                                    Ok(None)=>(AccountState::NotConnected,t!("worker.bohca_session_cleared_other").into()),
+                                    Ok(None)=>{
+                                        if matches!(source,Source::Steam|Source::Xbox) {friends.start_over();}
+                                        (AccountState::NotConnected,t!("worker.bohca_session_cleared_other").into())},
                                     Err(error)=>(match error.downcast_ref::<AccountFailure>(){Some(AccountFailure::Expired)=>AccountState::Expired,Some(AccountFailure::Cancelled)=>AccountState::NeedsUserAction,_=>AccountState::TemporarilyUnavailable},format!("{error:#}")),
                                 };
                                 emit(&events,&ctx,Event::AccountProgress(AccountProgress{source,state,message}));
@@ -1989,6 +2005,7 @@ async fn run(
                             },
                             Task::AccountDisconnected{source,result}=>{
                                 scans.remove(&source);emit(&events,&ctx,Event::AccountActivity{source,busy:false});
+                                if matches!(source,Source::Steam|Source::Xbox) {friends.start_over();}
                                 db.disconnect_snapshot(source)?;
                                 let health=ConnectionHealth{id:source.key().into(),source:Some(source),label:source.name().into(),status:ConnectionStatus::Unchecked,message:t!("worker.disconnected_from_bohca_historical").into(),checked_at:now()};
                                 health_pending.observe(health.clone());emit(&events,&ctx,Event::ConnectionHealth(health));
@@ -2000,6 +2017,7 @@ async fn run(
                             },
                             Task::AccountSync{run,source,result}=>{
                                 cached_identity = None;
+                                if source==Source::Xbox && result.is_ok() {friends.xbox_signed_in();}
                                 active_accounts.remove(&source);
                                 let cancelled=scans.remove(&source).is_some_and(|c|c.load(Ordering::Relaxed));
                                 if source==Source::Gog {gog_verify=None;}
@@ -2054,7 +2072,7 @@ async fn run(
                                         downloads.save(&mut db)?;
                                         emit(&events,&ctx,Event::Downloads(downloads.list()));
                                     },
-                                    (_,Ok(_)) if newer=>if !quietly||is_news {emit(&events,&ctx,Event::Told(t!("care.newer_version",title=title)));},
+                                    (_,Ok(_)) if newer=>if !quietly||is_news {emit(&events,&ctx,Event::Happened(NewNotice::new(NoticeKind::Game,t!("care.newer_version",title=title)).about(Some(game))));},
                                     (_,Ok(_))=>if !quietly {emit(&events,&ctx,Event::Told(t!("care.is_newest",title=title)));},
                                 }
                                 return Ok(false);
@@ -2066,7 +2084,7 @@ async fn run(
                                 emit(&events,&ctx,Event::Placed(care::shown(&db)?));
                                 match news {
                                     care::News::Nothing=>return Ok(false),
-                                    care::News::Tell(text)=>{emit(&events,&ctx,Event::Told(text));return Ok(false);},
+                                    care::News::Tell(text)=>{emit(&events,&ctx,Event::Happened(NewNotice::new(NoticeKind::Game,text).about(game_of(&db,source,&source_id).ok().map(|game|game.id))));return Ok(false);},
                                     care::News::Fail(text)=>{emit(&events,&ctx,Event::Error(text));return Ok(false);},
                                     care::News::Fetch(text)=>{
                                         if settings.offline {emit(&events,&ctx,Event::Error(format!("{text} {}",t!("downloads.bohca_is_offline"))));return Ok(false);}
@@ -2076,7 +2094,7 @@ async fn run(
                                         return Ok(false);
                                     },
                                     care::News::Rescan(text)=>{
-                                        emit(&events,&ctx,Event::Told(text));
+                                        emit(&events,&ctx,Event::Happened(NewNotice::new(NoticeKind::Game,text).about(game_of(&db,source,&source_id).ok().map(|game|game.id))));
                                         downloads.forget_finished(source,&source_id);
                                         downloads.save(&mut db)?;
                                         emit(&events,&ctx,Event::Downloads(downloads.list()));
@@ -2107,10 +2125,12 @@ async fn run(
                             },
                             Task::GameInstalled{id,result}=>{
                                 let source=downloads.source_of(&id);
+                                let mut game=None;
                                 let result=match result {
                                     Ok(mut placed)=>{
                                         let before=db.placed()?.into_iter().find(|p|p.is(placed.source,&placed.source_id));
                                         care::keep_link(&mut placed,before.as_ref());
+                                        game=game_of(&db,placed.source,&placed.source_id).ok().map(|game|game.id);
                                         db.place(placed)?;
                                         emit(&events,&ctx,Event::Placed(care::shown(&db)?));
                                         Ok(())
@@ -2122,7 +2142,7 @@ async fn run(
                                 emit(&events,&ctx,Event::Downloads(downloads.list()));
                                 match told {
                                     Some(Ok(message))=>{
-                                        emit(&events,&ctx,Event::Told(message));
+                                        emit(&events,&ctx,Event::Happened(NewNotice::new(NoticeKind::Game,message).about(game)));
                                         // Its installer told Windows about the game, or it was noted above; now the library learns of it.
                                         platform::clear_launch_cache();
                                         if let Some(source)=source.filter(|source|!scans.contains_key(source)) {start_scan(source,&settings,&mut db,&mut scans,&mut tasks,false)?;}
@@ -2158,11 +2178,11 @@ async fn run(
                             },
                             Task::WishesRead{round,answers}=>{
                                 let deals=wished.answered(round,*answers,&mut db)?;
-                                if !deals.is_empty() && let Some(text)=wishes::tell(&deals,&db.library()?) {emit(&events,&ctx,Event::Told(text));}
+                                if !deals.is_empty() && let Some(text)=wishes::tell(&deals,&db.library()?) {emit(&events,&ctx,Event::Happened(NewNotice::new(NoticeKind::Deal,text)));}
                                 return Ok(false);
                             },
                             Task::WishesMatched{round,matches,trouble}=>{wished.matched(round,matches,trouble,&mut db)?;return Ok(false);},
-                            Task::Friends{round,result}=>{friends.answered(round,result);return Ok(false);},
+                            Task::Friends{source,round,result}=>{friends.answered(source,round,result);return Ok(false);},
                             Task::WishesOnSale{round,shop,page,result}=>{wished.on_sale(round,shop,page,result);return Ok(false);},
                             Task::WishesFound{number,result}=>{wished.found(number,result);return Ok(false);},
                             Task::ModList(list)=>{
@@ -2220,7 +2240,7 @@ async fn run(
                                 let result=nothing_there(&db,source,result)?;
                                 match result {Ok(snapshot)=>{
                                     let applied=if let Some(id)=steam_id {db.apply_steam_inventory(run,&snapshot,&id)}else{db.apply_snapshot_reviewed(run,&snapshot,allow_large_removals)}; if let Err(e)=applied{db.fail_sync(run,source,&format!("{e:#}"))?;return Err(e);}
-                                    if let Some(summary)=db.sync_history()?.into_iter().find(|s|s.id==run){emit(&events,&ctx,Event::Notice(t!("worker.added_updated_unchanged_unavailable", source = source.name(), state = summary.state, added = summary.added, changed = summary.changed, unchanged = summary.unchanged, unavailable = summary.unavailable)));}
+                                    if let Some(summary)=db.sync_history()?.into_iter().find(|s|s.id==run){if summary.added>0 {noticing::keep(&mut db,&NewNotice::new(NoticeKind::Library,t!("notifications.new_games",store=source.name(),count=summary.added)),&events,&ctx);}emit(&events,&ctx,Event::Notice(t!("worker.added_updated_unchanged_unavailable", source = source.name(), state = summary.state, added = summary.added, changed = summary.changed, unchanged = summary.unchanged, unavailable = summary.unavailable)));}
                                 },Err(e)=>{db.fail_sync(run,source,&format!("{e:#}"))?;emit(&events,&ctx,Event::Error(format!("{}: {e:#}",source.name())));}}
                             },
                             Task::Connection{mut health,guarded,generation}=>{
@@ -2335,7 +2355,7 @@ async fn run(
                             Task::UpdateStopped(error)=>{emit(&events,&ctx,Event::Update(updates.stopped(&error)));return Ok(false);},
                             Task::Achievements(looked)=>{
                                 let changed=achievements.looked(&mut db,looked)?;
-                                if changed {emit(&events,&ctx,Event::AchievementsChanged);}
+                                if changed {unlocked.changed(&mut db,&events,&ctx);emit(&events,&ctx,Event::AchievementsChanged);}
                                 return Ok(changed);
                             },
                             Task::OverlayCheck{game,preview,session_seconds,idle_seconds,achievements,target,anticheat}=>{
@@ -2379,7 +2399,7 @@ async fn run(
                             Task::AchievementAnswer(answer)=>{
                                 let changed=achievements.answered(&mut db,answer)?;
                                 emit(&events,&ctx,Event::AchievementAccounts(achievements.with_trouble(&achievement_accounts)));
-                                if changed {emit(&events,&ctx,Event::AchievementsChanged);}
+                                if changed {unlocked.changed(&mut db,&events,&ctx);emit(&events,&ctx,Event::AchievementsChanged);}
                                 return Ok(changed);
                             },
                             Task::AchievementAccount{source,result}=>{
@@ -2388,7 +2408,7 @@ async fn run(
                                 emit(&events,&ctx,Event::AchievementAccounts(achievements.with_trouble(&achievement_accounts)));
                                 let changed=changed?;
                                 if changed.person {achievements.start_over();}
-                                if changed.lists {emit(&events,&ctx,Event::AchievementsChanged);}
+                                if changed.lists {unlocked.changed(&mut db,&events,&ctx);emit(&events,&ctx,Event::AchievementsChanged);}
                                 return Ok(changed.lists);
                             },
                             Task::SaveLocations(result)=>{
@@ -2427,7 +2447,7 @@ async fn run(
                                 return Ok(false);
                             }
                             Task::GameMedia{game,result}=>{if let Ok(bundle)=&result{media_cache.insert(game.clone(),bundle.clone());}emit(&events,&ctx,Event::GameMedia{game,media:result.map_err(|e|format!("{e:#}"))});return Ok(false);},
-                            Task::File{action,path}=>{cached_identity = None; if let Some(path)=path {if matches!(action,FileAction::Import|FileAction::Restore){metadata_plan=None;emit(&events,&ctx,Event::MetadataActivity(false));ensure!(!cache_running,t!("worker.wait_for_cache_maintenance_before"));}match action{FileAction::Export=>db.export_json(&path)?,FileAction::Import=>{db.import_json(&path)?;wished.load_again(&db,&settings);emit(&events,&ctx,Event::LibraryReplaced);},FileAction::Backup=>db.backup(&path)?,FileAction::Restore=>{ensure!(jobs.is_empty()&&scans.is_empty(),t!("worker.cancel_active_operations_before"));let recovery=paths.backups.join(format!("before-restore-{}-{}.sqlite3",now(),Uuid::new_v4()));db.restore(&path,&recovery)?;downloads.save(&mut db)?;settings=db.settings()?;bohca_core::i18n::set_language(settings.language);wished.load_again(&db,&settings);achievements.start_over();achievement_accounts.start_over();emit(&events,&ctx,Event::LibraryReplaced);emit(&events,&ctx,Event::Settings(settings.clone()));}}emit(&events,&ctx,Event::Notice(t!("worker.completed", path = path.display())));}},
+                            Task::File{action,path}=>{cached_identity = None; if let Some(path)=path {if matches!(action,FileAction::Import|FileAction::Restore){metadata_plan=None;emit(&events,&ctx,Event::MetadataActivity(false));ensure!(!cache_running,t!("worker.wait_for_cache_maintenance_before"));}match action{FileAction::Export=>db.export_json(&path)?,FileAction::Import=>{db.import_json(&path)?;wished.load_again(&db,&settings);unlocked=noticing::Unlocked::known(&db);noticing::show(&db,&events,&ctx);emit(&events,&ctx,Event::LibraryReplaced);},FileAction::Backup=>db.backup(&path)?,FileAction::Restore=>{ensure!(jobs.is_empty()&&scans.is_empty(),t!("worker.cancel_active_operations_before"));let recovery=paths.backups.join(format!("before-restore-{}-{}.sqlite3",now(),Uuid::new_v4()));db.restore(&path,&recovery)?;downloads.save(&mut db)?;settings=db.settings()?;bohca_core::i18n::set_language(settings.language);wished.load_again(&db,&settings);achievements.start_over();achievement_accounts.start_over();unlocked=noticing::Unlocked::known(&db);noticing::show(&db,&events,&ctx);emit(&events,&ctx,Event::LibraryReplaced);emit(&events,&ctx,Event::Settings(settings.clone()));}}emit(&events,&ctx,Event::Notice(t!("worker.completed", path = path.display())));}},
                         }Ok(true)})();
                         match result {Ok(true)=>{if let Err(e)=refresh(&db,&events,&ctx,&mut cached_identity){emit(&events,&ctx,Event::Error(format!("{e:#}")));}},Ok(false)=>{},Err(e)=>emit(&events,&ctx,Event::Error(format!("{e:#}")))}
                     },
@@ -2449,9 +2469,10 @@ async fn run(
                             match automatic_metadata::queue(&mut db,options,health_pending.results(),now()) {
                                 Ok(queued) if queued>0=>{
                                     tracing::info!(queued,"Automatic library care queued missing fields");
+                                    search.goes_on(now());
                                     refresh(&db,&events,&ctx,&mut cached_identity)?;
                                 },
-                                Ok(_)=>{},
+                                Ok(_)=>if !settings.offline && !settings.jobs_paused {search.rests(&mut db,&events,&ctx);},
                                 Err(error)=>tracing::warn!(error=%error,"Automatic metadata planning deferred"),
                             }
                             last_automatic=Instant::now();
@@ -2475,7 +2496,7 @@ async fn run(
                         if let Some(state)=wished.news() {
                             emit(&events,&ctx,Event::Wishes(Box::new(state)));
                         }
-                        friends.turn(&settings,&mut tasks);
+                        friends.turn(&settings,&paths.root.join("auth"),&mut tasks);
                         if let Some(state)=friends.news() {
                             emit(&events,&ctx,Event::Friends(state));
                         }

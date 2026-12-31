@@ -14,15 +14,15 @@ the measure.
 
 ## Where we are
 
-- **Version 0.6.3**, library schema 14, about 117,000 lines of Rust. Phases 1 to 6, steps 7.1 to
-  7.6, Phase 9 (9.1 to 9.3), the first Phase 10 items (10.1 to 10.3) and Phase 11 are built. The
-  interface speaks 20 languages (English, Turkish, German, French, Spanish, Brazilian Portuguese, Italian,
+- **Version 0.6.3**, library schema 15, about 121,000 lines of Rust. Phases 1 to 6, steps 7.1 to
+  7.6, Phase 9 (9.1 to 9.3), the first Phase 10 items (10.1 to 10.3), Phase 11 and steps 12.1 to
+  12.3 are built. The interface speaks 20 languages (English, Turkish, German, French, Spanish, Brazilian Portuguese, Italian,
   Russian, Polish, Japanese, Korean, Simplified Chinese, Traditional Chinese, Dutch, Ukrainian,
   Czech, Swedish, Hungarian, Romanian and Vietnamese).
 - **Nobody can download it yet.** There is no release and no version tag; the version number has not
   been raised since 0.6.3, although much has been added.
 - Work happens on the branch `feat/gpui-sahne`. `main` follows it once GitHub's checks pass.
-- The last full run on 2026-12-31: 555 tests passed, 17 left out because they ask real services,
+- The last full run on 2027-01-01: 566 tests passed, 17 left out because they ask real services,
   clippy without a warning.
 - **The owner uses it for real since 2026-12-31:** 1,819 store copies from Steam, Epic, GOG, Amazon and
   Xbox. The first evening showed a crash when couch mode opened: covers that arrive in numbers asked
@@ -31,6 +31,12 @@ the measure.
   `logs\crash.log`. What else that library showed was Phase 11, now finished. The new
   version then ran on it for an hour and filled 1,042 of about 1,590 gaps; 27 of 1,770 games have no
   icon left. The rest is known to none of the providers and is asked for again after a week.
+- **On 2027-01-01:** the number beside "Fill missing" counted every game and now counts the gaps
+  (326 in the owner's library), the bell became a place for notifications that stay, and friends at
+  Xbox came beside those at Steam (12.1 to 12.3). A sign-in at Xbox that ran out now says so; it
+  looked like a server that does not answer.
+- **Two partial marks are left outside of Phase 8** in the [comparison](#rivals): friends (no GOG, no
+  Epic, no chat) and mods (no Nexus Mods).
 - **Before that, on 2026-12-31:** a look through everything that was taken over from the time
   before GPUI. What it found and repaired is under [The look through the old code](#the-look-through-the-old-code).
 - **Earlier:** expanded mod support to all 6 Thunderstore loaders plus local `.zip` installs
@@ -79,7 +85,8 @@ Independent items; order by what users ask for.
 | Step | Size | Notes |
 | --- | :-: | --- |
 | Wording of the 18 new languages | S | As far as is known, no native speaker has read them |
-| More mods | L | Thunderstore now covers 6 loaders and local `.zip` installs (10.1). Additional external sources such as Nexus Mods remain a separate decision of the owner |
+| More mods | L | Thunderstore covers 6 loaders, and local `.zip` files work too (10.1). Nexus Mods waits for the owner, see below |
+| Friends at GOG and Epic | M | BOHCA has sign-ins for both. First look whether they tell who is there without a connection that stays open, and prove Xbox with a real account |
 | Owned games of EA, Ubisoft and Battle.net | L | Only installed ones are listed today. BOHCA already has sign-ins of its own for EA and Ubisoft achievements to begin with. Look at the terms first |
 | Playnite's own library | M | Playnite keeps its games in LiteDB files; only JSON exports are read today, which few people have. Needs a reader for LiteDB in Rust, or a small export add-on for Playnite |
 | Epic, look again | S | When the preview of Epic's new launcher ends. It began on 2026-10-14 and still runs |
@@ -91,7 +98,11 @@ Independent items; order by what users ask for.
 - **Discord:** the status is built but hidden. Discord wants an application made by the owner at
   <https://discord.com/developers/applications>. Its public number goes into `APPLICATION` in
   `crates/bohca-app/src/worker/discord.rs`.
+- **Nexus Mods:** personal API keys are only for tests and for oneself. A program for everybody has to
+  be registered with Nexus first ([their policy](https://help.nexusmods.com/article/114-api-acceptable-use-policy)).
+  Not confirmed: whether people without Premium may download from inside another program.
 - **The signing key** for updates needs a copy that is not on this PC. See [Releases](#releases).
+- **Xbox friends:** switch them on in Settings → General and see whether the right people appear.
 - **Yes or no** to a public release, and to signing.
 
 ## Not proven yet
@@ -113,7 +124,7 @@ Built and tested with stand-ins, made-up games or made-up answers, but not with 
 | Mods | A real game, for each of the six loaders |
 | Save backups by themselves | A real game, one with files and one with saves in the registry |
 | Sync between PCs | Two PCs and a real cloud drive |
-| Friends and wish list at Steam | A real account |
+| Friends at Steam and Xbox, wish list at Steam | A real account. The Xbox part was built from the model of an open client and answers made up after it |
 | Uninstalling through Steam or Windows | The buttons were never pressed |
 | Installer | A clean Windows 10 and 11, and an update from a real release |
 | Accessibility | A whole session with Narrator or NVDA |
@@ -304,7 +315,7 @@ refused by clippy, in tests too.
 
 ### Database
 
-Schema 14. Every change of the schema is a new `migrate_v<n>.sql` that only adds, and before it runs
+Schema 15. Every change of the schema is a new `migrate_v<n>.sql` that only adds, and before it runs
 BOHCA writes a backup `before-schema-<n>-…`. An older BOHCA refuses a newer library. Restoring works
 on a copy that is upgraded first.
 
@@ -321,6 +332,7 @@ on a copy that is upgraded first.
 | `downloads` | Schema 12. Never holds temporary addresses |
 | `pc_values`, `pc_sessions` | Schema 13, the sync between PCs |
 | `wishes` | Schema 14 |
+| `notices` | Schema 15. The newest 100 notifications, on this PC only and not part of the export |
 | `settings` | Settings as JSON; `placed` lists itch.io games that BOHCA unpacked |
 
 The JSON export (`bohca-library`, version 1) leaves out jobs, sync history, downloads and secrets.
@@ -483,7 +495,8 @@ a time that is always later than that of the value it replaces, so a wrong clock
 | Steam's wish list | `IWishlistService/GetWishlist`; an empty answer removes nothing | If switched on |
 | GOG | `api.gog.com/products/prices`, `catalog.gog.com/v1/catalog` | As above |
 | Epic | `store.epicgames.com/graphql`, `freeGamesPromotions`; if it refuses, its prices are left out | As above |
-| Friends | `GetFriendList` hourly, `GetPlayerSummaries` every two minutes; nothing is saved | If switched on |
+| Friends at Steam | `GetFriendList` hourly, `GetPlayerSummaries` every two minutes; nothing is saved | If switched on |
+| Friends at Xbox | `peoplehub.xboxlive.com/users/me/people/friends/decoration/presenceDetail`, contract 7, every two minutes with the sign-in of the library; the pass stays in memory for four hours. Undocumented. The game is found by its name, as Xbox tells no number the library knows | If switched on |
 | News | `store.steampowered.com/feeds/news/app/<id>`, kept in `news.json` | Every six hours |
 
 Two shops have the same game only if title and one maker agree. Prices in different money are never
@@ -514,7 +527,7 @@ compared. Services that collect prices are not used, because they need a key.
 | Status, notes, bulk edit | `ui/edits.rs` | Four statuses, a bar while several games are chosen, and a toast with Undo after every change |
 | Suggestions | `ui/suggest.rs` | One large suggestion with its reasons, smaller alternatives below |
 | Details | `ui/details/` | Full-bleed hero, facts, reading column and secondary column. List mode docks the game list beside it |
-| Activity | `ui/shell.rs`, `ui/notifications.rs` | A dock appears only while work is running. There is no status bar |
+| Bell | `ui/notices.rs`, `ui/notifications.rs` | Notifications on one side, running work and gaps on the other. The badge counts what is unread; red only if the person has to do something. A dock appears only while work is running. There is no status bar |
 
 - Artwork is the only decoration. Covers and shelves have no frames.
 - Home and Details take their canvas, surfaces and accent from the selected game
@@ -658,8 +671,8 @@ from, is still at version 10; version 11 is an unfinished alpha as far as could 
 | Permissive licence | ✅ | — | — | — | — | — | — | ✅ | — | ✅ |
 
 BOHCA's partial ones: mods cover Thunderstore (BepInEx, MelonLoader, Shimloader, ReturnOfModding,
-GDWeave, Lovely) plus local `.zip` archives, without Nexus Mods. Friends are those at Steam, without
-chat. The update check works, but there is no release for it to find.
+GDWeave, Lovely) plus local `.zip` archives, without Nexus Mods. Friends are those at Steam
+and Xbox, without chat and without GOG and Epic. The update check works, but there is no release for it to find.
 
 **Ahead:** every value shows its source, nothing is merged or lost silently, custom fields, 20
 interface languages (ahead of Irori's 19), prices and achievements from many stores, a permissive
@@ -731,6 +744,9 @@ mod sources.
 | 10.2 | Custom fields | User-defined game fields (e.g., Engine, Price paid, Edition) configured under Settings → General, stored in existing `user_overrides` (`custom.<slug>`, no schema migration) with full undo/redo. Editable in Edit game → metadata overrides, shown on the game sidebar, filterable in Library, and usable as `Rule::CustomField` in smart collections |
 | 10.3 | 20 interface languages | Expanded from 2 to 20 LTR languages (`en`, `tr`, `de`, `fr`, `es`, `pt-BR`, `it`, `ru`, `pl`, `ja`, `ko`, `zh-CN`, `zh-TW`, `nl`, `uk`, `cs`, `sv`, `hu`, `ro`, `vi`) — surpassing Irori's 19. Centralized locale metadata (`decimal_sign`, `steam_name`, `epic_locale`, `galaxy_code`, `gog_names`), parameterized `palette.show_bohca_in`, tightened language grids in Settings and Welcome, and automated key/placeholder/translation-coverage tests across all 20 locales |
 | 11 | What the owner's own library showed | False alarms about accounts are gone: Xbox saves nothing that could be checked, and the others count as fine until a check says otherwise. One failing Steam game waits an hour alone; all of Steam only after four in a row. Epic and GOG open Google's sign-in in a real second window, and a refusal names the site. Things that are not games have a view of their own. Names are matched by year, edition and other names; Steam's own icons fill what was missing. The reading of Epic's and GOG's achievements was checked and no mistake found. **Google was reached without signing in; the owner has to try it** |
+| 12.1 | What is missing, counted honestly | "Fill missing" counted every game in the view instead of those with a gap: 1,760 instead of about 300. One place (`Game::gaps`) now decides both what is counted and what is asked for |
+| 12.2 | Notifications that stay | The bell keeps the newest 100 with read and unread, and opens what they are about: achievements, deals, new games, installs, sign-ins, problems. What BOHCA is doing is the other side of the same window |
+| 12.3 | Friends at Xbox | Through the sign-in of the library, with a switch of its own, beside those of Steam. **Not yet tried with a real account** |
 
 ## Not planned
 

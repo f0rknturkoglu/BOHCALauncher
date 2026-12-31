@@ -3,8 +3,8 @@ use crate::worker::LibraryData;
 pub use bohca_core::listing::SortBy;
 use bohca_core::t;
 use bohca_core::{
-    ArtworkCandidate, ArtworkKind, CatalogRecord, CompletionStyle, ConnectionHealth,
-    ConnectionStatus, Game, LaunchAvailability, Preset, Source,
+    ArtworkCandidate, ArtworkKind, CatalogRecord, CompletionStyle, Game, LaunchAvailability,
+    Preset, Source,
     collections::SmartCollection,
     edits::Status,
     emulation::Platform,
@@ -391,18 +391,13 @@ pub struct LibrarySummary {
     pub active_jobs: usize,
     pub failed_jobs: usize,
     pub source_busy: bool,
-    pub connection_alerts: usize,
     pub preset_counts: [usize; PRESETS],
     pub tag_counts: HashMap<String, usize>,
     pub stats: StatsSnapshot,
 }
 
 impl LibrarySummary {
-    pub fn compute(
-        data: &LibraryData,
-        candidate_games: &HashSet<String>,
-        connection_health: &HashMap<String, ConnectionHealth>,
-    ) -> Self {
+    pub fn compute(data: &LibraryData, candidate_games: &HashSet<String>) -> Self {
         let mut preset_counts = [0usize; PRESETS];
         let mut tag_counts: HashMap<String, usize> = HashMap::new();
         let mut store_map: BTreeMap<Source, (usize, usize)> = BTreeMap::new();
@@ -545,21 +540,11 @@ impl LibrarySummary {
             .count();
         let failed_jobs = data.jobs.iter().filter(|j| j.state == "failed").count();
         let source_busy = data.sources.iter().any(|s| s.state == "running");
-        let connection_alerts = connection_health
-            .values()
-            .filter(|h| {
-                matches!(
-                    h.status,
-                    ConnectionStatus::NeedsLogin | ConnectionStatus::Unavailable
-                )
-            })
-            .count();
 
         Self {
             active_jobs,
             failed_jobs,
             source_busy,
-            connection_alerts,
             preset_counts,
             tag_counts,
             stats,
@@ -997,7 +982,7 @@ mod tests {
         }
         let launched = sample_game("3", "Balatro", Source::Gog, true, false, Some(500));
         let data = sample_library(vec![unplayed, store_played, launched]);
-        let summary = LibrarySummary::compute(&data, &HashSet::new(), &HashMap::new());
+        let summary = LibrarySummary::compute(&data, &HashSet::new());
         for preset in [Preset::Unplayed, Preset::ReadyToPlay, Preset::Recent] {
             let listed = data.games.iter().filter(|g| preset.accepts(g)).count();
             assert_eq!(summary.preset_count(preset), listed, "{}", preset.label());
@@ -1033,7 +1018,7 @@ mod tests {
         game.observed_seconds = 3_600;
         game.records[0].imported_playtime_seconds = Some(7_200);
         let data = sample_library(vec![game]);
-        let summary = LibrarySummary::compute(&data, &HashSet::new(), &HashMap::new());
+        let summary = LibrarySummary::compute(&data, &HashSet::new());
         assert_eq!(summary.stats.total_playtime_secs, 7_200);
     }
 
@@ -1064,7 +1049,7 @@ mod tests {
         let data = sample_library(vec![g1, g2, g3]);
         let search: Vec<SearchKey> = data.games.iter().map(Game::search_key).collect();
         let candidates = HashSet::new();
-        let summary = LibrarySummary::compute(&data, &candidates, &HashMap::new());
+        let summary = LibrarySummary::compute(&data, &candidates);
 
         let alpha = compute_filtered_indices(
             &data,
@@ -1192,7 +1177,7 @@ mod tests {
         let mut data = sample_library(vec![game, music, addition]);
         assert_eq!(shown(&data, Preset::All), [0]);
         assert_eq!(shown(&data, Preset::Extras), [1, 2]);
-        let summary = LibrarySummary::compute(&data, &HashSet::new(), &HashMap::new());
+        let summary = LibrarySummary::compute(&data, &HashSet::new());
         assert_eq!(summary.stats.total_games, 1);
         assert_eq!(summary.preset_count(Preset::All), 1);
         assert_eq!(summary.preset_count(Preset::Extras), 2);

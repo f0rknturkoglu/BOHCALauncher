@@ -2,6 +2,7 @@
 use crate::{AuthorizationError, bounded_response, safe_http};
 use anyhow::{Context, Result, ensure};
 use bohca_core::{
+    Source,
     friends::{Friend, Playing, Presence, sort},
     t,
 };
@@ -120,6 +121,7 @@ fn friend(player: &Value) -> Option<Friend> {
         title,
     });
     Some(Friend {
+        source: Source::Steam,
         id: text("steamid").filter(|id| is_account(id))?,
         name: text("personaname")?,
         picture: text("avatarmedium"),

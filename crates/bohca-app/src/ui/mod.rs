@@ -22,6 +22,7 @@ mod list;
 mod modals;
 mod names;
 mod news;
+mod notices;
 mod notifications;
 mod overlay;
 mod palette;
@@ -218,8 +219,7 @@ pub struct BohcaApp {
     close_matches: bool,
     candidate_games: HashSet<String>,
     known_tags: Vec<String>,
-    missing_artwork_count: usize,
-    need_information_count: usize,
+    gaps: bohca_core::extras::GapCounts,
     selected: Option<String>,
     settings_initialized: bool,
 
@@ -324,6 +324,7 @@ pub struct BohcaApp {
 
     // Modals & secondary dialog states
     notifications_open: bool,
+    bell: notices::Bell,
     notifications_conn_open: bool,
     details_edit_open: bool,
     edit_tab: usize,
@@ -843,8 +844,7 @@ impl BohcaApp {
             hidden_duplicate_ids: HashSet::new(),
             candidate_games: HashSet::new(),
             known_tags: Vec::new(),
-            missing_artwork_count: 0,
-            need_information_count: 0,
+            gaps: Default::default(),
             selected: None,
             settings_initialized: false,
             library_grid_scroll: UniformListScrollHandle::new(),
@@ -932,6 +932,7 @@ impl BohcaApp {
             account_busy: HashSet::new(),
             cache_report: None,
             notifications_open: false,
+            bell: notices::Bell::default(),
             notifications_conn_open: true,
             details_edit_open: false,
             edit_tab: 0,
@@ -1131,8 +1132,7 @@ impl BohcaApp {
     }
 
     pub(super) fn refresh_summary(&mut self) {
-        self.summary =
-            LibrarySummary::compute(&self.data, &self.candidate_games, &self.connection_health);
+        self.summary = LibrarySummary::compute(&self.data, &self.candidate_games);
         self.refresh_smart();
     }
 
@@ -1551,6 +1551,18 @@ impl BohcaApp {
         });
     }
 
+    /// Looks for what the whole library still lacks, and only for that.
+    pub(super) fn fill_library(&mut self) {
+        let games = self
+            .data
+            .games
+            .iter()
+            .filter(|game| game.gaps().any())
+            .map(|game| game.id.clone())
+            .collect();
+        self.fill_missing(games, true);
+    }
+
     pub(super) fn select_sync(&mut self, run: i64) {
         self.history_run = Some(run);
         self.history_after = 0;
@@ -1625,8 +1637,8 @@ impl BohcaApp {
             };
             match event {
                 Event::ConnectionHealth(health) => {
+                    self.note_connection(&health);
                     self.connection_health.insert(health.id.clone(), health);
-                    self.refresh_summary();
                 }
                 Event::Hltb {
                     game,
@@ -1720,10 +1732,7 @@ impl BohcaApp {
                         .map(bohca_core::Game::search_key)
                         .collect();
                     self.card_meta = build_card_meta(&data);
-                    self.missing_artwork_count =
-                        data.games.iter().filter(|g| g.thumbnail.is_none()).count();
-                    self.need_information_count =
-                        data.games.iter().filter(|g| g.needs_information()).count();
+                    self.gaps = bohca_core::extras::GapCounts::of(&data.games);
                     self.images.clear_failed();
                     self.data = data;
                     self.calendar.asked = false;
@@ -1827,9 +1836,16 @@ impl BohcaApp {
                 Event::Cache(report) => self.cache_report = Some(report),
                 Event::Error(error) => {
                     tracing::warn!(message = %error, "operation failed");
+                    self.keep_notice(bohca_core::notices::NewNotice::problem(error.clone()));
                     self.error = Some(error);
                 }
                 Event::Notice(message) => self.status = message,
+                Event::Happened(notice) => {
+                    self.status.clone_from(&notice.text);
+                    self.show_toast(notice.text.clone(), None, cx);
+                    self.keep_notice(notice);
+                }
+                Event::Notices(list) => self.bell.list = list,
                 Event::Told(message) => {
                     self.status.clone_from(&message);
                     self.show_toast(message, None, cx);

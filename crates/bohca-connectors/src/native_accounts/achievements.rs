@@ -14,7 +14,7 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 mod ea;
 mod ubisoft;
-mod xbox;
+pub(super) mod xbox;
 
 /// The stores with such a sign-in.
 pub const SOURCES: [Source; 3] = [Source::Xbox, Source::Ea, Source::Ubisoft];

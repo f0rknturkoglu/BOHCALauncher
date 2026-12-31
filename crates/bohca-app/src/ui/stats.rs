@@ -139,8 +139,7 @@ impl BohcaApp {
                                 Some(Icon::Download),
                             )
                             .on_click(cx.listener(|this, _, _, cx| {
-                                let ids = this.data.games.iter().map(|g| g.id.clone()).collect();
-                                this.fill_missing(ids, true);
+                                this.fill_library();
                                 cx.notify();
                             })),
                         )

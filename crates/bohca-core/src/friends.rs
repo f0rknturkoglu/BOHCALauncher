@@ -1,4 +1,6 @@
-//! Friends at Steam: who is there, and what they play. Nothing of it is kept on the disk.
+//! Friends at Steam and Xbox: who is there, and what they play. Nothing of it is kept on the
+//! disk.
+use crate::Source;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Presence {
@@ -10,19 +12,34 @@ pub enum Presence {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Playing {
-    /// Its number at Steam; nothing for a program the friend added.
+    /// Its number at Steam; nothing for a program the friend added, or at Xbox.
     pub app: Option<u64>,
     pub title: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Friend {
-    /// The number of the account at Steam.
+    /// Where this is a friend.
+    pub source: Source,
+    /// The number of the account there.
     pub id: String,
     pub name: String,
     pub picture: Option<String>,
     pub presence: Presence,
     pub playing: Option<Playing>,
+}
+
+impl Default for Friend {
+    fn default() -> Self {
+        Self {
+            source: Source::Steam,
+            id: String::new(),
+            name: String::new(),
+            picture: None,
+            presence: Presence::default(),
+            playing: None,
+        }
+    }
 }
 
 impl Friend {

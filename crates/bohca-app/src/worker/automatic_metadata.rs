@@ -307,6 +307,60 @@ mod tests {
         }
     }
     #[test]
+    fn what_is_counted_as_missing_is_what_is_looked_for() {
+        use bohca_core::extras::GapCounts;
+        let bare = game(0);
+        let looked_for = plan(
+            std::slice::from_ref(&bare),
+            &[],
+            options(),
+            true,
+            true,
+            100,
+            &HashMap::new(),
+        );
+        let gaps = bare.gaps();
+        let counted = [
+            gaps.cover,
+            gaps.information,
+            gaps.time,
+            gaps.icon,
+            gaps.background,
+            gaps.logo,
+        ];
+        assert_eq!(
+            counted.into_iter().filter(|gap| *gap).count(),
+            looked_for.len()
+        );
+
+        let mut whole = game(1);
+        whole.description = "A game about boxes".into();
+        for field in ["genres", "developers", "publishers", "release_date"] {
+            whole.metadata.insert(field.into(), "x".into());
+        }
+        whole.assets = ArtworkKind::ALL
+            .into_iter()
+            .map(|kind| ArtworkAsset {
+                kind,
+                path: "a".into(),
+                thumbnail: "b".into(),
+                locked: false,
+            })
+            .collect();
+        whole.completion_times = vec![CompletionTime {
+            style: CompletionStyle::MainStory,
+            seconds: 3600,
+            source: "manual".into(),
+            source_url: None,
+            confidence: "manual".into(),
+            provided_by: "person".into(),
+            updated_at: 1,
+        }];
+        assert!(!whole.gaps().any());
+        let counts = GapCounts::of(&[bare, whole]);
+        assert_eq!((counts.games, counts.covers, counts.times), (1, 1, 1));
+    }
+    #[test]
     fn bounded_batches_interleave_completion_and_never_duplicate_active_work() {
         let library = (0..100).map(game).collect::<Vec<_>>();
         let tasks = plan(&library, &[], options(), true, true, 100, &HashMap::new());

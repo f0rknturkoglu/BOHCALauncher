@@ -195,7 +195,7 @@ impl BohcaApp {
         let layout = HomeLayout {
             shelves: self.home.shelves.len(),
             news: self.home_has_news(),
-            friends: self.settings.friends && self.friends.is_shown(),
+            friends: self.friends.is_shown(),
             rows: self.home.all.len().div_ceil(cols),
             width: avail,
             height: vh,

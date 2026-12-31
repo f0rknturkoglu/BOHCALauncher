@@ -27,6 +27,7 @@ const AMAZON_AUTH_AGENT: &str = "AGSLauncher/1.0.0";
 const AMAZON_LIBRARY_AGENT: &str = "com.amazon.agslauncher.win/3.0.9495.3";
 const STEAM_RETURN: &str = "http://127.0.0.1:43821/bohca/steam";
 pub mod achievements;
+pub mod friends;
 mod inventory;
 pub use inventory::sync;
 
@@ -65,6 +66,14 @@ fn check_status(status: u16) -> Result<()> {
         AccountFailure::Unavailable
     };
     Err(anyhow::Error::new(failure).context(t!("connectors.provider_http", status = status)))
+}
+/// Microsoft says "bad request" when a kept sign-in ran out or was taken back.
+fn check_renewal(status: u16, is_kept: bool) -> Result<()> {
+    if status == 400 && is_kept {
+        return Err(anyhow::Error::new(AccountFailure::Expired)
+            .context(t!("connectors.provider_http", status = status)));
+    }
+    check_status(status)
 }
 fn challenge(verifier: &str) -> String {
     const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
@@ -147,7 +156,10 @@ impl Client {
         }
     }
     async fn bytes(&self, request: reqwest::RequestBuilder) -> Result<Vec<u8>> {
-        let mut response = self.wait(request.send()).await?;
+        let response = self.wait(request.send()).await?;
+        self.body(response).await
+    }
+    async fn body(&self, mut response: reqwest::Response) -> Result<Vec<u8>> {
         check_status(response.status().as_u16())?;
         ensure!(
             response
@@ -341,14 +353,14 @@ async fn xbox(client: &Client, profile: PathBuf, saved: Option<&Saved>) -> Resul
         ("scope", XBOX_SCOPE.into()),
         ("redirect_uri", XBOX_RETURN.into()),
     ]);
-    let token: Value = client
-        .json(
-            client
-                .http
-                .post("https://login.live.com/oauth20_token.srf")
-                .form(&form),
-        )
-        .await?;
+    let request = client
+        .http
+        .post("https://login.live.com/oauth20_token.srf")
+        .form(&form);
+    let response = client.wait(request.send()).await?;
+    check_renewal(response.status().as_u16(), saved.is_some())?;
+    let token: Value = serde_json::from_slice(&client.body(response).await?)
+        .map_err(|_| AccountFailure::InvalidData)?;
     let access = field(&token, "/access_token")?;
     let refresh = field(&token, "/refresh_token")?;
     let user=client.post("https://user.auth.xboxlive.com/user/authenticate",json!({"Properties":{"AuthMethod":"RPS","SiteName":"user.auth.xboxlive.com","RpsTicket":format!("d={access}")},"RelyingParty":"http://auth.xboxlive.com","TokenType":"JWT"})).await?;
@@ -619,7 +631,17 @@ mod tests {
             denied.downcast_ref::<AccountFailure>(),
             Some(AccountFailure::Expired)
         ));
-        let bad = check_status(400).err().context("400 fixture should fail")?;
+        let over = check_renewal(400, true)
+            .err()
+            .context("400 is the end of a kept one")?;
+        assert!(matches!(
+            over.downcast_ref::<AccountFailure>(),
+            Some(AccountFailure::Expired)
+        ));
+        assert!(check_renewal(200, true).is_ok());
+        let bad = check_renewal(400, false)
+            .err()
+            .context("400 fixture should fail")?;
         assert!(format!("{bad:#}").contains("HTTP 400"));
         assert!(matches!(
             bad.downcast_ref::<AccountFailure>(),

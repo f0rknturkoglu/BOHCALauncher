@@ -131,7 +131,7 @@ fn achievements(answer: &Value) -> Vec<Achievement> {
 }
 
 /// The pictures are as large as a screen unless a size is asked for.
-fn small(url: &str) -> String {
+pub(in crate::native_accounts) fn small(url: &str) -> String {
     let url = url.replacen("http://", "https://", 1);
     // The other name of the server has no certificate of its own.
     let url = url.replacen("//images-eds.", "//images-eds-ssl.", 1);

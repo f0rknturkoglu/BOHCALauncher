@@ -135,7 +135,9 @@ pub(super) fn queue(
         .collect();
     let mut requests = Vec::new();
     for g in library.iter().filter(|g| selected.contains(&g.id)) {
-        for stage in 0..6 {
+        // Asked for by itself, a soundtrack is looked up like a game.
+        let only_basics = games.len() > 1 && g.is_extra();
+        for stage in if only_basics { 0..2 } else { 0..6 } {
             let (provider, kind, needed) = match stage {
                 0 => (
                     "artwork",

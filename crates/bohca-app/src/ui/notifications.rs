@@ -8,7 +8,7 @@ use crate::{
         },
         state::Surface,
         theme::{
-            RADIUS_MD, SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_5, TEXT_BASE, TEXT_LG, TEXT_SM,
+            RADIUS_MD, SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_5, TEXT_BASE, TEXT_SM,
             TITLEBAR_HEIGHT, ThemeTokens,
         },
     },
@@ -19,7 +19,7 @@ use gpui::{Context, FontWeight, MouseButton, div, prelude::*, px};
 
 impl BohcaApp {
     pub(super) fn render_notifications_popover(
-        &self,
+        &mut self,
         theme: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> Option<gpui::Stateful<gpui::Div>> {
@@ -27,21 +27,85 @@ impl BohcaApp {
             return None;
         }
 
-        let filtered_ids: Vec<String> = self
-            .filtered
-            .iter()
-            .filter_map(|&i| self.data.games.get(i).map(|g| g.id.clone()))
-            .collect();
-        let can_fill = self.loaded && !self.settings.offline && !filtered_ids.is_empty();
-
-        let mut inner = div()
+        let inner = div()
             .flex()
             .flex_col()
             .flex_shrink_0()
             .w_full()
-            .gap(SPACE_3);
+            .gap(SPACE_3)
+            .children(self.render_update_card(theme, cx));
+        let inner = if self.bell.shows_work {
+            self.render_work(inner, theme, cx)
+        } else {
+            inner.child(self.render_notices(theme, cx))
+        };
+        let body = div()
+            .id("notifications-scroll")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .p(SPACE_3)
+            .child(inner);
 
-        inner = inner.children(self.render_update_card(theme, cx));
+        let popover = surface_elevated(theme)
+            .id("notif-popover")
+            .absolute()
+            .occlude()
+            .right(SPACE_4)
+            .top(px(TITLEBAR_HEIGHT + 2.0))
+            .bottom(px(16.0))
+            .w(px(430.0))
+            .p(px(0.0))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .flex_shrink_0()
+                    .pl(SPACE_5)
+                    .pr(SPACE_3)
+                    .pt(SPACE_4)
+                    .pb(SPACE_2)
+                    .child(self.render_bell_tabs(theme, cx))
+                    .child(
+                        btn_icon("notif-close", theme, Icon::Close, 32.0, false)
+                            .named(t!("common.close"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.notifications_open = false;
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .child(body);
+
+        Some(
+            div()
+                .id("notif-backdrop")
+                .absolute()
+                .inset_0()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.notifications_open = false;
+                        cx.notify();
+                    }),
+                )
+                .child(popover),
+        )
+    }
+
+    /// What BOHCA is doing, and what can be done about gaps in the library.
+    fn render_work(
+        &self,
+        mut inner: gpui::Div,
+        theme: &ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let can_fill = self.loaded && !self.settings.offline && self.gaps.games > 0;
 
         // 1. Live activity summary
         let mut activity = div()
@@ -98,7 +162,19 @@ impl BohcaApp {
         inner = inner.child(activity);
 
         // 2. Quick metadata & management actions
-        let fill_ids = filtered_ids.clone();
+        let gaps = [
+            (t!("modals.cover"), self.gaps.covers),
+            (t!("notifications.information"), self.gaps.information),
+            (t!("smart.time_to_beat"), self.gaps.times),
+            (t!("modals.icon"), self.gaps.icons),
+            (t!("modals.background"), self.gaps.backgrounds),
+            (t!("modals.logo"), self.gaps.logos),
+        ]
+        .into_iter()
+        .filter(|(_, count)| *count > 0)
+        .map(|(label, count)| format!("{label} {count}"))
+        .collect::<Vec<_>>()
+        .join(" · ");
         inner = inner.child(
             div()
                 .flex()
@@ -109,29 +185,19 @@ impl BohcaApp {
                 .bg(theme.glass)
                 .child(
                     div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .gap(SPACE_2)
-                        .child(
-                            div()
-                                .text_size(TEXT_BASE)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.text)
-                                .child(t!("notifications.library_care")),
-                        )
-                        .child(
-                            div()
-                                .text_size(TEXT_SM)
-                                .text_color(theme.text_muted)
-                                .child(t!(
-                                    "notifications.missing_art_missing_info",
-                                    artwork = self.missing_artwork_count,
-                                    information = self.need_information_count
-                                )),
-                        ),
+                        .text_size(TEXT_BASE)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.text)
+                        .child(t!("notifications.library_care")),
                 )
+                .when(!gaps.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .text_size(TEXT_SM)
+                            .text_color(theme.text_muted)
+                            .child(gaps),
+                    )
+                })
                 .child(
                     div()
                         .flex()
@@ -142,19 +208,16 @@ impl BohcaApp {
                             btn_primary_md(
                                 "notif-fill-missing",
                                 theme,
-                                t!("notifications.fill_missing", count = filtered_ids.len()),
+                                t!("notifications.fill_missing", count = self.gaps.games),
                                 Some(Icon::Download),
                             )
                             .when(!can_fill, |b| b.opacity(0.45))
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    if this.loaded && !this.settings.offline && !fill_ids.is_empty()
-                                    {
-                                        this.fill_missing(fill_ids.clone(), true);
-                                        cx.notify();
-                                    }
-                                },
-                            )),
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if this.loaded && !this.settings.offline {
+                                    this.fill_library();
+                                    cx.notify();
+                                }
+                            })),
                         )
                         .child(
                             btn_standard(
@@ -241,69 +304,6 @@ impl BohcaApp {
         inner = inner
             .child(div().h(px(1.0)).w_full().bg(theme.border_subtle))
             .child(self.render_jobs_browser(theme, true, cx));
-
-        let body = div()
-            .id("notifications-scroll")
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .p(SPACE_3)
-            .child(inner);
-
-        let popover = surface_elevated(theme)
-            .id("notif-popover")
-            .absolute()
-            .occlude()
-            .right(SPACE_4)
-            .top(px(TITLEBAR_HEIGHT + 2.0))
-            .bottom(px(16.0))
-            .w(px(430.0))
-            .p(px(0.0))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .flex_shrink_0()
-                    .pl(SPACE_5)
-                    .pr(SPACE_3)
-                    .pt(SPACE_4)
-                    .pb(SPACE_2)
-                    .child(
-                        div()
-                            .text_size(TEXT_LG)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme.text)
-                            .child(t!("common.activity")),
-                    )
-                    .child(
-                        btn_icon("notif-close", theme, Icon::Close, 32.0, false)
-                            .named(t!("common.close"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.notifications_open = false;
-                                cx.notify();
-                            })),
-                    ),
-            )
-            .child(body);
-
-        Some(
-            div()
-                .id("notif-backdrop")
-                .absolute()
-                .inset_0()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        this.notifications_open = false;
-                        cx.notify();
-                    }),
-                )
-                .child(popover),
-        )
+        inner
     }
 }

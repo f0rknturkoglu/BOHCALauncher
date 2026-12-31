@@ -1066,23 +1066,23 @@ impl BohcaApp {
             })),
         )
         .when(self.settings.friends, |d| {
-            let state = &self.friends.state;
-            let (told, colour) = match &state.trouble {
-                Some(trouble) => (trouble.clone(), theme.warning_text),
-                None if self.settings.offline => (t!("wishes.offline").into(), theme.text_muted),
-                None if !state.known => (t!("friends.asking").into(), theme.text_muted),
-                None => {
-                    let count = state.friends.len();
-                    (t!("friends.know_so_many", count = count), theme.text_muted)
-                }
-            };
-            d.child(
-                div()
-                    .px(SPACE_2)
-                    .text_size(px(13.0))
-                    .text_color(colour)
-                    .child(told),
+            d.child(self.friends_note(&self.friends.state.steam, t!("friends.asking"), theme))
+        })
+        .child(
+            checkbox(
+                "set-xbox-friends",
+                theme,
+                t!("friends.show_xbox"),
+                self.settings.xbox_friends,
             )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.settings.xbox_friends = !this.settings.xbox_friends;
+                this.send(Command::Settings(this.settings.clone()));
+                cx.notify();
+            })),
+        )
+        .when(self.settings.xbox_friends, |d| {
+            d.child(self.friends_note(&self.friends.state.xbox, t!("friends.asking_xbox"), theme))
         })
         .when(is_possible(), |d| {
             d.child(

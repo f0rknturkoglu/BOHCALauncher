@@ -21,6 +21,7 @@ pub mod i18n;
 pub mod identity;
 pub mod listing;
 pub mod mods;
+pub mod notices;
 pub mod pc_sync;
 pub mod playnite;
 pub mod saves;
@@ -1341,6 +1342,8 @@ pub struct Settings {
     pub news: bool,
     /// Ask Steam who of the friends is there, and show it on the home page.
     pub friends: bool,
+    /// The same at Xbox, through the sign-in of the library.
+    pub xbox_friends: bool,
     /// Tell the Discord program on this PC which game runs.
     pub discord: bool,
     /// Bring the wish list at Steam into the one here.
@@ -1406,6 +1409,7 @@ impl Default for Settings {
             automatic_hltb: true,
             news: true,
             friends: false,
+            xbox_friends: false,
             discord: false,
             hide_lower_priority_duplicates: true,
             steam_wishes: false,

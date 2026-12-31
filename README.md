@@ -185,7 +185,7 @@ browser or launcher is read or signed out.
 
 Saved connections are checked at the start and every 15 minutes; after trouble BOHCA waits longer
 each time. Green **Active** means that the service really answered. A saved key alone is not green.
-The bell tells when you have to sign in again.
+The [bell](#notifications) tells when you have to sign in again.
 
 If signing in to Epic or GOG does not work, open **Advanced** there and import a list as JSON, from
 `legendary list --json` or `lgogdownloader --list=json`, in UTF-8. It belongs to a name you choose
@@ -319,7 +319,9 @@ does not tell which one runs.
 Missing covers, descriptions, icons, backgrounds, logos and completion times are filled in small
 batches. Two switches for this are under **Settings → General → Automatic library care**. The bell
 shows progress and lets you pause, resume, retry or cancel; **Cancel all** also pauses what would
-come next. Offline mode stops all of it.
+come next. Offline mode stops all of it. The number on its **Fill missing** button is how many games
+still lack something, and the line above says what. What was found nowhere is asked for again after a
+week; the button asks at once.
 
 - **SteamGridDB** (your key): covers, backgrounds, logos and icons.
 - **IGDB** (client ID and client secret of an application you make at Twitch): descriptions, genres,
@@ -699,13 +701,33 @@ switch that on at each PC.
 
 ### Friends
 
-Switch on **Show my Steam friends on the home page** under **Settings**, beside the switch for
-news. The home page then shows who is online and what they play, and the page of a game says who
-plays it now. A click on a friend opens the game if you have it, otherwise their Steam profile.
+Switch on **Show my Steam friends on the home page** or **Show my Xbox friends on the home page**
+under **Settings**, beside the switch for news. The home page then shows who is online and what
+they play, and the page of a game says who plays it now. A click on a friend opens the game if you
+have it, otherwise their profile at Steam or Xbox.
 
-It needs your own Steam Web API key (**Settings → Metadata & keys**) and your friends list set to
-public in the privacy settings of your Steam profile. BOHCA asks every two minutes and saves
-nothing about your friends. Friends with a private profile look offline.
+- **Steam** needs your own Steam Web API key (**Settings → Metadata & keys**) and your friends list
+  set to public in the privacy settings of your Steam profile. Friends with a private profile look
+  offline.
+- **Xbox** uses the sign-in that you made for your Xbox library under **Connections**. There is
+  nothing else to set up.
+
+BOHCA asks every two minutes and saves nothing about your friends.
+
+### Notifications
+
+The bell at the top right keeps what happened while you were not looking: new achievements, price
+drops on your wish list, finished installs and newer versions, new games in a store's library,
+sign-ins that ran out, and problems. The number on it is how many you have not read, red if one of
+them needs you.
+
+- A click opens what it is about and marks it as read. The small tick marks it without opening.
+- **Mark all as read** and then **Remove read ones** clear the list; **Unread** shows only what is new.
+- The newest 100 are kept in the library file, on this PC only. The same problem twice is one entry,
+  and a sign-in that works again takes its entry away.
+
+**Activity**, the other side of the same window, shows what BOHCA is doing, connections that fail and
+what the library lacks.
 
 ### Couch mode
 
