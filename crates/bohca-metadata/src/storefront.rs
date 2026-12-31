@@ -58,7 +58,7 @@ impl Providers {
         let value = self.gog_product(id).await?;
         let raw = value["images"][field]
             .as_str()
-            .context(t!("metadata.gog_artwork_unavailable"))?;
+            .ok_or_else(|| not_found(t!("metadata.gog_artwork_unavailable")))?;
         let url = if raw.starts_with("//") {
             format!("https:{raw}")
         } else {
@@ -82,11 +82,13 @@ impl Providers {
             .map_err(safe_http)?;
         let value: Value = self.receive_json(response).await?;
         let item = &value[app];
-        ensure!(
-            item["success"].as_bool() == Some(true)
-                && item["data"]["steam_appid"].as_u64() == Some(u64::from(id)),
-            t!("metadata.steam_store_metadata_unavailable_for")
-        );
+        if item["success"].as_bool() != Some(true)
+            || item["data"]["steam_appid"].as_u64() != Some(u64::from(id))
+        {
+            return Err(not_found(t!(
+                "metadata.steam_store_metadata_unavailable_for"
+            )));
+        }
         let data = &item["data"];
         let description = data["detailed_description"]
             .as_str()
@@ -152,9 +154,10 @@ impl Providers {
             ArtworkKind::Grid => &["library_600x900_2x.jpg", "library_600x900.jpg"],
             ArtworkKind::Hero => &["library_hero_2x.jpg", "library_hero.jpg"],
             ArtworkKind::Logo => &["logo.png"],
-            ArtworkKind::Icon => bail!(t!("metadata.steam_does_not_expose_a_verified")),
+            // Only Steam itself can tell where that is.
+            ArtworkKind::Icon => &[],
         };
-        let mut error = anyhow::anyhow!(t!("metadata.steam_artwork_unavailable"));
+        let mut error = not_found(t!("metadata.steam_artwork_unavailable"));
         for file in files {
             match self.download_asset(&format!("https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{app}/{file}"),root,game,kind).await {
                 Ok(mut result)=>{result.provider="steam".into();return Ok(result);},
@@ -162,7 +165,7 @@ impl Providers {
             }
         }
         // Pictures of newer games are only at addresses that Steam has to tell.
-        let Ok(Some(url)) = self.steam_picture(number, kind).await else {
+        let Some(url) = self.steam_picture(number, kind).await? else {
             return Err(error);
         };
         let mut result = self.download_asset(&url, root, game, kind).await?;
@@ -215,7 +218,7 @@ impl Providers {
                     && s.len() <= 128
                     && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
             })
-            .context(t!("metadata.igdb_has_no_cover_for_this"))?;
+            .ok_or_else(|| not_found(t!("metadata.igdb_has_no_cover_for_this")))?;
         let mut result = self
             .download_asset(
                 &format!("https://images.igdb.com/igdb/image/upload/t_cover_big_2x/{image}.jpg"),
@@ -290,6 +293,7 @@ impl Providers {
                 matches.push(ProviderMatch {
                     id,
                     title: name.to_string(),
+                    year: None,
                 });
             }
         }
@@ -368,12 +372,19 @@ fn picture_address(answer: &Value, app: u32, kind: ArtworkKind) -> Option<String
     let game = items
         .iter()
         .find(|item| item["appid"].as_u64() == Some(app.into()))?;
+    let assets = &game["assets"];
     let names = match kind {
         ArtworkKind::Grid => ["library_capsule_2x", "library_capsule"],
         ArtworkKind::Hero => ["library_hero_2x", "library_hero"],
-        _ => return None,
+        ArtworkKind::Icon => {
+            let name = assets["community_icon"].as_str()?;
+            let plain = !name.is_empty() && name.bytes().all(|b| b.is_ascii_hexdigit());
+            return plain.then(|| {
+                format!("https://shared.fastly.steamstatic.com/community_assets/images/apps/{app}/{name}.jpg")
+            });
+        }
+        ArtworkKind::Logo => return None,
     };
-    let assets = &game["assets"];
     let file = names.iter().find_map(|name| assets[name].as_str())?;
     let place = assets["asset_url_format"].as_str()?.split('?').next()?;
     let whole = place.replace("${FILENAME}", file);

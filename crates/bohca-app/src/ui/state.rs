@@ -349,6 +349,8 @@ pub struct StatsSnapshot {
     pub store_counts: Vec<(Source, usize, usize)>,
 }
 
+const PRESETS: usize = Preset::ALL.len();
+
 const fn preset_slot(p: Preset) -> usize {
     match p {
         Preset::All => 0,
@@ -380,6 +382,7 @@ const fn preset_slot(p: Preset) -> usize {
         Preset::Backlog => 26,
         Preset::Completed => 27,
         Preset::Dropped => 28,
+        Preset::Extras => 29,
     }
 }
 
@@ -389,7 +392,7 @@ pub struct LibrarySummary {
     pub failed_jobs: usize,
     pub source_busy: bool,
     pub connection_alerts: usize,
-    pub preset_counts: [usize; 29],
+    pub preset_counts: [usize; PRESETS],
     pub tag_counts: HashMap<String, usize>,
     pub stats: StatsSnapshot,
 }
@@ -400,16 +403,18 @@ impl LibrarySummary {
         candidate_games: &HashSet<String>,
         connection_health: &HashMap<String, ConnectionHealth>,
     ) -> Self {
-        let mut preset_counts = [0usize; 29];
+        let mut preset_counts = [0usize; PRESETS];
         let mut tag_counts: HashMap<String, usize> = HashMap::new();
         let mut store_map: BTreeMap<Source, (usize, usize)> = BTreeMap::new();
 
-        let mut stats = StatsSnapshot {
-            total_games: data.games.len(),
-            ..Default::default()
-        };
+        let mut stats = StatsSnapshot::default();
 
         for g in &data.games {
+            if g.is_extra() {
+                preset_counts[preset_slot(Preset::Extras)] += 1;
+                continue;
+            }
+            stats.total_games += 1;
             let installed = g.installed();
             if installed {
                 stats.installed_games += 1;
@@ -526,7 +531,7 @@ impl LibrarySummary {
                 stats.descriptions += 1;
             }
         }
-        preset_counts[preset_slot(Preset::All)] = data.games.len();
+        preset_counts[preset_slot(Preset::All)] = stats.total_games;
 
         stats.store_counts = store_map
             .into_iter()
@@ -773,6 +778,7 @@ pub fn compute_filtered_indices(data: &LibraryData, criteria: &FilterCriteria<'_
         .enumerate()
         .filter(|(i, g)| {
             criteria.preset.accepts(g)
+                && g.is_extra() == (criteria.preset == Preset::Extras)
                 && criteria.filters.accepts(g, now)
                 && (criteria.preset != Preset::DuplicateCandidates
                     || criteria.candidate_games.contains(&g.id))
@@ -1159,6 +1165,40 @@ mod tests {
 
         let empty = HomeFeed::compute(&sample_library(vec![]), vec![]);
         assert!(empty.shelves.is_empty() && empty.spotlight.is_none());
+    }
+
+    #[test]
+    fn a_soundtrack_is_shown_only_among_what_is_no_game() {
+        let game = sample_game("1", "Blasphemous", Source::Epic, false, false, None);
+        let mut music = sample_game("2", "Blasphemous - OST", Source::Epic, false, false, None);
+        let mut addition = sample_game("3", "The Bozak", Source::Epic, false, false, None);
+        let kind = |kind: &str| BTreeMap::from([("content_type".to_owned(), kind.to_owned())]);
+        music.records[0].identities = kind("game");
+        addition.records[0].identities = kind("dlc");
+        let shown = |data: &LibraryData, preset| {
+            let keys: Vec<SearchKey> = data.games.iter().map(Game::search_key).collect();
+            let criteria = FilterCriteria {
+                search_keys: &keys,
+                candidate_games: &HashSet::new(),
+                query: "",
+                preset,
+                filters: &LibraryFilters::default(),
+                sort_by: SortBy::Title,
+                sort_ascending: true,
+                hide_lower_priority_duplicates: true,
+            };
+            compute_filtered_indices(data, &criteria).indices
+        };
+        let mut data = sample_library(vec![game, music, addition]);
+        assert_eq!(shown(&data, Preset::All), [0]);
+        assert_eq!(shown(&data, Preset::Extras), [1, 2]);
+        let summary = LibrarySummary::compute(&data, &HashSet::new(), &HashMap::new());
+        assert_eq!(summary.stats.total_games, 1);
+        assert_eq!(summary.preset_count(Preset::All), 1);
+        assert_eq!(summary.preset_count(Preset::Extras), 2);
+        // Whoever plays it says that it is a game.
+        data.games[2].last_played = Some(1);
+        assert_eq!(shown(&data, Preset::All), [0, 2]);
     }
 
     #[test]

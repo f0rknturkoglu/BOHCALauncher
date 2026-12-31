@@ -172,8 +172,8 @@ browser or launcher is read or signed out.
   key too, and game details that are visible in your Steam privacy settings.
 - **Epic Games:** your whole library. BOHCA signs in the way Epic's own launcher does, which Epic
   does not officially offer to others, so a change there can break it.
-- **GOG:** all visible and hidden products of your account. Sign-in through Google is untested,
-  through Apple it does not work.
+- **GOG:** all visible and hidden products of your account. Sign-in through Google opens
+  in a second window and is little tested; through Apple it does not work.
 - **Xbox / Microsoft Store:** set the two-letter region of your account in Setup or
   **Settings → General**. Games you bought stand under **Xbox owned games**; those of PC Game Pass
   and Ultimate stand apart and expire after 24 hours without a new sync. If Microsoft does not name
@@ -218,7 +218,9 @@ favorites, and save current queries/presets as named views in Settings. Click a
 game to show it in a side panel, and choose **Open game page** there for the rest.
 When the window is too narrow for the panel, a click opens the game page. Clicking
 the shown game twice launches its preferred profile. The stack icon beside the tabs
-opens the collections panel.
+opens the collections panel. Soundtracks, art books, add-ons, editors and test versions that a store
+lists among your games stand there under **More → Not games**. Give one a status or make it a
+favorite if it is a game after all.
 
 **Smart collections** in that panel fill themselves. Press **+**, give a name and add
 rules, such as "Time to beat: at most 10 hours" and "Played: Never played". Choose whether a game has

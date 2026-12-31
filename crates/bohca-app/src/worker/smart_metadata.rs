@@ -1,5 +1,7 @@
+use super::matching::{Found, Wanted};
 use super::*;
 use bohca_core::{emulation::Platform, t};
+use bohca_metadata::NotFound;
 
 pub(super) enum Output {
     Metadata(MetadataResult),
@@ -15,6 +17,31 @@ impl std::fmt::Display for MissingMetadata {
     }
 }
 impl std::error::Error for MissingMetadata {}
+/// What the providers of one lookup answered.
+#[derive(Default)]
+struct Errors {
+    messages: Vec<String>,
+    /// One of them may answer differently in a while.
+    may_pass: bool,
+}
+impl Errors {
+    fn push(&mut self, message: String, error: &anyhow::Error) {
+        self.messages.push(message);
+        self.may_pass |= !error.is::<NotFound>();
+    }
+    fn ending(self, nothing: String, failed: impl Fn(&str) -> String) -> anyhow::Error {
+        let message = if self.messages.is_empty() {
+            nothing
+        } else {
+            failed(&self.messages.join(" · "))
+        };
+        if self.may_pass {
+            anyhow::anyhow!(message)
+        } else {
+            MissingMetadata(message).into()
+        }
+    }
+}
 pub(super) struct Inputs {
     sgdb_id: Option<String>,
     igdb_id: Option<String>,
@@ -51,166 +78,6 @@ impl Inputs {
         self
     }
 }
-pub(super) fn clean_search_title(title: &str) -> String {
-    let mut cleaned = String::new();
-    let mut depth: usize = 0;
-    for c in title.chars() {
-        match c {
-            '(' | '[' | '{' => depth += 1,
-            ')' | ']' | '}' => depth = depth.saturating_sub(1),
-            _ if depth == 0 => cleaned.push(c),
-            _ => {}
-        }
-    }
-    let cleaned = cleaned.replace(['™', '®', '©'], " ");
-    cleaned.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-pub(super) fn strip_edition(title: &str) -> String {
-    let cleaned = clean_search_title(title);
-    let mut short = cleaned.clone();
-    let suffixes = [
-        "game of the year edition",
-        "game of the year",
-        "definitive edition",
-        "deluxe edition",
-        "ultimate edition",
-        "enhanced edition",
-        "special edition",
-        "anniversary edition",
-        "director's cut",
-        "directors cut",
-        "gold edition",
-        "standard edition",
-        "complete edition",
-        "digital deluxe",
-        "goty edition",
-        "deluxe",
-        "goty",
-    ];
-    // There may be more than one: "GOTY Deluxe".
-    while let Some(end) = suffixes.iter().find_map(|suffix| {
-        let lower = short.to_ascii_lowercase();
-        let rest = lower.strip_suffix(suffix)?;
-        rest.is_empty().then_some(0).or_else(|| {
-            let whole_word = rest.ends_with(|c: char| !c.is_alphanumeric());
-            whole_word.then_some(rest.len())
-        })
-    }) {
-        short.truncate(end);
-        let kept = short.trim_end().trim_end_matches(['-', ':', '–', '—']);
-        short.truncate(kept.trim_end().len());
-    }
-    let result = short.trim();
-    if result.is_empty() {
-        cleaned
-    } else {
-        result.to_string()
-    }
-}
-
-/// What to ask a provider for: the name, and the name without its edition, which many leave out.
-fn search_titles(title: &str) -> Vec<String> {
-    let mut titles = vec![clean_search_title(title)];
-    let short = strip_edition(title);
-    if short != titles[0] {
-        titles.push(short);
-    }
-    titles
-}
-
-pub(super) fn best_match(title: &str, rows: &[ProviderMatch]) -> Option<u64> {
-    fn normalize_word(w: &str) -> String {
-        match w {
-            "i" => "1".into(),
-            "ii" => "2".into(),
-            "iii" => "3".into(),
-            "iv" => "4".into(),
-            "v" => "5".into(),
-            "vi" => "6".into(),
-            "vii" => "7".into(),
-            "viii" => "8".into(),
-            "ix" => "9".into(),
-            "x" => "10".into(),
-            other => other.to_string(),
-        }
-    }
-    fn words(s: &str) -> Vec<String> {
-        clean_search_title(s)
-            .to_lowercase()
-            .chars()
-            .map(|c| if c.is_alphanumeric() { c } else { ' ' })
-            .collect::<String>()
-            .split_whitespace()
-            .map(normalize_word)
-            .collect()
-    }
-    let title_words = words(title);
-    if title_words.is_empty() {
-        return None;
-    }
-    let stripped_words = words(&strip_edition(title));
-    let a: HashSet<_> = title_words.iter().cloned().collect();
-    let a_stripped: HashSet<_> = stripped_words.iter().cloned().collect();
-    let identity_words = |list: &[String]| -> HashSet<String> {
-        list.iter()
-            .filter(|word| {
-                word.chars().any(|c| c.is_ascii_digit())
-                    || matches!(word.as_str(), "remastered" | "remake" | "collection" | "vr")
-            })
-            .cloned()
-            .collect()
-    };
-    let identity = identity_words(&words(&title.replace(['(', ')', '[', ']', '{', '}'], " ")));
-    let mut scored: Vec<_> = rows
-        .iter()
-        .filter_map(|r| {
-            let r_words = words(&r.title);
-            if identity_words(&words(
-                &r.title.replace(['(', ')', '[', ']', '{', '}'], " "),
-            )) != identity
-            {
-                return None;
-            }
-            let b: HashSet<_> = r_words.iter().cloned().collect();
-            // The same name comes before the game without its edition, that before another edition
-            // of it, and all of them before a name that is only similar.
-            let (rank, score) = if r_words == title_words {
-                (3, 1.0)
-            } else if r_words == stripped_words {
-                (2, 1.0)
-            } else if words(&strip_edition(&r.title)) == stripped_words {
-                (1, 1.0)
-            } else {
-                let common = a.intersection(&b).count() as f32;
-                let dice = (2.0 * common) / (a.len() + b.len()).max(1) as f32;
-
-                let common_strip = a_stripped.intersection(&b).count() as f32;
-                let dice_strip = (2.0 * common_strip) / (a_stripped.len() + b.len()).max(1) as f32;
-
-                (0, dice.max(dice_strip))
-            };
-            (score >= 0.85).then_some((r.id, rank, score))
-        })
-        .collect();
-    scored.sort_by(|a, b| {
-        (b.1.cmp(&a.1))
-            .then_with(|| b.2.total_cmp(&a.2))
-            .then_with(|| a.0.cmp(&b.0))
-    });
-    let &(id, rank, score) = scored.first()?;
-    if scored
-        .iter()
-        .skip(1)
-        .any(|&(other, other_rank, other_score)| {
-            other != id && other_rank == rank && score - other_score < 0.035
-        })
-    {
-        return None;
-    }
-    Some(id)
-}
-
 fn empty(provider: &str) -> MetadataResult {
     MetadataResult {
         provider: provider.into(),
@@ -355,6 +222,57 @@ pub(super) async fn search_sgdb(
     }
 }
 
+fn pick(wanted: &Wanted, rows: Vec<ProviderMatch>) -> Option<u64> {
+    let rows: Vec<Found> = rows.into_iter().map(Found::from).collect();
+    wanted.pick(&rows)
+}
+
+/// The number at Steam of a game from another store.
+async fn by_name_at_steam(client: &Providers, wanted: &Wanted) -> Result<Option<String>> {
+    for title in wanted.searches() {
+        let rows = client.search_steam_store(&title).await?;
+        if let Some(id) = pick(wanted, rows) {
+            return Ok(Some(id.to_string()));
+        }
+    }
+    Ok(None)
+}
+
+/// The icon of the program that starts the game, if BOHCA knows it.
+async fn icon_of_program(game: &Game, root: &Path) -> Option<MetadataResult> {
+    let mut profiles: Vec<_> = game.profiles.iter().collect();
+    profiles.sort_by_key(|profile| !profile.preferred);
+    let program = profiles.iter().find_map(|profile| match &profile.target {
+        LaunchTarget::Executable { path, .. } => Some(path.clone()),
+        _ => None,
+    })?;
+    let (root, id) = (root.to_owned(), game.id.clone());
+    let stored = tokio::task::spawn_blocking(move || {
+        let icon = platform::captures::program_icon(&program)?;
+        let (path, thumbnail) = bohca_metadata::store_pixels(
+            icon.width,
+            icon.height,
+            icon.bgra,
+            &root,
+            &id,
+            ArtworkKind::Icon,
+        )?;
+        anyhow::Ok((path, thumbnail, String::new()))
+    })
+    .await;
+    match stored {
+        Ok(Ok(artwork)) => Some(MetadataResult {
+            artwork: Some(artwork),
+            ..empty("program")
+        }),
+        Ok(Err(error)) => {
+            tracing::debug!("No icon in the program of a game: {error:#}");
+            None
+        }
+        Err(_) => None,
+    }
+}
+
 pub(super) async fn process(
     client: &Providers,
     job: &Job,
@@ -362,19 +280,14 @@ pub(super) async fn process(
     inputs: Inputs,
     root: &Path,
 ) -> Result<Output> {
+    let wanted = Wanted::new(game);
     if job.provider == "hltb" {
         let mut found = None;
-        for title in search_titles(&game.title) {
-            let rows = client.search_hltb(&title).await?;
-            let ids: Vec<_> = rows
-                .iter()
-                .filter(|r| !r.times.is_empty())
-                .map(|r| ProviderMatch {
-                    id: r.id,
-                    title: r.title.clone(),
-                })
-                .collect();
-            if let Some(id) = best_match(&game.title, &ids) {
+        for title in wanted.searches() {
+            let mut rows = client.search_hltb(&title).await?;
+            rows.retain(|row| !row.times.is_empty());
+            let games: Vec<Found> = rows.iter().map(Found::from).collect();
+            if let Some(id) = wanted.pick(&games) {
                 found = Some((id, rows));
                 break;
             }
@@ -401,7 +314,7 @@ pub(super) async fn process(
         .map(|r| r.source_id.as_str());
     // A store only knows the game of this name for the computer.
     let console = game.only_console();
-    let mut errors = Vec::new();
+    let mut errors = Errors::default();
     let mut igdb_id = inputs.igdb_id;
     let mut sgdb_id = inputs.sgdb_id;
     if job.provider == "information" {
@@ -417,13 +330,11 @@ pub(super) async fn process(
             || game.metadata_locked.iter().any(|key| key == "description");
         if let (Some(id), Some(token)) = (&inputs.igdb_client, &inputs.igdb_token) {
             if igdb_id.is_none() {
-                for title in search_titles(&game.title) {
+                for title in wanted.searches() {
                     match search_igdb(client, id, token, &title, console).await {
-                        Ok(rows) => {
-                            igdb_id = best_match(&game.title, &rows).map(|id| id.to_string())
-                        }
+                        Ok(rows) => igdb_id = pick(&wanted, rows).map(|id| id.to_string()),
                         Err(error) => {
-                            errors.push(format!("IGDB: {error:#}"));
+                            errors.push(format!("IGDB: {error:#}"), &error);
                             break;
                         }
                     }
@@ -437,7 +348,7 @@ pub(super) async fn process(
                     Ok(data) => {
                         collect_information(data, &mut description, &mut fields, &mut results)
                     }
-                    Err(error) => errors.push(format!("IGDB: {error:#}")),
+                    Err(error) => errors.push(format!("IGDB: {error:#}"), &error),
                 }
             }
         }
@@ -446,7 +357,7 @@ pub(super) async fn process(
         {
             match client.steam_information(app).await {
                 Ok(data) => collect_information(data, &mut description, &mut fields, &mut results),
-                Err(error) => errors.push(format!("Steam: {error:#}")),
+                Err(error) => errors.push(format!("Steam: {error:#}"), &error),
             }
         }
         if !information_complete(description, &fields)
@@ -454,43 +365,28 @@ pub(super) async fn process(
         {
             match client.gog_information(product).await {
                 Ok(data) => collect_information(data, &mut description, &mut fields, &mut results),
-                Err(error) => errors.push(format!("GOG: {error:#}")),
+                Err(error) => errors.push(format!("GOG: {error:#}"), &error),
             }
         }
         if !information_complete(description, &fields) && steam.is_none() && console.is_none() {
-            match client
-                .search_steam_store(&clean_search_title(&game.title))
-                .await
-            {
-                Ok(matches) => {
-                    if let Some(id) = best_match(&game.title, &matches) {
-                        match client.steam_information(&id.to_string()).await {
-                            Ok(data) => collect_information(
-                                data,
-                                &mut description,
-                                &mut fields,
-                                &mut results,
-                            ),
-                            Err(error) => errors.push(format!("Steam: {error:#}")),
-                        }
+            match by_name_at_steam(client, &wanted).await {
+                Ok(Some(id)) => match client.steam_information(&id).await {
+                    Ok(data) => {
+                        collect_information(data, &mut description, &mut fields, &mut results)
                     }
-                }
-                Err(error) => errors.push(t!(
-                    "worker.steam_search",
-                    error = format_args!("{:#}", error)
-                )),
+                    Err(error) => errors.push(format!("Steam: {error:#}"), &error),
+                },
+                Ok(None) => {}
+                Err(error) => errors.push(
+                    t!("worker.steam_search", error = format_args!("{:#}", error)),
+                    &error,
+                ),
             }
         }
         if results.is_empty() {
-            if errors.is_empty() {
-                return Err(MissingMetadata(
-                    t!("worker.no_matching_provider_supplied_new_game").into(),
-                )
-                .into());
-            }
-            anyhow::bail!(t!(
-                "worker.game_information_could_not_be",
-                details = errors.join(" · ")
+            return Err(errors.ending(
+                t!("worker.no_matching_provider_supplied_new_game").into(),
+                |details| t!("worker.game_information_could_not_be", details = details),
             ));
         }
         return Ok(Output::MetadataBatch(results));
@@ -518,16 +414,16 @@ pub(super) async fn process(
         {
             Ok(Some(data)) => return Ok(Output::Metadata(data)),
             Ok(None) => {}
-            Err(error) => errors.push(format!("libretro: {error:#}")),
+            Err(error) => errors.push(format!("libretro: {error:#}"), &error),
         }
     }
     if let Some(key) = &inputs.sgdb_key {
         if sgdb_id.is_none() && steam.is_none() {
-            for title in search_titles(&game.title) {
+            for title in wanted.searches() {
                 match search_sgdb(client, key, &title, console).await {
-                    Ok(rows) => sgdb_id = best_match(&game.title, &rows).map(|id| id.to_string()),
+                    Ok(rows) => sgdb_id = pick(&wanted, rows).map(|id| id.to_string()),
                     Err(error) => {
-                        errors.push(format!("SteamGridDB: {error:#}"));
+                        errors.push(format!("SteamGridDB: {error:#}"), &error);
                         break;
                     }
                 }
@@ -551,24 +447,24 @@ pub(super) async fn process(
                                 data.external_id = sgdb_id.clone();
                                 return Ok(Output::Metadata(data));
                             }
-                            Err(e) => errors
-                                .push(t!("worker.steamgriddb_image", e = format_args!("{:#}", e))),
+                            Err(e) => errors.push(
+                                t!("worker.steamgriddb_image", e = format_args!("{:#}", e)),
+                                &e,
+                            ),
                         }
                     }
                 }
-                Err(e) => errors.push(format!("SteamGridDB: {e:#}")),
+                Err(e) => errors.push(format!("SteamGridDB: {e:#}"), &e),
             }
         }
     }
-    if let Some(app) = steam
-        && job.asset_kind != ArtworkKind::Icon
-    {
+    if let Some(app) = steam {
         match client
             .steam_artwork(app, root, &game.id, job.asset_kind)
             .await
         {
             Ok(data) => return Ok(Output::Metadata(data)),
-            Err(e) => errors.push(format!("Steam: {e:#}")),
+            Err(e) => errors.push(format!("Steam: {e:#}"), &e),
         }
     }
     if matches!(job.asset_kind, ArtworkKind::Hero | ArtworkKind::Icon)
@@ -579,18 +475,18 @@ pub(super) async fn process(
             .await
         {
             Ok(data) => return Ok(Output::Metadata(data)),
-            Err(e) => errors.push(format!("GOG: {e:#}")),
+            Err(e) => errors.push(format!("GOG: {e:#}"), &e),
         }
     }
     if job.asset_kind == ArtworkKind::Grid
         && let (Some(id), Some(token)) = (&inputs.igdb_client, &inputs.igdb_token)
     {
         if igdb_id.is_none() {
-            for title in search_titles(&game.title) {
+            for title in wanted.searches() {
                 match search_igdb(client, id, token, &title, console).await {
-                    Ok(rows) => igdb_id = best_match(&game.title, &rows).map(|id| id.to_string()),
+                    Ok(rows) => igdb_id = pick(&wanted, rows).map(|id| id.to_string()),
                     Err(error) => {
-                        errors.push(format!("IGDB: {error:#}"));
+                        errors.push(format!("IGDB: {error:#}"), &error);
                         break;
                     }
                 }
@@ -605,136 +501,120 @@ pub(super) async fn process(
                     data.external_id = Some(game_id);
                     return Ok(Output::Metadata(data));
                 }
-                Err(e) => errors.push(format!("IGDB: {e:#}")),
+                Err(e) => errors.push(format!("IGDB: {e:#}"), &e),
             }
         }
     }
-    if job.asset_kind == ArtworkKind::Grid && console.is_none() {
-        let search_title = clean_search_title(&game.title);
-        match client.search_steam_store(&search_title).await {
-            Ok(matches) => {
-                if let Some(app_id) = best_match(&game.title, &matches) {
-                    match client
-                        .steam_artwork(&app_id.to_string(), root, &game.id, ArtworkKind::Grid)
-                        .await
-                    {
-                        Ok(data) => return Ok(Output::Metadata(data)),
-                        Err(error) => errors.push(t!(
-                            "worker.steam_image",
-                            error = format_args!("{:#}", error)
-                        )),
-                    }
+    if job.asset_kind == ArtworkKind::Icon
+        && let Some(data) = icon_of_program(game, root).await
+    {
+        return Ok(Output::Metadata(data));
+    }
+    if console.is_none() && (steam.is_none() || job.asset_kind == ArtworkKind::Grid) {
+        match by_name_at_steam(client, &wanted).await {
+            Ok(Some(id)) if steam != Some(id.as_str()) => {
+                match client
+                    .steam_artwork(&id, root, &game.id, job.asset_kind)
+                    .await
+                {
+                    Ok(data) => return Ok(Output::Metadata(data)),
+                    Err(error) => errors.push(
+                        t!("worker.steam_image", error = format_args!("{:#}", error)),
+                        &error,
+                    ),
                 }
             }
-            Err(error) => errors.push(t!(
-                "worker.steam_search",
-                error = format_args!("{:#}", error)
-            )),
+            Ok(_) => {}
+            Err(error) => errors.push(
+                t!("worker.steam_search", error = format_args!("{:#}", error)),
+                &error,
+            ),
         }
     }
-    if errors.is_empty() {
-        return Err(MissingMetadata(t!(
-            "worker.no_found_across_available_sources",
-            key = job.asset_kind.label()
-        ))
-        .into());
+    // Its cover stands in for a missing icon.
+    if job.asset_kind == ArtworkKind::Icon && game.thumbnail.is_some() && !errors.may_pass {
+        return Ok(Output::Metadata(empty("automatic")));
     }
-    anyhow::bail!(t!(
-        "worker.no_found_across_available_sources_2",
-        key = job.asset_kind.label(),
-        details = errors.join(" · ")
+    let key = job.asset_kind.label();
+    Err(errors.ending(
+        t!("worker.no_found_across_available_sources", key = key),
+        |details| {
+            t!(
+                "worker.no_found_across_available_sources_2",
+                key = key,
+                details = details
+            )
+        },
     ))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn best_metadata_match_does_not_accept_unrelated_titles() {
-        let rows = vec![
-            ProviderMatch {
-                id: 1,
-                title: "Portal".into(),
-            },
-            ProviderMatch {
-                id: 2,
-                title: "Portal 2".into(),
-            },
-        ];
-        assert_eq!(best_match("Portal 2", &rows), Some(2));
-        assert_eq!(best_match("An unrelated racing game", &rows), None);
-    }
-    #[test]
-    fn automatic_matches_preserve_sequels_remakes_and_ambiguous_choices() {
-        let only = |name: &str| {
-            vec![ProviderMatch {
-                id: 1,
-                title: name.into(),
-            }]
-        };
-        assert_eq!(best_match("Portal", &only("Portal 2")), None);
-        assert_eq!(best_match("Portal 2", &only("Portal")), None);
-        assert_eq!(
-            best_match("Tomb Raider Remastered", &only("Tomb Raider")),
-            None
-        );
-        assert_eq!(
-            best_match("Tomb Raider (Remastered)", &only("Tomb Raider")),
-            None
-        );
-        assert_eq!(best_match("Halo Collection", &only("Halo")), None);
-        assert_eq!(
-            best_match("DOOM Eternal - Deluxe Edition", &only("DOOM Eternal")),
-            Some(1)
-        );
-        let oblivion = "The Elder Scrolls IV: Oblivion";
-        for edition in ["GOTY Deluxe", "- Game of the Year Edition", "GOTY Edition"] {
-            let title = format!("{oblivion} {edition}");
-            assert_eq!(strip_edition(&title), oblivion);
-            assert_eq!(best_match(&title, &only(oblivion)), Some(1), "{title}");
+
+    /// Looks for pictures of the games in a copy of a library that have none, and saves them
+    /// elsewhere. Nothing is written to the library.
+    #[tokio::test]
+    #[ignore = "asks the picture providers, with the keys saved on this PC"]
+    async fn missing_pictures_are_found_for_a_copy_of_a_library() -> Result<()> {
+        let db = Database::open(Path::new(&std::env::var("BOHCA_LIBRARY")?))?;
+        let folder = tempfile::tempdir()?;
+        let client = Providers::new()?;
+        let library = db.library()?;
+        for kind in [
+            ArtworkKind::Icon,
+            ArtworkKind::Grid,
+            ArtworkKind::Hero,
+            ArtworkKind::Logo,
+        ] {
+            let without: Vec<_> = (library.iter())
+                .filter(|game| !game.is_extra() && !game.assets.iter().any(|a| a.kind == kind))
+                .collect();
+            let (mut found, mut asked) = (BTreeMap::<String, usize>::new(), 0);
+            for game in without.iter().step_by((without.len() / 14).max(1)) {
+                let job = Job {
+                    id: 1,
+                    game_id: game.id.clone(),
+                    provider: "artwork".into(),
+                    state: "running".into(),
+                    attempts: 1,
+                    error: None,
+                    available_at: 0,
+                    asset_kind: kind,
+                    generation: 0,
+                    selected_url: None,
+                };
+                let inputs = Inputs::read(&db, game)?;
+                asked += 1;
+                let from = match process(&client, &job, game, inputs, folder.path()).await {
+                    Ok(Output::Metadata(data)) if data.artwork.is_some() => data.provider,
+                    Ok(_) => "stands in".into(),
+                    Err(error) => {
+                        println!("  {}: {error:#}", game.title);
+                        let lasting = error.is::<MissingMetadata>();
+                        if lasting { "none" } else { "again" }.into()
+                    }
+                };
+                *found.entry(from).or_default() += 1;
+            }
+            println!(
+                "{kind:?}: {} without, {asked} asked: {found:?}",
+                without.len()
+            );
         }
-        let both = [
-            ProviderMatch {
-                id: 1,
-                title: oblivion.into(),
-            },
-            ProviderMatch {
-                id: 2,
-                title: format!("{oblivion} - Game of the Year Edition"),
-            },
-        ];
-        assert_eq!(
-            best_match(&format!("{oblivion} GOTY Deluxe"), &both),
-            Some(1)
-        );
-        assert_eq!(
-            best_match(&format!("{oblivion}: Game of the Year Edition"), &both),
-            Some(2)
-        );
-        assert_eq!(best_match(oblivion, &both), Some(1));
-        assert_eq!(strip_edition("Deluxe"), "Deluxe");
-        assert_eq!(strip_edition("Megagoty"), "Megagoty");
-        assert_eq!(search_titles("Portal 2"), ["Portal 2"]);
-        assert_eq!(
-            best_match("Grand Theft Auto IV", &only("Grand Theft Auto 4")),
-            Some(1)
-        );
-        assert_eq!(
-            best_match(
-                "Portal",
-                &[
-                    ProviderMatch {
-                        id: 1,
-                        title: "Portal".into()
-                    },
-                    ProviderMatch {
-                        id: 2,
-                        title: "Portal".into()
-                    },
-                ]
-            ),
-            None
-        );
+        Ok(())
+    }
+
+    #[test]
+    fn only_what_may_change_soon_is_asked_again() {
+        let ending =
+            |errors: Errors| errors.ending("nothing".into(), |all| format!("tried: {all}"));
+        assert!(ending(Errors::default()).is::<MissingMetadata>());
+        let mut errors = Errors::default();
+        errors.push("Offline".into(), &anyhow::anyhow!("request failed"));
+        let error = ending(errors);
+        assert!(!error.is::<MissingMetadata>());
+        assert_eq!(error.to_string(), "tried: Offline");
     }
     #[test]
     fn fallback_information_fills_only_missing_fields_with_real_source_provenance() {

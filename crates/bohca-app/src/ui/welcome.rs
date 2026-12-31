@@ -1026,7 +1026,7 @@ impl BohcaApp {
     fn welcome_accounts(&self, theme: &ThemeTokens, room: f32, cx: &mut Context<Self>) -> Div {
         let cards = ACCOUNTS.map(|source| {
             let account = self.data.accounts.iter().find(|a| a.source == source);
-            let is_there = account.is_some_and(|a| is_connected(a.state));
+            let is_there = account.is_some_and(|a| is_connected(self.told_account(a)));
             let has_key = source == Source::Itch && self.has_key("itch_key");
             let busy = self.account_busy.contains(&source);
             let brings = match source {
@@ -1044,7 +1044,7 @@ impl BohcaApp {
                     theme.accent_text,
                 )),
                 (Some(account), _) => {
-                    let (told, ink) = account_state(theme, account.state);
+                    let (told, ink) = account_state(theme, self.told_account(account));
                     let told = if is_there && !account.label.is_empty() {
                         format!("{} · {told}", account.label).into()
                     } else {
@@ -1412,7 +1412,7 @@ impl BohcaApp {
 
     fn welcome_ready(&self, theme: &ThemeTokens, room: f32) -> Div {
         let accounts = (self.data.accounts.iter())
-            .filter(|account| is_connected(account.state))
+            .filter(|account| is_connected(self.told_account(account)))
             .count();
         let keys = (CREDENTIAL_SLOTS.iter())
             .filter(|slot| self.has_key(slot.id))

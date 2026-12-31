@@ -1,5 +1,8 @@
 //! BOHCA-owned OAuth surface. Codes never enter a console, URL log or database.
-use crate::gog_webview::{Apartment, Controller, Environment};
+use crate::{
+    auth_popup::{ClosePopups, Popups, site},
+    gog_webview::{Apartment, Controller, Environment},
+};
 use anyhow::{Context, Result, ensure};
 use bohca_core::t;
 use bohca_core::{AccountFailure, AccountProgress, AccountState, Source};
@@ -56,6 +59,18 @@ pub fn allowed_navigation(uri: &str) -> bool {
                 )
             )
     })
+}
+/// The windows Epic opens for signing in through Google.
+pub(crate) fn allowed_in_popup(uri: &str) -> bool {
+    allowed_navigation(uri)
+        || uri.len() <= 16384
+            && url::Url::parse(uri).is_ok_and(|u| {
+                u.scheme() == "https"
+                    && u.username().is_empty()
+                    && u.password().is_none()
+                    && u.port().is_none_or(|p| p == 443)
+                    && crate::gog_navigation::google_page(&u)
+            })
 }
 fn code_page(uri: &str) -> bool {
     allowed_navigation(uri)
@@ -161,7 +176,15 @@ fn surface(
     let complete_result = result.clone();
     let web = browser.clone();
     let popup_result = result.clone();
-    let popup_browser = browser.clone();
+    let popups = Popups::new(allowed_in_popup, move |uri| {
+        *popup_result.borrow_mut() = Some(Err(anyhow::anyhow!(
+            "{} ({})",
+            t!("windows.epic_sign_in_popup_is_unsupported"),
+            site(uri)
+        )));
+    });
+    let _popups = ClosePopups(popups.clone());
+    let asked = popups.clone();
     let registrations = vec![
         browser.on_navigation_starting(move |args| {
             let uri = args.uri();
@@ -186,24 +209,14 @@ fn surface(
                     Some(code.ok_or_else(|| AccountFailure::InvalidData.into()));
             } else if !allowed_navigation(&uri) {
                 let _ = args.set_cancel(true);
-                *nav_result.borrow_mut() = Some(Err(anyhow::anyhow!(t!(
-                    "windows.epic_sign_in_redirect_is_unsupported"
-                ))));
+                *nav_result.borrow_mut() = Some(Err(anyhow::anyhow!(
+                    "{} ({})",
+                    t!("windows.epic_sign_in_redirect_is_unsupported"),
+                    site(&uri)
+                )));
             }
         })?,
-        browser.on_new_window_requested(move |args| {
-            let _ = args.set_handled(true);
-            let uri = args.uri();
-            if allowed_navigation(&uri) {
-                if popup_browser.navigate(&uri).is_err() {
-                    *popup_result.borrow_mut() = Some(Err(AccountFailure::Unavailable.into()));
-                }
-            } else {
-                *popup_result.borrow_mut() = Some(Err(anyhow::anyhow!(t!(
-                    "windows.epic_sign_in_popup_is_unsupported"
-                ))));
-            }
-        })?,
+        browser.on_new_window_requested(move |args| asked.ask(args))?,
         browser.block_downloads()?,
         browser.on_permission_requested(|args| {
             let _ = args.deny();
@@ -260,6 +273,7 @@ fn surface(
             return result;
         }
         ensure!(windows_window::pump(), AccountFailure::Cancelled);
+        popups.turn(&environment, &window, &controller, &cancel)?;
         std::thread::sleep(Duration::from_millis(20));
     }
 }

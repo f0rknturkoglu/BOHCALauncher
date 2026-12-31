@@ -195,10 +195,12 @@ mod tests {
             ProviderMatch {
                 id: 1,
                 title: "Example".into(),
+                ..Default::default()
             },
             ProviderMatch {
                 id: 2,
                 title: "Example Deluxe".into(),
+                ..Default::default()
             },
         ];
         assert_eq!(unique_exact("EXAMPLE", &rows), Some(1));
@@ -207,6 +209,7 @@ mod tests {
         ambiguous.push(ProviderMatch {
             id: 3,
             title: "Example".into(),
+            ..Default::default()
         });
         assert_eq!(unique_exact("Example", &ambiguous), None);
     }

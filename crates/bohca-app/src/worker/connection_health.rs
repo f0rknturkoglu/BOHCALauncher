@@ -229,7 +229,9 @@ pub(super) fn start(
     for account in db.store_accounts()? {
         if matches!(
             account.source,
-            Source::Epic | Source::Gog | Source::Xbox | Source::Amazon
+            // Xbox is left out: Microsoft's store sign-in ends with its window, so there is
+            // nothing kept that could be checked, only the last look at the library.
+            Source::Epic | Source::Gog | Source::Amazon
         ) && account.state != AccountState::NotConnected
         {
             probes.push((

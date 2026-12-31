@@ -25,6 +25,29 @@ fn main() {
     }
 }
 
+/// Keeps what a crash said. The program has no console, and the log is written by a thread
+/// that a crash does not wait for.
+fn keep_crashes(file: PathBuf) {
+    let usual = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |panic| {
+        use std::io::Write;
+        let trace = std::backtrace::Backtrace::force_capture();
+        let seconds = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&file)
+        {
+            let version = env!("CARGO_PKG_VERSION");
+            let _ = writeln!(file, "{seconds} BOHCA {version}: {panic}\n{trace}\n");
+        }
+        usual(panic);
+    }));
+}
+
 /// Logs how far the start has come. Read with `RUST_LOG=bohca=debug`.
 fn startup_step(started: std::time::Instant, step: &str) {
     tracing::debug!(
@@ -127,6 +150,7 @@ fn start() -> Result<()> {
 
     let paths = DataPaths::resolve(data_dir)?;
     paths.create()?;
+    keep_crashes(paths.logs.join("crash.log"));
     let log = tracing_appender::rolling::daily(&paths.logs, "bohca.log");
     let (writer, _guard) = tracing_appender::non_blocking(log);
     tracing_subscriber::fmt()
@@ -266,4 +290,23 @@ fn start() -> Result<()> {
         });
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_crash_leaves_its_reason_in_a_file() -> Result<()> {
+        let folder = tempfile::tempdir()?;
+        let file = folder.path().join("crash.log");
+        keep_crashes(file.clone());
+        let ended = std::thread::spawn(|| std::panic::panic_any("the reason")).join();
+        drop(std::panic::take_hook());
+        assert!(ended.is_err());
+        let kept = std::fs::read_to_string(&file)?;
+        assert!(kept.contains("the reason"), "{kept}");
+        assert!(kept.contains("main.rs"), "{kept}");
+        Ok(())
+    }
 }

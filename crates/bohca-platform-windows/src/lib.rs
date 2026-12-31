@@ -58,6 +58,8 @@ pub use storage_context::{
 };
 pub use tray::{TrayEvent, TrayIcon};
 #[cfg(windows)]
+mod auth_popup;
+#[cfg(windows)]
 mod auth_window;
 #[cfg(windows)]
 mod credentials;
@@ -71,7 +73,6 @@ pub mod gog_browser;
 pub mod gog_files;
 #[cfg(windows)]
 pub mod gog_navigation;
-#[cfg(windows)]
 #[cfg(windows)]
 mod gog_webview;
 #[cfg(windows)]

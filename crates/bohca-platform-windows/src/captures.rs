@@ -155,10 +155,10 @@ mod shell {
             System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize},
             UI::{
                 Shell::{
-                    Common::ITEMIDLIST, FOLDERID_AppCaptures, ILCreateFromPathW, ILFree,
-                    IShellItemImageFactory, KF_FLAG_DEFAULT, SHCreateItemFromParsingName,
-                    SHGetKnownFolderPath, SHOpenFolderAndSelectItems, SIIGBF_THUMBNAILONLY,
-                    ShellExecuteW,
+                    Common::ITEMIDLIST, ExtractIconExW, FOLDERID_AppCaptures, ILCreateFromPathW,
+                    ILFree, IShellItemImageFactory, KF_FLAG_DEFAULT, SHCreateItemFromParsingName,
+                    SHGetKnownFolderPath, SHOpenFolderAndSelectItems, SIIGBF, SIIGBF_ICONONLY,
+                    SIIGBF_THUMBNAILONLY, ShellExecuteW,
                 },
                 WindowsAndMessaging::SW_SHOWNORMAL,
             },
@@ -209,6 +209,44 @@ mod shell {
     /// The picture that Explorer shows for a file, made to fit the given size.
     pub fn thumbnail(path: &Path, width: u32, height: u32) -> Result<Pixels> {
         openable(path)?;
+        let mut picture = picture(path, width, height, SIIGBF_THUMBNAILONLY)?;
+        for pixel in picture.bgra.as_chunks_mut::<4>().0 {
+            pixel[3] = 255;
+        }
+        Ok(picture)
+    }
+
+    /// The icon in a program. Those without one all look the same in Explorer, so they have none.
+    pub fn program_icon(path: &Path) -> Result<Pixels> {
+        ensure!(
+            path.is_absolute() && path.is_file(),
+            t!("gallery.file_is_gone", path = path.display())
+        );
+        // SAFETY: with this index, Windows only counts.
+        let count = unsafe { ExtractIconExW(&shell_path(path), -1, None, None, 0) };
+        ensure!((1..u32::MAX).contains(&count), t!("gallery.no_preview"));
+        let mut icon = picture(path, 256, 256, SIIGBF_ICONONLY)?;
+        // The colours come multiplied with how much is seen of them.
+        for pixel in icon.bgra.as_chunks_mut::<4>().0 {
+            let alpha = u32::from(pixel[3]);
+            for part in &mut pixel[..3] {
+                *part = (u32::from(*part) * 255)
+                    .checked_div(alpha)
+                    .map_or(0, |full| full.min(255) as u8);
+            }
+        }
+        ensure!(
+            icon.bgra
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|pixel| pixel[3] > 0),
+            t!("gallery.no_preview")
+        );
+        Ok(icon)
+    }
+
+    fn picture(path: &Path, width: u32, height: u32, kind: SIIGBF) -> Result<Pixels> {
         let _com = Com::start();
         // SAFETY: every pointer is to a local that outlives its call, and the
         // buffer is as large as the header that is given with it says.
@@ -219,7 +257,7 @@ mod shell {
                 cx: i32::try_from(width)?,
                 cy: i32::try_from(height)?,
             };
-            let bitmap = Bitmap(item.GetImage(size, SIIGBF_THUMBNAILONLY)?);
+            let bitmap = Bitmap(item.GetImage(size, kind)?);
             let mut info = BITMAP::default();
             let read = GetObjectW(
                 bitmap.0.into(),
@@ -259,9 +297,6 @@ mod shell {
             );
             ReleaseDC(None, screen);
             ensure!(rows as u32 == height, t!("gallery.no_preview"));
-            for pixel in bgra.as_chunks_mut::<4>().0 {
-                pixel[3] = 255;
-            }
             Ok(Pixels {
                 width,
                 height,
@@ -309,7 +344,7 @@ mod shell {
 }
 
 #[cfg(windows)]
-pub use shell::{game_bar_folder, open, show_in_folder, thumbnail};
+pub use shell::{game_bar_folder, open, program_icon, show_in_folder, thumbnail};
 
 #[cfg(test)]
 mod tests {

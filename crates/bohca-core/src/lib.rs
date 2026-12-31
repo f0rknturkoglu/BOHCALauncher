@@ -15,6 +15,7 @@ pub mod display;
 pub mod downloads;
 pub mod edits;
 pub mod emulation;
+pub mod extras;
 pub mod friends;
 pub mod i18n;
 pub mod identity;
@@ -902,9 +903,11 @@ pub enum Preset {
     Backlog,
     Completed,
     Dropped,
+    /// Kept apart from the games, so no other view shows them.
+    Extras,
 }
 impl Preset {
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 30] = [
         Self::All,
         Self::Installed,
         Self::NotInstalled,
@@ -934,6 +937,7 @@ impl Preset {
         Self::Backlog,
         Self::Completed,
         Self::Dropped,
+        Self::Extras,
     ];
     /// The games with this status.
     pub fn of_status(status: edits::Status) -> Self {
@@ -984,6 +988,7 @@ impl Preset {
             Self::Backlog => edits::Status::Backlog.label_key(),
             Self::Completed => edits::Status::Completed.label_key(),
             Self::Dropped => edits::Status::Dropped.label_key(),
+            Self::Extras => "core.not_games",
         }
     }
     pub fn accepts(self, g: &Game) -> bool {
@@ -1056,6 +1061,7 @@ impl Preset {
             }
             // UI intersects with its already computed indexed candidate set.
             Self::DuplicateCandidates => true,
+            Self::Extras => g.is_extra(),
         }
     }
 }

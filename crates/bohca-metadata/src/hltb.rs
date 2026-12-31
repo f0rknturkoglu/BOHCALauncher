@@ -14,6 +14,9 @@ pub(super) struct SearchAuth {
 pub struct HltbMatch {
     pub id: u64,
     pub title: String,
+    /// What else it is called.
+    pub aliases: Vec<String>,
+    pub year: Option<u16>,
     pub times: Vec<CompletionTime>,
 }
 #[derive(Deserialize)]
@@ -24,6 +27,11 @@ struct SearchResponse {
 struct SearchRow {
     game_id: u64,
     game_name: String,
+    #[serde(default)]
+    game_alias: Option<String>,
+    /// The year, or 0.
+    #[serde(default)]
+    release_world: Option<i64>,
     #[serde(default)]
     comp_main: i64,
     #[serde(default)]
@@ -65,10 +73,46 @@ impl SearchRow {
         Ok(HltbMatch {
             id: self.game_id,
             title: self.game_name,
+            aliases: self
+                .game_alias
+                .iter()
+                .flat_map(|names| names.split(','))
+                .map(|name| name.trim().to_owned())
+                .filter(|name| !name.is_empty() && name.len() <= 512)
+                .take(20)
+                .collect(),
+            year: self
+                .release_world
+                .and_then(|year| u16::try_from(year).ok())
+                .filter(|&year| year > 0),
             times,
         })
     }
 }
+/// The words to search for. Every one has to be in the name there, so a dash that stands alone, a
+/// trademark or a curved apostrophe finds nothing.
+fn terms(title: &str) -> Vec<String> {
+    let plain: String = title
+        .chars()
+        .map(|c| match c {
+            '’' | '‘' | '`' | '´' | 'ʻ' | 'ʼ' => '\'',
+            c if c.is_ascii() || c.is_alphanumeric() => c,
+            _ => ' ',
+        })
+        .collect();
+    let words: Vec<String> = plain
+        .split_whitespace()
+        .map(|word| word.trim_matches(|c: char| c.is_ascii_punctuation()))
+        .filter(|word| !word.is_empty())
+        .map(str::to_owned)
+        .collect();
+    if words.is_empty() {
+        vec![title.trim().to_owned()]
+    } else {
+        words
+    }
+}
+
 impl Providers {
     pub async fn search_hltb(&self, title: &str) -> Result<Vec<HltbMatch>> {
         ensure!(
@@ -111,7 +155,7 @@ impl Providers {
         let current = auth
             .as_ref()
             .context(t!("metadata.hltb_search_session_unavailable"))?;
-        let mut body = json!({"searchType":"games","searchTerms":title.split_whitespace().collect::<Vec<_>>(),"searchPage":1,"size":20,"searchOptions":{"games":{"userId":0,"platform":"","sortCategory":"popular","rangeCategory":"main","rangeTime":{"min":null,"max":null},"gameplay":{"perspective":"","flow":"","genre":"","difficulty":""},"rangeYear":{"min":"","max":""},"modifier":""},"users":{"sortCategory":"postcount"},"lists":{"sortCategory":"follows"},"filter":"","sort":0,"randomizer":0},"useCache":true});
+        let mut body = json!({"searchType":"games","searchTerms":terms(title),"searchPage":1,"size":20,"searchOptions":{"games":{"userId":0,"platform":"","sortCategory":"popular","rangeCategory":"main","rangeTime":{"min":null,"max":null},"gameplay":{"perspective":"","flow":"","genre":"","difficulty":""},"rangeYear":{"min":"","max":""},"modifier":""},"users":{"sortCategory":"postcount"},"lists":{"sortCategory":"follows"},"filter":"","sort":0,"randomizer":0},"useCache":true});
         let mut request = self
             .client
             .post("https://howlongtobeat.com/api/search/site")
@@ -152,6 +196,32 @@ impl Providers {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn marks_are_left_out_of_a_search() {
+        assert_eq!(
+            terms("STAR WARS™ Jedi Knight - Jedi Academy"),
+            ["STAR", "WARS", "Jedi", "Knight", "Jedi", "Academy"]
+        );
+        assert_eq!(
+            terms("The Outer Worlds: Spacer’s Choice"),
+            ["The", "Outer", "Worlds", "Spacer's", "Choice"]
+        );
+        assert_eq!(terms("F.E.A.R. 2"), ["F.E.A.R", "2"]);
+        assert_eq!(terms(" ??? "), ["???"]);
+    }
+    #[test]
+    fn a_row_tells_its_year_and_other_names() -> Result<()> {
+        let row: SearchRow = serde_json::from_str(
+            r#"{"game_id":1,"game_name":"BioShock","game_alias":"BioShock: Remastered, BS","release_world":2007}"#,
+        )?;
+        let found = row.into_match()?;
+        assert_eq!(found.aliases, ["BioShock: Remastered", "BS"]);
+        assert_eq!(found.year, Some(2007));
+        let row: SearchRow =
+            serde_json::from_str(r#"{"game_id":1,"game_name":"A","release_world":0}"#)?;
+        assert_eq!(row.into_match()?.year, None);
+        Ok(())
+    }
     #[test]
     fn missing_metrics_are_not_zero_hour_estimates() -> Result<()> {
         let row: SearchRow = serde_json::from_str(

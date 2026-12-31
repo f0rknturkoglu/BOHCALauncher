@@ -37,6 +37,7 @@ pub mod discord;
 pub mod downloads;
 pub mod emulators;
 pub mod friends;
+mod matching;
 pub mod mods;
 mod outside_play;
 pub mod pc_sync;
@@ -2444,7 +2445,7 @@ async fn run(
                             last_health=Instant::now();
                         }
                         if !cfg!(test) && last_automatic.elapsed()>=Duration::from_secs(30) {
-                            let options=automatic_metadata::Options{enabled:settings.automatic_metadata,hltb:settings.automatic_hltb,offline:settings.offline,paused:settings.jobs_paused,retry_failed_before};
+                            let options=automatic_metadata::Options{enabled:settings.automatic_metadata,hltb:settings.automatic_hltb,offline:settings.offline,paused:settings.jobs_paused,retry_failed_before,rules_since:automatic_metadata::RULES_SINCE};
                             match automatic_metadata::queue(&mut db,options,health_pending.results(),now()) {
                                 Ok(queued) if queued>0=>{
                                     tracing::info!(queued,"Automatic library care queued missing fields");

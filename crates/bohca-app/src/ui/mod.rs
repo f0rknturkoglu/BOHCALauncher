@@ -1612,7 +1612,10 @@ impl BohcaApp {
         if uploaded >= MAX_UPLOADS_PER_FRAME
             && let Some(win) = window.as_deref()
         {
-            win.request_animation_frame();
+            // Not `request_animation_frame`: that one panics outside of drawing, and `wake`
+            // comes here from outside.
+            let me = cx.entity_id();
+            win.on_next_frame(move |_, cx| cx.notify(me));
         }
         self.images.evict_if_needed(window.as_deref_mut());
 

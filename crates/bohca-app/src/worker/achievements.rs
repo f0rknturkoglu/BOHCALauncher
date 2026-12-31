@@ -29,6 +29,8 @@ const LOOK_EVERY: Duration = Duration::from_secs(5 * 60);
 /// Launchers write their files a moment after the game closed.
 const AFTER_GAME: Duration = Duration::from_secs(8);
 const AFTER_FAILURE: Duration = Duration::from_secs(3600);
+/// One game may have no answer. When this many in a row have none, it is the store.
+const STORE_IS_AWAY: u8 = 4;
 const SHARES_AGE: i64 = 14 * 24 * 3600;
 /// Games may also be played where BOHCA does not see it.
 const LIST_AGE: i64 = 7 * 24 * 3600;
@@ -44,8 +46,10 @@ pub struct Achievements {
     asking: bool,
     /// What was asked since the start, so that an answer without use is not asked again.
     asked: HashSet<String>,
-    /// Those that got no answer; they have another turn after all others.
-    failed: Vec<String>,
+    /// Those that got no answer, and when they have another turn.
+    failed: Vec<(String, Instant)>,
+    /// How many questions in a row a store left without an answer.
+    silent: HashMap<Source, u8>,
     /// Whose achievements were asked for, to notice that it is another person now.
     people: HashMap<Source, String>,
     /// Stores that did not answer: until when they are left alone, and why.
@@ -92,6 +96,7 @@ impl Achievements {
             asking: false,
             asked: HashSet::new(),
             failed: Vec::new(),
+            silent: HashMap::new(),
             people: HashMap::new(),
             trouble: HashMap::new(),
             lists,
@@ -129,6 +134,7 @@ impl Achievements {
         self.next_question = Instant::now();
         self.asked.clear();
         self.failed.clear();
+        self.silent.clear();
         self.trouble.clear();
         self.galaxy.clear();
     }
@@ -257,9 +263,14 @@ impl Achievements {
                 (self.asked.insert(name.clone())).then_some((copy, question, name))
             });
         let Some((copy, question, name)) = next else {
-            for failed in self.failed.drain(..) {
-                self.asked.remove(&failed);
-            }
+            let asked = &mut self.asked;
+            self.failed.retain(|(question, until)| {
+                let waits = *until > Instant::now();
+                if !waits {
+                    asked.remove(question);
+                }
+                waits
+            });
             self.next_question = Instant::now() + LOOK_EVERY;
             return Ok(());
         };
@@ -359,17 +370,27 @@ impl Achievements {
         let source = asked.source;
         match asked.answer {
             Ok(Answer::Shares { copy, shares }) => {
+                self.silent.remove(&source);
                 db.save_achievement_shares(&copy, &shares)?;
                 Ok(false)
             }
-            Ok(Answer::List(found)) => store(db, &found),
+            Ok(Answer::List(found)) => {
+                self.silent.remove(&source);
+                store(db, &found)
+            }
             Err(error) => {
                 // Not worth a message: it is tried again later.
                 let why = format!("{error:#}");
-                self.failed.push(asked.question);
-                tracing::warn!(source=source.key(), error=%why, "A store did not answer about achievements");
-                self.trouble
-                    .insert(source, (Instant::now() + AFTER_FAILURE, why));
+                let until = Instant::now() + AFTER_FAILURE;
+                let silent = self.silent.entry(source).or_default();
+                *silent = silent.saturating_add(1);
+                let away = *silent >= STORE_IS_AWAY;
+                tracing::warn!(source=source.key(), question=%asked.question, away, error=%why, "A store did not answer about achievements");
+                self.failed.push((asked.question, until));
+                if away {
+                    self.silent.remove(&source);
+                    self.trouble.insert(source, (until, why));
+                }
                 Ok(false)
             }
         }
@@ -715,14 +736,30 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let mut db = Database::open(&dir.path().join("a.db"))?;
         let mut all = Achievements::new(dir.path().join("lists"));
-        let asked = Asked {
+        let silent = |question: &str| Asked {
             source: Source::Gog,
-            question: "q".into(),
+            question: question.into(),
             answer: Err(anyhow::anyhow!("private")),
         };
-        assert!(!all.answered(&mut db, asked)?);
+        // One game without an answer says nothing about the store.
+        assert!(!all.answered(&mut db, silent("a"))?);
+        assert!(all.trouble.is_empty());
+        let shares = Asked {
+            source: Source::Gog,
+            question: "b".into(),
+            answer: Ok(Answer::Shares {
+                copy: "none".into(),
+                shares: HashMap::new(),
+            }),
+        };
+        all.answered(&mut db, shares)?;
+        for question in ["c", "d", "e"] {
+            all.answered(&mut db, silent(question))?;
+        }
+        assert!(all.trouble.is_empty());
+        all.answered(&mut db, silent("f"))?;
         assert_eq!(all.trouble.len(), 1);
-        assert_eq!(all.failed, ["q"]);
+        assert_eq!(all.failed.len(), 5);
         let shown = all.with_trouble(&Accounts::new(dir.path().join("auth")));
         let error =
             |source| (shown.iter().find(|a| a.source == source)).and_then(|a| a.error.as_deref());

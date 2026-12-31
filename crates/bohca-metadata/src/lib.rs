@@ -28,10 +28,17 @@ pub mod thunderstore;
 pub mod trailer;
 pub mod updates;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct ProviderMatch {
     pub id: u64,
     pub title: String,
+    /// Of its release, if the provider tells.
+    pub year: Option<u16>,
+}
+
+fn year_of(released: Option<i64>) -> Option<u16> {
+    let at = time::OffsetDateTime::from_unix_timestamp(released?).ok()?;
+    u16::try_from(at.year()).ok()
 }
 
 #[derive(Clone, Debug, Default)]
@@ -77,6 +84,18 @@ impl std::fmt::Display for AuthorizationError {
     }
 }
 impl std::error::Error for AuthorizationError {}
+/// The provider answered that it does not have it. Asking again soon is of no use.
+#[derive(Debug)]
+pub struct NotFound(String);
+impl std::fmt::Display for NotFound {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for NotFound {}
+fn not_found(message: impl Into<String>) -> anyhow::Error {
+    NotFound(message.into()).into()
+}
 #[derive(Clone)]
 pub struct Providers {
     client: Client,
@@ -259,7 +278,7 @@ impl Providers {
         ensure!(title.len() <= 512, t!("metadata.search_title_is_too_long"));
         // JSON string escaping prevents quotes/control characters from changing the query.
         let query = format!(
-            "search {}; fields name;{only} limit 20;",
+            "search {}; fields name,first_release_date;{only} limit 20;",
             serde_json::to_string(title)?
         );
         let rows: Vec<IgGame> = self.igdb_request(client_id, token, query).await?;
@@ -268,6 +287,7 @@ impl Providers {
             .map(|g| ProviderMatch {
                 id: g.id,
                 title: g.name,
+                year: year_of(g.first_release_date),
             })
             .collect())
     }
@@ -486,6 +506,12 @@ async fn bounded_response(mut response: Response, limit: usize) -> Result<Vec<u8
         match status.as_u16() {
             401 | 403 => return Err(AuthorizationError.into()),
             429 => bail!(t!("metadata.provider_rate_limit_reached_retry_is")),
+            404 | 410 => {
+                return Err(not_found(t!(
+                    "metadata.provider_returned_http",
+                    status = status.as_u16()
+                )));
+            }
             _ => bail!(t!(
                 "metadata.provider_returned_http",
                 status = status.as_u16()
@@ -761,6 +787,24 @@ pub fn store_local_asset(
 ) -> Result<(PathBuf, PathBuf)> {
     store_asset(bytes, root, game, kind)
 }
+/// The same for a picture that Windows gave, with blue first.
+pub fn store_pixels(
+    width: u32,
+    height: u32,
+    mut pixels: Vec<u8>,
+    root: &Path,
+    game: &str,
+    kind: ArtworkKind,
+) -> Result<(PathBuf, PathBuf)> {
+    for pixel in pixels.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+    let picture = image::RgbaImage::from_raw(width, height, pixels)
+        .context(t!("metadata.unsupported_artwork_format_use_png"))?;
+    let mut bytes = Vec::new();
+    picture.write_to(&mut Cursor::new(&mut bytes), image::ImageFormat::Png)?;
+    store_asset(&bytes, root, game, kind)
+}
 #[cfg(test)]
 fn store_artwork(bytes: &[u8], root: &Path, game: &str) -> Result<(PathBuf, PathBuf)> {
     store_asset(bytes, root, game, ArtworkKind::Grid)
@@ -808,6 +852,7 @@ impl SgGame {
         ProviderMatch {
             id: self.id,
             title: self.name,
+            year: year_of(self.release_date),
         }
     }
 }

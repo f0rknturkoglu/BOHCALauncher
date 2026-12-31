@@ -4,6 +4,9 @@ use super::*;
 const MAX_BATCH: usize = 24;
 const MAX_PENDING_PER_FIELD: usize = 12;
 const REVISIT_AFTER: i64 = 7 * 24 * 60 * 60;
+/// Since 2026-12-31, names are compared better and Steam's icons are known. What found nothing
+/// before that, or was given up, is looked for once more.
+pub(super) const RULES_SINCE: i64 = 1_798_729_700;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Options {
@@ -15,6 +18,8 @@ pub(super) struct Options {
     pub paused: bool,
     /// Explicit credential save only; periodic successful probes must not reset retries.
     pub retry_failed_before: Option<i64>,
+    /// Nothing that ended without a result before this keeps a new search from starting.
+    pub rules_since: i64,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -138,10 +143,6 @@ fn plan(
     });
     let mut requests = Vec::with_capacity(MAX_BATCH);
     for game in games {
-        let steam = game
-            .records
-            .iter()
-            .any(|record| record.source == Source::Steam);
         let gog = game
             .records
             .iter()
@@ -174,10 +175,19 @@ fn plan(
                             && options
                                 .retry_failed_before
                                 .is_some_and(|changed| job.available_at < changed);
-                        !synthetic_completed && !repaired_credentials && suppress(job, timestamp)
+                        let old_rules = matches!(job.state.as_str(), "failed" | "cancelled")
+                            && job.available_at < options.rules_since;
+                        !synthetic_completed
+                            && !repaired_credentials
+                            && !old_rules
+                            && suppress(job, timestamp)
                     })
                 })
             {
+                continue;
+            }
+            // Nobody plays a soundtrack, and it seldom has more than a cover.
+            if game.is_extra() && !matches!(field, Field::Cover | Field::Information) {
                 continue;
             }
             let (provider, kind) = field.task();
@@ -197,9 +207,9 @@ fn plan(
                 let provider_available = match kind {
                     // Steam's public search gives non-Steam titles a bounded fallback.
                     ArtworkKind::Grid => true,
-                    ArtworkKind::Icon => sgdb || gog,
-                    ArtworkKind::Hero => sgdb || steam || gog,
-                    ArtworkKind::Logo => sgdb || steam || console,
+                    // Steam also knows most games of the other stores by their name.
+                    ArtworkKind::Icon | ArtworkKind::Hero => sgdb || gog || !console,
+                    ArtworkKind::Logo => true,
                 };
                 provider_available
                     && !game.assets.iter().any(|asset| {
@@ -279,6 +289,7 @@ mod tests {
             offline: false,
             paused: false,
             retry_failed_before: None,
+            rules_since: 0,
         }
     }
     fn job(provider: &str, state: &str, timestamp: i64) -> Job {
@@ -316,7 +327,17 @@ mod tests {
             100,
             &HashMap::new(),
         );
-        assert_eq!(tasks, vec![("0".into(), "hltb".into(), ArtworkKind::Grid)]);
+        let wanted =
+            |(_, provider, kind): &(String, String, ArtworkKind)| (provider.clone(), *kind);
+        assert_eq!(
+            tasks.iter().map(wanted).collect::<Vec<_>>(),
+            [
+                ("hltb".into(), ArtworkKind::Grid),
+                ("artwork".into(), ArtworkKind::Icon),
+                ("artwork".into(), ArtworkKind::Hero),
+                ("artwork".into(), ArtworkKind::Logo),
+            ]
+        );
     }
     #[test]
     fn completed_partial_failed_and_cancelled_work_survive_restart_without_retry_storms() {
@@ -410,9 +431,30 @@ mod tests {
             110,
             &HashMap::new(),
         );
-        assert_eq!(
-            tasks,
-            vec![("0".into(), "information".into(), ArtworkKind::Grid)]
-        );
+        let grids: Vec<_> = (tasks.iter())
+            .filter(|(_, _, kind)| *kind == ArtworkKind::Grid)
+            .map(|(_, provider, _)| provider.as_str())
+            .collect();
+        assert_eq!(grids, ["information"]);
+    }
+    #[test]
+    fn better_rules_look_once_more_for_what_was_not_found_or_given_up() {
+        let library = vec![game(0)];
+        let better = Options {
+            rules_since: 100,
+            ..options()
+        };
+        let asks = |jobs: &[Job]| {
+            plan(&library, jobs, better, true, true, 110, &HashMap::new())
+                .iter()
+                .any(|(_, provider, _)| provider == "hltb")
+        };
+        assert!(asks(&[job("hltb", "failed", 99)]));
+        assert!(asks(&[job("hltb", "cancelled", 99)]));
+        assert!(!asks(&[job("hltb", "completed", 99)]));
+        assert!(!asks(&[
+            job("hltb", "cancelled", 99),
+            job("hltb", "failed", 101)
+        ]));
     }
 }

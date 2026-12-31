@@ -19,7 +19,9 @@ use crate::{
     worker::Command,
 };
 use bohca_core::t;
-use bohca_core::{ConnectionStatus, Source, SyncRun, now};
+use bohca_core::{
+    AccountState, ConnectionMode, ConnectionStatus, Source, StoreAccount, SyncRun, now,
+};
 use gpui::{Context, FontWeight, MouseButton, SharedString, Window, div, prelude::*, px};
 
 pub(super) fn key_id(slot: &str) -> &str {
@@ -30,12 +32,33 @@ pub(super) fn key_id(slot: &str) -> &str {
     }
 }
 
+/// What to tell about an account. After every start its session counts as unchecked, which is
+/// nothing the person has to do something about: until the check says otherwise, it is as good
+/// as it was when its library was read.
+pub(super) fn told_state(account: &StoreAccount, check: ConnectionStatus) -> AccountState {
+    let last = if account.complete || account.mode == ConnectionMode::SteamApi {
+        AccountState::Connected
+    } else {
+        AccountState::AuthenticatedLimited
+    };
+    match account.state {
+        AccountState::Unsupported if account.mode == ConnectionMode::SteamApi => last,
+        AccountState::NeedsUserAction if account.error.is_none() && account.last_sync.is_some() => {
+            match check {
+                ConnectionStatus::NeedsLogin => AccountState::Expired,
+                ConnectionStatus::Unavailable => AccountState::TemporarilyUnavailable,
+                _ => last,
+            }
+        }
+        state => state,
+    }
+}
+
 /// How an account is doing, and the colour for it.
 pub(super) fn account_state(
     theme: &ThemeTokens,
-    state: bohca_core::AccountState,
+    state: AccountState,
 ) -> (&'static str, gpui::Hsla) {
-    use bohca_core::AccountState;
     let colour = match state {
         AccountState::Connected => theme.status_active,
         AccountState::Expired => theme.status_expired,
@@ -72,7 +95,12 @@ pub(super) fn source_health_id(source: Source) -> &'static str {
 }
 
 fn freshness(id: &str) -> i64 {
-    if id == "hltb" { 6 * 60 * 60 } else { 15 * 60 }
+    match id {
+        "hltb" => 6 * 60 * 60,
+        // Nothing checks it in between; see `connection_health::start`.
+        "xbox" => i64::MAX,
+        _ => 15 * 60,
+    }
 }
 
 fn checked_ago(time: i64) -> String {
@@ -85,6 +113,13 @@ fn checked_ago(time: i64) -> String {
 }
 
 impl BohcaApp {
+    pub(super) fn told_account(&self, account: &StoreAccount) -> AccountState {
+        told_state(
+            account,
+            self.current_connection_status(source_health_id(account.source)),
+        )
+    }
+
     pub(super) fn current_connection_status(&self, id: &str) -> ConnectionStatus {
         if self.settings.offline {
             return ConnectionStatus::Offline;
@@ -357,7 +392,8 @@ impl BohcaApp {
         let mut block = div().flex().flex_col().w_full().gap(SPACE_2);
 
         if let Some(account) = self.data.accounts.iter().find(|a| a.source == source) {
-            let (state_label, status_color) = account_state(theme, account.state);
+            let state = self.told_account(account);
+            let (state_label, status_color) = account_state(theme, state);
             block = block.child(
                 div()
                     .flex()
@@ -1543,4 +1579,37 @@ fn sync_summary(run: &SyncRun) -> String {
         unchanged = run.unchanged,
         unavailable = run.unavailable
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unchecked_account_is_no_alarm() {
+        let mut account = StoreAccount {
+            source: Source::Epic,
+            account_key: "epic:1".into(),
+            label: "Someone".into(),
+            state: AccountState::NeedsUserAction,
+            last_sync: Some(1),
+            mode: ConnectionMode::EpicNative,
+            identity_kind: "provider_id".into(),
+            verified_at: None,
+            complete: true,
+            error: None,
+        };
+        let told = told_state(&account, ConnectionStatus::Unchecked);
+        assert_eq!(told, AccountState::Connected);
+        let told = told_state(&account, ConnectionStatus::NeedsLogin);
+        assert_eq!(told, AccountState::Expired);
+        // It was never read, or something did go wrong.
+        account.last_sync = None;
+        let told = told_state(&account, ConnectionStatus::Unchecked);
+        assert_eq!(told, AccountState::NeedsUserAction);
+        account.last_sync = Some(1);
+        account.error = Some("refused".into());
+        let told = told_state(&account, ConnectionStatus::Active);
+        assert_eq!(told, AccountState::NeedsUserAction);
+    }
 }

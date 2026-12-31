@@ -15,18 +15,25 @@ the measure.
 ## Where we are
 
 - **Version 0.6.3**, library schema 14, about 117,000 lines of Rust. Phases 1 to 6, steps 7.1 to
-  7.6, Phase 9 (9.1 to 9.3), and the first Phase 10 items (10.1 to 10.3) are built. The interface
-  speaks 20 languages (English, Turkish, German, French, Spanish, Brazilian Portuguese, Italian,
+  7.6, Phase 9 (9.1 to 9.3), the first Phase 10 items (10.1 to 10.3) and Phase 11 are built. The
+  interface speaks 20 languages (English, Turkish, German, French, Spanish, Brazilian Portuguese, Italian,
   Russian, Polish, Japanese, Korean, Simplified Chinese, Traditional Chinese, Dutch, Ukrainian,
   Czech, Swedish, Hungarian, Romanian and Vietnamese).
 - **Nobody can download it yet.** There is no release and no version tag; the version number has not
   been raised since 0.6.3, although much has been added.
 - Work happens on the branch `feat/gpui-sahne`. `main` follows it once GitHub's checks pass.
-- The last full run on 2026-12-31: 542 tests passed, 14 left out because they ask real services,
+- The last full run on 2026-12-31: 555 tests passed, 17 left out because they ask real services,
   clippy without a warning.
-- **Last thing done, on 2026-12-31:** a look through everything that was taken over from the time
+- **The owner uses it for real since 2026-12-31:** 1,819 store copies from Steam, Epic, GOG, Amazon and
+  Xbox. The first evening showed a crash when couch mode opened: covers that arrive in numbers asked
+  for the next frame outside of drawing, which GPUI answers with a panic. Repaired; the same could
+  have happened in the tray and under the in-game panel. A crash now leaves its reason in
+  `logs\crash.log`. What else that library showed was Phase 11, now finished. The new
+  version then ran on it for an hour and filled 1,042 of about 1,590 gaps; 27 of 1,770 games have no
+  icon left. The rest is known to none of the providers and is asked for again after a week.
+- **Before that, on 2026-12-31:** a look through everything that was taken over from the time
   before GPUI. What it found and repaired is under [The look through the old code](#the-look-through-the-old-code).
-- **Before that:** expanded mod support to all 6 Thunderstore loaders plus local `.zip` installs
+- **Earlier:** expanded mod support to all 6 Thunderstore loaders plus local `.zip` installs
   (10.1), added user-defined custom fields (10.2), and expanded the interface to 20 languages (10.3).
   Then two repairs: loaders without a switch no longer stay beside the game when it runs without
   mods, and registry saves can no longer reach into `Windows NT` or a key above a protected one.
@@ -96,12 +103,11 @@ Built and tested with stand-ins, made-up games or made-up answers, but not with 
 | Playtime | Within a minute of real time, for real games of each store, started in and outside BOHCA |
 | GOG and itch.io downloads | A real account: install, update, repair, move, uninstall |
 | Epic's new launcher, Amazon | Install and Play with a real game |
-| Achievements | Real accounts at Epic, GOG, Xbox, EA, Ubisoft and RetroAchievements. Steam was compared for one game |
-| Library sync | Live sign-in at Amazon and itch.io; GOG through Google. Xbox was partly confirmed by the owner. Epic (329 entries) and GOG (190) were confirmed |
+| Achievements | One that is really unlocked at Epic, GOG, Xbox, EA, Ubisoft and RetroAchievements. The owner knows of none at Epic (319 games read) and GOG (95, where Galaxy and the profile agree). Steam was compared for one game |
+| Library sync | A library at itch.io. Epic and GOG through Google: both now reach Google's own page, but nobody has signed in there yet. Confirmed with the owner's accounts on 2026-12-31: Steam (1,017), Epic (345), GOG (190), Amazon (220), Xbox (47, one product without a name) |
 | Couch mode | Any real controller, Xbox and PlayStation |
 | In-game panel | Real borderless and exclusive full-screen games, and beside anti-cheat software |
 | Starting EA, Rockstar and Battle.net games | One real game each. The ways to start them were rewritten on 2026-12-31 from what other programs do; none of the three is on this PC |
-| IGDB with a client secret | A real application at Twitch. The answers to wrong values were checked |
 | Couch trailers and music | Looping local audio files in couch mode. Trailers of today were seen on the game page only |
 | Emulators | A played game in any of the five |
 | Mods | A real game, for each of the six loaders |
@@ -328,13 +334,21 @@ favorite or played lately come first. Finished or fruitless fields are looked at
 | --- | --- |
 | Cover | SteamGridDB, Steam's portrait, IGDB, Steam found by title |
 | Description and facts | IGDB, Steam, GOG, Steam found by title |
-| Icon | SteamGridDB, GOG |
-| Background | SteamGridDB, Steam, GOG |
-| Logo | SteamGridDB, Steam |
+| Icon | SteamGridDB, Steam, GOG, the installed program, Steam found by title; else the cover stands in |
+| Background | SteamGridDB, Steam, GOG, Steam found by title |
+| Logo | SteamGridDB, Steam, Steam found by title |
 | Console games | libretro's collection, then IGDB and SteamGridDB for that console only |
 | Completion times | HowLongToBeat's website search, without an account, kept for a week |
 
-- A title has to be similar enough. A match brings metadata only, never ownership and never a merge.
+- `worker/matching.rs` decides which game a provider means. Years in brackets, editions, "- CE" and
+  marks are set aside, numbers and words such as "Remake" are not. Two of the same name are told apart
+  by their year, or not at all. A match brings metadata only, never ownership and never a merge.
+- When these rules get better, raise `RULES_SINCE` in `worker/automatic_metadata.rs` to the present
+  time: what found nothing or was given up before that is looked for once more.
+- HowLongToBeat wants every word of a search in its name, so a lone dash or "®" finds nothing.
+- An answer 404 is final for a week. Other failures are repeated up to five times.
+- Soundtracks, art books, add-ons and tools (`bohca-core/src/extras.rs`) stand under "Not games" and
+  get a cover and facts at most. Installed, played, favorite or with a status, they count as games.
 - Pictures come only from known servers over HTTPS, at most 20 MB and 8,192 pixels. The cache limit
   is 1 GB; chosen pictures are never cleaned away.
 - 429 and 503 slow everything down. 401 and 403 stop that provider until there is a new key.
@@ -716,6 +730,7 @@ mod sources.
 | 10.1 | More mod loaders and local `.zip` installs | Thunderstore support now covers all 6 loaders: BepInEx, MelonLoader, Shimloader, ReturnOfModding, GDWeave and Lovely (per-ecosystem loader filtering, non-Unity executable discovery, profile-scoped launch flags, foreign file protection). Added **Install from file…** to install local `.zip` mod archives (reads optional `manifest.json`, stores as `Local-<name>`, falls back to `1.0.0`). Tested with stand-in games and archives; **not yet tried with real modded games** |
 | 10.2 | Custom fields | User-defined game fields (e.g., Engine, Price paid, Edition) configured under Settings → General, stored in existing `user_overrides` (`custom.<slug>`, no schema migration) with full undo/redo. Editable in Edit game → metadata overrides, shown on the game sidebar, filterable in Library, and usable as `Rule::CustomField` in smart collections |
 | 10.3 | 20 interface languages | Expanded from 2 to 20 LTR languages (`en`, `tr`, `de`, `fr`, `es`, `pt-BR`, `it`, `ru`, `pl`, `ja`, `ko`, `zh-CN`, `zh-TW`, `nl`, `uk`, `cs`, `sv`, `hu`, `ro`, `vi`) — surpassing Irori's 19. Centralized locale metadata (`decimal_sign`, `steam_name`, `epic_locale`, `galaxy_code`, `gog_names`), parameterized `palette.show_bohca_in`, tightened language grids in Settings and Welcome, and automated key/placeholder/translation-coverage tests across all 20 locales |
+| 11 | What the owner's own library showed | False alarms about accounts are gone: Xbox saves nothing that could be checked, and the others count as fine until a check says otherwise. One failing Steam game waits an hour alone; all of Steam only after four in a row. Epic and GOG open Google's sign-in in a real second window, and a refusal names the site. Things that are not games have a view of their own. Names are matched by year, edition and other names; Steam's own icons fill what was missing. The reading of Epic's and GOG's achievements was checked and no mistake found. **Google was reached without signing in; the owner has to try it** |
 
 ## Not planned
 

@@ -1,5 +1,8 @@
 //! Dedicated GOG-only browser transport. No cookie/token extraction or host objects.
-use crate::gog_webview::{Apartment, Controller, Environment};
+use crate::{
+    auth_popup::{ClosePopups, Popups, site},
+    gog_webview::{Apartment, Controller, Environment},
+};
 use anyhow::{Context, Result, ensure};
 use bohca_core::t;
 use bohca_core::{AccountFailure, AccountProgress, AccountState, Source};
@@ -185,27 +188,31 @@ where
     let nav_failure = failure.clone();
     let popup_policy = policy.clone();
     let popup_failure = failure.clone();
-    let popup_browser = browser.clone();
+    let popups = Popups::new(
+        move |uri| popup_policy.borrow_mut().allow(uri),
+        move |uri| {
+            *popup_failure.borrow_mut() = Some(anyhow::anyhow!(
+                "{} ({})",
+                t!("windows.gog_sign_in_popup_blocked_unsupported"),
+                site(uri)
+            ));
+        },
+    );
+    let _popups = ClosePopups(popups.clone());
+    let asked = popups.clone();
     let mut registrations = vec![
         browser.on_navigation_starting(move |args| {
-            if !navigation_policy.borrow_mut().allow(&args.uri()) {
-                let _ = args.set_cancel(true);
-                *nav_failure.borrow_mut() = Some(anyhow::anyhow!(t!(
-                    "windows.gog_sign_in_redirect_blocked_use"
-                )));
-            }
-        })?,
-        browser.on_new_window_requested(move |args| {
-            let _ = args.set_handled(true);
             let uri = args.uri();
-            if popup_policy.borrow().clone().allow(&uri) {
-                let _ = popup_browser.navigate(&uri);
-            } else {
-                *popup_failure.borrow_mut() = Some(anyhow::anyhow!(t!(
-                    "windows.gog_sign_in_popup_blocked_unsupported"
-                )));
+            if !navigation_policy.borrow_mut().allow(&uri) {
+                let _ = args.set_cancel(true);
+                *nav_failure.borrow_mut() = Some(anyhow::anyhow!(
+                    "{} ({})",
+                    t!("windows.gog_sign_in_redirect_blocked_use"),
+                    site(&uri)
+                ));
             }
         })?,
+        browser.on_new_window_requested(move |args| asked.ask(args))?,
         browser.block_downloads()?,
         browser.on_permission_requested(|args| {
             let _ = args.deny();
@@ -348,6 +355,7 @@ where
             if !windows_window::pump() {
                 return Err(AccountFailure::Cancelled.into());
             }
+            popups.turn(&environment, &window, &controller, &cancel)?;
             if request.get().is_some() && requested_at.elapsed() > Duration::from_secs(45) {
                 if let Some(current @ Request::HiddenProducts(_)) = request.take() {
                     *response.borrow_mut() =

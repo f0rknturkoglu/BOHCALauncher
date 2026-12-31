@@ -318,6 +318,52 @@ impl NewWindow {
         Ok(())
     }
 }
+/// A window that a page asked for. The page goes on once this is given one, or dropped.
+pub struct WaitingWindow {
+    args: ICoreWebView2NewWindowRequestedEventArgs,
+    page: ICoreWebView2Deferral,
+}
+impl NewWindow {
+    pub fn wait(&self) -> Result<WaitingWindow> {
+        // SAFETY: the arguments stay valid until the deferral is completed.
+        let page = unsafe { self.0.GetDeferral()? };
+        Ok(WaitingWindow {
+            args: self.0.clone(),
+            page,
+        })
+    }
+}
+impl WaitingWindow {
+    /// `view` belongs to the same environment and has not been anywhere yet.
+    pub fn give(&self, view: &WebView) -> Result<()> {
+        unsafe {
+            self.args.SetNewWindow(&view.0)?;
+        }
+        Ok(())
+    }
+}
+impl Drop for WaitingWindow {
+    fn drop(&mut self) {
+        let _ = unsafe { self.page.Complete() };
+    }
+}
+impl WebView {
+    /// The page closes itself.
+    pub fn on_close_requested(&self, mut f: impl FnMut() + 'static) -> Result<Registration> {
+        let callback = WindowCloseRequestedEventHandler::create(Box::new(move |_, _| {
+            f();
+            Ok(())
+        }));
+        let mut token = 0i64;
+        unsafe {
+            self.0.add_WindowCloseRequested(&callback, &mut token)?;
+        }
+        let web = self.0.clone();
+        Ok(Registration(Some(Box::new(move || {
+            let _ = unsafe { web.remove_WindowCloseRequested(token) };
+        }))))
+    }
+}
 impl Permission {
     pub fn deny(&self) -> Result<()> {
         unsafe {
