@@ -1,6 +1,7 @@
 //! Achievements for console games from RetroAchievements, with the person's own key.
 //! Only the number of the console or of the game and the person's name are sent: which game a
 //! file is gets decided on this PC, with the list of all games of its console.
+use crate::Told as _;
 use crate::{Providers, consoles::words, safe_http};
 use anyhow::{Context, Result, ensure};
 use bohca_core::{
@@ -211,7 +212,7 @@ impl Providers {
             .client
             .get(format!("{API}/API_GetGameList.php"))
             .query(&[("i", console.as_str()), ("f", "1"), ("h", "1"), ("y", key)])
-            .send()
+            .send_told()
             .await
             .map_err(safe_http)?;
         let bytes = self.receive_bytes(response, LONGEST_LIST).await?;
@@ -247,7 +248,7 @@ impl Providers {
             .client
             .get(format!("{API}/API_GetGameInfoAndUserProgress.php"))
             .query(&[("g", number.as_str()), ("u", person), ("y", key)])
-            .send()
+            .send_told()
             .await
             .map_err(safe_http)?;
         let progress: Progress = self.receive_json(response).await?;
@@ -264,7 +265,7 @@ impl Providers {
             .client
             .get(format!("{API}/API_GetUserProfile.php"))
             .query(&[("u", person), ("y", key)])
-            .send()
+            .send_told()
             .await
             .map_err(safe_http)?;
         let profile: serde_json::Value = self.receive_json(response).await?;

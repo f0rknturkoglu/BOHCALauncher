@@ -419,6 +419,7 @@ impl BohcaApp {
         if let Some(at) = game.last_played {
             facts.push(t!("home.last_played", when = format_relative_time(at)));
         }
+        facts.extend(self.last_time_line(game));
         if let Some(genres) = game.metadata.get("genres").filter(|v| !v.trim().is_empty()) {
             facts.push(genres.clone());
         }
@@ -971,6 +972,7 @@ impl BohcaApp {
             let chosen = !screen.on_shots && screen.button == place;
             let (label, icon): (SharedString, Icon) = match &button {
                 GameButton::Play => (t!("common.play").into(), Icon::Play),
+                GameButton::Close => (self.close_label(&game.id).into(), Icon::Close),
                 GameButton::Install { source, .. } => (
                     match self.download_of(&game.id) {
                         Some(download) => self.download_label(download).into(),

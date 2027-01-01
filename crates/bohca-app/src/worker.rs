@@ -31,16 +31,22 @@ use tokio::{
 pub mod achievements;
 mod auto_metadata;
 mod automatic_metadata;
+pub mod before_start;
 mod captures;
 pub mod care;
+mod clips;
 mod connection_health;
 pub mod discord;
 pub mod downloads;
 pub mod emulators;
+mod facts;
+mod frames;
 pub mod friends;
 mod galaxy_library;
+pub mod library_backups;
 mod matching;
 pub mod mods;
+mod moments;
 pub mod noticing;
 mod outside_play;
 pub mod pc_sync;
@@ -49,6 +55,7 @@ pub mod saves;
 mod sessions;
 mod smart_metadata;
 pub mod updates;
+mod ways_in;
 pub mod wishes;
 
 pub struct LibraryData {
@@ -72,6 +79,12 @@ pub struct OverlayPrepared {
     pub idle_seconds: i64,
     pub achievements: Vec<bohca_core::achievements::AchievementSet>,
     pub target: platform::overlay::ForegroundTarget,
+    /// The file of the program in front, as the volume mixer knows it.
+    pub program: Option<String>,
+    /// How smoothly this session runs so far.
+    pub rate: Option<bohca_core::frames::GameRate>,
+    /// How warm the graphics card is, in degrees.
+    pub heat: Option<f32>,
 }
 
 pub enum Event {
@@ -80,6 +93,15 @@ pub enum Event {
         preview: bool,
         reason: String,
     },
+    /// Whether this PC can record a game without slowing it down much.
+    ClipsPossible(bool),
+    /// Whether Windows lets frame rates be measured.
+    FramesAllowed(bool),
+    FrameRates {
+        game: String,
+        rates: Vec<bohca_core::frames::Measured>,
+    },
+    ClipSaved,
     OverlayScreenshot(Result<PathBuf, String>),
     GameMusic {
         game: String,
@@ -96,6 +118,11 @@ pub enum Event {
     PcSync(pc_sync::State),
     /// The games that run now, by their ids.
     Playing(Vec<String>),
+    /// What came of closing a game.
+    GameClose {
+        game: String,
+        closed: platform::close_game::Closed,
+    },
     /// Whether Windows starts this copy of BOHCA at sign-in.
     StartsWithWindows(bool),
     Update(updates::State),
@@ -105,6 +132,8 @@ pub enum Event {
         result: Result<bohca_core::downloads::Offer, String>,
     },
     Downloads(Vec<bohca_core::downloads::Download>),
+    /// What holds the queue back, and what comes after it.
+    DownloadRules(bohca_core::downloads::Rules),
     /// How far the running download is; nothing when none runs.
     DownloadProgress(Option<bohca_core::downloads::Progress>),
     /// The games that BOHCA installed.
@@ -115,10 +144,29 @@ pub enum Event {
     Mods(Box<mods::State>),
     Wishes(Box<wishes::State>),
     Friends(friends::State),
+    /// A start that waits, as something would spoil it.
+    /// What would spoil a start. Nothing means that the game may start.
+    BeforeStart {
+        game: String,
+        profile: String,
+        concerns: Vec<before_start::Concern>,
+    },
+    /// A game did not open, and there is something to say about it.
+    WhyNot {
+        game: String,
+        profile: String,
+        reasons: Vec<platform::why_not::Reason>,
+    },
+    /// What a friend has at Steam; nothing if nobody may see it.
+    GamesOfFriend {
+        friend: String,
+        games: Result<Option<Vec<String>>, String>,
+    },
     /// All mods of the game that is open.
     ModShelf(Arc<bohca_core::mods::Shelf>, Arc<bohca_core::mods::ModList>),
     /// What is being done with one of them.
-    Care(Option<care::Work>),
+    /// What is being done with a game, and the games that wait.
+    Care(Option<care::Work>, care::Line),
     MoveFolder(PathBuf),
     MetadataActivity(bool),
     AccountProgress(AccountProgress),
@@ -226,12 +274,27 @@ pub enum Command {
         game: String,
         preview: bool,
     },
+    /// The last half minute of the game that runs.
+    SaveClip,
     TakeOverlayScreenshot {
         title: String,
         rect: (i32, i32, i32, i32),
     },
     PickGameMusic(String),
     StartWithWindows(bool),
+    /// Asks Windows to let frame rates be measured.
+    AllowFrames,
+    /// Asks a game that runs to close, or ends it.
+    CloseGame {
+        game: String,
+        force: bool,
+    },
+    Shortcut {
+        game: String,
+        place: platform::shortcuts::Place,
+    },
+    /// The games for the list on the taskbar icon.
+    ShowRecent(Vec<String>),
     CheckForUpdates,
     InstallUpdate,
     Saves {
@@ -240,6 +303,8 @@ pub enum Command {
     },
     /// The lists of one game, or what the whole library has.
     Achievements(Option<String>),
+    /// How the last sessions of this game ran.
+    FrameRates(String),
     /// Looks for screenshots and clips.
     Captures,
     OpenCapture(PathBuf),
@@ -252,6 +317,14 @@ pub enum Command {
     },
     /// What was played in the past year.
     Activity,
+    /// The folder in which an emulator looks for the program of a console.
+    OpenFirmwareFolder(PathBuf),
+    /// Helps a game that did not open.
+    Fix(platform::why_not::Fix),
+    /// How much games take, as the page about storage added them up.
+    Sizes(Vec<(String, u64)>),
+    /// What a friend at Steam has, by their number there.
+    GamesOfFriend(String),
     CheckConnections(Option<String>),
     OpenDesktopLibrary,
     AutoMetadata,
@@ -302,6 +375,7 @@ pub enum Command {
         take: bool,
     },
     Download(downloads::Order),
+    DownloadRule(downloads::Rule),
     DownloadAct {
         id: String,
         act: downloads::Act,
@@ -312,6 +386,12 @@ pub enum Command {
         source_id: String,
         act: care::Act,
     },
+    /// The same for several games, one after the other.
+    CareForAll {
+        games: care::Line,
+        act: care::Act,
+    },
+    SkipTheRest,
     /// Asks where a game shall be moved to.
     PickMoveFolder,
     PickGamesFolder,
@@ -404,8 +484,10 @@ pub enum Command {
     Launch {
         game: String,
         profile: String,
+        /// The person was told what stands against it.
+        anyway: bool,
     },
-    Settings(Settings),
+    Settings(Box<Settings>),
     Secret {
         slot: String,
         value: String,
@@ -756,6 +838,8 @@ fn emit(events: &SyncSender<Event>, ctx: &Wakeup, event: Event) {
     ctx();
 }
 /// What downloads bring within this time is shown at once.
+/// Seconds after which a game that closed is taken for one that did not open.
+const SOON_OVER: i64 = 45;
 const TOGETHER: Duration = Duration::from_secs(2);
 /// Reading a large library again takes longer. It rests this many times as long in between.
 const REST: u32 = 20;
@@ -994,6 +1078,7 @@ fn credentials(events: &SyncSender<Event>, ctx: &Wakeup) {
                 "steam_key",
                 "itch_key",
                 "retro_key",
+                "itad_key",
             ]
             .into_iter()
             .map(|slot| {
@@ -1030,6 +1115,21 @@ fn game_of(db: &Database, source: Source, source_id: &str) -> Result<Game> {
 }
 
 enum Task {
+    PastPrices {
+        wish: String,
+        result: Result<Vec<bohca_core::wishes::PricePoint>>,
+    },
+    WhyNot {
+        game: String,
+        profile: String,
+        never_seen: bool,
+        reasons: Vec<platform::why_not::Reason>,
+    },
+    Facts(facts::Answer),
+    GamesOfFriend {
+        friend: String,
+        games: Result<Option<Vec<String>>>,
+    },
     OverlayCheck {
         game: String,
         preview: bool,
@@ -1038,7 +1138,26 @@ enum Task {
         achievements: Vec<bohca_core::achievements::AchievementSet>,
         target: platform::overlay::ForegroundTarget,
         anticheat: Option<&'static str>,
+        program: Option<String>,
+        rate: Option<bohca_core::frames::GameRate>,
+        heat: Option<f32>,
     },
+    FramesAsked(Result<()>),
+    Moments(moments::Looked),
+    MomentKept {
+        title: String,
+        name: String,
+        saved: Result<PathBuf>,
+    },
+    GameClose {
+        game: String,
+        closed: platform::close_game::Closed,
+    },
+    /// Whether Windows let the PC sleep or shut down.
+    Power(Result<()>),
+    Shortcut(Result<PathBuf>),
+    RecentShown(Result<()>),
+    LibraryCopied(Result<()>),
     OverlayScreenshot(Result<PathBuf, String>),
     GameMusic {
         game: String,
@@ -1210,7 +1329,14 @@ enum Task {
     Saves {
         game: String,
         exclusive: bool,
+        /// The profile that the game is then started with.
+        play: Option<String>,
         result: Result<saves::Outcome>,
+    },
+    MayStart {
+        game: String,
+        profile: String,
+        concerns: Vec<before_start::Concern>,
     },
     SaveLocations(Result<()>),
     Achievements(achievements::Looked),
@@ -1282,6 +1408,7 @@ async fn run(
     // Since when the page lacks what a download in the background has brought.
     let mut behind_since: Option<Instant> = None;
     let mut together = TOGETHER;
+    let mut last_look_back: Option<Instant> = None;
     let mut last_automatic = Instant::now()
         .checked_sub(Duration::from_secs(20))
         .unwrap_or_else(Instant::now);
@@ -1303,7 +1430,18 @@ async fn run(
     let mut own_mods = mods::Mods::new(&paths.root);
     let mut wished = wishes::Wishes::load(&db, &settings);
     let mut friends = friends::Friends::default();
+    let mut known_facts = facts::Facts::default();
+    let mut starts = HashMap::new();
     let mut discord = discord::Discord::default();
+    let mut clips = clips::Clips::new(&paths, &events, &ctx);
+    let mut frames = frames::Frames::default();
+    let mut moments = moments::Moments::new();
+    emit(
+        &events,
+        &ctx,
+        Event::FramesAllowed(platform::frames::allowed()),
+    );
+    let mut library_backups = library_backups::Backups::new(&paths.database, &paths.backups);
     let mut mods_game = String::new();
     let mut told_mods = mods::State::default();
     let mut told_emulators = emulators::State::default();
@@ -1382,14 +1520,25 @@ async fn run(
         if let Some(playing) = sessions.news() {
             discord.playing(&playing, now());
             tell_discord(&mut discord, &db, &settings);
+            clips.follow(&settings, &sessions, &db);
+            frames.follow(&settings, &sessions);
+            moments.follow(&settings, &sessions, &db);
             emit(&events, &ctx, Event::Playing(playing));
         }
+        clips.tell(&mut db, &events, &ctx);
+        // A game that waited its turn is treated as if it had been asked for now.
+        let in_line = (care.next_in_line()).map(|(source, source_id, act)| Command::Care {
+            source,
+            source_id,
+            act,
+        });
         tokio::select! {
-                    command=commands.recv()=>{
+                    command=async {match in_line {Some(command)=>Some(command),None=>commands.recv().await}}=>{
                         let Some(command)=command else {break};
                         let result=(||->Result<bool>{
                             if settings.offline && matches!(&command, Command::QueueMissing{..} | Command::SearchHltb{..} | Command::Offer{..} | Command::AutoMetadata | Command::ConnectAccount{..} | Command::SteamOwned | Command::Search{..} | Command::ApproveMatch{..} | Command::Preview{..} | Command::OpenTrailer{..}) { anyhow::bail!(t!("worker.offline_mode_disable_it_in_settings")); }
                             match command {
+                                Command::FrameRates(game)=>{emit(&events,&ctx,Event::FrameRates{rates:db.frame_rates(&game)?,game});return Ok(false);},
                                 Command::Achievements(game)=>{
                                     emit(&events,&ctx,match game {
                                         Some(game)=>Event::Achievements{sets:db.achievements(&game)?,game},
@@ -1402,24 +1551,46 @@ async fn run(
                                 Command::PrepareOverlay{game,preview}=>{
                                     let (session_seconds,idle_seconds,folders)=sessions.live_info(&game).unwrap_or_else(||(0,0,sessions.all_folders()));
                                     let achievements=db.achievements(&game)?;
+                                    let rate=frames.so_far(&game);
                                     tasks.spawn_blocking(move||{
                                         let target=platform::overlay::inspect_foreground();
                                         let anticheat=platform::overlay::active_anticheat(&folders);
-                                        Task::OverlayCheck{game,preview,session_seconds,idle_seconds,achievements,target,anticheat}
+                                        let program=platform::process_monitor::program_file(target.pid);
+                                        let heat=platform::frames::heat();
+                                        Task::OverlayCheck{game,preview,session_seconds,idle_seconds,achievements,target,anticheat,program,rate,heat}
                                     });
+                                    return Ok(false);
+                                },
+                                Command::AllowFrames=>{
+                                    tasks.spawn_blocking(||Task::FramesAsked(platform::frames::ask()));
+                                    return Ok(false);
+                                },
+                                Command::SaveClip=>{clips.save();return Ok(false);},
+                                Command::CloseGame{game,force}=>{
+                                    let Some(programs)=sessions.programs(&game) else {return Ok(false)};
+                                    tasks.spawn_blocking(move||{
+                                        use platform::close_game::{ask_to_close,end_programs};
+                                        let closed=if force {end_programs(&programs)} else {ask_to_close(&programs)};
+                                        Task::GameClose{game,closed}
+                                    });
+                                    return Ok(false);
+                                },
+                                Command::Shortcut{game,place}=>{
+                                    let game=find_game(&db,&game)?;
+                                    let (root,library)=(paths.root.clone(),custom_data_dir.map(Path::to_owned));
+                                    tasks.spawn_blocking(move||Task::Shortcut(ways_in::create(&root,library.as_deref(),&game,place)));
+                                    return Ok(false);
+                                },
+                                Command::ShowRecent(ids)=>{
+                                    let games=ids.iter().filter_map(|id|db.game(id).transpose()).collect::<Result<Vec<_>>>()?;
+                                    let (root,library)=(paths.root.clone(),custom_data_dir.map(Path::to_owned));
+                                    tasks.spawn_blocking(move||Task::RecentShown(ways_in::show(&root,library.as_deref(),&games)));
                                     return Ok(false);
                                 },
                                 Command::TakeOverlayScreenshot{title,rect}=>{
                                     let dir=paths.captures.clone();
                                     tasks.spawn_blocking(move||{
-                                        let result=(||->Result<PathBuf>{
-                                            let (width,height,rgba)=platform::overlay::capture_region(rect)?;
-                                            std::fs::create_dir_all(&dir)?;
-                                            let (y,mo,d,h,mi,s)=platform::overlay::local_datetime();
-                                            let path=dir.join(bohca_core::captures::screenshot_filename(&title,y,mo,d,h,mi,s));
-                                            image::save_buffer_with_format(&path,&rgba,width,height,image::ColorType::Rgba8,image::ImageFormat::Png)?;
-                                            Ok(path)
-                                        })().map_err(|error|format!("{error:#}"));
+                                        let result=moments::save_picture(&title,rect,&dir).map_err(|error|format!("{error:#}"));
                                         Task::OverlayScreenshot(result)
                                     });
                                     return Ok(false);
@@ -1462,6 +1633,23 @@ async fn run(
                                     emit(&events,&ctx,Event::Activity(db.activity(first,last)?));
                                     return Ok(false);
                                 },
+                                Command::OpenFirmwareFolder(folder)=>{
+                                    tasks.spawn_blocking(move||Task::CaptureOpened(platform::firmware::open_folder(&folder)));
+                                    return Ok(false);
+                                },
+                                Command::Fix(fix)=>{
+                                    tasks.spawn_blocking(move||Task::CaptureOpened(fix.run()));
+                                    return Ok(false);
+                                },
+                                Command::Sizes(sizes)=>{
+                                    db.store_sizes(&sizes)?;
+                                    behind_since.get_or_insert_with(Instant::now);
+                                    return Ok(false);
+                                },
+                                Command::GamesOfFriend(friend)=>{
+                                    friends::ask_for_games(friend,&settings,&mut tasks);
+                                    return Ok(false);
+                                },
                                 Command::CheckConnections(only)=>{
                                     connection_health::start((&paths,&settings),&db,&mut tasks,&mut scans,(&providers,&events,&ctx),&mut health_pending,connection_health::Request::Manual(only.as_deref()))?;
                                     last_health=Instant::now();return Ok(false);
@@ -1497,14 +1685,20 @@ async fn run(
                                     emit(&events,&ctx,Event::Downloads(downloads.list()));
                                     return Ok(false);
                                 },
+                                Command::DownloadRule(rule)=>{downloads.rule(rule);return Ok(false);},
                                 Command::DownloadAct{id,act}=>{
                                     downloads.act(&id,act)?;
                                     downloads.save(&mut db)?;
                                     emit(&events,&ctx,Event::Downloads(downloads.list()));
                                     return Ok(false);
                                 },
-                                Command::Care{act:care::Act::Stop,..}=>{care.stop();return Ok(false);},
+                                Command::Care{source,source_id,act:care::Act::Stop}=>{care.stop(source,&source_id);return Ok(false);},
+                                Command::CareForAll{games,act}=>{care.line_up(games,&act);return Ok(false);},
+                                Command::SkipTheRest=>{care.skip_the_rest();return Ok(false);},
                                 Command::Care{source,source_id,act}=>{
+                                    // Among several, it has to be said which one is meant.
+                                    let waited=care.leave_line(source,&source_id).then(||game_of(&db,source,&source_id).map(|game|game.title).unwrap_or_default());
+                                    (||->Result<()>{
                                     db.forget_deleted()?;
                                     let placed=db.placed()?.into_iter().find(|p|p.is(source,&source_id)).context(t!("care.no_game_folder"))?;
                                     let game=game_of(&db,source,&source_id)?;
@@ -1532,6 +1726,7 @@ async fn run(
                                         care::Act::Uninstall{everything}=>care.uninstall(&placed,everything,&mut tasks)?,
                                         care::Act::Stop=>{},
                                     }
+                                    Ok(())})().map_err(|error|match waited {Some(title)=>error.context(title),None=>error})?;
                                     return Ok(false);
                                 },
                                 Command::PickMoveFolder=>{
@@ -1823,10 +2018,25 @@ async fn run(
                                     // It may have been hidden or renamed.
                                     if sessions.any() {tell_discord(&mut discord,&db,&settings);}
                                 },
-                                Command::Launch{game,profile}=>{
+                                Command::Launch{game,profile,anyway}=>{
                                     let game=find_game(&db,&game)?;let profile=game.profiles.iter().find(|p|p.id==profile).context(t!("worker.launch_profile_not_found"))?;ensure!(game.launchable(profile),t!("worker.store_copy_is_not_observed_installed"));
                                     let availability=platform::launch_availability(&game,profile); ensure!(availability==LaunchAvailability::Ready,"{}",availability.label());
                                     ensure!(!care.is_busy_with(&game.records)&&!downloads.installs_over(&game.records),t!("care.wait_for_the_work"));
+                                    if !anyway && settings.look_before_start && !sessions.is_followed(&game.id) {
+                                        let concerns=before_start::look(&game,profile,&db.placed()?);
+                                        // Reading saves takes a moment, which nothing else waits for.
+                                        if pcs.folder().is_some() {
+                                            let others=saves::FromOthers{folder:pcs.folder(),saves:pcs.saves_elsewhere(&db.shared_names(&game.id)?)};
+                                            if !others.saves.is_empty() {
+                                                saves.look_elsewhere(Box::new(game.clone()),profile.id.clone(),concerns,others,&mut tasks);
+                                                return Ok(false);
+                                            }
+                                        }
+                                        if !concerns.is_empty() {
+                                            emit(&events,&ctx,Event::BeforeStart{game:game.id.clone(),profile:profile.id.clone(),concerns});
+                                            return Ok(false);
+                                        }
+                                    }
                                     let more=own_mods.ready(&game,&profile.target)?;
                                     if sessions.is_followed(&game.id) { platform::launch_with(&profile.target,&game.records,&more)?; return Ok(false); }
                                     let mut folders: Vec<PathBuf> = game
@@ -1852,13 +2062,17 @@ async fn run(
                                         }
                                         Ok(child) => {
                                             emit(&events, &ctx, Event::Notice(t!("worker.launched_playtime_is_counted_while_the").into()));
+                                            starts.insert(session.clone(), (profile.id.clone(), profile.target.clone(), folders.clone(), Instant::now()));
                                             sessions.follow(sessions::Start { game: game.id.clone(), session, outside: false, child, folders }, &mut tasks);
                                         }
                                         Err(error) => { db.end_session(&session, None, 0)?; return Err(error); }
                                     }
+                                    if settings.look_before_start && !cfg!(test) && platform::gamepad::is_battery_low() {
+                                        emit(&events, &ctx, Event::Notice(t!("before.controller_is_low").into()));
+                                    }
                                 },
                                 Command::Saves { game, work } => {
-                                    if matches!(work, saves::Work::Restore(_) | saves::Work::Bring(_)) {
+                                    if matches!(work, saves::Work::Restore(_) | saves::Work::Bring { .. }) {
                                         ensure!(!sessions.is_followed(&game.id), t!("worker.close_the_game_before_restoring_its"));
                                     }
                                     if !cfg!(test) && !settings.offline {
@@ -1876,7 +2090,7 @@ async fn run(
                                     }
                                     return Ok(false);
                                 },
-                                Command::Settings(value)=>{
+                                Command::Settings(value)=>{let value=*value;
                                     if value.steam_id!=settings.steam_id{
                                         health_pending.invalidate("steam_key");
                                         // Another person's achievements are not kept as this one's.
@@ -1891,7 +2105,9 @@ async fn run(
                                     if value.offline {metadata_plan=None;health_pending.suspend();emit(&events,&ctx,Event::MetadataActivity(false));}
                                     if value.offline && !settings.offline {for source in [Source::Steam,Source::Epic,Source::Gog,Source::Amazon,Source::Xbox,Source::Itch] {if let Some(cancel)=scans.get(&source){cancel.store(true,Ordering::Relaxed);}}}db.save_settings(&value)?;if (value.jobs_paused && !settings.jobs_paused) || (value.offline && !settings.offline){abort_jobs(&mut jobs,None);db.pause_jobs()?;}let emulation_changed=(&value.rom_folders,&value.emulator_programs,&value.emulator_ways)!=(&settings.rom_folders,&settings.emulator_programs,&settings.emulator_ways);
                                     let before=std::mem::replace(&mut settings,value);bohca_core::i18n::set_language(settings.language);wished.settings_changed(&before,&settings,&mut db,&mut tasks)?;friends.settings_changed(&before,&settings);
-                                    if before.discord!=settings.discord {tell_discord(&mut discord,&db,&settings);}emit(&events,&ctx,Event::Notice(t!("worker.settings_saved").into()));
+                                    if before.discord!=settings.discord {tell_discord(&mut discord,&db,&settings);}
+                                    if (before.measure_frames,before.achievement_moment)!=(settings.measure_frames,settings.achievement_moment) {frames.follow(&settings,&sessions);moments.follow(&settings,&sessions,&db);}
+                                    if (before.game_clips,before.clip_seconds)!=(settings.game_clips,settings.clip_seconds) {clips.follow(&settings,&sessions,&db);}emit(&events,&ctx,Event::Notice(t!("worker.settings_saved").into()));
                                     if emulation_changed {scan_emulated(&settings,&mut db,&mut scans,&mut tasks,&mut emulated_again)?;}
                                 },
                                 Command::Secret{slot,value}=>{
@@ -1953,7 +2169,10 @@ async fn run(
                                 Command::ImportPlayniteFolder=>{
                                     ensure!(!scans.contains_key(&Source::Manual),t!("worker.wait_for_the_local_scan_before"));
                                     tasks.spawn_blocking(move||Task::Playnite((||->Result<Option<bohca_core::playnite::PlayniteLibrary>>{
-                                        let Some(path)=rfd::FileDialog::new().set_title(t!("worker.choose_your_playnite_library_folder")).pick_folder() else{return Ok(None);};
+                                        let mut dialog=rfd::FileDialog::new().set_title(t!("worker.choose_your_playnite_library_folder"));
+                                        // Only to begin there; the person chooses.
+                                        if let Some(folder)=bohca_connectors::playnite::installed_library() {dialog=dialog.set_directory(folder);}
+                                        let Some(path)=dialog.pick_folder() else{return Ok(None);};
                                         Ok(Some(bohca_connectors::playnite::read(&path,&AtomicBool::new(false))?))
                                     })()));
                                     return Ok(false);
@@ -1981,8 +2200,9 @@ async fn run(
                                 },
                                 Command::ExportJson|Command::ImportJson|Command::Backup|Command::Restore=>{
                                     let action=match command{Command::ExportJson=>FileAction::Export,Command::ImportJson=>FileAction::Import,Command::Backup=>FileAction::Backup,_=>FileAction::Restore};
+                                    let backups=paths.backups.clone();
                                     tasks.spawn_blocking(move||{
-                                        let dialog=rfd::FileDialog::new();let path=match action {FileAction::Export=>dialog.add_filter("BOHCA JSON",&["json"]).set_file_name(format!("bohca-{}.json",now())).save_file(),FileAction::Import=>dialog.add_filter("BOHCA JSON",&["json"]).pick_file(),FileAction::Backup=>dialog.add_filter(t!("worker.sqlite_backup"),&["sqlite3"]).set_file_name(format!("bohca-{}.sqlite3",now())).save_file(),FileAction::Restore=>dialog.add_filter(t!("worker.sqlite_backup"),&["sqlite3","db"]).pick_file()};Task::File{action,path}
+                                        let dialog=rfd::FileDialog::new();let path=match action {FileAction::Export=>dialog.add_filter("BOHCA JSON",&["json"]).set_file_name(format!("bohca-{}.json",now())).save_file(),FileAction::Import=>dialog.add_filter("BOHCA JSON",&["json"]).pick_file(),FileAction::Backup=>dialog.add_filter(t!("worker.sqlite_backup"),&["sqlite3"]).set_file_name(format!("bohca-{}.sqlite3",now())).save_file(),FileAction::Restore=>dialog.add_filter(t!("worker.sqlite_backup"),&["sqlite3","db"]).set_directory(backups).pick_file()};Task::File{action,path}
                                     });return Ok(false);
                                 },
                             }Ok(true)
@@ -2105,7 +2325,8 @@ async fn run(
                                         downloads.save(&mut db)?;
                                         emit(&events,&ctx,Event::Downloads(downloads.list()));
                                         platform::clear_launch_cache();
-                                        if !scans.contains_key(&source) {start_scan(source,&settings,&mut db,&mut scans,&mut tasks,false)?;}
+                                        care.read_later(source);
+                                        if let Some(source)=care.next_to_read(|source|scans.contains_key(&source)) {start_scan(source,&settings,&mut db,&mut scans,&mut tasks,false)?;}
                                     },
                                 }
                             },
@@ -2182,12 +2403,23 @@ async fn run(
                                 if first && !settings.offline {own_emulators.look(false,&mut tasks);}
                                 return Ok(false);
                             },
+                            Task::PastPrices{wish,result}=>{wished.past_read(&wish,result);return Ok(false);},
                             Task::WishesRead{round,answers}=>{
                                 let deals=wished.answered(round,*answers,&mut db)?;
+                                if let Some(text)=wished.tell_out() {emit(&events,&ctx,Event::Happened(NewNotice::new(NoticeKind::Deal,text)));}
                                 if !deals.is_empty() && let Some(text)=wishes::tell(&deals,&db.library()?) {emit(&events,&ctx,Event::Happened(NewNotice::new(NoticeKind::Deal,text)));}
                                 return Ok(false);
                             },
                             Task::WishesMatched{round,matches,trouble}=>{wished.matched(round,matches,trouble,&mut db)?;return Ok(false);},
+                            Task::Facts(answer)=>{
+                                if known_facts.answered(answer,&mut db)? {behind_since.get_or_insert_with(Instant::now);}
+                                return Ok(false);
+                            },
+                            Task::GamesOfFriend{friend,games}=>{
+                                let games=games.map_err(|error|format!("{error:#}"));
+                                emit(&events,&ctx,Event::GamesOfFriend{friend,games});
+                                return Ok(false);
+                            },
                             Task::Friends{source,round,guarded,result}=>{
                                 if guarded {scans.remove(&source);emit(&events,&ctx,Event::AccountActivity{source,busy:false});}
                                 friends.answered(source,round,result);return Ok(false);
@@ -2249,7 +2481,7 @@ async fn run(
                                 let result=nothing_there(&db,source,result)?;
                                 match result {Ok(snapshot)=>{
                                     let applied=if let Some(id)=steam_id {db.apply_steam_inventory(run,&snapshot,&id)}else{db.apply_snapshot_reviewed(run,&snapshot,allow_large_removals)}; if let Err(e)=applied{db.fail_sync(run,source,&format!("{e:#}"))?;return Err(e);}
-                                    if let Some(summary)=db.sync_history()?.into_iter().find(|s|s.id==run){if summary.added>0 {noticing::keep(&mut db,&NewNotice::new(NoticeKind::Library,t!("notifications.new_games",store=source.name(),count=summary.added)),&events,&ctx);}emit(&events,&ctx,Event::Notice(t!("worker.added_updated_unchanged_unavailable", source = source.name(), state = summary.state, added = summary.added, changed = summary.changed, unchanged = summary.unchanged, unavailable = summary.unavailable)));}
+                                    if let Some(summary)=db.sync_history()?.into_iter().find(|s|s.id==run){if summary.added>0 {noticing::keep(&mut db,&NewNotice::new(NoticeKind::Library,t!("notifications.new_games",store=source.name(),count=summary.added)),&events,&ctx);}emit(&events,&ctx,Event::Notice(t!("worker.added_updated_unchanged_unavailable", source = source.name(), state = crate::ui::names::state_name(&summary.state), added = summary.added, changed = summary.changed, unchanged = summary.unchanged, unavailable = summary.unavailable)));}
                                 },Err(e)=>{db.fail_sync(run,source,&format!("{e:#}"))?;emit(&events,&ctx,Event::Error(format!("{}: {e:#}",source.name())));}}
                                 if bohca_connectors::galaxy_library::SOURCES.contains(&source) {galaxy_library::look(&mut tasks);}
                             },
@@ -2353,10 +2585,18 @@ async fn run(
                                     }
                                 }
                             },
-                            Task::Saves{game,exclusive,result}=>{
+                            Task::MayStart{game,profile,concerns}=>{
+                                emit(&events,&ctx,Event::BeforeStart{game,profile,concerns});
+                                return Ok(false);
+                            },
+                            Task::Saves{game,exclusive,play,result}=>{
                                 if exclusive {saves.finished(&game);}
-                                let saves::Outcome{notice,view}=result?;
+                                let saves::Outcome{notice,later,view}=result?;
+                                if later {saves.try_soon(&game);}
                                 if let Some(notice)=notice {emit(&events,&ctx,Event::Notice(notice));}
+                                if let Some(profile)=play {
+                                    emit(&events,&ctx,Event::BeforeStart{game:game.clone(),profile,concerns:Vec::new()});
+                                }
                                 emit(&events,&ctx,Event::Saves{game,view});
                                 return Ok(false);
                             },
@@ -2378,7 +2618,30 @@ async fn run(
                                 if changed {unlocked.changed(&mut db,&events,&ctx);emit(&events,&ctx,Event::AchievementsChanged);}
                                 return Ok(changed);
                             },
-                            Task::OverlayCheck{game,preview,session_seconds,idle_seconds,achievements,target,anticheat}=>{
+                            Task::Power(done)=>{done?;return Ok(false);},
+                            Task::GameClose{game,closed}=>{
+                                if closed==platform::close_game::Closed::Gone {sessions.closed(&game);}
+                                emit(&events,&ctx,Event::GameClose{game,closed});
+                                return Ok(false);
+                            },
+                            Task::Shortcut(made)=>{
+                                let link=made?;
+                                let name=link.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+                                emit(&events,&ctx,Event::Told(t!("shortcuts.created",name=name)));
+                                return Ok(false);
+                            },
+                            Task::RecentShown(shown)=>{
+                                if let Err(error)=shown {tracing::warn!(error=%format!("{error:#}"),"The list on the taskbar icon could not be changed");}
+                                return Ok(false);
+                            },
+                            Task::LibraryCopied(copied)=>{
+                                match copied {
+                                    Ok(())=>tracing::info!("The library was backed up"),
+                                    Err(error)=>noticing::keep(&mut db,&NewNotice::problem(t!("backups.library_failed",error=format_args!("{error:#}"))),&events,&ctx),
+                                }
+                                return Ok(false);
+                            },
+                            Task::OverlayCheck{game,preview,session_seconds,idle_seconds,achievements,target,anticheat,program,rate,heat}=>{
                                 if !preview && target.exclusive_fullscreen {
                                     tracing::info!("In-game panel skipped: exclusive full screen");
                                     emit(&events,&ctx,Event::OverlayBlocked{preview,reason:t!("overlay.blocked_fullscreen").into()});
@@ -2386,7 +2649,34 @@ async fn run(
                                     tracing::info!(anticheat=name,"In-game panel skipped: anti-cheat detected");
                                     emit(&events,&ctx,Event::OverlayBlocked{preview,reason:t!("overlay.blocked_anticheat",name=name)});
                                 } else {
-                                    emit(&events,&ctx,Event::OverlayPrepared(OverlayPrepared{game,preview,session_seconds,idle_seconds,achievements,target}));
+                                    emit(&events,&ctx,Event::OverlayPrepared(OverlayPrepared{game,preview,session_seconds,idle_seconds,achievements,target,program,rate,heat}));
+                                }
+                                return Ok(false);
+                            },
+                            Task::FramesAsked(answer)=>{
+                                answer?;
+                                emit(&events,&ctx,Event::Notice(t!("frames.asked").into()));
+                                return Ok(false);
+                            },
+                            Task::Moments(looked)=>{
+                                let fresh=moments.looked(looked,&settings);
+                                if fresh.is_empty() {return Ok(false);}
+                                achievements.look_now();
+                                if settings.achievement_moment==bohca_core::Moment::Clip && settings.game_clips {
+                                    clips.save();
+                                } else if let Some(fresh)=fresh.into_iter().next() {
+                                    let folder=paths.captures.clone();
+                                    tasks.spawn_blocking(move||Task::MomentKept{saved:moments::picture(&fresh,&folder),title:fresh.title,name:fresh.name});
+                                }
+                                return Ok(false);
+                            },
+                            Task::MomentKept{title,name,saved}=>{
+                                match saved {
+                                    Ok(_)=>{
+                                        emit(&events,&ctx,Event::ClipSaved);
+                                        noticing::keep(&mut db,&NewNotice::new(NoticeKind::Clip,t!("moments.saved",title=title,name=name)),&events,&ctx);
+                                    },
+                                    Err(error)=>tracing::info!(error=%format!("{error:#}"),"No picture of an achievement was taken"),
                                 }
                                 return Ok(false);
                             },
@@ -2439,9 +2729,21 @@ async fn run(
                                 }
                                 return Ok(false);
                             },
-                            Task::Session{game,session,outside,result}=>{let copies=db.copies_of(&game)?;achievements.soon(&copies);achievement_accounts.soon(&copies);if sessions.finish(&db,&game,&session,outside,result)? {
+                            Task::Session{game,session,outside,result}=>{let copies=db.copies_of(&game)?;achievements.soon(&copies);achievement_accounts.soon(&copies);
+                            let soon_over=matches!(&result,Ok(None)) || matches!(&result,Ok(Some(seconds)) if *seconds<SOON_OVER);
+                            let started=starts.remove(&session);
+                            if let Some(rate)=frames.finish(&game) {db.save_frame_rate(&session,rate)?;emit(&events,&ctx,Event::FrameRates{rates:db.frame_rates(&game)?,game:game.clone()});}
+                            let never_seen=sessions.finish(&db,&game,&session,outside,result)?;
+                            if soon_over && let Some((profile,target,folders,at))=started {
+                                let game=game.clone();
+                                tasks.spawn_blocking(move||{
+                                    let reasons=platform::why_not::look(&target,&folders,at.elapsed().as_secs()+2);
+                                    Task::WhyNot{game,profile,never_seen,reasons}
+                                });
+                            } else if never_seen {
                                 emit(&events,&ctx,Event::Notice(t!("worker.the_game_was_not_seen_running").into()));
-                            } else if let Ok(game)=find_game(&db,&game) {
+                            }
+                            if !never_seen && let Ok(game)=find_game(&db,&game) {
                                 if let Err(error)=own_mods.played(&game) {
                                     tracing::warn!(error=%format!("{error:#}"),"What loads mods could not be taken out of the game");
                                 }
@@ -2454,6 +2756,11 @@ async fn run(
                                     tracing::warn!(error=%format!("{error:#}"),"Automatic save backup skipped");
                                 }
                             }},
+                            Task::WhyNot{game,profile,never_seen,reasons}=>{
+                                if !reasons.is_empty() {emit(&events,&ctx,Event::WhyNot{game,profile,reasons});}
+                                else if never_seen {emit(&events,&ctx,Event::Notice(t!("worker.the_game_was_not_seen_running").into()));}
+                                return Ok(false);
+                            }
                             Task::Thumbnail{path,result}=>{emit(&events,&ctx,Event::Thumbnail{path,result:result.map(|(w,h,rgba)|decode_with_ambient(w,h,rgba,false)).map_err(|e|format!("{e:#}"))});return Ok(false);},
                             Task::News{app,language,result}=>{
                                 let trouble=match result {
@@ -2497,8 +2804,25 @@ async fn run(
                             }
                             last_automatic=Instant::now();
                         }
-                        if !care.is_tidying() && downloads.turn(settings.offline,sessions.any(),&mut tasks) {
+                        if !care.is_tidying() && downloads.turn(&settings,sessions.any(),&mut tasks) {
                             emit(&events,&ctx,Event::Downloads(downloads.list()));
+                        }
+                        if let Some(power)=downloads.power(sessions.any() || care.is_busy(),Instant::now()) {
+                            downloads.save(&mut db)?;
+                            tasks.spawn_blocking(move||Task::Power(platform::couch::power(power)));
+                        }
+                        if let Some(rules)=downloads.rules(&settings) {
+                            emit(&events,&ctx,Event::DownloadRules(rules));
+                        }
+                        if settings.auto_save_backups {
+                            let running:Vec<String>=sessions.running().into_iter().map(|(game,_)|game).collect();
+                            for id in saves.due(&running,settings.save_backup_minutes,Instant::now()) {
+                                let Ok(game)=find_game(&db,&id) else {continue};
+                                let work=saves::Work::PlayBack{keep:settings.max_auto_save_backups};
+                                if let Err(error)=saves.start(Box::new(game),work,saves::FromOthers::default(),&mut tasks) {
+                                    tracing::warn!(error=%format!("{error:#}"),"Save backup while playing skipped");
+                                }
+                            }
                         }
                         if let Some(progress)=downloads.progress(&mut db) {
                             emit(&events,&ctx,Event::DownloadProgress(progress));
@@ -2530,14 +2854,30 @@ async fn run(
                         if let Some(state)=pcs.news() {
                             emit(&events,&ctx,Event::PcSync(state));
                         }
-                        if let Some(work)=care.progress() {
-                            emit(&events,&ctx,Event::Care(work));
+                        if let Some((work,line))=care.progress() {
+                            emit(&events,&ctx,Event::Care(work,line));
+                        }
+                        // One that could not be read when its game had been moved or removed.
+                        if let Some(source)=care.next_to_read(|source|scans.contains_key(&source))
+                            && let Err(error)=start_scan(source,&settings,&mut db,&mut scans,&mut tasks,false)
+                        {
+                            tracing::warn!(error=%format!("{error:#}"),"Reading a store again failed");
                         }
                         if !cfg!(test) && care::may_look(&settings,&downloads,sessions.any())
                             && let Some(placed)=care.due(&db)
                         {
                             let game=game_of(&db,placed.source,&placed.source_id).map(|game|game.id).unwrap_or_default();
                             downloads.ask(game,placed.source,placed.source_id,Then::Compare{quietly:true},&mut tasks);
+                        }
+                        if !cfg!(test) && let Err(error)=known_facts.turn(&settings,&db,&providers,&mut tasks) {
+                            tracing::warn!(error=%error,"Asking for languages failed");
+                        }
+                        if last_look_back.is_none_or(|at|at.elapsed()>=Duration::from_secs(3600)) {
+                            last_look_back=Some(Instant::now());
+                            noticing::look_back(&mut db,&events,&ctx);
+                        }
+                        if !cfg!(test) && settings.library_backups && let Some(copy)=library_backups.due(now()) {
+                            tasks.spawn_blocking(move||Task::LibraryCopied(copy()));
                         }
                         if let Err(error)=sessions.save_if_due(&db) {
                             tracing::warn!(error=%error,"Saving playtime so far failed");
@@ -2546,6 +2886,8 @@ async fn run(
                             && let Some(state)=updates.check(&mut tasks) {
                                 emit(&events,&ctx,Event::Update(state));
                         }
+                        frames.look(&sessions);
+                        moments.look_if_due(&settings,&mut tasks);
                         // Tests never read the files of the person's own launchers.
                         if !cfg!(test) {
                             if let Err(error)=achievements.look_if_due(&db,&settings,&mut tasks) {
@@ -2641,6 +2983,7 @@ async fn run(
     }
     // Open games keep running; the next start continues their sessions from here.
     sessions.save(&db)?;
+    clips.end().await;
     pcs.last_write(&mut db).await;
     db.pause_jobs()?;
     tasks.abort_all();
@@ -3112,6 +3455,7 @@ mod tests {
             worker.sender.blocking_send(Command::Launch {
                 game: game.clone(),
                 profile: profile.clone(),
+                anyway: true,
             })?;
             anyhow::Ok(())
         };
@@ -3143,6 +3487,7 @@ mod tests {
             worker.sender.blocking_send(Command::Launch {
                 game: game.id.clone(),
                 profile: game.profiles[0].id.clone(),
+                anyway: true,
             })?;
             let until = Instant::now() + Duration::from_secs(20);
             while Instant::now() < until {
@@ -3271,12 +3616,15 @@ mod tests {
             "version.dll",
         )?;
         let proxy = modded.folder().join("version.dll");
+        let at_home = modded.home.clone();
         let is_gone = |seconds| {
             let until = Instant::now() + Duration::from_secs(seconds);
-            while proxy.exists() && Instant::now() < until {
+            // BOHCA writes down that it is out after it took the file away.
+            let is_out = || !proxy.exists() && at_home.load().is_ok_and(|mods| !mods.is_in_game());
+            while !is_out() && Instant::now() < until {
                 std::thread::sleep(Duration::from_millis(50));
             }
-            !proxy.exists()
+            is_out()
         };
         // BOHCA was closed before the game was.
         let (home, folder) = (modded.home.clone(), modded.folder());
@@ -3330,7 +3678,7 @@ mod tests {
             ..Default::default()
         };
         let change = |settings: &Settings| -> Result<()> {
-            let command = Command::Settings(settings.clone());
+            let command = Command::Settings(Box::new(settings.clone()));
             Ok(worker.sender.blocking_send(command)?)
         };
         change(&settings)?;
@@ -3340,6 +3688,7 @@ mod tests {
         worker.sender.blocking_send(Command::Launch {
             game: game.id.clone(),
             profile: game.profiles[0].id.clone(),
+            anyway: true,
         })?;
         let library = library_state_until(&worker, |d| d.games[0].observed_seconds > 0)?;
         assert_eq!(library.games[1].observed_seconds, 0);

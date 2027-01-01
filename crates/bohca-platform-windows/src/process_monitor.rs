@@ -8,7 +8,7 @@ use anyhow::Result;
 use std::{
     path::{Component, Path, PathBuf},
     process::Child,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
     time::Duration,
 };
 
@@ -27,6 +27,7 @@ const IDLE_AFTER: Duration = Duration::from_secs(600);
 pub struct PlayProgress {
     played: AtomicU64,
     idle: AtomicU64,
+    closed: AtomicBool,
 }
 
 impl PlayProgress {
@@ -35,7 +36,12 @@ impl PlayProgress {
         Self {
             played: AtomicU64::new(played.max(0) as u64),
             idle: AtomicU64::new(idle.max(0) as u64),
+            closed: AtomicBool::new(false),
         }
+    }
+    /// The person closed the game, so nothing of it is going to follow.
+    pub fn close(&self) {
+        self.closed.store(true, Ordering::Relaxed);
     }
     pub fn played(&self) -> i64 {
         self.played.load(Ordering::Relaxed) as i64
@@ -158,6 +164,9 @@ pub async fn observe_game(
         let step = clock.observe(elapsed, running, input.touched_within(elapsed));
         clock.report(progress);
         last = now;
+        if !running && clock.seen && progress.closed.load(Ordering::Relaxed) {
+            return Ok(Some((clock.played.as_secs() as i64).max(1)));
+        }
         match step {
             Step::Finished(played) => return Ok(Some((played.as_secs() as i64).max(1))),
             Step::NeverSeen => return Ok(None),
@@ -253,11 +262,23 @@ fn is_game_process(executable: &str, folders: &[String]) -> bool {
         && !is_helper(path)
 }
 
+/// Whether a process is a program of the game with these folders.
+pub fn is_program_of(pid: u32, folders: &[PathBuf]) -> bool {
+    pid > 4 && runs_from(pid, &game_folders(folders))
+}
+
+/// The file of a running program, in lower case.
+pub fn program_file(pid: u32) -> Option<String> {
+    (pid > 4)
+        .then(|| process_path(pid))?
+        .map(|path| path.to_lowercase())
+}
+
 fn runs_from(pid: u32, folders: &[String]) -> bool {
     process_path(pid).is_some_and(|path| is_game_process(&path, folders))
 }
 
-fn processes_in(folders: &[String]) -> Vec<u32> {
+pub(crate) fn processes_in(folders: &[String]) -> Vec<u32> {
     process_ids()
         .into_iter()
         .filter(|&pid| pid > 4 && runs_from(pid, folders))

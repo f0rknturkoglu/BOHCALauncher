@@ -103,6 +103,11 @@ impl Achievements {
         }
     }
 
+    /// Something new is known to be there.
+    pub fn look_now(&mut self) {
+        self.next_look = Instant::now();
+    }
+
     /// A game closed; `copies` are its copies in stores.
     pub fn soon(&mut self, copies: &[(String, Source)]) {
         self.next_look = self.next_look.min(Instant::now() + AFTER_GAME);

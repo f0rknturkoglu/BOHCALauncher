@@ -12,6 +12,8 @@ pub enum NoticeKind {
     Deal,
     /// Something was done with an installed game, or can be.
     Game,
+    /// A clip of a game was saved.
+    Clip,
     /// The library grew or was filled in.
     Library,
     SignIn,
@@ -24,6 +26,7 @@ impl NoticeKind {
             Self::Achievement => "achievement",
             Self::Deal => "deal",
             Self::Game => "game",
+            Self::Clip => "clip",
             Self::Library => "library",
             Self::SignIn => "sign_in",
             Self::Problem => "problem",
@@ -34,6 +37,7 @@ impl NoticeKind {
             Self::Achievement,
             Self::Deal,
             Self::Game,
+            Self::Clip,
             Self::Library,
             Self::SignIn,
             Self::Problem,

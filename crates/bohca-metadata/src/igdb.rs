@@ -1,6 +1,7 @@
 //! IGDB belongs to Twitch. An app there has an ID and a secret, and IGDB wants neither of them
 //! but a pass that Twitch gives for both and that ends after about two months.
 use super::{Providers, bounded_response, safe_http};
+use crate::Told as _;
 use anyhow::{Context, Result};
 use bohca_core::t;
 use serde::{Deserialize, de::DeserializeOwned};
@@ -55,7 +56,7 @@ impl Providers {
                 ("client_secret", given),
                 ("grant_type", "client_credentials"),
             ])
-            .send()
+            .send_told()
             .await
             .map_err(safe_http)?;
         let (token, time) = if matches!(response.status().as_u16(), 400 | 401 | 403) {
@@ -91,7 +92,7 @@ impl Providers {
                 .header("Client-ID", client_id)
                 .bearer_auth(&token)
                 .body(body.clone())
-                .send()
+                .send_told()
                 .await
                 .map_err(safe_http)?;
             if response.status().as_u16() == 401 {

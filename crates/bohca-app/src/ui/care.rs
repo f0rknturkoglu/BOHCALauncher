@@ -11,7 +11,7 @@ use super::{
 };
 use crate::worker::{
     Command,
-    care::{Act, Doing, Work},
+    care::{Act, Doing, Line, Work},
 };
 use bohca_connectors::game_files;
 use bohca_core::{Game, Source, downloads::Placed, t};
@@ -20,18 +20,23 @@ use gpui::{
     AnyElement, ClickEvent, Context, Div, FontWeight, MouseButton, SharedString, Stateful, div,
     prelude::*, px,
 };
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Default)]
 pub(super) struct Care {
     pub placed: Vec<Placed>,
     pub work: Option<Work>,
+    /// The games whose turn comes later.
+    pub line: Line,
 }
 
 pub(super) struct CareDialog {
-    game: Placed,
-    /// Of all files, once they are counted.
-    size: Option<u64>,
+    /// Never empty.
+    games: Vec<Placed>,
+    /// How many were chosen that BOHCA did not install.
+    left_out: usize,
+    /// Of all files of each game, once they are counted.
+    sizes: Option<Vec<u64>>,
     has_uninstaller: bool,
     what: What,
 }
@@ -89,6 +94,19 @@ fn version_line(game: &Placed) -> String {
     line
 }
 
+/// Whether a game lies in this folder of games.
+fn is_in(game: &Placed, library: &Path) -> bool {
+    (game.folder.parent()).is_some_and(|around| game_files::is_same_place(around, library))
+}
+
+/// Room that the games need in another folder. On the same drive only names change.
+fn room_needed(games: &[Placed], sizes: &[u64], library: &Path) -> u64 {
+    (games.iter().zip(sizes))
+        .filter(|(game, _)| game.folder.components().next() != library.components().next())
+        .map(|(_, size)| size)
+        .sum()
+}
+
 impl BohcaApp {
     /// The copy of a game that BOHCA installed, if it did.
     pub(super) fn placed_of(&self, game: &Game) -> Option<&Placed> {
@@ -98,6 +116,31 @@ impl BohcaApp {
 
     fn work_on(&self, game: &Placed) -> Option<&Work> {
         (self.care.work.as_ref()).filter(|w| game.is(w.source, &w.source_id))
+    }
+
+    fn is_waiting(&self, game: &Placed) -> bool {
+        (self.care.line.iter()).any(|(source, id)| game.is(*source, id))
+    }
+
+    /// Does what the dialog asked for to all its games.
+    fn care_for_all(&mut self, games: &[Placed], act: Act, cx: &mut Context<Self>) {
+        match games {
+            [] => {}
+            [game] => self.care(game, act),
+            games => {
+                let games = games
+                    .iter()
+                    .map(|game| (game.source, game.source_id.clone()));
+                self.send(Command::CareForAll {
+                    games: games.collect(),
+                    act,
+                });
+            }
+        }
+        if self.selection.on {
+            self.stop_selecting(cx);
+        }
+        cx.notify();
     }
 
     fn care(&mut self, game: &Placed, act: Act) {
@@ -111,6 +154,7 @@ impl BohcaApp {
     /// Whether something is going on with it, so that nothing else may begin.
     fn is_taken_care_of(&self, game: &Placed) -> bool {
         self.work_on(game).is_some()
+            || self.is_waiting(game)
             || (self.downloads.list.iter()).any(|d| !d.is_over() && game.is(d.source, &d.source_id))
     }
 
@@ -131,31 +175,35 @@ impl BohcaApp {
         let Some(dialog) = &self.care_dialog else {
             return;
         };
-        let game = dialog.game.clone();
-        let known = dialog.size;
+        let games = dialog.games.clone();
+        let known = dialog.sizes.clone();
         let library = match &dialog.what {
             What::Move { library, .. } => library.clone(),
             What::Uninstall { .. } => None,
         };
-        let id = dialog.game.source_id.clone();
         cx.spawn(async move |this, cx| {
             let measured = cx
                 .background_executor()
                 .spawn(async move {
-                    (
-                        known.or_else(|| game_files::size_of(&game.folder).ok()),
-                        library.and_then(|library| game_setup::free_space(&library).ok()),
-                        game.has_uninstaller(),
-                    )
+                    let sizes = || {
+                        let size = |game: &Placed| game_files::size_of(&game.folder).ok();
+                        games.iter().map(size).collect()
+                    };
+                    let free = (library.as_ref()).and_then(|l| game_setup::free_space(l).ok());
+                    let has_uninstaller = games.iter().any(Placed::has_uninstaller);
+                    (known.or_else(sizes), free, has_uninstaller, games, library)
                 })
                 .await;
+            let (sizes, space, has_uninstaller, games, for_library) = measured;
             let _ = this.update(cx, |app, cx| {
-                let dialog = (app.care_dialog.as_mut()).filter(|d| d.game.source_id == id);
+                let dialog = (app.care_dialog.as_mut()).filter(|d| d.games == games);
                 if let Some(dialog) = dialog {
-                    dialog.size = measured.0;
-                    dialog.has_uninstaller = measured.2;
-                    if let What::Move { free, .. } = &mut dialog.what {
-                        *free = measured.1;
+                    dialog.sizes = sizes;
+                    dialog.has_uninstaller = has_uninstaller;
+                    if let What::Move { free, library } = &mut dialog.what
+                        && *library == for_library
+                    {
+                        *free = space;
                     }
                     cx.notify();
                 }
@@ -164,33 +212,82 @@ impl BohcaApp {
         .detach();
     }
 
-    fn open_care(&mut self, game: Placed, what: What, cx: &mut Context<Self>) {
+    fn open_care(
+        &mut self,
+        games: Vec<Placed>,
+        left_out: usize,
+        what: What,
+        cx: &mut Context<Self>,
+    ) {
         self.context_menu = None;
         self.care_dialog = Some(CareDialog {
-            has_uninstaller: game.source == Source::Gog,
-            game,
-            size: None,
+            has_uninstaller: games.iter().any(|game| game.source == Source::Gog),
+            games,
+            left_out,
+            sizes: None,
             what,
         });
         self.measure(cx);
         cx.notify();
     }
 
-    fn ask_where_to_move(&mut self, game: Placed, cx: &mut Context<Self>) {
-        // The usual folder, unless the game is there already.
+    fn ask_where_to_move(&mut self, games: Vec<Placed>, left_out: usize, cx: &mut Context<Self>) {
+        // The usual folder, unless they are there already.
         let usual = self.games_folder();
-        let library = (game.folder.parent())
-            .is_none_or(|around| !game_files::is_same_place(around, &usual))
-            .then_some(usual);
+        let library = (games.iter().any(|game| !is_in(game, &usual))).then_some(usual);
         let what = What::Move {
             library,
             free: None,
         };
-        self.open_care(game, what, cx);
+        self.open_care(games, left_out, what, cx);
     }
 
     pub(super) fn ask_to_uninstall(&mut self, game: Placed, cx: &mut Context<Self>) {
-        self.open_care(game, What::Uninstall { everything: false }, cx);
+        self.open_care(vec![game], 0, What::Uninstall { everything: false }, cx);
+    }
+
+    /// The chosen games that can be moved or uninstalled here, and how many cannot.
+    fn chosen_placed(&self) -> (Vec<Placed>, usize) {
+        let (mut games, mut left_out) = (Vec::new(), 0);
+        for game in self.chosen_games() {
+            match self.placed_of(game) {
+                Some(placed) if !self.is_taken_care_of(placed) => games.push(placed.clone()),
+                // It is being moved or removed already.
+                Some(_) => {}
+                None => left_out += 1,
+            }
+        }
+        (games, left_out)
+    }
+
+    /// For the bar under the library while games are being chosen.
+    pub(super) fn bulk_care_buttons(
+        &self,
+        theme: &ThemeTokens,
+        cx: &Context<Self>,
+    ) -> Vec<Stateful<Div>> {
+        if self.chosen_placed().0.is_empty() {
+            return Vec::new();
+        }
+        vec![
+            btn_standard("bulk-move", theme, t!("care.move"), None, false).on_click(cx.listener(
+                |this, _, _, cx| {
+                    let (games, left_out) = this.chosen_placed();
+                    if !games.is_empty() {
+                        this.ask_where_to_move(games, left_out, cx);
+                    }
+                },
+            )),
+            btn_standard("bulk-uninstall", theme, t!("care.uninstall"), None, false).on_click(
+                cx.listener(|this, _, _, cx| {
+                    let (games, left_out) = this.chosen_placed();
+                    if !games.is_empty() {
+                        let what = What::Uninstall { everything: false };
+                        this.open_care(games, left_out, what, cx);
+                    }
+                }),
+            ),
+        ]
     }
 
     /// Update, repair, move and uninstall, or what is being done right now.
@@ -217,12 +314,29 @@ impl BohcaApp {
             .items_center()
             .gap(SPACE_2);
         if let Some(work) = self.work_on(game) {
-            return row.when(work.doing != Doing::Uninstalling, |row| {
-                row.child(
-                    btn_compact(id("stop"), theme, t!("care.stop"), Some(Icon::Close), false)
-                        .on_click(act(Act::Stop)),
-                )
-            });
+            return row
+                .when(work.doing != Doing::Uninstalling, |row| {
+                    row.child(
+                        btn_compact(id("stop"), theme, t!("care.stop"), Some(Icon::Close), false)
+                            .on_click(act(Act::Stop)),
+                    )
+                })
+                .when(!self.care.line.is_empty(), |row| {
+                    row.child(
+                        btn_compact(id("skip"), theme, t!("care.skip_the_rest"), None, false)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.send(Command::SkipTheRest);
+                                cx.notify();
+                            })),
+                    )
+                });
+        }
+        if self.is_waiting(game) {
+            let label = t!("care.leave_the_line");
+            return row.child(
+                btn_compact(id("leave"), theme, label, Some(Icon::Close), false)
+                    .on_click(act(Act::Stop)),
+            );
         }
         if self.is_taken_care_of(game) {
             return row;
@@ -265,9 +379,9 @@ impl BohcaApp {
                 Some(Icon::Folder),
                 false,
             )
-            .on_click(
-                cx.listener(move |this, _, _, cx| this.ask_where_to_move(to_move.clone(), cx)),
-            ),
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.ask_where_to_move(vec![to_move.clone()], 0, cx);
+            })),
         )
         .child(
             btn_compact(
@@ -294,6 +408,7 @@ impl BohcaApp {
         let game = (self.care.placed.iter()).find(|p| p.is(source, source_id))?;
         let line = match self.work_on(game) {
             Some(work) => work_line(work),
+            None if self.is_waiting(game) => t!("care.waits").into(),
             None => version_line(game),
         };
         Some(
@@ -382,6 +497,7 @@ impl BohcaApp {
         let work = self.work_on(game).cloned();
         let line = match &work {
             Some(work) => work_line(work),
+            None if self.is_waiting(game) => t!("care.waits").into(),
             None => match version_line(game) {
                 line if line.is_empty() => game.folder.display().to_string(),
                 line => format!("{line}  ·  {}", game.folder.display()),
@@ -448,14 +564,68 @@ impl BohcaApp {
             .into_any_element()
     }
 
+    /// The games of a dialog about several, with their sizes.
+    fn care_list(&self, dialog: &CareDialog, size: String, theme: &ThemeTokens) -> Div {
+        let count = t!("collections.count_games", count = dialog.games.len());
+        let sizes = dialog.sizes.as_ref();
+        let rows = dialog.games.iter().enumerate().map(|(at, game)| {
+            let size = sizes.and_then(|sizes| sizes.get(at));
+            div()
+                .flex()
+                .flex_row()
+                .flex_shrink_0()
+                .items_center()
+                .gap(SPACE_2)
+                .text_size(TEXT_BASE)
+                .child(provider_mark(game.source, 14.0, theme.text_muted))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(theme.text)
+                        .child(game.title.clone()),
+                )
+                .children(size.map(|size| {
+                    div()
+                        .flex_shrink_0()
+                        .text_color(theme.text_muted)
+                        .child(format_size(*size))
+                }))
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap(SPACE_2)
+            .child(
+                div()
+                    .text_size(TEXT_SM)
+                    .text_color(theme.text_muted)
+                    .child(format!("{count}  ·  {size}")),
+            )
+            .child(
+                div()
+                    .id("care-list")
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .max_h(px(190.0))
+                    .overflow_y_scroll()
+                    .children(rows),
+            )
+    }
+
     pub(super) fn render_care_dialog(
         &self,
         theme: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
         let dialog = self.care_dialog.as_ref()?;
-        let game = &dialog.game;
+        let game = dialog.games.first()?;
+        let several = dialog.games.len() > 1;
         let title = match dialog.what {
+            What::Move { .. } if several => t!("care.move_several").into(),
+            What::Uninstall { .. } if several => t!("care.uninstall_several").into(),
             What::Move { .. } => t!("care.move_title", title = game.title),
             What::Uninstall { .. } => t!("care.uninstall_title", title = game.title),
         };
@@ -486,7 +656,8 @@ impl BohcaApp {
                         .child(value),
                 )
         };
-        let size = (dialog.size).map_or_else(|| "…".to_owned(), format_size);
+        let size = (dialog.sizes.as_ref())
+            .map_or_else(|| "…".to_owned(), |sizes| format_size(sizes.iter().sum()));
         let close = |this: &mut Self, cx: &mut Context<Self>| {
             this.care_dialog = None;
             cx.notify();
@@ -506,7 +677,9 @@ impl BohcaApp {
                     .flex_row()
                     .items_center()
                     .gap(SPACE_3)
-                    .child(provider_mark(game.source, 22.0, theme.text_muted))
+                    .when(!several, |d| {
+                        d.child(provider_mark(game.source, 22.0, theme.text_muted))
+                    })
                     .child(
                         div()
                             .flex_1()
@@ -523,17 +696,28 @@ impl BohcaApp {
                             .on_click(cx.listener(move |this, _, _, cx| close(this, cx))),
                     ),
             )
-            .child(fact(
-                format!("{}  ·  {size}", t!("care.is_in")),
-                game.folder.display().to_string(),
-            ));
+            .map(|card| {
+                if several {
+                    return card.child(self.care_list(dialog, size, theme));
+                }
+                card.child(fact(
+                    format!("{}  ·  {size}", t!("care.is_in")),
+                    game.folder.display().to_string(),
+                ))
+            })
+            .when(dialog.left_out > 0, |card| {
+                card.child(note(t!("care.left_out", count = dialog.left_out)))
+            });
         let cancel = btn_standard("care-cancel", theme, t!("common.cancel"), None, false)
             .on_click(cx.listener(move |this, _, _, cx| close(this, cx)));
         let buttons = div().flex().flex_row().gap(SPACE_2);
         let card = match &dialog.what {
             What::Move { library, free } => {
-                let tight = matches!((free, dialog.size), (Some(free), Some(size)) if *free < size);
+                let needed = (library.as_ref().zip(dialog.sizes.as_ref()))
+                    .map(|(library, sizes)| room_needed(&dialog.games, sizes, library));
+                let tight = matches!((free, needed), (Some(free), Some(needed)) if *free < needed);
                 let goes_to = match library {
+                    Some(library) if several => library.display().to_string(),
                     Some(library) => {
                         let name = game.folder.file_name().unwrap_or_default();
                         library.join(name).display().to_string()
@@ -545,7 +729,9 @@ impl BohcaApp {
                     let free = t!("downloads.free_there", size = format_size(*free));
                     label += &format!("  ·  {free}");
                 }
-                let ready = library.is_some();
+                let ready = (library.as_ref()).is_some_and(|library| {
+                    !several || dialog.games.iter().any(|game| !is_in(game, library))
+                });
                 card.child(
                     div()
                         .flex()
@@ -575,6 +761,9 @@ impl BohcaApp {
                     )
                 })
                 .child(note(t!("care.about_moving").into()))
+                .when(several, |card| {
+                    card.child(note(t!("care.one_after_the_other").into()))
+                })
                 .when(has_installer, |card| {
                     card.child(note(t!("care.about_the_link").into()))
                 })
@@ -592,7 +781,7 @@ impl BohcaApp {
                                 .on_click(cx.listener(
                                     |this, _, _, cx| {
                                         if let Some(CareDialog {
-                                            game,
+                                            mut games,
                                             what:
                                                 What::Move {
                                                     library: Some(library),
@@ -601,7 +790,11 @@ impl BohcaApp {
                                             ..
                                         }) = this.care_dialog.take()
                                         {
-                                            this.care(&game, Act::Move(library));
+                                            if games.len() > 1 {
+                                                // Nothing has to be done for these.
+                                                games.retain(|game| !is_in(game, &library));
+                                            }
+                                            this.care_for_all(&games, Act::Move(library), cx);
                                         }
                                         cx.notify();
                                     },
@@ -641,6 +834,9 @@ impl BohcaApp {
                 .when(has_installer, |card| {
                     card.child(note(t!("care.about_the_uninstaller").into()))
                 })
+                .when(several, |card| {
+                    card.child(note(t!("care.one_after_the_other").into()))
+                })
                 .child(
                     buttons
                         .child(
@@ -648,12 +844,13 @@ impl BohcaApp {
                                 .h(px(36.0))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     if let Some(CareDialog {
-                                        game,
+                                        games,
                                         what: What::Uninstall { everything },
                                         ..
                                     }) = this.care_dialog.take()
                                     {
-                                        this.care(&game, Act::Uninstall { everything });
+                                        let act = Act::Uninstall { everything };
+                                        this.care_for_all(&games, act, cx);
                                     }
                                     cx.notify();
                                 })),
@@ -695,25 +892,40 @@ mod tests {
         assert_eq!(percent(&work), 100);
     }
 
+    fn placed(folder: &str) -> Placed {
+        Placed {
+            source: Source::Itch,
+            source_id: "1".into(),
+            title: "Example".into(),
+            folder: folder.into(),
+            program: PathBuf::new(),
+            arguments: vec![],
+            page: String::new(),
+            placed_at: 0,
+            version: Version::default(),
+            newer: None,
+            looked_at: 0,
+            left_out: Vec::new(),
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn room_is_only_needed_on_another_drive() {
+        let games = [placed("C:/Games/One"), placed("D:/Games/Two")];
+        let needed = |library: &str| room_needed(&games, &[10, 7], Path::new(library));
+        assert_eq!(needed("D:/Spiele"), 10);
+        assert_eq!(needed("E:/Games"), 17);
+        assert!(is_in(&games[0], Path::new("C:/Games")) && !is_in(&games[1], Path::new("D:/")));
+    }
+
     #[test]
     fn a_newer_version_is_named_if_it_has_a_name_of_its_own() {
         let version = |name: Option<&str>| Version {
             name: name.map(str::to_owned),
             ..Version::default()
         };
-        let mut game = Placed {
-            source: Source::Itch,
-            source_id: "1".into(),
-            title: "Example".into(),
-            folder: PathBuf::new(),
-            program: PathBuf::new(),
-            arguments: vec![],
-            page: String::new(),
-            placed_at: 0,
-            version: version(None),
-            newer: None,
-            looked_at: 0,
-        };
+        let mut game = placed("");
         assert_eq!(version_line(&game), "");
         game.version = version(Some("1.0"));
         game.newer = Some(version(Some("2.0")));

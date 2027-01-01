@@ -34,8 +34,8 @@ impl Drop for SingleInstanceGuard {
     }
 }
 
-/// Attempts to acquire the named mutex. If already running, attempts to activate
-/// the existing "BOHCA Launcher" window and returns `SingleInstanceStatus::AlreadyRunning`.
+/// Attempts to acquire the named mutex. What happens to a BOHCA that runs already is up to
+/// the caller.
 pub fn acquire_single_instance(name: &str) -> Result<SingleInstanceStatus> {
     #[cfg(windows)]
     {
@@ -44,9 +44,6 @@ pub fn acquire_single_instance(name: &str) -> Result<SingleInstanceStatus> {
         let last_err = unsafe { GetLastError() };
 
         if last_err == ERROR_ALREADY_EXISTS {
-            // Another instance is already running.
-            // Bring existing window to foreground.
-            activate_existing_window("BOHCA Launcher");
             unsafe {
                 let _ = CloseHandle(handle);
             }

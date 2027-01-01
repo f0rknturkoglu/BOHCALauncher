@@ -50,9 +50,32 @@ pub struct SaveSnapshot {
     /// Created automatically after a play session ended.
     #[serde(default)]
     pub automatic: bool,
+    /// Created automatically while the game was still running.
+    #[serde(default)]
+    pub while_playing: bool,
+    /// What the person calls it.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Is never deleted, not even by hand, until the person takes the pin off.
+    #[serde(default)]
+    pub pinned: bool,
+}
+
+/// How a backup came to be.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Made {
+    #[default]
+    ByHand,
+    AfterPlaying,
+    WhilePlaying,
 }
 
 impl SaveSnapshot {
+    /// The person wants to keep this one.
+    pub fn is_kept(&self) -> bool {
+        self.pinned || self.name.is_some()
+    }
+
     pub fn formatted_size(&self) -> String {
         format_size(self.total_bytes)
     }
@@ -99,7 +122,7 @@ pub fn create_backup(
     let why = Why {
         chosen,
         before_restore: false,
-        automatic: false,
+        made: Made::ByHand,
     };
     make_backup(game_id, title, places, &[], backups_root, why)
 }
@@ -111,13 +134,13 @@ pub fn create_backup_with(
     places: &[SavePlace],
     registry_keys: &[String],
     chosen: bool,
-    automatic: bool,
+    made: Made,
     backups_root: &Path,
 ) -> Result<SaveSnapshot> {
     let why = Why {
         chosen,
         before_restore: false,
-        automatic,
+        made,
     };
     make_backup(game_id, title, places, registry_keys, backups_root, why)
 }
@@ -125,7 +148,7 @@ pub fn create_backup_with(
 struct Why {
     chosen: bool,
     before_restore: bool,
-    automatic: bool,
+    made: Made,
 }
 
 fn make_backup(
@@ -171,7 +194,10 @@ fn make_backup(
         from: None,
         registry_keys: Vec::new(),
         registry_entries: 0,
-        automatic: why.automatic,
+        automatic: why.made != Made::ByHand,
+        while_playing: why.made == Made::WhilePlaying,
+        name: None,
+        pinned: false,
     };
     finish_backup(snapshot, backups_root, |target, snapshot| {
         fill(target, places, registry_keys, snapshot)
@@ -216,6 +242,9 @@ pub fn receive_backup(
         registry_keys: Vec::new(),
         registry_entries: 0,
         automatic: false,
+        while_playing: false,
+        name: None,
+        pinned: false,
     };
     finish_backup(snapshot, backups_root, |target, snapshot| {
         let files = target.join("files");
@@ -399,7 +428,7 @@ pub fn restore_backup(
         let why = Why {
             chosen: false,
             before_restore: true,
-            automatic: false,
+            made: Made::ByHand,
         };
         let copy = make_backup(
             &snapshot.game_id,
@@ -423,18 +452,58 @@ pub fn restore_backup(
     Ok(safety)
 }
 
-/// Removes the oldest automatic backups beyond `keep`.
-/// Manual backups, pre-restore safety copies and backups from other PCs are never removed.
+/// Gives a backup a name, or a pin that keeps it from being deleted.
+pub fn mark_backup(
+    snapshot: &SaveSnapshot,
+    name: Option<String>,
+    pinned: bool,
+    backups_root: &Path,
+) -> Result<()> {
+    let listed = list_backups(&snapshot.game_id, backups_root)?;
+    let mut marked = (listed.into_iter().find(|b| b.id == snapshot.id))
+        .context(t!("windows.the_backup_is_gone"))?;
+    marked.name = name
+        .map(|name| name.trim().chars().take(80).collect::<String>())
+        .filter(|name| !name.is_empty());
+    marked.pinned = pinned;
+    // Beside it first: without its description a backup is lost.
+    let new = marked.backup_dir.join("snapshot.json.new");
+    std::fs::write(&new, serde_json::to_vec_pretty(&marked)?)
+        .and_then(|()| std::fs::rename(&new, marked.backup_dir.join(DESCRIPTION)))
+        .context(t!("windows.describe_the_save_backup"))
+}
+
+/// Whether any of these files changed within this time: the game may be in the middle of it.
+pub fn changed_within(places: &[SavePlace], time: std::time::Duration) -> Result<bool> {
+    let mut fresh = false;
+    for place in places {
+        visit(place, &mut |inside, _| {
+            let changed = std::fs::metadata(place.folder.join(inside))?.modified()?;
+            // A time that lies ahead says nothing.
+            fresh = changed.elapsed().is_ok_and(|past| past < time);
+            Ok(!fresh)
+        })?;
+        if fresh {
+            break;
+        }
+    }
+    Ok(fresh)
+}
+
+/// Removes the oldest automatic backups beyond `keep`; those made while playing are counted
+/// apart, or they would soon push out the others. Manual backups, named and pinned ones,
+/// safety copies from before a restore and backups from other PCs are never removed.
 pub fn prune_automatic_backups(game_id: &str, backups_root: &Path, keep: usize) -> Result<usize> {
     let list = list_backups(game_id, backups_root)?;
     let mut removed = 0usize;
-    let mut seen_auto = 0usize;
+    let mut seen = [0usize; 2];
     for snap in list {
-        if !snap.automatic || snap.before_restore || snap.from.is_some() {
+        if !snap.automatic || snap.before_restore || snap.from.is_some() || snap.is_kept() {
             continue;
         }
-        seen_auto += 1;
-        if seen_auto > keep {
+        let seen = &mut seen[usize::from(snap.while_playing)];
+        *seen += 1;
+        if *seen > keep {
             delete_backup(&snap, backups_root)?;
             removed += 1;
         }
@@ -534,6 +603,12 @@ pub fn delete_backup(snapshot: &SaveSnapshot, backups_root: &Path) -> Result<()>
             backup_dir = snapshot.backup_dir.display()
         )
     );
+    // What is on the disk counts, not what the list showed a while ago.
+    let pinned = std::fs::read(snapshot.backup_dir.join(DESCRIPTION))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<SaveSnapshot>(&bytes).ok())
+        .is_some_and(|now| now.pinned);
+    ensure!(!pinned, t!("windows.the_backup_is_pinned"));
     std::fs::remove_dir_all(&snapshot.backup_dir).with_context(|| {
         t!(
             "windows.delete_backup_dir",
@@ -617,6 +692,39 @@ mod tests {
     }
 
     #[test]
+    fn named_and_pinned_backups_stay() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let (saves, backups) = (temp.path().join("Saves"), temp.path().join("Backups"));
+        write(&saves.join("one.sav"), "one")?;
+        let places = [whole(&saves)];
+        let make = |made| create_backup_with("g", "Game", &places, &[], false, made, &backups);
+        let (named, pinned) = (make(Made::AfterPlaying)?, make(Made::AfterPlaying)?);
+        mark_backup(&named, Some("  Before the boss ".into()), false, &backups)?;
+        mark_backup(&pinned, Some(" ".into()), true, &backups)?;
+        for made in [Made::AfterPlaying, Made::WhilePlaying] {
+            for _ in 0..3 {
+                make(made)?;
+            }
+        }
+        assert_eq!(prune_automatic_backups("g", &backups, 1)?, 4);
+        let list = list_backups("g", &backups)?;
+        assert_eq!(list.len(), 4);
+        assert_eq!(list.iter().filter(|b| b.while_playing).count(), 1);
+        let of = |id: &str| list.iter().find(|b| b.id == id).context("backup");
+        assert_eq!(of(&named.id)?.name.as_deref(), Some("Before the boss"));
+        assert_eq!(of(&pinned.id)?.name, None);
+        assert!(delete_backup(&pinned, &backups).is_err());
+        mark_backup(&pinned, None, false, &backups)?;
+        delete_backup(&pinned, &backups)?;
+
+        let second = std::time::Duration::from_secs(1);
+        assert!(changed_within(&places, second * 60)?);
+        std::thread::sleep(second / 10);
+        assert!(!changed_within(&places, second / 20)?);
+        Ok(())
+    }
+
+    #[test]
     fn backups_from_earlier_versions_can_be_restored() -> Result<()> {
         let temp = tempfile::tempdir()?;
         let backups = temp.path().join("Backups");
@@ -665,11 +773,26 @@ mod tests {
         let backups = temp.path().join("Backups");
         let saves = temp.path().join("Saves");
         write(&saves.join("a.sav"), "v0")?;
-        let manual =
-            create_backup_with("g", "Game", &[whole(&saves)], &[], false, false, &backups)?;
+        let manual = create_backup_with(
+            "g",
+            "Game",
+            &[whole(&saves)],
+            &[],
+            false,
+            Made::ByHand,
+            &backups,
+        )?;
         for n in 1..=5 {
             write(&saves.join("a.sav"), &format!("v{n}"))?;
-            create_backup_with("g", "Game", &[whole(&saves)], &[], false, true, &backups)?;
+            create_backup_with(
+                "g",
+                "Game",
+                &[whole(&saves)],
+                &[],
+                false,
+                Made::AfterPlaying,
+                &backups,
+            )?;
         }
         let safety = restore_backup(&manual, &backups)?.context("safety copy")?;
         let deleted = prune_automatic_backups("g", &backups, 3)?;
@@ -735,7 +858,7 @@ mod tests {
             &[],
             std::slice::from_ref(&full),
             false,
-            true,
+            Made::AfterPlaying,
             &backups,
         )?;
         assert_eq!(snap.registry_entries, 1);

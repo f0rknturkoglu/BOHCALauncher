@@ -3,6 +3,7 @@
 //! OAuth client. This is unofficial interoperability, not a BOHCA-issued client.
 use super::*;
 use bohca_core::t;
+use bohca_metadata::Told as _;
 use serde::de::DeserializeOwned;
 use std::{collections::HashMap, sync::atomic::Ordering, time::Duration};
 pub(super) const ACCOUNT: &str =
@@ -118,7 +119,7 @@ impl Client {
             !self.cancel.load(Ordering::Relaxed),
             AccountFailure::Cancelled
         );
-        let mut response = tokio::select! {r=request.send()=>r.map_err(|_|AccountFailure::Unavailable)?,_=cancelled(&self.cancel)=>return Err(AccountFailure::Cancelled.into())};
+        let mut response = tokio::select! {r=request.send_told()=>r.map_err(|_|AccountFailure::Unavailable)?,_=cancelled(&self.cancel)=>return Err(AccountFailure::Cancelled.into())};
         let status = response.status().as_u16();
         ensure!(!matches!(status, 429 | 503), AccountFailure::Unavailable);
         ensure!(

@@ -71,6 +71,15 @@ impl BohcaApp {
     ) -> AnyElement {
         let height = px(height);
         let game_id = game.id.clone();
+        if self.playing.contains(&game.id) {
+            return btn_hero(id, theme, self.close_label(&game.id), Some(Icon::Close))
+                .h(height)
+                .min_w(px(132.0))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.close_running_game(&game_id, cx);
+                }))
+                .into_any_element();
+        }
         if self.preferred_ready(game) {
             return btn_hero(id, theme, self.play_label(game), Some(Icon::Play))
                 .h(height)

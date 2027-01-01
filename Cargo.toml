@@ -16,6 +16,7 @@ bohca-database = { path = "crates/bohca-database", version = "0.6.3" }
 bohca-connectors = { path = "crates/bohca-connectors", version = "0.6.3" }
 bohca-platform-windows = { path = "crates/bohca-platform-windows", version = "0.6.3" }
 bohca-metadata = { path = "crates/bohca-metadata", version = "0.6.3" }
+bohca-clips = { path = "crates/bohca-clips", version = "0.6.3" }
 anyhow = "1.0.104"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"

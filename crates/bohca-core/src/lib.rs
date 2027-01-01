@@ -9,6 +9,7 @@ use std::{
 pub use uuid::Uuid;
 pub mod achievements;
 pub mod activity;
+pub mod ask;
 pub mod captures;
 pub mod collections;
 pub mod display;
@@ -16,6 +17,10 @@ pub mod downloads;
 pub mod edits;
 pub mod emulation;
 pub mod extras;
+pub mod facts;
+pub mod firmware;
+pub mod fits;
+pub mod frames;
 pub mod friends;
 pub mod i18n;
 pub mod identity;
@@ -24,8 +29,10 @@ pub mod mods;
 pub mod notices;
 pub mod pc_sync;
 pub mod playnite;
+pub mod requests;
 pub mod saves;
 pub mod search;
+pub mod similar;
 pub mod storage;
 pub mod suggest;
 pub mod wishes;
@@ -50,11 +57,13 @@ pub enum Source {
     Itch,
     Ea,
     Rockstar,
+    /// Programs with a few games of their own: Riot, HoYoPlay and Minecraft.
+    Others,
     /// Game files of consoles, played with an emulator.
     Emulated,
 }
 impl Source {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Manual,
         Self::Steam,
         Self::Epic,
@@ -66,6 +75,7 @@ impl Source {
         Self::Itch,
         Self::Ea,
         Self::Rockstar,
+        Self::Others,
         Self::Emulated,
     ];
     pub fn key(self) -> &'static str {
@@ -81,6 +91,7 @@ impl Source {
             Self::Itch => "itch",
             Self::Ea => "ea",
             Self::Rockstar => "rockstar",
+            Self::Others => "others",
             Self::Emulated => "emulated",
         }
     }
@@ -97,6 +108,8 @@ impl Source {
             Self::Itch => "itch.io",
             Self::Ea => "EA App",
             Self::Rockstar => "Rockstar Games",
+            // Names, the same in every language.
+            Self::Others => "Riot, HoYoPlay, Minecraft",
             Self::Emulated => t!("core.emulators"),
         }
     }
@@ -632,7 +645,9 @@ impl Game {
     /// User scores and media links do not substitute for provider game details.
     pub fn has_structured_information(&self) -> bool {
         self.metadata.iter().any(|(key, value)| {
-            !matches!(key.as_str(), "user_rating" | "trailer_url") && !value.trim().is_empty()
+            !matches!(key.as_str(), "user_rating" | "trailer_url")
+                && !facts::FACT_FIELDS.contains(&key.as_str())
+                && !value.trim().is_empty()
         })
     }
 
@@ -1175,6 +1190,46 @@ impl TrailerAutoplayMode {
     }
 }
 
+/// What BOHCA keeps of the moment in which an achievement is unlocked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum Moment {
+    #[default]
+    Nothing,
+    Picture,
+    /// A picture where no clips are recorded.
+    Clip,
+}
+impl Moment {
+    pub const ALL: [Self; 3] = [Self::Nothing, Self::Picture, Self::Clip];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Nothing => t!("core.off"),
+            Self::Picture => t!("moments.picture"),
+            Self::Clip => t!("moments.clip"),
+        }
+    }
+}
+
+/// What BOHCA does when a controller is switched on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum OnController {
+    Nothing,
+    /// Offers couch mode, if BOHCA is in front.
+    #[default]
+    Offer,
+    Open,
+}
+impl OnController {
+    pub const ALL: [Self; 3] = [Self::Nothing, Self::Offer, Self::Open];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Nothing => t!("core.off"),
+            Self::Offer => t!("couch.offer_it"),
+            Self::Open => t!("couch.open_it"),
+        }
+    }
+}
+
 /// For what Windows also has a switch: follow that one, or decide for BOHCA alone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum Assist {
@@ -1240,13 +1295,25 @@ pub enum OverlayHotkey {
     AltShiftB,
     CtrlShiftB,
     ShiftF8,
+    ShiftF7,
+    ShiftF6,
+    AltShiftC,
+    CtrlShiftC,
 }
 impl OverlayHotkey {
-    pub const ALL: [Self; 4] = [
+    /// For the in-game panel.
+    pub const PANEL: [Self; 4] = [
         Self::ShiftF9,
         Self::AltShiftB,
         Self::CtrlShiftB,
         Self::ShiftF8,
+    ];
+    /// For clips. None of them is one of the panel's.
+    pub const CLIP: [Self; 4] = [
+        Self::ShiftF7,
+        Self::ShiftF6,
+        Self::AltShiftC,
+        Self::CtrlShiftC,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -1254,6 +1321,10 @@ impl OverlayHotkey {
             Self::AltShiftB => "Alt+Shift+B",
             Self::CtrlShiftB => "Ctrl+Shift+B",
             Self::ShiftF8 => "Shift+F8",
+            Self::ShiftF7 => "Shift+F7",
+            Self::ShiftF6 => "Shift+F6",
+            Self::AltShiftC => "Alt+Shift+C",
+            Self::CtrlShiftC => "Ctrl+Shift+C",
         }
     }
 }
@@ -1292,6 +1363,10 @@ pub struct Settings {
     pub reduce_motion: Assist,
     /// Open couch mode when BOHCA starts.
     pub couch_at_start: bool,
+    /// What a controller that is switched on does.
+    pub couch_on_controller: OnController,
+    /// The Xbox or PlayStation button brings up couch mode, also from beside the clock.
+    pub couch_button: bool,
     pub couch_sounds: bool,
     /// Covers that move, in couch mode and never on battery.
     pub animated_covers: bool,
@@ -1306,9 +1381,19 @@ pub struct Settings {
     /// Open BOHCA's own panel over windowed or borderless games.
     pub game_overlay: bool,
     pub overlay_hotkey: OverlayHotkey,
+    /// Keep the newest moments of a running game for clips.
+    pub game_clips: bool,
+    /// How long a clip is.
+    pub clip_seconds: u32,
+    pub clip_hotkey: OverlayHotkey,
+    pub achievement_moment: Moment,
+    /// Measure how smoothly games run.
+    pub measure_frames: bool,
     pub grid: bool,
     pub library_sort: listing::SortBy,
     pub library_sort_ascending: bool,
+    /// Tabs and collections with an order of their own, by [`listing::view`].
+    pub library_sorts: BTreeMap<String, listing::Order>,
     /// The columns of the list view, in their order.
     pub list_columns: Vec<listing::Column>,
     pub steam_roots: Vec<PathBuf>,
@@ -1320,6 +1405,10 @@ pub struct Settings {
     pub emulator_ways: BTreeMap<String, String>,
     /// Where BOHCA installs games; nothing means its suggestion.
     pub games_folder: Option<PathBuf>,
+    /// At most this many MB a second; 0 is as fast as possible.
+    pub download_limit: u32,
+    /// Fetch games only from one hour of the day to another.
+    pub download_hours: Option<(u8, u8)>,
     /// Keep the installers of a store after installing.
     pub keep_installers: bool,
     pub sync_on_start: bool,
@@ -1332,10 +1421,16 @@ pub struct Settings {
     pub check_for_updates: bool,
     /// Look for newer versions of the games that BOHCA installed, once a day.
     pub check_game_updates: bool,
+    /// A short look at the drive, updates and the controller before a game starts.
+    pub look_before_start: bool,
     /// Back up a game's saves automatically after playing.
     pub auto_save_backups: bool,
+    /// Also while a game runs, after so many minutes; 0 is never.
+    pub save_backup_minutes: u32,
     /// Maximum number of automatic save backups kept per game.
     pub max_auto_save_backups: usize,
+    /// Copy the library itself once a day and keep the last ones.
+    pub library_backups: bool,
     pub automatic_metadata: bool,
     pub automatic_hltb: bool,
     /// Show news of the games on the home page.
@@ -1381,6 +1476,8 @@ impl Default for Settings {
             high_contrast: Assist::default(),
             reduce_motion: Assist::default(),
             couch_at_start: false,
+            couch_on_controller: OnController::default(),
+            couch_button: false,
             couch_sounds: true,
             animated_covers: true,
             couch_trailers: true,
@@ -1389,15 +1486,23 @@ impl Default for Settings {
             custom_fields: vec![],
             game_overlay: true,
             overlay_hotkey: OverlayHotkey::default(),
+            game_clips: false,
+            clip_seconds: 30,
+            achievement_moment: Moment::Nothing,
+            measure_frames: false,
+            clip_hotkey: OverlayHotkey::ShiftF7,
             grid: true,
             library_sort: listing::SortBy::Title,
             library_sort_ascending: true,
+            library_sorts: BTreeMap::new(),
             list_columns: listing::Column::USUAL.to_vec(),
             steam_roots: vec![],
             rom_folders: vec![],
             emulator_programs: vec![],
             emulator_ways: BTreeMap::new(),
             games_folder: None,
+            download_limit: 0,
+            download_hours: None,
             keep_installers: false,
             sync_on_start: false,
             track_outside_games: true,
@@ -1405,8 +1510,11 @@ impl Default for Settings {
             check_connections_on_start: true,
             check_for_updates: true,
             check_game_updates: true,
+            look_before_start: true,
             auto_save_backups: true,
+            save_backup_minutes: 0,
             max_auto_save_backups: 5,
+            library_backups: true,
             automatic_metadata: true,
             automatic_hltb: true,
             news: true,
@@ -1620,6 +1728,21 @@ mod tests {
             .validate()
             .is_ok()
         );
+    }
+
+    #[test]
+    fn clips_are_off_until_wanted_and_have_keys_of_their_own() -> Result<(), serde_json::Error> {
+        // Settings from before there were clips.
+        let settings: Settings = serde_json::from_str("{}")?;
+        assert!(!settings.game_clips);
+        assert!(OverlayHotkey::CLIP.contains(&settings.clip_hotkey));
+        assert!(OverlayHotkey::PANEL.contains(&settings.overlay_hotkey));
+        assert!(
+            OverlayHotkey::CLIP
+                .iter()
+                .all(|key| !OverlayHotkey::PANEL.contains(key))
+        );
+        Ok(())
     }
 
     #[test]

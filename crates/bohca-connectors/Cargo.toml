@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 bohca-core.workspace = true
+bohca-metadata.workspace = true
 bohca-platform-windows.workspace = true
 anyhow.workspace = true
 tracing.workspace = true

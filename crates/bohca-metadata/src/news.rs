@@ -1,5 +1,6 @@
 //! News of a game, as its makers write them for its page in Steam.
 
+use crate::Told as _;
 use crate::{Providers, asset_url, safe_http};
 use anyhow::{Context, Result};
 use bohca_core::{i18n::Language, t};
@@ -137,7 +138,7 @@ impl Providers {
                 "https://store.steampowered.com/feeds/news/app/{app}/"
             ))
             .query(&[("l", language)])
-            .send()
+            .send_told()
             .await
             .map_err(safe_http)?;
         if response.status().as_u16() == 404 {

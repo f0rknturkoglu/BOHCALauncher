@@ -10,6 +10,7 @@ use crate::{
             checkbox, icon_svg, segment, segmented, spinner, surface_card, surface_elevated,
         },
         home::grid_metrics,
+        letters::LETTERS_WIDTH,
         quick_view::{QUICK_VIEW_WIDTH, library_content_width, quick_view_fits},
         state::{CardDensity, InstallFilter, SortBy, Surface},
         theme::{
@@ -21,7 +22,8 @@ use crate::{
 };
 use bohca_core::edits::Edit;
 use bohca_core::t;
-use bohca_core::{ArtworkKind, Preset, Source, emulation::Platform};
+use bohca_core::{ArtworkKind, Preset, Source, emulation::Platform, listing};
+use bohca_platform_windows::shortcuts;
 use gpui::{
     AnyElement, Context, FontWeight, MouseButton, ObjectFit, Role, ScrollStrategy, SharedString,
     Window, deferred, div, img, prelude::*, px, uniform_list,
@@ -33,7 +35,7 @@ const GRID_BLEED: f32 = 6.0;
 /// Shorter windows keep the space of the "Continue playing" row for covers.
 const RECENT_MIN_HEIGHT: f32 = 660.0;
 
-const SOURCE_ORDER: [Source; 12] = [
+const SOURCE_ORDER: [Source; 13] = [
     Source::Steam,
     Source::Epic,
     Source::Gog,
@@ -44,6 +46,7 @@ const SOURCE_ORDER: [Source; 12] = [
     Source::Itch,
     Source::Ea,
     Source::Rockstar,
+    Source::Others,
     Source::Emulated,
     Source::Manual,
 ];
@@ -55,21 +58,26 @@ impl BohcaApp {
             self.close_game_details(cx);
         }
         self.surface = Surface::Library;
-        self.send(Command::Settings(self.settings.clone()));
+        self.send(Command::Settings(Box::new(self.settings.clone())));
         cx.notify();
     }
 
-    /// Orders the library; choosing the current order again reverses it.
+    /// The tab or collection that is shown, by the name that its order is kept under.
+    fn view_name(&self) -> String {
+        let smart = self.filters.smart.as_ref().map(|smart| smart.id);
+        listing::view(self.preset, &self.filters.tag, smart)
+    }
+
+    pub(super) fn order(&self) -> listing::Order {
+        self.settings.order_of(&self.view_name())
+    }
+
+    /// Orders what is shown; choosing the current order again reverses it.
     pub(super) fn sort_library(&mut self, by: SortBy, cx: &mut Context<Self>) {
-        let settings = &mut self.settings;
-        settings.library_sort_ascending = if settings.library_sort == by {
-            !settings.library_sort_ascending
-        } else {
-            by.starts_ascending()
-        };
-        settings.library_sort = by;
+        let view = self.view_name();
+        self.settings.sort_view(&view, by);
         self.refilter();
-        self.send(Command::Settings(self.settings.clone()));
+        self.send(Command::Settings(Box::new(self.settings.clone())));
         cx.notify();
     }
 
@@ -87,6 +95,7 @@ impl BohcaApp {
             Source::BattleNet,
             Source::Ea,
             Source::Rockstar,
+            Source::Others,
             Source::Itch,
         ] {
             self.send(Command::Scan(source));
@@ -140,11 +149,15 @@ impl BohcaApp {
         } else if self.filtered.is_empty() {
             centered(self.render_no_matches(theme, cx))
         } else if self.settings.grid {
+            let letters = self.letters();
+            let avail = avail - letters.as_ref().map_or(0.0, |_| LETTERS_WIDTH);
             let grid = self.render_cover_grid(theme, avail, cx);
-            self.games_box(grid)
+            self.beside_letters(self.games_box(grid), letters, theme, cx)
         } else {
+            let letters = self.letters();
+            let avail = avail - letters.as_ref().map_or(0.0, |_| LETTERS_WIDTH);
             let list = self.render_list(theme, avail, cx);
-            self.games_box(list)
+            self.beside_letters(self.games_box(list), letters, theme, cx)
         };
         let filters = self
             .library_filter_open
@@ -362,14 +375,13 @@ impl BohcaApp {
                         .text_color(theme.text_muted)
                         .child(t!("library.sort_by")),
                 );
+            let (sorted, ascending) = self.order();
             for (index, option) in SortBy::ALL.into_iter().enumerate() {
-                let direction = (self.settings.library_sort == option).then_some(
-                    if self.settings.library_sort_ascending {
-                        Icon::ArrowUp
-                    } else {
-                        Icon::ArrowDown
-                    },
-                );
+                let direction = (sorted == option).then_some(if ascending {
+                    Icon::ArrowUp
+                } else {
+                    Icon::ArrowDown
+                });
                 list = list.child(
                     row(("sort-option", index).into(), option.label(), direction)
                         .on_click(cx.listener(move |this, _, _, cx| this.sort_library(option, cx))),
@@ -749,6 +761,11 @@ impl BohcaApp {
             });
         panel = panel.child(controls_row);
 
+        panel = panel
+            .children(self.mode_row(theme, cx))
+            .children(self.language_row(theme, cx))
+            .children(self.friend_row(theme, cx));
+
         // Tag chips when known_tags exist
         if !self.known_tags.is_empty() {
             let mut tags_row = div()
@@ -1018,6 +1035,7 @@ impl BohcaApp {
         self.library_grid_cols = cols;
         self.last_grid_cols = cols;
         let row_h = (card_w * 1.5).round() + COVER_CAPTION_HEIGHT + GRID_GAP;
+        self.library_row_height = row_h;
 
         let tokens = *theme;
         let source = self.filters.source;
@@ -1110,7 +1128,7 @@ impl BohcaApp {
         let px_x: f32 = pos.x.into();
         let px_y: f32 = pos.y.into();
         let clamped_x = px_x.clamp(8.0, (vw - 286.0).max(8.0));
-        let clamped_y = px_y.clamp(8.0, (vh - 350.0).max(8.0));
+        let clamped_y = px_y.clamp(8.0, (vh - 470.0).max(8.0));
 
         let item = |id: &'static str, label: &'static str, icon: Icon| {
             div()
@@ -1134,6 +1152,9 @@ impl BohcaApp {
 
         let gid_open = game_id.clone();
         let gid_launch = game_id.clone();
+        let gid_close = game_id.clone();
+        let (gid_desktop, gid_start) = (game_id.clone(), game_id.clone());
+        let runs = self.playing.contains(&game_id);
         let gid_fav = game_id.clone();
         let gid_art = game_id.clone();
         let (gid_select, gid_hide) = (game_id.clone(), game_id.clone());
@@ -1189,7 +1210,15 @@ impl BohcaApp {
                                 }),
                             ),
                         )
-                        .when(can_launch, |d| {
+                        .when(runs, |d| {
+                            d.child(
+                                item("ctx-close", self.close_label(&game_id), Icon::Close)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.close_running_game(&gid_close, cx);
+                                    })),
+                            )
+                        })
+                        .when(can_launch && !runs, |d| {
                             d.child(
                                 item(
                                     "ctx-launch",
@@ -1257,6 +1286,40 @@ impl BohcaApp {
                                     cx.notify();
                                 })),
                         )
+                        .when(can_launch && !several, |d| {
+                            d.child(
+                                item(
+                                    "ctx-desktop",
+                                    t!("shortcuts.on_the_desktop"),
+                                    Icon::External,
+                                )
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| {
+                                        this.make_shortcut(
+                                            &gid_desktop,
+                                            shortcuts::Place::Desktop,
+                                            cx,
+                                        );
+                                    },
+                                )),
+                            )
+                            .child(
+                                item(
+                                    "ctx-start",
+                                    t!("shortcuts.in_the_start_menu"),
+                                    Icon::External,
+                                )
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| {
+                                        this.make_shortcut(
+                                            &gid_start,
+                                            shortcuts::Place::StartMenu,
+                                            cx,
+                                        );
+                                    },
+                                )),
+                            )
+                        })
                         .child(item("ctx-hide", t!("edits.hide"), Icon::Close).on_click(
                             cx.listener(move |this, _, _, cx| {
                                 this.context_menu = None;
@@ -1283,7 +1346,7 @@ fn centered(child: AnyElement) -> AnyElement {
         .into_any_element()
 }
 
-fn filter_label(theme: &ThemeTokens, label: &'static str) -> gpui::Div {
+pub(super) fn filter_label(theme: &ThemeTokens, label: &'static str) -> gpui::Div {
     div()
         .w(px(52.0))
         .flex_shrink_0()

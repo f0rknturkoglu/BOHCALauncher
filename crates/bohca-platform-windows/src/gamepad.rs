@@ -104,9 +104,52 @@ pub struct GamepadNavigator {
     before: PadState,
     held_since: Option<Instant>,
     repeated: Option<Instant>,
+    arrivals: Arrivals,
+    home_held: bool,
+}
+
+/// How long a controller has to be away before it counts as new. Batteries and radio make them
+/// drop out for a moment.
+const AWAY: Duration = Duration::from_secs(20);
+/// Windows needs a moment to tell which controllers were there all along.
+const SETTLES: Duration = Duration::from_secs(5);
+
+/// Notices a controller that was just switched on or plugged in.
+#[derive(Default)]
+struct Arrivals {
+    began: Option<Instant>,
+    connected: bool,
+    gone: Option<Instant>,
+}
+
+impl Arrivals {
+    fn look(&mut self, connected: bool, now: Instant) -> bool {
+        let began = *self.began.get_or_insert(now);
+        let before = std::mem::replace(&mut self.connected, connected);
+        if before && !connected {
+            self.gone = Some(now);
+        }
+        !before
+            && connected
+            && now - began > SETTLES
+            && self.gone.take().is_none_or(|gone| now - gone >= AWAY)
+    }
 }
 
 impl GamepadNavigator {
+    /// Whether a controller was switched on since the last time.
+    pub fn arrived(&mut self) -> bool {
+        self.arrivals.look(self.pads.is_connected(), Instant::now())
+    }
+
+    /// Whether the button with the sign of the maker was pressed since the last time. This
+    /// reads nothing else, so it may be asked while another program is in front.
+    pub fn home_pressed(&mut self) -> bool {
+        let held = self.pads.home_held();
+        let before = std::mem::replace(&mut self.home_held, held);
+        held && !before
+    }
+
     pub fn new() -> Self {
         Self::default()
     }
@@ -191,13 +234,36 @@ impl Pads {
         others || self.xbox.contains(&true)
     }
 
-    fn read(&mut self) -> PadState {
+    /// Whether it is time to look for new controllers.
+    fn look(&mut self) -> bool {
         let look = self.looked.is_none_or(|t| t.elapsed() >= LOOK_EVERY);
         if look {
             self.looked = Some(Instant::now());
             #[cfg(windows)]
             other::find(&mut self.others);
         }
+        look
+    }
+
+    fn home_held(&mut self) -> bool {
+        let look = self.look();
+        let mut held = false;
+        for (index, connected) in (0u32..).zip(&mut self.xbox) {
+            if *connected || look {
+                let home = xbox_home(index);
+                *connected = home.is_some();
+                held |= home == Some(true);
+            }
+        }
+        #[cfg(windows)]
+        for pad in &mut self.others {
+            held |= pad.home_held();
+        }
+        held
+    }
+
+    fn read(&mut self) -> PadState {
+        let look = self.look();
         let mut all = PadState::default();
         for (index, connected) in (0u32..).zip(&mut self.xbox) {
             if *connected || look {
@@ -254,6 +320,29 @@ fn direction(
             NavDirection::Left
         })
     }
+}
+
+/// Whether a controller without a cable is about to turn itself off.
+pub fn is_battery_low() -> bool {
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::Input::XboxController::{
+            BATTERY_DEVTYPE_GAMEPAD, BATTERY_LEVEL_LOW, BATTERY_TYPE_ALKALINE, BATTERY_TYPE_NIMH,
+            XINPUT_BATTERY_INFORMATION, XInputGetBatteryInformation,
+        };
+        (0..4).any(|index| {
+            let mut battery = XINPUT_BATTERY_INFORMATION::default();
+            // SAFETY: `battery` is live and writable for the duration of the call.
+            let answer = unsafe {
+                XInputGetBatteryInformation(index, BATTERY_DEVTYPE_GAMEPAD, &mut battery)
+            };
+            answer == 0
+                && [BATTERY_TYPE_ALKALINE, BATTERY_TYPE_NIMH].contains(&battery.BatteryType)
+                && battery.BatteryLevel.0 <= BATTERY_LEVEL_LOW.0
+        })
+    }
+    #[cfg(not(windows))]
+    false
 }
 
 /// Whether any button, trigger or stick is being used; `None` when nothing is connected.
@@ -337,6 +426,52 @@ fn read_xbox(index: u32) -> Option<PadState> {
 
 #[cfg(not(windows))]
 fn read_xbox(_: u32) -> Option<PadState> {
+    None
+}
+
+/// Whether the Xbox button is held; `None` when nothing is connected.
+///
+/// The documented function leaves this button out. The one with the number 100 in the same
+/// library tells it; it is as old as the library and is what other launchers use as well.
+#[cfg(windows)]
+fn xbox_home(index: u32) -> Option<bool> {
+    use std::sync::OnceLock;
+    use windows::{
+        Win32::{
+            System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW},
+            UI::Input::XboxController::{XINPUT_STATE, XInputGetState},
+        },
+        core::{PCSTR, w},
+    };
+    type Read = unsafe extern "system" fn(u32, *mut XINPUT_STATE) -> u32;
+    const HOME: u16 = 0x0400;
+    static READ: OnceLock<Option<Read>> = OnceLock::new();
+    let read = READ.get_or_init(|| {
+        // SAFETY: the library is Windows' own and stays loaded. The function with this number
+        // takes the same as `XInputGetState`; a number instead of a name is passed this way.
+        unsafe {
+            let library =
+                LoadLibraryExW(w!("xinput1_4.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok()?;
+            let found = GetProcAddress(library, PCSTR(100 as *const u8))?;
+            Some(std::mem::transmute::<
+                unsafe extern "system" fn() -> isize,
+                Read,
+            >(found))
+        }
+    });
+    let mut state = XINPUT_STATE::default();
+    // SAFETY: `state` is live and writable, and as large as both functions expect.
+    let answer = unsafe {
+        match read {
+            Some(read) => read(index, &mut state),
+            None => XInputGetState(index, &mut state),
+        }
+    };
+    (answer == 0).then_some(state.Gamepad.wButtons.0 & HOME != 0)
+}
+
+#[cfg(not(windows))]
+fn xbox_home(_: u32) -> Option<bool> {
     None
 }
 
@@ -431,6 +566,17 @@ mod other {
                 rest: None,
                 moved: false,
             })
+        }
+
+        /// Whether the PlayStation button is held. Windows has no label for it, but it has the
+        /// same place on the controllers of the PS4 and the PS5.
+        pub(super) fn home_held(&mut self) -> bool {
+            const PLACE: usize = 12;
+            self.family == PadFamily::PlayStation
+                && (self.controller)
+                    .GetCurrentReading(&mut self.buttons, &mut self.switches, &mut self.axes)
+                    .is_ok_and(|time| time != 0)
+                && self.buttons.get(PLACE) == Some(&true)
         }
 
         pub(super) fn read(&mut self) -> Option<PadState> {
@@ -577,6 +723,26 @@ mod tests {
         let mut state = PadState::default();
         state.press(button);
         state
+    }
+
+    #[test]
+    fn a_controller_that_drops_out_for_a_moment_is_not_new() {
+        let (start, second) = (Instant::now(), Duration::from_secs(1));
+        let mut arrivals = Arrivals::default();
+        let mut look = |connected, at: u32| arrivals.look(connected, start + at * second);
+        // It was there all along; Windows only told a little later.
+        assert!(!look(false, 0) && !look(true, 1));
+        assert!(!look(false, 60) && !look(true, 70));
+        assert!(!look(false, 100) && look(true, 130));
+        assert!(!look(true, 131));
+    }
+
+    #[test]
+    fn a_controller_switched_on_for_the_first_time_is_new() {
+        let (start, second) = (Instant::now(), Duration::from_secs(1));
+        let mut arrivals = Arrivals::default();
+        assert!(!arrivals.look(false, start));
+        assert!(arrivals.look(true, start + 30 * second));
     }
 
     #[test]

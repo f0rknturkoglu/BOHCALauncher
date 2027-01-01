@@ -1,5 +1,6 @@
 //! Smart collections: the dialog that writes their rules, and opening them.
 
+use super::series::ASKED;
 use crate::ui::reach::Reach;
 use crate::ui::{
     BohcaApp,
@@ -20,6 +21,7 @@ use bohca_core::{
     collections::{Rule, SmartCollection},
     edits::Status,
     emulation::Platform,
+    facts::{PlayMode, Voice, language_name},
     t,
 };
 use gpui::{
@@ -28,6 +30,8 @@ use gpui::{
 };
 use std::{cmp::Reverse, collections::HashMap};
 
+/// Gigabytes that a size can be compared with.
+const GIGABYTES: [u32; 10] = [1, 2, 5, 10, 20, 30, 50, 75, 100, 150];
 const HOURS: [u32; 18] = [
     1, 2, 3, 5, 8, 10, 15, 20, 25, 30, 40, 50, 60, 80, 100, 150, 200, 500,
 ];
@@ -117,6 +121,16 @@ fn rules_of(preset: Preset, filters: &LibraryFilters) -> Vec<Rule> {
             rating: filters.minimum_rating,
         });
     }
+    if let Some((language, voice)) = &filters.language {
+        rules.push(Rule::Language {
+            language: language.clone(),
+            voice: *voice,
+            is: true,
+        });
+    }
+    if let Some(mode) = filters.mode {
+        rules.push(Rule::Mode { mode, is: true });
+    }
     if let Some((field, value)) = &filters.custom_field {
         rules.push(Rule::CustomField {
             field: field.clone(),
@@ -147,6 +161,11 @@ fn rule_name(rule: &Rule) -> &'static str {
         Rule::LastPlayed { .. } => t!("smart.last_played"),
         Rule::TimeToBeat { .. } => t!("smart.time_to_beat"),
         Rule::Rating { .. } => t!("smart.my_rating"),
+        Rule::Language { .. } => t!("facts.language"),
+        Rule::Mode { .. } => t!("facts.mode"),
+        Rule::Kind { .. } => t!("smart.genre"),
+        Rule::Series { .. } => t!("facts.series"),
+        Rule::Size { .. } => t!("facts.size"),
         Rule::CustomField { .. } => t!("custom_fields.title"),
         Rule::Unknown => t!("smart.from_a_newer_version"),
     }
@@ -159,14 +178,19 @@ fn sides(rule: &Rule) -> Option<(&'static str, &'static str, bool)> {
         | Rule::Console { is, .. }
         | Rule::Genre { is, .. }
         | Rule::Status { is, .. }
+        | Rule::Language { is, .. }
+        | Rule::Mode { is, .. }
+        | Rule::Kind { is, .. }
+        | Rule::Series { is, .. }
         | Rule::CustomField { is, .. } => (t!("smart.is"), t!("smart.is_not"), *is),
         Rule::Tag { is, .. } => (t!("smart.has"), t!("smart.has_not"), *is),
         Rule::Installed { is } => (t!("common.installed"), t!("common.not_installed"), *is),
         Rule::Favorite { is } => (t!("smart.yes"), t!("smart.no"), *is),
         Rule::Played { is } => (t!("smart.played_before"), t!("smart.never_played"), *is),
-        Rule::Playtime { over, .. } | Rule::TimeToBeat { over, .. } | Rule::Rating { over, .. } => {
-            (t!("smart.at_least"), t!("smart.at_most"), *over)
-        }
+        Rule::Playtime { over, .. }
+        | Rule::TimeToBeat { over, .. }
+        | Rule::Size { over, .. }
+        | Rule::Rating { over, .. } => (t!("smart.at_least"), t!("smart.at_most"), *over),
         Rule::LastPlayed { within, .. } => (t!("smart.within"), t!("smart.not_within"), *within),
         Rule::Unknown => return None,
     })
@@ -179,15 +203,41 @@ fn set_side(rule: &mut Rule, first: bool) {
         | Rule::Tag { is, .. }
         | Rule::Genre { is, .. }
         | Rule::Status { is, .. }
+        | Rule::Language { is, .. }
+        | Rule::Mode { is, .. }
+        | Rule::Kind { is, .. }
+        | Rule::Series { is, .. }
         | Rule::CustomField { is, .. }
         | Rule::Installed { is }
         | Rule::Favorite { is }
         | Rule::Played { is } => *is = first,
-        Rule::Playtime { over, .. } | Rule::TimeToBeat { over, .. } | Rule::Rating { over, .. } => {
-            *over = first
-        }
+        Rule::Playtime { over, .. }
+        | Rule::TimeToBeat { over, .. }
+        | Rule::Size { over, .. }
+        | Rule::Rating { over, .. } => *over = first,
         Rule::LastPlayed { within, .. } => *within = first,
         Rule::Unknown => {}
+    }
+}
+
+/// A rule as one short text, such as "At most 20 GB".
+pub(super) fn in_words(rule: &Rule) -> String {
+    let (first, second, is_first) = sides(rule).unwrap_or_default();
+    let side = if is_first { first } else { second };
+    let value = match rule {
+        Rule::Kind { part, .. } => {
+            let mut letters = part.chars();
+            let first = letters.next().map(|c| c.to_uppercase().to_string());
+            Some(first.unwrap_or_default() + letters.as_str())
+        }
+        rule => choice(rule),
+    };
+    match (amount(rule), value) {
+        (Some(amount), _) => format!("{side} {amount}"),
+        // "Is" says nothing more than the value does.
+        (None, Some(value)) if is_first => value,
+        (None, Some(value)) => format!("{side} {value}"),
+        (None, None) => side.to_owned(),
     }
 }
 
@@ -198,6 +248,7 @@ fn amount(rule: &Rule) -> Option<String> {
             Some(t!("smart.hours", hours = hours))
         }
         Rule::LastPlayed { days, .. } => Some(t!("smart.days", days = days)),
+        Rule::Size { gb, .. } => Some(format!("{gb} GB")),
         Rule::Rating { rating, .. } => Some(format!("{rating} / 10")),
         _ => None,
     }
@@ -209,6 +260,7 @@ fn step_amount(rule: &mut Rule, up: bool) {
             *hours = stepped(&HOURS, *hours, up);
         }
         Rule::LastPlayed { days, .. } => *days = stepped(&DAYS, *days, up),
+        Rule::Size { gb, .. } => *gb = stepped(&GIGABYTES, *gb, up),
         Rule::Rating { rating, .. } => {
             let next = stepped(&RATINGS, u32::from(*rating), up);
             *rating = u8::try_from(next).unwrap_or(*rating);
@@ -237,6 +289,12 @@ fn choice(rule: &Rule) -> Option<String> {
         Rule::Store { store, .. } => Some(store.name().to_owned()),
         Rule::Console { console, .. } => Some(console.name().to_owned()),
         Rule::Status { status, .. } => Some(status_name(*status).to_owned()),
+        Rule::Language {
+            language, voice, ..
+        } => Some(format!("{} ({})", language_name(language), voice.label())),
+        Rule::Mode { mode, .. } => Some(mode.label().to_owned()),
+        Rule::Kind { part, .. } => Some(part.clone()),
+        Rule::Series { name, .. } => Some(name.clone()),
         Rule::Tag { tag: name, .. } | Rule::Genre { genre: name, .. } => Some(if name.is_empty() {
             t!("smart.choose").to_owned()
         } else {
@@ -279,7 +337,8 @@ impl BohcaApp {
                 fitting.count()
             })
             .collect();
-        if let Some(shown) = self.filters.smart.as_ref().map(|smart| smart.id) {
+        let shown = self.filters.smart.as_ref().map(|smart| smart.id);
+        if let Some(shown) = shown.filter(|id| *id != ASKED) {
             let kept = self
                 .settings
                 .smart_collections
@@ -440,6 +499,9 @@ impl BohcaApp {
         self.settings
             .smart_collections
             .retain(|c| c.id != editor.draft.id);
+        // A new one may get its number.
+        let view = bohca_core::listing::view(Preset::All, "", Some(editor.draft.id));
+        self.settings.library_sorts.remove(&view);
         self.close_smart(cx);
         self.keep_smart();
     }
@@ -452,7 +514,7 @@ impl BohcaApp {
     }
 
     fn keep_smart(&mut self) {
-        self.send(Command::Settings(self.settings.clone()));
+        self.send(Command::Settings(Box::new(self.settings.clone())));
         self.refresh_smart();
     }
 
@@ -461,6 +523,11 @@ impl BohcaApp {
         let mut changed = false;
         for smart in &mut self.settings.smart_collections {
             changed |= smart.rename_tag(from, to);
+        }
+        let view = |tag: &str| bohca_core::listing::view(Preset::All, tag, None);
+        if let Some(order) = self.settings.library_sorts.remove(&view(from)) {
+            self.settings.library_sorts.insert(view(to), order);
+            changed = true;
         }
         if changed {
             self.keep_smart();
@@ -507,6 +574,29 @@ impl BohcaApp {
         if !self.known_tags.is_empty() {
             rules.push(Rule::Tag {
                 tag: String::new(),
+                is: true,
+            });
+        }
+        if !self.facts.modes.is_empty() {
+            rules.push(Rule::Mode {
+                mode: PlayMode::Coop,
+                is: true,
+            });
+        }
+        if let Some((name, _)) = self.series.first() {
+            rules.push(Rule::Series {
+                name: name.clone(),
+                is: true,
+            });
+        }
+        rules.push(Rule::Size {
+            over: false,
+            gb: 20,
+        });
+        if !self.facts.languages.is_empty() {
+            rules.push(Rule::Language {
+                language: bohca_core::i18n::language().code().into(),
+                voice: Voice::Interface,
                 is: true,
             });
         }
@@ -922,6 +1012,44 @@ impl BohcaApp {
                     (option.clone(), option == genre, rule)
                 })
                 .collect(),
+            Rule::Series { name, is } => (self.series.iter())
+                .map(|(option, _)| {
+                    let rule = Rule::Series {
+                        name: option.clone(),
+                        is: *is,
+                    };
+                    (option.clone(), option == name, rule)
+                })
+                .collect(),
+            Rule::Mode { mode, is } => (PlayMode::ALL.into_iter())
+                .map(|option| {
+                    let rule = Rule::Mode {
+                        mode: option,
+                        is: *is,
+                    };
+                    (option.label().to_owned(), option == *mode, rule)
+                })
+                .collect(),
+            Rule::Language {
+                language,
+                voice,
+                is,
+            } => {
+                let rule = |language: &str, voice| Rule::Language {
+                    language: language.into(),
+                    voice,
+                    is: *is,
+                };
+                let places = Voice::ALL.into_iter().map(|option| {
+                    let label = option.label().to_owned();
+                    (label, option == *voice, rule(language, option))
+                });
+                let languages = self.facts.languages.iter().map(|(option, _)| {
+                    let label = language_name(option).to_owned();
+                    (label, option == language, rule(option, *voice))
+                });
+                places.chain(languages).collect()
+            }
             Rule::CustomField { field, value, is } => {
                 let mut opts = Vec::new();
                 for def in &self.settings.custom_fields {

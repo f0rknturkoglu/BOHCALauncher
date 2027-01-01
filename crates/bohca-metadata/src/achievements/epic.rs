@@ -1,5 +1,6 @@
 //! What the Epic Games Store shows to everyone: the achievements of a game, and which of them
 //! the owner of a public profile unlocked. No sign-in is used or sent.
+use crate::Told as _;
 use crate::{Providers, safe_http};
 use anyhow::{Result, ensure};
 use bohca_core::{
@@ -166,7 +167,7 @@ impl Providers {
             .client
             .post(API)
             .json(&json!({"query":query,"variables":variables}))
-            .send()
+            .send_told()
             .await
             .map_err(safe_http)?;
         let answer: Answer = self.receive_json(response).await?;

@@ -76,10 +76,7 @@ impl ModsPage {
         });
         let text = cx.new(|cx| {
             TextInput::new(cx, "mods.name_or_code").on_submit(move |_, _, cx| {
-                let app = typed.clone();
-                cx.defer(move |cx| {
-                    let _ = app.update(cx, |app, cx| app.typed_for_mods(cx));
-                });
+                let _ = typed.update(cx, |app, cx| app.typed_for_mods(cx));
             })
         });
         Self {

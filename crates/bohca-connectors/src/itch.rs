@@ -6,6 +6,7 @@
 //!    and validated `.itch.toml` manifests without requiring `butlerd`.
 use super::*;
 use bohca_core::t;
+use bohca_metadata::Told as _;
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -273,7 +274,7 @@ pub async fn exchange_oauth_code(
             ("redirect_uri", redirect_uri),
             ("client_id", client_id),
         ])
-        .send()
+        .send_told()
         .await
         .map_err(|_| AccountFailure::Unavailable)?;
     check_cancel(cancel)?;
@@ -418,7 +419,7 @@ pub async fn fetch_owned_inventory(
                 "{base}/profile/owned-keys?page={page}&per_page={ITCH_PER_PAGE}"
             ))
             .header("Authorization", format!("Bearer {token}"))
-            .send()
+            .send_told()
             .await
             .map_err(|_| AccountFailure::Unavailable)?;
         check_cancel(cancel)?;
@@ -455,7 +456,7 @@ async fn fetch_profile(
     let profile_resp = client
         .get(format!("{base}/profile"))
         .header("Authorization", format!("Bearer {token}"))
-        .send()
+        .send_told()
         .await
         .map_err(|_| AccountFailure::Unavailable)?;
     check_cancel(cancel)?;
@@ -1297,6 +1298,7 @@ mod tests {
             version: Default::default(),
             newer: None,
             looked_at: 0,
+            left_out: Vec::new(),
         };
         fs::write(&program, "MZ")?;
         let all = [

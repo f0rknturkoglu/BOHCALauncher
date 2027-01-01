@@ -30,9 +30,17 @@ on your PC and opens without a connection.
   one in your cloud drive, encrypted with your password. No account, no server.
 - **Look back:** screenshots and clips from Steam, the Game Bar and BOHCA's in-game panel, sorted by game and month.
 - **In-game panel:** press Shift+F9 (configurable) over windowed and borderless games for live
-  playtime, achievements, notes, system volume, a screenshot and a quick way back to BOHCA.
+  playtime, achievements, notes, the volume of each program, a screenshot, closing the game and a
+  quick way back to BOHCA.
   Nothing is put into the game's process, and it stays off in exclusive full screen and beside
   anti-cheat software.
+- **Clips of the last moments:** off until you want it. While a game runs, BOHCA keeps its last
+  15 seconds to 5 minutes with sound, and Shift+F7 (configurable) saves them to the gallery, where
+  you can cut them. It can also keep the moment in which you unlock an achievement at Steam.
+- **Know before you play:** whether a game runs on this PC, what stands in its way right now, and why
+  it did not open.
+- **See how it ran:** the frame rate of a session in the panel and on the page of the game, measured
+  from outside the game.
 - **Automatic save backups:** after a game closes, BOHCA backs up changed saves automatically (with
   a retention limit you choose in Settings) and also backs up and restores safe
   `HKEY_CURRENT_USER\Software` registry saves.
@@ -194,7 +202,8 @@ and counts as unverified.
 ### Your collection
 
 - **Connections** looks for installed games of Steam, Epic, GOG, Amazon, Ubisoft Connect,
-  Battle.net, EA, Rockstar and itch.io. Further Steam folders can be entered in Settings, one per
+  Battle.net, EA, Rockstar and itch.io, and those of Riot, HoYoPlay and Minecraft, which start
+  through their own programs. Further Steam folders can be entered in Settings, one per
   line. **Choose installed applications** lists the apps of Windows; pick the games yourself.
 - **EA, Ubisoft and Battle.net** do not let other programs ask what you own. If you use GOG Galaxy
   and connected them there, BOHCA reads those games from Galaxy's file on this PC, at its start and
@@ -209,13 +218,20 @@ and counts as unverified.
 first letters ("gta"), choose with the arrow keys and press Enter: an installed game
 starts, and any other game opens its page. Shift+Enter always opens the game page, and
 Esc closes the list. On a game page it also offers actions for that game. Clicking
-"Ctrl K" in the search box does the same.
+"Ctrl K" in the search box does the same. It finds single settings too, such as "contrast", and
+leads to them. The field above the pages of the settings does the same there.
+
+You can also write what you are looking for, such as "installed racing games under 20 GB" or
+"unplayed co-op games under 10 hours". BOHCA reads such words by fixed rules on your PC, in the
+language you chose, and in English.
 
 Search titles/tags in the library with Ctrl+F. Both searches ignore case, accents and
 punctuation, so "halflife" finds Half-Life and "pokemon" finds Pokémon. If nothing fits,
 they look for typing mistakes: "oblibion" finds Oblivion, marked as a similar name. Words
 of up to three letters and numbers have to be right. **View** switches between covers and a list and
-sets the cover size and the order; choose the current order again to reverse it. In the
+sets the cover size and the order; choose the current order again to reverse it. Every tab and
+collection keeps an order of its own; those you never sorted follow **All games**. In the order of
+titles, letters stand beside a long library: click one, or draw along them, to go there. In the
 list, a click on a column heading sorts by it, and the button at the end of the headings
 chooses the columns. Drag a heading to move its column, or use the arrows in that
 menu. Select library presets, toggle
@@ -237,6 +253,12 @@ deletes it; games are never deleted with it. **Keep as smart collection** in the
 panel starts one from the current filters. The first four are also tabs above the
 library, and Ctrl+K finds all of them by name.
 
+**Language, way of playing, series.** The filter panel also finds games that speak your language,
+apart for interface, subtitles and audio, and games to play together, online or on one screen. Steam
+tells this about its games; for others it stays unknown, and they are left out. Games of one series
+stand together when you choose the series, and the page of a game lists the others. **Friend** shows
+which games you both have; with a hidden library BOHCA says that it does not know.
+
 **Status and notes.** Mark a game as Playing, Backlog, Completed or Dropped in its menu,
 in the side panel or on its page. Click the chosen status again to clear it. Each status
 in use gets a place in the collections panel, and Playing and Backlog also get a tab. The
@@ -247,7 +269,9 @@ or right-click one and pick **Choose several games**. The bar at the bottom chan
 tags and favorites of all of them, or hides them. **Ctrl+Z** takes back such changes one by
 one until BOHCA closes, and Ctrl+Y repeats them. This includes the Edit game dialog: name,
 description, tags, pictures, time to beat, launch options, merging and splitting. A picture
-can only come back while its file is still in the picture storage.
+can only come back while its file is still in the picture storage. When BOHCA installed some of
+the chosen games, the bar also moves or uninstalls them; see
+[Update, repair, move and uninstall games](#update-repair-move-and-uninstall-games).
 
 **What should I play?** on Home, or in the Ctrl+K list, suggests a game from your library.
 Say how much time you have; BOHCA looks at your statuses, ratings, favorite genres and how
@@ -285,7 +309,30 @@ store instead. The tabs below are:
 - **Gallery:** your screenshots and clips of the game, when there are any.
 - **Install & launch:** each store copy with its status, and the launch profiles.
 - **Saves:** where the saves are, and backups of them. See [Save backups](#save-backups).
-- **Requirements:** shown when the store publishes them.
+- **Requirements:** shown when the store publishes them. One sentence says whether the game runs on this
+  PC. When BOHCA does not know a part well enough, it says that instead of guessing.
+
+**Where you were** shows your last session, what you unlocked in it and your note. **How it ran**
+appears after a measured session; see [Frame rate of your games](#frame-rate-of-your-games).
+
+**Like this in your library** lists up to six of your games that resemble this one: by genre, by what
+their descriptions say and by who made them. It is worked out on your PC. The other parts of a
+series have their own card and are not repeated there.
+
+**Before a game starts** BOHCA takes a short look: a drive that is almost full, an update that waits, a
+missing console file, newer saves from another PC, or a controller that is almost empty. You only hear
+of it when something is wrong, and **Play anyway** is always there. Turn it off in Settings → General.
+
+**If a game does not open,** BOHCA looks for the reason in what Windows noted and in the files of the
+game: a missing runtime, missing files, a failed graphics driver. It names one only when it found
+one, and offers what helps. An installer runs only after your click.
+
+**Close game** in BOHCA and in the in-game panel asks the game to close, as its own cross would. If it
+stays open you can force it, after a warning, since what it has not saved is then lost.
+
+**Shortcuts:** the menu of a game puts one on the desktop or in the Start menu. It starts the game
+through BOHCA, so playtime and save backups go on. The games you played last are also in the menus of
+the icon on the taskbar and of the one beside the clock.
 
 Ownership is shown honestly: installed, verified ownership, historical ownership,
 cached Amazon observation and Game Pass subscription access are labelled
@@ -392,16 +439,58 @@ Offline mode, paused downloads or turning off automatic metadata stops all onlin
 day to see its sessions. Only playtime that BOHCA counted itself has a day.
 
 **Look back on your year** makes a picture of your most played games, playtime, longest
-streak and achievements. Save it or copy it to share it; BOHCA does not upload it.
+streak and achievements. Save it or copy it to share it; BOHCA does not upload it. **Watch as a
+story** shows the year page by page over the whole window.
+
+The same page sums up this and last week and month and compares them with the time before. When a
+week or a month is over, a short summary arrives in the bell.
 
 ### Screenshots and clips
 
 The **Gallery** shows screenshots taken with Steam, and screenshots and clips from the
 Windows Game Bar, sorted by month. Click one to see it large, and use the arrow keys to go
-through them. Clips open in your own video player. BOHCA only reads these folders; to delete
+through them. Clips open in your own video player. **Cut** makes a shorter clip out of one: choose
+where it begins and ends. Nothing is encoded again, so it is quick and looks the same, and your clip
+stays. The new one may begin up to a second earlier; with clips of other programs it can be more, and
+BOHCA tells you then. BOHCA never changes what is there; to delete
 something, use **Show in folder**. Recordings made with Steam's own recorder are not shown.
 Game Bar captures are matched by the title of the window; those that fit no game are shown
 under the title of the window. Captures of hidden games are left out.
+
+**Clips of your own:** switch on **Keep the last moments while a game runs** in Settings →
+General and choose a length from 15 seconds to 5 minutes. Then press Shift+F7, or the keys you chose there, when something worth keeping has
+happened. A short tone tells you that the clip is in the gallery; the other tone means that it did
+not work, and the bell says why.
+
+- The clip is an MP4 file with 60 pictures a second, at most 1920x1080. Half a minute takes about
+  75 MB. Up to a minute is kept in memory, and nothing is written to the drive before you press the
+  keys. Longer ones are kept on the drive, up to 150 MB a minute, until the game ends.
+- Only the game's own window and sound are recorded: no other programs, no voice chat in another
+  program, and not your microphone. Nothing is put into the game.
+- It works for games in a window or without borders. In exclusive full screen and beside anti-cheat
+  software nothing is recorded.
+- It needs a PC with two graphics cards, as most gaming laptops are, where the screen is connected to
+  the slower one. On other PCs recording would take time from the game, so BOHCA does not offer it
+  there yet; Settings say so.
+
+**When an achievement is unlocked,** BOHCA can take a picture or save a clip: choose it in Settings →
+General. This works with Steam games only, as other stores tell it after the game. If Steam
+writes the achievement down too late, nothing is kept, rather than a picture of something else.
+
+### Frame rate of your games
+
+Switch on **Measure how smoothly games run** in Settings → General. The in-game panel then shows the
+pictures a second of this session and of its slowest hundredth, and the page of the game keeps the
+last twelve sessions with one sentence on how it ran. Sessions with less than two minutes in front are
+not kept, and only the game in front is measured.
+
+BOHCA reads what Windows itself writes down when a program shows a picture. Nothing enters the game.
+Windows lets only administrators and the members of a group of its own read this, so the first time
+you press **Ask Windows** and allow it; then sign out of Windows and in again. That group may read
+performance records of the whole PC. To take it back, remove your account from *Performance Log
+Users* in Windows' computer management.
+
+The panel also shows how warm the graphics card is, if its driver tells. This needs no permission.
 
 ### Save backups
 
@@ -424,7 +513,16 @@ removes only the backup.
 
 Saves in the Windows registry are backed up and restored too, if they lie in the game's own key
 below `HKEY_CURRENT_USER\Software`. After a game closes, changed saves are backed up by themselves;
-**Settings → General** turns this off and says how many of these backups are kept.
+**Settings → General** turns this off and says how many of these backups are kept. It can also back
+up every few minutes while the game runs; a file that is being written is left for the next time.
+
+Give a backup a **name**, such as "before the last boss", and **pin** it so that it is never deleted
+by itself. **Backups of the library** in the settings keeps the last seven daily copies of the
+library itself.
+
+**Console games:** BOHCA finds the saves of RetroArch, Dolphin, PCSX2, DuckStation and PPSSPP, memory
+cards included. Saved states are included for RetroArch only, as those of the others are very large.
+If a card holds saves of several games, restoring it puts all of them back, and the tab says so.
 
 Not covered: registry saves anywhere else, and saves that exist only online.
 
@@ -485,9 +583,9 @@ belongs to it waits. Programs you added yourself are matched by their exact titl
 
 **Sync saves too** puts the saves of a game into the folder after you played it, and after
 **Back up now**. If another PC has newer ones, the game page says so before you start; **Use on
-this PC** puts them in place and backs up yours first. Nothing is replaced without that click.
+this PC** or **Bring them here and play** puts them in place and backs up yours first. Nothing is replaced without that click.
 Each PC keeps its last three saves of a game in the folder. Not shared are saves over 1 GB,
-saves found only by the folder's name, and those of console games. If a store syncs the saves
+saves found only by the folder's name, and memory cards that also hold other games. If a store syncs the saves
 of a game itself, let one of the two do it.
 
 A library backup that you restore gets the newer values of your other PCs again. Turn syncing
@@ -497,8 +595,8 @@ off first if you do not want that.
 
 Games you own on GOG can be installed without GOG Galaxy. Connect GOG under **Connections**,
 open a game that is not installed and choose **Install**. BOHCA asks GOG for its installers
-and shows the languages, the size, the free space and your add-ons. The language of BOHCA is
-chosen when GOG has it, otherwise English.
+and shows the languages, the size, the free space and your add-ons, each of which you can leave out.
+The language of BOHCA is chosen when GOG has it, otherwise English.
 
 The page **Downloads** shows how far everything is. One game is fetched at a time; the others
 wait and can be moved to the front. A download can be paused at any time. It also survives
@@ -515,6 +613,10 @@ Games go to `C:\GOG Games` until you choose another folder, in the install windo
 Downloads page or in **Settings → General → Downloads**. The installers lie beside them in
 `BOHCA downloads` and are deleted after installing, unless you keep them with the setting
 there. The download and the installed game need space at the same time.
+
+**Speed and times** on the Downloads page sets a limit, slows down for an hour, or downloads only
+between certain hours. **When all is done** can put the PC to sleep or shut it down; BOHCA counts down
+60 seconds first, and **Leave it on** stops it.
 
 How to update, move or uninstall these games is told below. Goodies, older versions and
 installers for other systems are not offered.
@@ -539,6 +641,11 @@ This is for games that BOHCA itself installed from GOG and itch.io. You find the
 the page **Downloads**, and the same buttons on the page of the game under **Install & launch
 options**. Games that a store's own program installed are left to that program. Close the game
 first; one game is worked on at a time.
+
+To move or uninstall several, choose them in the library and press **Move** or **Uninstall** in the
+bar at the bottom. The dialog lists them with their sizes and says how many of the chosen ones BOHCA
+did not install. They are done one after the other. One that fails does not stop the others, each
+can be taken out of the line, and **Skip the rest** drops all that still wait.
 
 - **Update:** once a day BOHCA asks the store whether there is a newer version, and tells you. It
   is only fetched when you press **Update**. Turn the daily look off in **Settings → General →
@@ -623,8 +730,9 @@ screen are set in the emulator.
 **If an emulator is missing**, select **Install** on the same page. BOHCA downloads it from the
 server of its makers and puts it into its own folder; nothing else on the PC changes. RetroArch
 comes with the cores for the consoles that you have games for. When you add games of another
-console later, **Get the core** appears beside it. BOHCA brings no BIOS files; some consoles
-need one, and the emulator tells you when it is missing.
+console later, **Get the core** appears beside it. BOHCA brings no BIOS files. When a console needs
+one and it is missing, the page says so, names the file and opens the folder where the emulator
+looks for it. It comes from your own console.
 
 - **Update to …** appears when there is a newer version. BOHCA asks when you open the page, at
   most twice a day, or when you select **Look for newer versions**. Nothing is updated by itself.
@@ -686,7 +794,9 @@ GOG and Epic Games and shows their prices. **Add to the list** keeps the game th
   nothing and earns nothing from it.
 - You are told once when a game on the list is discounted. With the flag on the right of a game
   you set a price of your own instead; you then hear of it only at that price or below.
-- *Lowest that BOHCA saw* begins on the day you add the game. It is not the lowest price ever.
+- *Lowest that BOHCA saw* begins on the day you add the game. For the lowest price ever and a chart of
+  the last two years, get a free key from IsThereAnyDeal and enter it in **Settings → Metadata & keys**.
+- **Still to come** lists when the games of your list come out. The bell tells you on the day.
 - *In your library* marks games that you have already.
 - **On sale** at the top shows what each shop sells for less now, with what many people buy
   first. The plus puts a game on your list. You can leave out games you have, and small discounts.
@@ -757,6 +867,10 @@ away. Open and close it with **F11**, the screen button in the title bar, the pa
 | Menu | Menu | Options | F10 |
 | Leave couch mode | View | Share or Create | F11 |
 
+**When a controller is switched on,** BOHCA offers couch mode if it is in front. In the settings you can
+let it open at once or not at all. The Xbox or PlayStation button opens it too, even while BOHCA is
+beside the clock.
+
 The bottom of the screen always shows the buttons of what you used last. Controllers can be
 connected and removed at any time. Xbox-compatible ones and those that Windows lists as game
 controllers work; on a make that BOHCA does not know, the names of the buttons may be wrong.
@@ -814,20 +928,26 @@ Turning BOHCA off in Task Manager's startup list works too.
 
 ### Migrate from Playnite
 
-In **Settings → Library & storage → Migrate from Playnite**, choose a Playnite
-JSON export file (up to 128 MiB) or a folder with such files. BOHCA reads it read-only and
-shows a preview of new, linked and already-imported records before writing
-anything. On **Apply import**, BOHCA creates a recovery backup and applies the
-records in one transaction. Existing canonical games, favourites, locks, artwork
-and play history are preserved, and re-importing the same export does not create
-duplicates. Playnite credentials, cookies and authentication data are never
-imported. Playnite itself keeps its games in a database that BOHCA cannot read, so
-export the library to JSON first.
+1. Close Playnite completely, also beside the clock. It keeps its library to itself while it runs.
+2. In **Settings → Library & storage → Migrate from Playnite**, press **Import Playnite library
+   folder…**. The window opens at Playnite's library, when it is installed for you; otherwise choose
+   the folder `library`, usually `%APPDATA%\Playnite\library`, or the one beside a portable Playnite.
+3. Look at the preview of new, linked and already-imported games, choose what to take over, and press
+   **Apply import**.
+
+Names, playtime, last played, favourites, hidden games, notes, genres, developers, tags, your
+completion status, covers, backgrounds and the program of games you added by hand come along. BOHCA
+only reads Playnite's files. Before it writes, it makes a recovery backup, and everything is applied
+in one step. Games, favourites, locks, artwork and play history that are already in BOHCA stay, and
+importing again does not create duplicates. Passwords, cookies and sign-ins are never imported.
+
+A JSON export (one file up to 128 MiB, or a folder with such files) works too.
 
 ### Frame rate and cache
 
 Settings limits the interface to 60, 120, 144 or 240 frames per second; 120 is the default. A
-display never shows more than its own rate, and a window in which nothing moves draws nothing.
+display never shows more than its own rate, and a window in which nothing moves draws nothing. While
+a game covers the window, BOHCA lets go of its pictures and draws nothing at all.
 
 Pictures may take 1 GB on the drive, which you can change. BOHCA then clears out old ones that are
 not in use. Pictures you chose stay, even above the limit.
@@ -843,12 +963,13 @@ launch options and tags; importing it only adds. Existing files are never overwr
 
 **Options for the command line:** `--data-dir <absolute path>` uses another library, `--diagnose`
 checks the storage without a window, `--quit` closes the running BOHCA, `--tray` starts it hidden and
-`--couch` in couch mode. `--help` lists the rest, which are for development.
+`--couch` in couch mode. `--play <id>` starts a game, which is what the shortcuts use. `--help` lists the rest, which are for development.
 
 ## Privacy
 
 BOHCA has no server and no telemetry. It asks only the stores and services you use, and each part of
-the guide says what is sent. Offline mode stops all of it. Passwords are typed on the stores' own
+the guide says what is sent. Settings show every address that BOHCA asked since it was started, and
+how often. Offline mode stops all of it. Passwords are typed on the stores' own
 pages. Keys and sign-ins are kept in the Windows Credential Manager and in browser profiles of
 BOHCA, never in the library, in exports or in logs.
 

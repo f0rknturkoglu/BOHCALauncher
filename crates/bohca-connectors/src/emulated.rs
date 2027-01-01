@@ -1,12 +1,15 @@
 //! The person's own console games: looks through the folders they chose and says which emulator
 //! starts each game. Files are only read, never changed, and nothing is asked from the internet.
+mod code;
 mod disc;
 pub mod identity;
+
 use super::*;
 use bohca_core::emulation::{
     Emulator, Installed, Platform, RomFolder, chosen_way, title_of, ways, without_disc,
 };
 use bohca_platform_windows::retroarch::{RetroArch, played};
+pub use code::code;
 use std::{
     collections::{BTreeMap, HashMap},
     fs,

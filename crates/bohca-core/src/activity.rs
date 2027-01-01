@@ -34,6 +34,86 @@ pub struct Activity {
     pub days: BTreeMap<Day, DayTotal>,
     /// The newest first.
     pub sessions: Vec<Played>,
+    /// What was unlocked, the newest first.
+    pub unlocked: Vec<Unlock>,
+}
+
+/// An achievement and when it was unlocked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unlock {
+    pub game: String,
+    /// Unix seconds.
+    pub at: i64,
+    pub day: Day,
+    pub name: String,
+}
+
+/// The last time a game was played.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LastTime<'a> {
+    pub ended_at: i64,
+    pub seconds: i64,
+    /// The names of the achievements that came with it.
+    pub unlocked: Vec<&'a str>,
+}
+
+/// Sessions this close to each other are one: the game crashed, or was started again.
+const SAME_SITTING: i64 = 30 * 60;
+/// Stores tell of an achievement a little late.
+const LATE: i64 = 5 * 60;
+
+/// A week or a month in a few numbers.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Recap {
+    pub seconds: i64,
+    /// The same for as many days of the stretch before.
+    pub seconds_before: i64,
+    pub days: usize,
+    pub unlocked: usize,
+    /// The most played first, with the seconds.
+    pub games: Vec<(String, i64)>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Span {
+    #[default]
+    ThisWeek,
+    LastWeek,
+    ThisMonth,
+    LastMonth,
+}
+
+impl Span {
+    pub const ALL: [Self; 4] = [
+        Self::ThisWeek,
+        Self::LastWeek,
+        Self::ThisMonth,
+        Self::LastMonth,
+    ];
+
+    /// Its first and last day.
+    pub fn days(self, today: Day) -> (Day, Day) {
+        let monday = today - weekday(today);
+        let first = first_of_month(today);
+        match self {
+            Self::ThisWeek => (monday, today),
+            Self::LastWeek => (monday - 7, monday - 1),
+            Self::ThisMonth => (first, today),
+            Self::LastMonth => (first_of_month(first - 1), first - 1),
+        }
+    }
+
+    /// The first day of the stretch before.
+    fn before(self, first: Day) -> Day {
+        match self {
+            Self::ThisWeek | Self::LastWeek => first - 7,
+            Self::ThisMonth | Self::LastMonth => first_of_month(first - 1),
+        }
+    }
+}
+
+fn first_of_month(of: Day) -> Day {
+    of - date(of).2 as Day + 1
 }
 
 impl Activity {
@@ -51,6 +131,55 @@ impl Activity {
 
     pub fn seconds(&self, days: std::ops::RangeInclusive<Day>) -> i64 {
         self.days.range(days).map(|(_, total)| total.seconds).sum()
+    }
+
+    /// When a game was played last, for how long, and what was unlocked then.
+    pub fn last_time(&self, game: &str) -> Option<LastTime<'_>> {
+        let mut sessions = self.sessions.iter().filter(|s| s.game == game);
+        let last = sessions.next()?;
+        let ended_at = last.started_at + last.seconds;
+        let (mut began, mut seconds) = (last.started_at, last.seconds);
+        for earlier in sessions {
+            if began - (earlier.started_at + earlier.seconds) > SAME_SITTING {
+                break;
+            }
+            began = earlier.started_at;
+            seconds += earlier.seconds;
+        }
+        let unlocked = (self.unlocked.iter())
+            .filter(|u| u.game == game && (began..=ended_at + LATE).contains(&u.at))
+            .map(|u| u.name.as_str())
+            .collect();
+        Some(LastTime {
+            ended_at,
+            seconds,
+            unlocked,
+        })
+    }
+
+    pub fn recap(&self, span: Span) -> Recap {
+        let (first, last) = span.days(self.today);
+        let before = span.before(first);
+        // A week that is not over is compared with as much of the one before.
+        let until = (before + (last - first)).min(first - 1);
+        let mut games: BTreeMap<&str, i64> = BTreeMap::new();
+        for played in &self.sessions {
+            if (first..=last).contains(&day_of(played.started_local)) {
+                *games.entry(&played.game).or_default() += played.seconds;
+            }
+        }
+        let mut games: Vec<_> = (games.into_iter())
+            .map(|(game, seconds)| (game.to_owned(), seconds))
+            .collect();
+        games.sort_by_key(|(_, seconds)| std::cmp::Reverse(*seconds));
+        let days = self.days.range(first..=last);
+        Recap {
+            seconds: self.seconds(first..=last),
+            seconds_before: self.seconds(before..=until),
+            days: days.clone().filter(|(_, total)| total.seconds > 0).count(),
+            unlocked: days.map(|(_, total)| total.unlocked as usize).sum(),
+            games,
+        }
     }
 
     /// The most days in a row, and those up to today or yesterday.
@@ -116,14 +245,17 @@ impl Review {
             .count()
     }
 
+    /// The playtime of a month.
+    pub fn month(&self, month: u32) -> i64 {
+        let next = day(self.year, month, 1) + 31;
+        let end = next - date(next).2 as Day;
+        self.activity.seconds(day(self.year, month, 1)..=end)
+    }
+
     /// The month with the most playtime, and how much that was.
     pub fn best_month(&self) -> Option<(u32, i64)> {
         (1..=12)
-            .map(|month| {
-                let next = day(self.year, month, 1) + 31;
-                let end = next - date(next).2 as Day;
-                (month, self.activity.seconds(day(self.year, month, 1)..=end))
-            })
+            .map(|month| (month, self.month(month)))
             .filter(|(_, seconds)| *seconds > 0)
             .max_by_key(|(_, seconds)| *seconds)
     }
@@ -210,6 +342,82 @@ pub fn written(day: Day) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_last_time_takes_together_what_was_one_evening() {
+        let noon = 20_000 * DAY + DAY / 2;
+        let played = |game: &str, started_at: i64, seconds: i64| Played {
+            game: game.into(),
+            started_at,
+            started_local: started_at,
+            seconds,
+        };
+        let unlock = |game: &str, at: i64, name: &str| Unlock {
+            game: game.into(),
+            at,
+            day: day_of(at),
+            name: name.into(),
+        };
+        let activity = Activity {
+            today: 20_000,
+            sessions: vec![
+                played("a", noon + 4_000, 1_000),
+                played("b", noon + 3_700, 100),
+                played("a", noon, 3_600),
+                played("a", noon - DAY, 3_600),
+            ],
+            unlocked: vec![
+                unlock("a", noon + 5_100, "late"),
+                unlock("b", noon + 3_750, "other"),
+                unlock("a", noon + 10, "first"),
+                unlock("a", noon - DAY + 10, "old"),
+            ],
+            ..Activity::default()
+        };
+        let last = activity.last_time("a");
+        let expected = LastTime {
+            ended_at: noon + 5_000,
+            seconds: 4_600,
+            unlocked: vec!["late", "first"],
+        };
+        assert_eq!(last, Some(expected));
+        assert_eq!(activity.last_time("c"), None);
+    }
+
+    #[test]
+    fn a_week_is_compared_with_as_much_of_the_one_before() {
+        // A Wednesday.
+        let today = day(2026, 12, 30);
+        assert_eq!(weekday(today), 2);
+        assert_eq!(Span::ThisWeek.days(today), (today - 2, today));
+        assert_eq!(Span::LastWeek.days(today), (today - 9, today - 3));
+        let first = day(2026, 12, 1);
+        assert_eq!(Span::ThisMonth.days(today), (first, today));
+        assert_eq!(Span::LastMonth.days(today), (day(2026, 11, 1), first - 1));
+        let mut activity = Activity {
+            today,
+            ..Activity::default()
+        };
+        for (ago, game, seconds) in [(0, "a", 100), (1, "b", 300), (3, "a", 50), (8, "a", 40)] {
+            let started_local = i64::from(today - ago) * DAY + 100;
+            let played = Played {
+                game: game.into(),
+                started_at: started_local,
+                started_local,
+                seconds,
+            };
+            activity.add(&played);
+            activity.sessions.push(played);
+        }
+        activity.days.entry(today).or_default().unlocked = 2;
+        let recap = activity.recap(Span::ThisWeek);
+        // Yesterday a week ago counts, the Sunday after it does not.
+        assert_eq!((recap.seconds, recap.seconds_before), (400, 40));
+        assert_eq!((recap.days, recap.unlocked), (2, 2));
+        assert_eq!(recap.games, [("b".into(), 300), ("a".into(), 100)]);
+        assert_eq!(activity.recap(Span::LastWeek).seconds, 90);
+        assert_eq!(activity.recap(Span::LastMonth), Recap::default());
+    }
 
     #[test]
     fn days_and_dates_match() {

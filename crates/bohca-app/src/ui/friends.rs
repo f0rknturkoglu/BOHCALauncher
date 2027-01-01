@@ -2,7 +2,8 @@
 //! game a word about who plays it.
 use super::{
     BohcaApp,
-    components::{checkbox, provider_mark, section_title, tip},
+    assets::Icon,
+    components::{btn_icon, checkbox, provider_mark, section_title, tip},
     home::{SHELF_GAP, grid_metrics},
     reach::Reach,
     theme::{GUTTER, RADIUS_CARD, SPACE_2, SPACE_3, TEXT_BASE, TEXT_SM, ThemeTokens},
@@ -141,7 +142,7 @@ impl BohcaApp {
                 checkbox(id, theme, store_name(source), shows).on_click(cx.listener(
                     move |this, _, _, cx| {
                         this.settings.show_friends(source, !shows);
-                        this.send(Command::Settings(this.settings.clone()));
+                        this.send(Command::Settings(Box::new(this.settings.clone())));
                         cx.notify();
                     },
                 )),
@@ -340,6 +341,20 @@ impl BohcaApp {
                             .child(does),
                     ),
             )
+            .when(friend.source == Source::Steam, |d| {
+                let id = SharedString::from(format!("friend-both-{}", friend.id));
+                let friend = friend.clone();
+                d.child(
+                    btn_icon(id, theme, Icon::Library, 30.0, false)
+                        .named(t!("facts.what_both_have"))
+                        .tooltip(tip(t!("facts.what_both_have")))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.ask_for_games_of(&friend);
+                            cx.notify();
+                        })),
+                )
+            })
     }
 }
 

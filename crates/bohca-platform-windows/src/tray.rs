@@ -1,16 +1,45 @@
 //! The icon beside the Windows clock: a click opens BOHCA, a right click offers to quit.
 
-/// What the user asked for through the icon.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What the user asked for through the icon, or with a second start of BOHCA.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TrayEvent {
     Open,
     Quit,
+    /// The id of a game.
+    Play(String),
+    Couch,
+}
+
+impl TrayEvent {
+    /// How it travels from one BOHCA to the other.
+    fn to_text(&self) -> String {
+        match self {
+            Self::Open => "open".into(),
+            Self::Quit => "quit".into(),
+            Self::Play(game) => format!("play {game}"),
+            Self::Couch => "couch".into(),
+        }
+    }
+
+    /// Any program can send one, so nothing but these is understood. Quitting has its own way.
+    fn from_text(text: &str) -> Option<Self> {
+        match text {
+            "open" => Some(Self::Open),
+            "couch" => Some(Self::Couch),
+            _ => {
+                let game = text.strip_prefix("play ")?;
+                let plain = |c: char| c.is_ascii_alphanumeric() || c == '-';
+                (!game.is_empty() && game.len() <= 64 && game.chars().all(plain))
+                    .then(|| Self::Play(game.into()))
+            }
+        }
+    }
 }
 
 #[cfg(windows)]
-pub use native::TrayIcon;
-#[cfg(windows)]
 pub(crate) use native::WINDOW_CLASS;
+#[cfg(windows)]
+pub use native::{TrayIcon, tell_running};
 
 #[cfg(not(windows))]
 pub struct TrayIcon;
@@ -24,6 +53,12 @@ impl TrayIcon {
         false
     }
     pub fn show_notification(&self, _: &str, _: &str) {}
+    pub fn set_recent(&self, _: Vec<(String, String)>) {}
+}
+
+#[cfg(not(windows))]
+pub fn tell_running(_: &TrayEvent) -> bool {
+    false
 }
 
 #[cfg(windows)]
@@ -42,18 +77,20 @@ mod native {
     use windows::{
         Win32::{
             Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM},
-            System::LibraryLoader::GetModuleHandleW,
+            System::{DataExchange::COPYDATASTRUCT, LibraryLoader::GetModuleHandleW},
             UI::{
                 Shell::{
                     NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO, NIM_ADD, NIM_DELETE,
                     NIM_MODIFY, NIN_BALLOONUSERCLICK, NOTIFYICONDATAW, Shell_NotifyIconW,
                 },
                 WindowsAndMessaging::{
-                    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
-                    DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW, IDI_APPLICATION,
-                    LoadIconW, MF_STRING, MSG, PostMessageW, PostQuitMessage, RegisterClassW,
-                    RegisterWindowMessageW, SetForegroundWindow, TPM_NONOTIFY, TPM_RETURNCMD,
-                    TPM_RIGHTBUTTON, TrackPopupMenu, WINDOW_EX_STYLE, WM_APP, WM_CLOSE, WM_DESTROY,
+                    AllowSetForegroundWindow, AppendMenuW, CreatePopupMenu, CreateWindowExW,
+                    DefWindowProcW, DestroyMenu, DestroyWindow, DispatchMessageW, FindWindowExW,
+                    GetCursorPos, GetMessageW, GetWindowThreadProcessId, IDI_APPLICATION,
+                    LoadIconW, MF_SEPARATOR, MF_STRING, MSG, PostMessageW, PostQuitMessage,
+                    RegisterClassW, RegisterWindowMessageW, SMTO_ABORTIFHUNG, SendMessageTimeoutW,
+                    SetForegroundWindow, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+                    TrackPopupMenu, WINDOW_EX_STYLE, WM_APP, WM_CLOSE, WM_COPYDATA, WM_DESTROY,
                     WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSW, WS_POPUP,
                 },
             },
@@ -68,6 +105,11 @@ mod native {
     const REMOVE: u32 = WM_APP + 3;
     const MENU_OPEN: usize = 1;
     const MENU_QUIT: usize = 2;
+    const MENU_COUCH: usize = 3;
+    /// The games come after this, in their order.
+    const MENU_GAMES: usize = 100;
+    /// Marks a message as one of BOHCA.
+    const TOLD: usize = 0x424F_4843;
 
     #[derive(Default)]
     struct Shared {
@@ -75,6 +117,8 @@ mod native {
         window: AtomicIsize,
         shown: AtomicBool,
         notification: Mutex<Option<(String, String)>>,
+        /// The games played last: id and title.
+        recent: Mutex<Vec<(String, String)>>,
     }
 
     struct State {
@@ -126,6 +170,11 @@ mod native {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner) = Some((title.into(), message.into()));
             self.post(NOTIFY);
+        }
+
+        /// The games that the menu of the icon offers.
+        pub fn set_recent(&self, games: Vec<(String, String)>) {
+            *(self.shared.recent.lock()).unwrap_or_else(PoisonError::into_inner) = games;
         }
 
         fn post(&self, message: u32) {
@@ -211,6 +260,53 @@ mod native {
         Ok(())
     }
 
+    /// What another BOHCA that was just started has to say.
+    fn told(lparam: LPARAM) -> Option<TrayEvent> {
+        let data = lparam.0 as *const COPYDATASTRUCT;
+        // SAFETY: Windows hands over a copy of the sender's data that is valid during the
+        // message, with the length that it tells.
+        let bytes = unsafe {
+            let data = data.as_ref()?;
+            if data.dwData != TOLD || data.lpData.is_null() || data.cbData > 256 {
+                return None;
+            }
+            std::slice::from_raw_parts(data.lpData.cast::<u8>(), data.cbData as usize)
+        };
+        TrayEvent::from_text(std::str::from_utf8(bytes).ok()?)
+    }
+
+    /// Hands it over to the BOHCA that is running. Returns whether one took it.
+    pub fn tell_running(event: &TrayEvent) -> bool {
+        let text = event.to_text();
+        let data = COPYDATASTRUCT {
+            dwData: TOLD,
+            cbData: text.len() as u32,
+            lpData: text.as_ptr() as *mut _,
+        };
+        // SAFETY: looks up a top-level window; the text and `data` outlive the message, which
+        // is given up when nobody answers.
+        unsafe {
+            let Ok(window) = FindWindowExW(None, None, WINDOW_CLASS, None) else {
+                return false;
+            };
+            let mut pid = 0;
+            GetWindowThreadProcessId(window, Some(&mut pid));
+            // Only the program that was used last may put another one in front.
+            let _ = AllowSetForegroundWindow(pid);
+            let mut answer = 0;
+            SendMessageTimeoutW(
+                window,
+                WM_COPYDATA,
+                WPARAM(0),
+                LPARAM(std::ptr::from_ref(&data) as isize),
+                SMTO_ABORTIFHUNG,
+                5000,
+                Some(&mut answer),
+            );
+            answer == 1
+        }
+    }
+
     fn with_state<T>(use_state: impl FnOnce(&mut State) -> T) -> Option<T> {
         STATE.with(|state| state.try_borrow_mut().ok()?.as_mut().map(use_state))
     }
@@ -260,6 +356,12 @@ mod native {
                     }
                 });
             }
+            WM_COPYDATA => {
+                if let Some(event) = told(lparam) {
+                    report(event);
+                    return LRESULT(1);
+                }
+            }
             // Nobody can close this window by hand: a newer BOHCA is being installed, or
             // Windows wants the program gone.
             WM_CLOSE => report(TrayEvent::Quit),
@@ -299,10 +401,34 @@ mod native {
         // SAFETY: the menu is created, used and destroyed here, on the window's own thread.
         unsafe {
             let menu = CreatePopupMenu().ok()?;
-            let open = HSTRING::from(t!("windows.open_bohca"));
-            let quit = HSTRING::from(t!("windows.quit"));
-            let ready = AppendMenuW(menu, MF_STRING, MENU_OPEN, &open)
-                .and_then(|()| AppendMenuW(menu, MF_STRING, MENU_QUIT, &quit));
+            let games = with_state(|state| {
+                (state.shared.recent.lock())
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .clone()
+            })
+            .unwrap_or_default();
+            let add = |number: usize, text: &str| {
+                // In a menu, & underlines the next letter.
+                AppendMenuW(
+                    menu,
+                    MF_STRING,
+                    number,
+                    &HSTRING::from(text.replace('&', "&&")),
+                )
+            };
+            let line = || AppendMenuW(menu, MF_SEPARATOR, 0, None);
+            let ready = (|| {
+                for (at, (_, title)) in games.iter().enumerate() {
+                    add(MENU_GAMES + at, title)?;
+                }
+                if !games.is_empty() {
+                    line()?;
+                }
+                add(MENU_OPEN, t!("windows.open_bohca"))?;
+                add(MENU_COUCH, t!("couch.mode"))?;
+                line()?;
+                add(MENU_QUIT, t!("windows.quit"))
+            })();
             let mut at = POINT::default();
             let mut chosen = 0;
             if ready.is_ok() && GetCursorPos(&mut at).is_ok() {
@@ -316,7 +442,10 @@ mod native {
             match chosen as usize {
                 MENU_OPEN => Some(TrayEvent::Open),
                 MENU_QUIT => Some(TrayEvent::Quit),
-                _ => None,
+                MENU_COUCH => Some(TrayEvent::Couch),
+                number => (games.into_iter())
+                    .nth(number.checked_sub(MENU_GAMES)?)
+                    .map(|(game, _)| TrayEvent::Play(game)),
             }
         }
     }
@@ -325,6 +454,25 @@ mod native {
         buffer.fill(0);
         for (slot, unit) in buffer[..N - 1].iter_mut().zip(text.encode_utf16()) {
             *slot = unit;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_what_bohca_says_is_understood() {
+        for event in [
+            TrayEvent::Open,
+            TrayEvent::Couch,
+            TrayEvent::Play("a1-b2".into()),
+        ] {
+            assert_eq!(TrayEvent::from_text(&event.to_text()), Some(event));
+        }
+        for text in ["", "quit", "play ", "play a b", "play ..\\x", "run calc"] {
+            assert_eq!(TrayEvent::from_text(text), None, "{text}");
         }
     }
 }

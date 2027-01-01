@@ -55,6 +55,7 @@ struct Toast {
 pub(super) enum Offer {
     Undo,
     Redo,
+    CouchMode,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -289,8 +290,13 @@ impl BohcaApp {
         self.edits.toast = Some(Toast { text, offer });
         self.edits.toasts += 1;
         let shown = self.edits.toasts;
+        // Somebody with a controller in the hand needs a moment for the mouse.
+        let time = match offer {
+            Some(Offer::CouchMode) => TOAST_TIME * 2,
+            _ => TOAST_TIME,
+        };
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(TOAST_TIME).await;
+            cx.background_executor().timer(time).await;
             let _ = this.update(cx, |app, cx| {
                 if app.edits.toasts == shown {
                     app.edits.toast = None;
@@ -364,12 +370,18 @@ impl BohcaApp {
             let (label, keys) = match offer {
                 Offer::Undo => (t!("edits.undo"), "Ctrl+Z"),
                 Offer::Redo => (t!("edits.redo"), "Ctrl+Y"),
+                Offer::CouchMode => (t!("couch.open_mode"), "F11"),
             };
             btn_compact("edit-toast-act", theme, label, None, true)
                 .named(keys)
                 .on_click(cx.listener(move |this, _, _, cx| match offer {
                     Offer::Undo => this.undo_edit(cx),
                     Offer::Redo => this.redo_edit(cx),
+                    Offer::CouchMode => {
+                        this.edits.toast = None;
+                        this.couch_due = true;
+                        cx.notify();
+                    }
                 }))
         });
         Some(
@@ -625,7 +637,7 @@ impl BohcaApp {
         true
     }
 
-    fn chosen_games(&self) -> impl Iterator<Item = &Game> {
+    pub(super) fn chosen_games(&self) -> impl Iterator<Item = &Game> {
         (self.data.games.iter()).filter(|game| self.selection.games.contains(&game.id))
     }
 
@@ -744,6 +756,7 @@ impl BohcaApp {
                             this.edit_chosen(Edit::Hidden(true), cx);
                         })),
                 )
+                .children(self.bulk_care_buttons(theme, cx))
             })
             .child(
                 btn_primary_md("bulk-done", theme, t!("edits.done"), None)

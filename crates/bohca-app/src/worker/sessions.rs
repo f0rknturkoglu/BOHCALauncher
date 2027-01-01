@@ -1,6 +1,6 @@
 //! Playtime sessions of the games that are running now, including ones from before a restart.
 use super::{Arc, Database, HashMap, Instant, JoinSet, PathBuf, Result, Task, outside_play};
-use bohca_platform_windows::{self as platform, PlayProgress};
+use bohca_platform_windows::{self as platform, PlayProgress, close_game::Programs};
 use std::{process::Child, time::Duration};
 
 /// A crash loses at most this much. A normal close saves once more.
@@ -10,6 +10,7 @@ struct Live {
     session: String,
     progress: Arc<PlayProgress>,
     folders: Vec<PathBuf>,
+    child: Option<u32>,
 }
 
 /// Games whose processes are being followed, by game id. Another launch joins that session.
@@ -49,6 +50,29 @@ impl Sessions {
         ))
     }
 
+    /// What has to be closed for the game to be over.
+    pub fn programs(&self, game: &str) -> Option<Programs> {
+        let live = self.live.get(game)?;
+        Some(Programs {
+            folders: live.folders.clone(),
+            child: live.child,
+        })
+    }
+
+    /// The person closed it, so its session ends without waiting for a successor.
+    pub fn closed(&self, game: &str) {
+        if let Some(live) = self.live.get(game) {
+            live.progress.close();
+        }
+    }
+
+    /// The games that run, each with its folders.
+    pub fn running(&self) -> Vec<(String, Vec<PathBuf>)> {
+        (self.live.iter())
+            .map(|(game, live)| (game.clone(), live.folders.clone()))
+            .collect()
+    }
+
     /// All folders across currently running games (used for preview anti-cheat checks).
     pub fn all_folders(&self) -> Vec<PathBuf> {
         self.live
@@ -82,6 +106,7 @@ impl Sessions {
                 session: session.clone(),
                 progress: progress.clone(),
                 folders: folders.clone(),
+                child: child.as_ref().map(Child::id),
             },
         );
         tasks.spawn(async move {

@@ -50,24 +50,29 @@ fn nintendo(bytes: &[u8], at: usize) -> Option<Platform> {
 /// Packages hold a game for the PSP, or one for the first PlayStation made to run on it.
 fn playstation_package(disc: &mut Disc, start: &[u8]) -> Option<Platform> {
     let info = u64::from(number(start, 8)?);
-    let bytes = disc.read(info, 4096)?;
+    Some(match value_of(&disc.read(info, 4096)?, b"CATEGORY")? {
+        b"ME" => Platform::PlayStation,
+        _ => Platform::Psp,
+    })
+}
+
+/// A text from the list that describes a game for the PSP.
+pub(super) fn value_of<'a>(bytes: &'a [u8], name: &[u8]) -> Option<&'a [u8]> {
     if bytes.get(..4) != Some(b"\0PSF") {
         return None;
     }
-    let (keys, values) = (number(&bytes, 8)? as usize, number(&bytes, 12)? as usize);
-    for entry in 0..(number(&bytes, 16)?.min(64) as usize) {
+    let (keys, values) = (number(bytes, 8)? as usize, number(bytes, 12)? as usize);
+    for entry in 0..(number(bytes, 16)?.min(64) as usize) {
         let entry = 20 + entry * 16;
         let key = keys
             + usize::from(u16::from_le_bytes([
                 *bytes.get(entry)?,
                 *bytes.get(entry + 1)?,
             ]));
-        if bytes.get(key..key + 9) == Some(b"CATEGORY\0") {
-            let value = values + number(&bytes, entry + 12)? as usize;
-            return match bytes.get(value..value + 2)? {
-                b"ME" => Some(Platform::PlayStation),
-                _ => Some(Platform::Psp),
-            };
+        let named = bytes.get(key..)?.split(|b| *b == 0).next()?;
+        if named == name {
+            let value = values + number(bytes, entry + 12)? as usize;
+            return bytes.get(value..)?.split(|b| *b == 0).next();
         }
     }
     None
@@ -163,6 +168,27 @@ impl Disc {
             .read_to_end(&mut bytes)
             .ok()?;
         (!bytes.is_empty()).then_some(bytes)
+    }
+
+    /// The code of a GameCube or Wii game, such as `GALE01`.
+    pub(super) fn nintendo_id(&mut self) -> Option<[u8; 6]> {
+        let start = self.read(0, 0x200)?;
+        let (from, at) = match start.get(..4)? {
+            b"RVZ\x01" | b"WIA\x01" => (0, 0x58),
+            // The disc begins behind a list of its parts.
+            b"WBFS" => (1 << start.get(8)?.min(&20), 0),
+            b"CISO" => (0x8000, 0),
+            _ => (0, 0),
+        };
+        let bytes = self.read(from, 0x200)?;
+        nintendo(&bytes, at)?;
+        bytes.get(at..at + 6)?.try_into().ok()
+    }
+
+    /// A text about a package for the PSP.
+    pub(super) fn package_value(&mut self, name: &[u8]) -> Option<Vec<u8>> {
+        let info = u64::from(number(&self.read(0, 64)?, 8)?);
+        Some(value_of(&self.read(info, 4096)?, name)?.to_vec())
     }
 
     pub(super) fn sector(&mut self, number: u64) -> Option<Vec<u8>> {

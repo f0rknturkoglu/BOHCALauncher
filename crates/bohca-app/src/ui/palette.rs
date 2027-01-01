@@ -9,6 +9,7 @@ use crate::{
         cards::format_playtime,
         components::{icon_svg, provider_mark, surface_elevated},
         settings::{EMULATORS_TAB, SETTINGS_TABS, SYNC_TAB},
+        settings_index::{Entry, entries},
         state::{CardMeta, Surface, format_relative_time},
         theme::{
             RADIUS_MD, RADIUS_SM, SPACE_1, SPACE_2, SPACE_3, SPACE_4, TEXT_BASE, TEXT_MD, TEXT_SM,
@@ -17,6 +18,7 @@ use crate::{
     },
     worker::Command,
 };
+use bohca_core::collections::{Rule, SmartCollection};
 use bohca_core::edits::{Edit, Status};
 use bohca_core::t;
 use bohca_core::{
@@ -39,10 +41,14 @@ const ROW_HEIGHT: f32 = 48.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Group {
+    /// The games that a sentence asks for.
+    Asked,
     Games,
     ThisGame,
     Pages,
     Actions,
+    /// Single settings; only offered for what is typed.
+    Settings,
     Library,
 }
 
@@ -77,11 +83,14 @@ enum Target {
     Game(String),
     Page(Surface),
     SettingsTab(usize),
+    Setting(Entry),
     Collection(Preset),
     Smart(u32),
     /// Looks for the typed text in the library itself, which also searches tags.
     Library(String),
     Do(Action),
+    /// Everything in the library that these rules fit.
+    Fitting(Vec<Rule>),
 }
 
 /// A game that can be found.
@@ -136,6 +145,8 @@ pub(super) struct Palette {
     games: Vec<Candidate>,
     places: Vec<Place>,
     typed: String,
+    /// What the typed sentence asks for, if it is one.
+    asked: Option<Row>,
     rows: Vec<Row>,
     /// Nothing fits what was typed; the rows only resemble it.
     close_only: bool,
@@ -153,6 +164,9 @@ impl Palette {
 
     fn arrange(&mut self) {
         (self.rows, self.close_only) = arrange(&self.typed, &self.games, &self.places);
+        if let Some(asked) = &self.asked {
+            self.rows.insert(0, asked.clone());
+        }
     }
 
     fn step(&mut self, forward: bool) {
@@ -205,7 +219,11 @@ fn arrange(typed: &str, games: &[Candidate], places: &[Place]) -> (Vec<Row>, boo
             .into_iter()
             .take(RECENT_GAMES)
             .map(|g| Row::game(g.id.clone()))
-            .chain(places.iter().map(|p| p.row.clone()))
+            .chain(
+                (places.iter())
+                    .filter(|p| p.row.group != Group::Settings)
+                    .map(|p| p.row.clone()),
+            )
             .collect();
         return (rows, false);
     }
@@ -227,12 +245,20 @@ fn arrange(typed: &str, games: &[Candidate], places: &[Place]) -> (Vec<Row>, boo
                 .collect(),
         ));
     }
-    for group in [Group::ThisGame, Group::Pages, Group::Actions] {
+    for group in [
+        Group::ThisGame,
+        Group::Pages,
+        Group::Actions,
+        Group::Settings,
+    ] {
         let mut hits: Vec<(Fit, bool, &Place)> = places
             .iter()
             .filter(|p| p.row.group == group)
             .filter_map(|p| {
                 let by_name = p.name.fit(&key).map(|fit| (fit, false));
+                // There are so many of them that only whole words count.
+                let by_name =
+                    by_name.filter(|(fit, _)| group != Group::Settings || *fit <= Fit::Words);
                 // Letters inside an unseen word would look like a mistake.
                 let by_other_word = p
                     .also
@@ -273,10 +299,11 @@ fn arrange(typed: &str, games: &[Candidate], places: &[Place]) -> (Vec<Row>, boo
 
 /// What was probably meant when nothing fits.
 fn resembling(typed: &str, games: &[Candidate], places: &[Place]) -> Vec<Row> {
-    let names = games
-        .iter()
-        .map(|g| &g.name)
-        .chain(places.iter().flat_map(|p| [&p.name, &p.also]));
+    let names = games.iter().map(|g| &g.name).chain(
+        (places.iter())
+            .filter(|p| p.row.group != Group::Settings)
+            .flat_map(|p| [&p.name, &p.also]),
+    );
     let search = Search::new(typed, names);
     if !search.is_close_only() {
         return Vec::new();
@@ -285,7 +312,8 @@ fn resembling(typed: &str, games: &[Candidate], places: &[Place]) -> Vec<Row> {
     found.sort_by_key(|g| (!g.ready, Reverse(g.last_played)));
     let places = places
         .iter()
-        .filter(|p| search.accepts(&p.name) || search.accepts(&p.also));
+        .filter(|p| search.accepts(&p.name) || search.accepts(&p.also))
+        .filter(|p| p.row.group != Group::Settings);
     found
         .into_iter()
         .take(FOUND_GAMES)
@@ -322,6 +350,7 @@ impl BohcaApp {
             games: self.palette_games(),
             places: self.palette_places(),
             typed: String::new(),
+            asked: None,
             rows: Vec::new(),
             close_only: false,
             selected: 0,
@@ -346,10 +375,35 @@ impl BohcaApp {
     }
 
     pub(super) fn type_in_palette(&mut self, typed: &str, cx: &mut Context<Self>) {
+        let asked = self.asked_row(typed);
         if let Some(palette) = &mut self.palette {
+            palette.asked = asked;
             palette.show(typed);
             cx.notify();
         }
+    }
+
+    /// What was understood of a sentence, in the words of the rules, and how many games fit.
+    fn asked_row(&self, typed: &str) -> Option<Row> {
+        let rules = bohca_core::ask::understand(typed);
+        if rules.is_empty() {
+            return None;
+        }
+        let smart = SmartCollection {
+            rules,
+            ..Default::default()
+        };
+        let now = bohca_core::now();
+        let fitting = (self.data.games.iter()).filter(|game| smart.accepts(game, now));
+        let count = t!("collections.count_games", count = fitting.count());
+        let words: Vec<_> = smart.rules.iter().map(super::smart::in_words).collect();
+        Some(Row {
+            group: Group::Asked,
+            target: Target::Fitting(smart.rules),
+            icon: Icon::Filter,
+            label: format!("{}  —  {count}", words.join(" · ")).into(),
+            note: t!("common.library"),
+        })
     }
 
     /// Keeps an open palette true when the library or the settings change underneath it.
@@ -725,6 +779,19 @@ impl BohcaApp {
             "",
             say("palette.exit_close"),
         );
+        for entry in entries(self.is_synced()) {
+            add(
+                Group::Settings,
+                Target::Setting(entry),
+                entry.icon(),
+                say(entry.label()).into(),
+                say(entry.place()),
+                match entry.about() {
+                    "" => "",
+                    about => say(about),
+                },
+            );
+        }
         places
     }
 
@@ -737,7 +804,7 @@ impl BohcaApp {
         else {
             return;
         };
-        self.palette = None;
+        let typed = self.palette.take().map_or_else(String::new, |p| p.typed);
         // The field that had the keyboard may belong to the page being left.
         self.focus_next = Some(self.focus_handle.clone());
         match row.target {
@@ -751,6 +818,7 @@ impl BohcaApp {
             }
             Target::Page(surface) => self.go_to(surface, cx),
             Target::SettingsTab(tab) => self.open_settings_tab(tab, cx),
+            Target::Setting(entry) => self.open_setting(entry, cx),
             Target::Collection(preset) => self.open_preset(preset, cx),
             Target::Smart(id) => self.open_smart(id, cx),
             Target::Library(typed) => {
@@ -760,6 +828,7 @@ impl BohcaApp {
                     .update(cx, |input, cx| input.set_text(typed, cx));
                 self.refilter();
             }
+            Target::Fitting(rules) => self.show_fitting(typed, rules, cx),
             Target::Do(action) => self.run_palette_action(action, cx),
         }
         cx.notify();
@@ -799,7 +868,7 @@ impl BohcaApp {
             Action::SyncStores => self.sync_all_stores(cx),
             Action::Offline => {
                 self.settings.offline = !self.settings.offline;
-                self.send(Command::Settings(self.settings.clone()));
+                self.send(Command::Settings(Box::new(self.settings.clone())));
             }
             Action::Downloads => self.send(Command::PauseJobs(!self.settings.jobs_paused)),
             Action::LookForUpdates => {
@@ -813,7 +882,7 @@ impl BohcaApp {
                 self.settings.theme_mode = mode;
                 self.settings.dark_mode = mode != ThemeMode::Light;
                 self.refresh_theme(self.last_appearance, cx);
-                self.send(Command::Settings(self.settings.clone()));
+                self.send(Command::Settings(Box::new(self.settings.clone())));
             }
             Action::Language(language) => self.choose_language(language.into(), cx),
             Action::Activity => self.notifications_open = true,
@@ -868,12 +937,14 @@ impl BohcaApp {
         for (at, row) in rows.iter().enumerate() {
             if starts_group(&rows, at, row) {
                 let title = match row.group {
+                    Group::Asked => t!("ask.what_you_asked_for"),
                     Group::Games if close_only => t!("palette.games_with_a_similar_name"),
                     Group::Games if typing => t!("common.games"),
                     Group::Games => t!("common.recently_played"),
                     Group::ThisGame => t!("palette.this_game"),
                     Group::Pages => t!("palette.pages"),
                     Group::Actions => t!("palette.actions"),
+                    Group::Settings => t!("common.settings"),
                     Group::Library => t!("common.library"),
                 };
                 list = list.child(
@@ -1242,6 +1313,7 @@ mod tests {
             games: vec![game("One", true, Some(1))],
             places: places(),
             typed: String::new(),
+            asked: None,
             rows: Vec::new(),
             close_only: false,
             selected: 0,

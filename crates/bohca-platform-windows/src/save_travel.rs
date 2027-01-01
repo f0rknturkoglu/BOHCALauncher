@@ -1,7 +1,7 @@
 //! Where saves of this PC belong on another one: people and folders have other names there.
 use crate::save_places::{Folders, SavePlace, visit};
 use anyhow::{Context, Result, ensure};
-use bohca_core::{Game, t};
+use bohca_core::{Game, LaunchTarget, t};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -105,6 +105,16 @@ fn roots(game: &Game, folders: &Folders) -> Vec<(String, PathBuf)> {
     for record in &game.records {
         for folder in &record.installations {
             roots.push((format!("{GAME}{}", record.source.key()), folder.clone()));
+        }
+    }
+    for profile in &game.profiles {
+        // Saves of an emulator that has everything beside it.
+        if let LaunchTarget::Emulated {
+            emulator, program, ..
+        } = &profile.target
+            && let Some(folder) = program.parent()
+        {
+            roots.push((format!("emulator_{}", emulator.key()), folder.to_path_buf()));
         }
     }
     roots.extend(

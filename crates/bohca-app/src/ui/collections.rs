@@ -37,6 +37,9 @@ const MAIN_PRESETS: [(Preset, Icon); 8] = [
     (Preset::EpicJourneys, Icon::Stats),
 ];
 
+/// Series that stand in the panel before the person asks for all.
+const FEW_SERIES: usize = 6;
+
 impl BohcaApp {
     pub(super) fn render_collections(
         &mut self,
@@ -206,6 +209,44 @@ impl BohcaApp {
                 })
                 .on_click(cx.listener(move |this, _, _, cx| this.open_smart(id, cx))),
             );
+        }
+
+        if !self.series.is_empty() {
+            let all = self.more_series_open;
+            let shown = self.shown_series();
+            panel = panel.child(
+                div()
+                    .pt(px(22.0))
+                    .pb(px(6.0))
+                    .pl(SPACE_3)
+                    .child(panel_heading(theme, t!("facts.series"))),
+            );
+            let most = if all { usize::MAX } else { FEW_SERIES };
+            for (at, (name, count)) in self.series.iter().enumerate().take(most) {
+                let selected = shown == Some(name.as_str());
+                let open = name.clone();
+                panel = panel.child(
+                    panel_row(
+                        ("series", at),
+                        theme,
+                        Icon::Library,
+                        name.clone(),
+                        Some(*count),
+                        selected,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| this.show_series(&open, cx))),
+                );
+            }
+            if self.series.len() > FEW_SERIES {
+                panel = panel.child(
+                    accordion_header("series-more", theme, t!("facts.all_series"), all)
+                        .px(px(12.0))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.more_series_open = !this.more_series_open;
+                            cx.notify();
+                        })),
+                );
+            }
         }
 
         panel = panel.child(div().h(px(14.0)).flex_shrink_0()).child(

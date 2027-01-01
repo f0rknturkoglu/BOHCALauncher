@@ -1,4 +1,5 @@
 //! Asks Steam for the person's friends, with the person's own key.
+use crate::Told as _;
 use crate::{AuthorizationError, bounded_response, safe_http};
 use anyhow::{Context, Result, ensure};
 use bohca_core::{
@@ -52,7 +53,7 @@ impl Friends {
     async fn ask(&self, path: &str, query: &[(&str, &str)]) -> Result<Value> {
         let request = self.client.get(format!("{}{path}", self.base));
         let request = request.query(&[("key", self.key.as_str())]).query(query);
-        let response = request.send().await.map_err(safe_http)?;
+        let response = request.send_told().await.map_err(safe_http)?;
         // A wrong key is refused with 403.
         if response.status() == StatusCode::UNAUTHORIZED {
             return Err(Hidden.into());
@@ -73,6 +74,23 @@ impl Friends {
         let ids = friends.into_iter().flatten();
         let ids = ids.filter_map(|friend| friend["steamid"].as_str());
         Ok(ids.filter(|id| is_account(id)).map(str::to_owned).collect())
+    }
+
+    /// The games of a friend by their numbers. Nothing if the friend shows them to nobody.
+    pub async fn games_of(&self, friend: &str) -> Result<Option<Vec<String>>> {
+        ensure!(
+            is_account(friend),
+            t!("metadata.set_a_valid_steamid64_before_checking")
+        );
+        let query = [("steamid", friend), ("include_played_free_games", "true")];
+        let path = "/IPlayerService/GetOwnedGames/v1/";
+        let answer = self.ask(path, &query).await?;
+        ensure!(answer["response"].is_object(), t!("wishes.unknown_answer"));
+        let games = answer["response"]["games"].as_array();
+        Ok(games.map(|games| {
+            let numbers = games.iter().filter_map(|game| game["appid"].as_u64());
+            numbers.map(|number| number.to_string()).collect()
+        }))
     }
 
     /// Who these are and what they do now, those who play first.
@@ -216,6 +234,16 @@ mod tests {
         assert!(!friends[3].is_there());
         let picture = friends[2].picture.as_deref().context("no picture")?;
         assert!(crate::asset_url(picture).is_ok());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn hidden_games_are_not_the_same_as_none() -> Result<()> {
+        let answer = |body| serve(vec![("GetOwnedGames", 200, json!({ "response": body }))]);
+        let games = json!({ "game_count": 2, "games": [{ "appid": 620 }, { "appid": 70 }] });
+        let games = answer(games)?.games_of(ME).await?;
+        assert_eq!(games, Some(vec!["620".into(), "70".into()]));
+        assert_eq!(answer(json!({}))?.games_of(ME).await?, None);
         Ok(())
     }
 

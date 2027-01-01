@@ -1,5 +1,6 @@
 //! Settings page for the person's own console games: their folders, the emulators on this PC,
 //! and how each console is played.
+use super::before_start::firmware_line;
 use super::settings::{EMULATORS_TAB, SETUP_TAB};
 use crate::{
     ui::{
@@ -19,7 +20,11 @@ use bohca_core::{
     emulation::{Emulator, Installed, Platform, chosen_way, ways},
     t,
 };
-use bohca_platform_windows::{emulators::RUNTIME_PAGE, save_backup::format_size};
+use bohca_platform_windows::{
+    emulators::RUNTIME_PAGE,
+    firmware::{self, Missing},
+    save_backup::format_size,
+};
 use gpui::{Context, FontWeight, SharedString, div, prelude::*, px};
 use std::collections::BTreeMap;
 
@@ -33,6 +38,8 @@ pub struct Emulators {
     pub own: State,
     /// The one that is removed if the person says so again.
     removing: Option<Emulator>,
+    /// Files of real consoles that a way to play needs and that are not there.
+    missing: BTreeMap<(Platform, String), Missing>,
 }
 
 impl BohcaApp {
@@ -41,6 +48,9 @@ impl BohcaApp {
             return self.open_setup(cx);
         }
         self.settings_section = tab;
+        self.settings_goal = None;
+        self.settings_scroll.set_offset(gpui::Point::default());
+        self.clear_settings_search(cx);
         self.go_to(Surface::Settings, cx);
     }
 
@@ -51,9 +61,40 @@ impl BohcaApp {
         }
     }
 
+    /// Looks for every way to play, so that choosing another one answers at once.
+    pub(super) fn look_for_firmware(&mut self, cx: &mut Context<Self>) {
+        let Some(found) = self.emulators.found.clone() else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let missing = cx
+                .background_executor()
+                .spawn(async move {
+                    let mut all = BTreeMap::new();
+                    for &platform in Platform::ALL {
+                        for way in ways(platform, &found) {
+                            let core = way.core.as_ref().map(|(core, _)| core.as_str());
+                            let missing =
+                                firmware::missing(platform, way.emulator, &way.program, core, None);
+                            if let Some(missing) = missing {
+                                all.insert((platform, way.key()), missing);
+                            }
+                        }
+                    }
+                    all
+                })
+                .await;
+            let _ = this.update(cx, |app, cx| {
+                app.emulators.missing = missing;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// Stores what was changed; the worker looks through the folders again by itself.
     fn emulation_changed(&mut self, cx: &mut Context<Self>) {
-        self.send(Command::Settings(self.settings.clone()));
+        self.send(Command::Settings(Box::new(self.settings.clone())));
         cx.notify();
     }
 
@@ -511,22 +552,81 @@ impl BohcaApp {
                     })),
                 );
             }
+            let missing = (used.as_ref())
+                .and_then(|way| self.emulators.missing.get(&(platform, way.clone())));
             section = section.child(
-                boxed(theme).child(
-                    row()
-                        .flex_wrap()
-                        .child(
-                            div()
-                                .w(px(210.0))
-                                .flex_shrink_0()
-                                .child(name(theme, platform.name()))
-                                .child(note(theme).child(t!("emulators.games", count = count))),
-                        )
-                        .child(options.flex_1().min_w(px(200.0))),
-                ),
+                boxed(theme)
+                    .child(
+                        row()
+                            .flex_wrap()
+                            .child(
+                                div()
+                                    .w(px(210.0))
+                                    .flex_shrink_0()
+                                    .child(name(theme, platform.name()))
+                                    .child(note(theme).child(t!("emulators.games", count = count))),
+                            )
+                            .child(options.flex_1().min_w(px(200.0))),
+                    )
+                    .children(
+                        missing.map(|missing| self.render_missing(platform, missing, theme, cx)),
+                    ),
             );
         }
         section
+    }
+
+    /// BOHCA does not bring such a file and does not say where there is one. The person has it
+    /// from their own console.
+    fn render_missing(
+        &self,
+        platform: Platform,
+        missing: &Missing,
+        theme: &ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let folder = missing.folder.clone();
+        let key = platform.key();
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .child(
+                note(theme)
+                    .text_color(theme.warning_text)
+                    .child(t!("firmware.is_missing")),
+            )
+            .child(note(theme).child(firmware_line(&missing.names)))
+            .child(note(theme).child(folder.display().to_string()))
+            .child(
+                row()
+                    .flex_wrap()
+                    .gap(px(6.0))
+                    .pt(px(4.0))
+                    .child(
+                        btn_compact(
+                            SharedString::from(format!("firmware-folder-{key}")),
+                            theme,
+                            t!("firmware.open_the_folder"),
+                            Some(Icon::Folder),
+                            false,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.send(Command::OpenFirmwareFolder(folder.clone()));
+                            cx.notify();
+                        })),
+                    )
+                    .child(
+                        btn_compact(
+                            SharedString::from(format!("firmware-again-{key}")),
+                            theme,
+                            t!("firmware.look_again"),
+                            Some(Icon::Refresh),
+                            false,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.look_for_firmware(cx))),
+                    ),
+            )
     }
 }
 

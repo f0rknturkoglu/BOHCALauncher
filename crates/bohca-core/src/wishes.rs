@@ -2,7 +2,9 @@
 
 use crate::{
     Game, Source,
+    activity::{Day, date, day, month_name, written},
     i18n::{Language, language},
+    t,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -67,7 +69,63 @@ pub struct Item {
     pub page: String,
     /// It cannot be bought yet.
     pub soon: bool,
+    pub due: Option<Due>,
     pub offer: Option<Offer>,
+}
+
+/// How exactly the day is known on which a game comes out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Exact {
+    Day,
+    Month,
+    Quarter,
+    Year,
+}
+
+/// When a game comes out, as far as the shop says it. Only ever for one that is not out yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Due {
+    /// The day itself, or any day of the month, quarter or year.
+    pub day: Day,
+    pub exact: Exact,
+}
+
+impl Due {
+    /// In the words of the person's language.
+    pub fn written(&self) -> String {
+        let (year, month, _) = date(self.day);
+        match self.exact {
+            Exact::Day => written(self.day),
+            Exact::Month => format!("{} {year}", month_name(month)),
+            Exact::Quarter => t!("wishes.quarter", quarter = month.div_ceil(3), year = year),
+            Exact::Year => year.to_string(),
+        }
+    }
+    /// Nobody knows more before the last day of it, which is where it stands in a list.
+    pub fn last_day(&self) -> Day {
+        let (year, month, _) = date(self.day);
+        let end_of = |month: u32| match month {
+            ..=11 => day(year, month + 1, 1) - 1,
+            _ => day(year + 1, 1, 1) - 1,
+        };
+        match self.exact {
+            Exact::Day => self.day,
+            Exact::Month => end_of(month),
+            Exact::Quarter => end_of(month.div_ceil(3) * 3),
+            Exact::Year => end_of(12),
+        }
+    }
+}
+
+/// A wished game that is not out yet stands in the calendar. Those without any date come last.
+pub fn coming(wishes: &[Wish]) -> Vec<&Wish> {
+    let mut coming: Vec<&Wish> = (wishes.iter()).filter(|w| w.soon && !w.dropped).collect();
+    coming.sort_by_cached_key(|wish| {
+        let day = wish.due.map_or(Day::MAX, |due| due.last_day());
+        (day, crate::search::plain_words(&wish.title))
+    });
+    coming
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -75,6 +133,55 @@ pub struct Lowest {
     pub price: Money,
     pub shop: Shop,
     pub at: i64,
+}
+
+/// The lowest price that a game ever had anywhere, as IsThereAnyDeal knows it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Past {
+    /// The name of the game there.
+    pub id: String,
+    pub price: Money,
+    pub shop: String,
+    pub at: i64,
+}
+
+impl Past {
+    pub fn page(&self) -> String {
+        format!("https://isthereanydeal.com/game/id:{}/", self.id)
+    }
+}
+
+/// A change of the price at one shop. Without a price it stopped selling the game.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PricePoint {
+    pub at: i64,
+    pub shop: u64,
+    pub price: Option<Money>,
+}
+
+/// The lowest price at any shop within each of these spans, in the money of the newest change.
+pub fn lowest_within(points: &[PricePoint], spans: &[(i64, i64)]) -> Vec<Option<Money>> {
+    let mut points: Vec<_> = points.iter().collect();
+    points.sort_by_key(|point| point.at);
+    let money = (points.iter().rev()).find_map(|point| Some(&point.price.as_ref()?.currency));
+    spans
+        .iter()
+        .map(|(from, until)| {
+            // What each shop asked when it began, and every change within.
+            let mut before: HashMap<u64, Option<&Money>> = HashMap::new();
+            for point in points.iter().filter(|point| point.at <= *from) {
+                before.insert(point.shop, point.price.as_ref());
+            }
+            let within = points.iter().filter(|p| p.at > *from && p.at < *until);
+            (before.into_values())
+                .chain(within.map(|point| point.price.as_ref()))
+                .flatten()
+                .filter(|price| Some(&price.currency) == money)
+                .min_by_key(|price| price.amount)
+                .cloned()
+        })
+        .collect()
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -96,9 +203,15 @@ pub struct Wish {
     pub dropped: bool,
     pub target: Option<Money>,
     pub soon: bool,
+    pub due: Option<Due>,
+    /// It was not out yet when BOHCA last looked, so its coming out is news.
+    pub awaited: bool,
     pub offers: Vec<Offer>,
     /// The lowest price that BOHCA saw.
     pub lowest: Option<Lowest>,
+    /// The lowest that it ever was, and when that was asked for.
+    pub past: Option<Past>,
+    pub past_at: Option<i64>,
     /// The prices that the person was told of last, one for each money.
     pub told: Vec<Money>,
     pub read_at: Option<i64>,
@@ -355,7 +468,9 @@ impl Wish {
             self.picture.clone_from(&item.picture);
         }
         if names_it {
+            self.awaited |= item.soon;
             self.soon = item.soon;
+            self.due = item.due.filter(|_| item.soon);
         }
         self.price(item.shop, item.offer.clone(), now);
     }
@@ -410,6 +525,13 @@ impl Wish {
 
     pub fn is_reached(&self) -> bool {
         self.offers.iter().any(|offer| self.is_wanted(offer))
+    }
+
+    /// Whether the person should hear that it came out. Says so once.
+    pub fn came_out(&mut self) -> bool {
+        let is_out = self.awaited && !self.soon;
+        self.awaited &= self.soon;
+        is_out && !self.dropped
     }
 
     /// Something to tell the person, once for each price that it falls to.
@@ -581,6 +703,42 @@ pub fn sort(wishes: &mut [Wish], order: Order) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_price_holds_until_the_shop_changes_it() {
+        let point = |at, shop, price: Option<(i64, &str)>| PricePoint {
+            at,
+            shop,
+            price: price.map(|(amount, currency)| Money::new(amount, currency)),
+        };
+        let points = [
+            // Not in order, as shops answer when they like.
+            point(250, 2, Some((900, "TRY"))),
+            point(50, 1, Some((1000, "TRY"))),
+            point(210, 1, Some((400, "TRY"))),
+            point(220, 1, Some((1000, "TRY"))),
+            // Another money is not compared, and a shop may stop selling.
+            point(120, 3, Some((5, "USD"))),
+            point(350, 1, None),
+            point(360, 2, None),
+        ];
+        let spans = [
+            (0, 40),
+            (0, 100),
+            (100, 200),
+            (200, 300),
+            (300, 400),
+            (400, 500),
+        ];
+        let lowest: Vec<_> = (lowest_within(&points, &spans).into_iter())
+            .map(|price| price.map(|price| price.amount))
+            .collect();
+        assert_eq!(
+            lowest,
+            [None, Some(1000), Some(1000), Some(400), Some(900), None]
+        );
+        assert!(lowest_within(&[], &spans).iter().all(Option::is_none));
+    }
+
     fn offer(shop: Shop, now: i64, usual: i64) -> Offer {
         Offer {
             shop,
@@ -599,6 +757,7 @@ mod tests {
             picture: None,
             page: "a_game".into(),
             soon: false,
+            due: None,
             offer,
         }
     }
@@ -732,6 +891,45 @@ mod tests {
         wish.gog = Some(5);
         wish.gog_page = "../x".into();
         assert!(wish.page(Shop::Gog).is_none());
+    }
+
+    #[test]
+    fn games_to_come_stand_by_their_day_and_are_told_when_out() {
+        let due = |year, month, exact| {
+            Some(Due {
+                day: day(year, month, 10),
+                exact,
+            })
+        };
+        let wish = |title: &str, due: Option<Due>| {
+            let mut game = item(Shop::Steam, title, "Glue", None);
+            game.soon = true;
+            game.due = due;
+            Wish::new(title.into(), &[game], 1)
+        };
+        let all = [
+            wish("Someday", None),
+            wish("This Year", due(2027, 1, Exact::Year)),
+            wish("Spring", due(2027, 2, Exact::Quarter)),
+            wish("February", due(2027, 2, Exact::Month)),
+            wish("Tenth", due(2027, 2, Exact::Day)),
+        ];
+        let titles: Vec<_> = coming(&all).iter().map(|w| w.title.clone()).collect();
+        assert_eq!(
+            titles,
+            ["Tenth", "February", "Spring", "This Year", "Someday"]
+        );
+        let last = |due: Option<Due>| due.map(|due| date(due.last_day()));
+        assert_eq!(last(due(2028, 2, Exact::Month)), Some((2028, 2, 29)));
+        assert_eq!(last(due(2027, 11, Exact::Quarter)), Some((2027, 12, 31)));
+
+        let [_, _, _, _, mut tenth] = all;
+        assert!(!tenth.came_out());
+        tenth.take(&item(Shop::Steam, "Tenth", "Glue", None), 2);
+        assert!(tenth.came_out() && !tenth.came_out());
+        // One that was out from the beginning is no news.
+        let mut old = Wish::new("old".into(), &[item(Shop::Steam, "Old", "Glue", None)], 1);
+        assert!(!old.came_out());
     }
 
     #[test]

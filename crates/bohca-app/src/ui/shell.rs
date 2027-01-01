@@ -249,7 +249,7 @@ impl BohcaApp {
                     })
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.settings.sidebar_collapsed = !this.settings.sidebar_collapsed;
-                        this.send(Command::Settings(this.settings.clone()));
+                        this.send(Command::Settings(Box::new(this.settings.clone())));
                         cx.notify();
                     }))
                     .child(icon_svg(

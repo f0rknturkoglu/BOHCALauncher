@@ -1,6 +1,11 @@
 //! Collections that fill themselves with every game their rules fit.
 
-use crate::{CompletionStyle, Game, Source, edits::Status, emulation::Platform};
+use crate::{
+    CompletionStyle, Game, Source,
+    edits::Status,
+    emulation::Platform,
+    facts::{PlayMode, Voice},
+};
 use serde::{Deserialize, Serialize};
 
 const HOUR: i64 = 3600;
@@ -60,6 +65,31 @@ pub enum Rule {
         over: bool,
         rating: u8,
     },
+    /// Games of which nobody told the languages never fit.
+    Language {
+        language: String,
+        voice: Voice,
+        is: bool,
+    },
+    /// Games of which nobody told how they are played never fit.
+    Mode {
+        mode: PlayMode,
+        is: bool,
+    },
+    /// A kind of game by a part of its genres, as each store writes them in its own way.
+    Kind {
+        part: String,
+        is: bool,
+    },
+    Series {
+        name: String,
+        is: bool,
+    },
+    /// Games whose size is not known, or that are not installed, never fit.
+    Size {
+        over: bool,
+        gb: u32,
+    },
     /// A user-defined custom field. Empty `value` checks whether the field is set.
     CustomField {
         field: String,
@@ -98,6 +128,23 @@ impl Rule {
             Self::Rating { over, rating } => game
                 .rating()
                 .is_some_and(|own| fits(*over, i64::from(own), i64::from(*rating))),
+            Self::Language {
+                language,
+                voice,
+                is,
+            } => game.speaks(language, *voice) == Some(*is),
+            Self::Mode { mode, is } => game.is_played(*mode) == Some(*is),
+            Self::Kind { part, is } => {
+                let part = part.to_lowercase();
+                game.genres().any(|g| g.to_lowercase().contains(&part)) == *is
+            }
+            Self::Series { name, is } => {
+                game.series().is_some_and(|own| same_word(own, name)) == *is
+            }
+            Self::Size { over, gb } => game
+                .size_on_disk()
+                .and_then(|size| i64::try_from(size).ok())
+                .is_some_and(|size| fits(*over, size, i64::from(*gb) << 30)),
             Self::CustomField { field, value, is } => {
                 let wanted = value.trim();
                 let matches = if wanted.is_empty() {
@@ -117,6 +164,8 @@ impl Rule {
         match self {
             Self::Tag { tag: name, .. }
             | Self::Genre { genre: name, .. }
+            | Self::Kind { part: name, .. }
+            | Self::Series { name, .. }
             | Self::CustomField { field: name, .. } => !name.trim().is_empty(),
             Self::Unknown => false,
             _ => true,

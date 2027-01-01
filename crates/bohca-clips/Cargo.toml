@@ -1,0 +1,22 @@
+[package]
+name = "bohca-clips"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+bohca-core.workspace = true
+bohca-platform-windows.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = ["Graphics", "Graphics_Capture", "Graphics_DirectX", "Graphics_DirectX_Direct3D11", "Security_Authorization_AppCapabilityAccess", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Security", "Win32_Media", "Win32_Storage_FileSystem", "Win32_System_Performance", "Win32_System_Variant", "Win32_System_WinRT", "Win32_System_WinRT_Direct3D11", "Win32_System_WinRT_Graphics_Capture"] }
+# The macro for the answer of Windows' sound service names this crate, in the version of `windows`.
+windows-core = "0.62.2"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

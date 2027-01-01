@@ -26,6 +26,15 @@ impl Volume {
     }
 }
 
+/// A program that plays sound, as Windows' own volume mixer knows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sounding {
+    /// The file it was started from, in lower case. All of its windows share one volume.
+    pub path: String,
+    pub name: String,
+    pub volume: Volume,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Power {
     Sleep,
@@ -43,10 +52,14 @@ pub enum Cue {
     Launch,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub enum Request {
     ReadVolume,
     SetVolume(Volume),
+    /// The volume of each program.
+    ReadPrograms,
+    /// The path of a program as it was told.
+    SetProgram(String, Volume),
     Power(Power),
     Play(Cue),
 }
@@ -54,6 +67,7 @@ pub enum Request {
 pub enum Reply {
     /// `None` when the PC has nothing to play sound on.
     Volume(Option<Volume>),
+    Programs(Vec<Sounding>),
     Failed(String),
 }
 
@@ -88,6 +102,11 @@ fn serve(requests: &mpsc::Receiver<Request>, reply: &dyn Fn(Reply)) {
                 Ok(())
             }
             Request::SetVolume(volume) => system::set_volume(volume),
+            Request::ReadPrograms => {
+                reply(Reply::Programs(system::programs().unwrap_or_default()));
+                Ok(())
+            }
+            Request::SetProgram(path, volume) => system::set_program(&path, volume),
             Request::Power(power) => system::power(power),
             Request::Play(cue) => {
                 // Someone who moves fast hears the last step, not a queue of old ones.
@@ -201,19 +220,25 @@ pub fn local_time() -> (u16, u16) {
 }
 
 /// Whether the PC runs on its battery, or saves power for another reason.
+/// Sleeps, restarts or shuts down. Never forced: a program with unsaved work may ask to wait.
+pub fn power(power: Power) -> Result<()> {
+    system::power(power)
+}
+
 pub fn saves_power() -> bool {
     system::saves_power()
 }
 
 #[cfg(windows)]
 mod system {
-    use super::{Context, Power, Result, Volume, t};
+    use super::{Context, Power, Result, Sounding, Volume, t};
     use anyhow::ensure;
     use windows::{
         Win32::{
             Foundation::{CloseHandle, HANDLE, LUID},
             Media::Audio::{
-                Endpoints::IAudioEndpointVolume, IMMDeviceEnumerator, MMDeviceEnumerator,
+                AudioSessionStateExpired, Endpoints::IAudioEndpointVolume, IAudioSessionControl2,
+                IAudioSessionManager2, IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator,
                 PlaySoundW, SND_ASYNC, SND_FLAGS, SND_MEMORY, SND_NODEFAULT, eConsole, eRender,
             },
             Security::{
@@ -232,7 +257,7 @@ mod system {
                 Threading::{GetCurrentProcess, OpenProcessToken},
             },
         },
-        core::PCWSTR,
+        core::{Interface, PCWSTR},
     };
 
     struct Apartment;
@@ -285,6 +310,79 @@ mod system {
                 device.SetMute(volume.muted, std::ptr::null())?;
             }
             Ok(())
+        })
+        .context(t!("couch.the_volume_cannot_be_changed"))
+    }
+
+    /// Goes through everything that plays sound, with the file it belongs to.
+    fn for_each_program(
+        mut look: impl FnMut(&str, &ISimpleAudioVolume) -> windows::core::Result<()>,
+    ) -> Result<()> {
+        let _apartment = Apartment::new()?;
+        // SAFETY: plain COM calls; every object is released before the apartment ends.
+        unsafe {
+            let all: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+            let manager: IAudioSessionManager2 = all
+                .GetDefaultAudioEndpoint(eRender, eConsole)?
+                .Activate(CLSCTX_ALL, None)?;
+            let sessions = manager.GetSessionEnumerator()?;
+            for index in 0..sessions.GetCount()? {
+                let Ok(session) = sessions.GetSession(index) else {
+                    continue;
+                };
+                let session: IAudioSessionControl2 = session.cast()?;
+                // Windows' own sounds belong to no program.
+                if session.IsSystemSoundsSession() == windows::Win32::Foundation::S_OK
+                    || session.GetState()? == AudioSessionStateExpired
+                {
+                    continue;
+                }
+                let Ok(pid) = session.GetProcessId() else {
+                    continue;
+                };
+                if let Some(path) = crate::process_monitor::process_path(pid) {
+                    look(&path, &session.cast()?)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn programs() -> Result<Vec<Sounding>> {
+        let mut found: Vec<Sounding> = Vec::new();
+        for_each_program(|path, volume| {
+            let key = path.to_lowercase();
+            if found.iter().any(|program| program.path == key) {
+                return Ok(());
+            }
+            // SAFETY: queries of a live object.
+            let (level, muted) = unsafe { (volume.GetMasterVolume()?, volume.GetMute()?) };
+            let file = path.rsplit('\\').next().unwrap_or(path);
+            found.push(Sounding {
+                name: file.strip_suffix(".exe").unwrap_or(file).to_owned(),
+                path: key,
+                volume: Volume {
+                    percent: (level * 100.0).round().clamp(0.0, 100.0) as u8,
+                    muted: muted.as_bool(),
+                },
+            });
+            Ok(())
+        })?;
+        found.sort_by_key(|program| program.name.to_lowercase());
+        Ok(found)
+    }
+
+    pub(super) fn set_program(wanted: &str, to: Volume) -> Result<()> {
+        for_each_program(|path, volume| {
+            if path.to_lowercase() != wanted {
+                return Ok(());
+            }
+            // SAFETY: a live object, a value between 0 and 1, and no event context.
+            unsafe {
+                let level = f32::from(to.percent.min(100)) / 100.0;
+                volume.SetMasterVolume(level, std::ptr::null())?;
+                volume.SetMute(to.muted, std::ptr::null())
+            }
         })
         .context(t!("couch.the_volume_cannot_be_changed"))
     }
@@ -379,7 +477,13 @@ mod system {
 
 #[cfg(not(windows))]
 mod system {
-    use super::{Power, Result, Volume};
+    use super::{Power, Result, Sounding, Volume};
+    pub(super) fn programs() -> Result<Vec<Sounding>> {
+        Ok(Vec::new())
+    }
+    pub(super) fn set_program(_: &str, _: Volume) -> Result<()> {
+        anyhow::bail!("not on this system")
+    }
     pub(super) fn volume() -> Result<Volume> {
         anyhow::bail!("not on this system")
     }

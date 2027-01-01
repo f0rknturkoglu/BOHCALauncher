@@ -22,6 +22,13 @@ pub struct Part {
     pub md5: Option<String>,
 }
 
+impl Part {
+    /// What it adds to the mark of a version whose makers do not name it.
+    pub fn marked(&self) -> String {
+        format!("|{} {}", self.page, self.about)
+    }
+}
+
 /// Tells one edition of a game from others, and its versions from each other.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Version {
@@ -34,18 +41,55 @@ pub struct Version {
     pub name: Option<String>,
 }
 
+/// An add-on that the person owns, with how many of the files are its own.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AddOn {
+    pub title: String,
+    pub parts: usize,
+}
+
 /// What can be installed in one language: the game, then its owned add-ons.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Edition {
     pub language: String,
+    /// Those of the game, then those of each add-on in turn.
     pub parts: Vec<Part>,
-    pub add_ons: Vec<String>,
+    pub add_ons: Vec<AddOn>,
     pub version: Version,
 }
 
 impl Edition {
     pub fn about(&self) -> u64 {
         self.parts.iter().map(|part| part.about).sum()
+    }
+
+    /// The files of each add-on.
+    pub fn of_add_ons(&self) -> impl Iterator<Item = (&AddOn, &[Part])> {
+        let own: usize = self.add_ons.iter().map(|more| more.parts).sum();
+        let mut at = self.parts.len().saturating_sub(own);
+        self.add_ons.iter().map(move |more| {
+            let end = (at + more.parts).min(self.parts.len());
+            let parts = &self.parts[at.min(end)..end];
+            at = end;
+            (more, parts)
+        })
+    }
+
+    /// The same without some add-ons. Its version does not change with what was left out.
+    pub fn without(mut self, left_out: &[String]) -> Self {
+        if left_out.is_empty() {
+            return self;
+        }
+        let gone: Vec<Part> = (self.of_add_ons())
+            .filter(|(more, _)| left_out.contains(&more.title))
+            .flat_map(|(_, parts)| parts.to_vec())
+            .collect();
+        for part in &gone {
+            self.version.mark = self.version.mark.replacen(&part.marked(), "", 1);
+        }
+        self.parts.retain(|part| !gone.contains(part));
+        self.add_ons.retain(|more| !left_out.contains(&more.title));
+        self
     }
 }
 
@@ -83,6 +127,37 @@ pub enum Why {
     Install,
     Update,
     Repair,
+}
+
+/// What the PC shall do once nothing is left to fetch or install. Asked for anew every time.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WhenDone {
+    #[default]
+    Nothing,
+    Sleep,
+    ShutDown,
+}
+
+/// What holds the queue back, and what comes after it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Rules {
+    /// The hour at which it goes on.
+    pub waits_until: Option<u8>,
+    /// Slow for a while, because the person asked for it.
+    pub slow: bool,
+    pub when_done: WhenDone,
+    /// Seconds until the PC sleeps or shuts down.
+    pub ends_in: Option<u32>,
+}
+
+/// Whether an hour lies within these, which may go past midnight. The same hour twice means
+/// the whole day.
+pub fn is_within((from, to): (u8, u8), hour: u8) -> bool {
+    match from.cmp(&to) {
+        std::cmp::Ordering::Less => (from..to).contains(&hour),
+        std::cmp::Ordering::Equal => true,
+        std::cmp::Ordering::Greater => hour >= from || hour < to,
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -131,6 +206,9 @@ pub struct Download {
     pub folder: Option<PathBuf>,
     #[serde(default)]
     pub version: Version,
+    /// Add-ons that the person did not want.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left_out: Vec<String>,
 }
 
 impl Download {
@@ -171,6 +249,9 @@ pub struct Placed {
     pub newer: Option<Version>,
     #[serde(default)]
     pub looked_at: i64,
+    /// Add-ons that the person did not want; an update does not bring them either.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left_out: Vec<String>,
 }
 
 impl Placed {
@@ -296,6 +377,13 @@ pub fn is_usable_library(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hours_may_go_past_midnight() {
+        assert!(is_within((2, 8), 2) && is_within((2, 8), 7) && !is_within((2, 8), 8));
+        assert!(is_within((22, 6), 23) && is_within((22, 6), 0) && !is_within((22, 6), 6));
+        assert!(is_within((5, 5), 17));
+    }
     use crate::i18n::Language;
 
     #[test]
@@ -379,6 +467,7 @@ mod tests {
             version: Version::default(),
             newer: None,
             looked_at: 0,
+            left_out: Vec::new(),
         };
         std::fs::write(folder.join("save.dat"), "x")?;
         assert!(game.is_gone());

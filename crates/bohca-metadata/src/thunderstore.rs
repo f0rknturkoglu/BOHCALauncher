@@ -1,5 +1,6 @@
 //! Mods from Thunderstore: which games have some, what there is for one of them, and the files.
 //! Only its own servers are asked, and nothing about the person or this PC is sent.
+use crate::Told as _;
 use crate::{
     bounded_response,
     fetch::{End, Fetcher, Watch},
@@ -102,7 +103,7 @@ impl Thunderstore {
     async fn look_for(&self, address: &str, limit: usize) -> Result<Option<Vec<u8>>> {
         let url = Url::parse(address)?;
         ensure!(is_at(&url, &self.domain), t!("mods.unknown_answer"));
-        let response = self.client.get(url).send().await.map_err(safe_http)?;
+        let response = self.client.get(url).send_told().await.map_err(safe_http)?;
         let status = response.status();
         if status == StatusCode::NOT_FOUND {
             return Ok(None);
@@ -222,7 +223,7 @@ impl Thunderstore {
         let request = (self.client.post(address))
             .header("Content-Type", "application/octet-stream")
             .body(profile);
-        let response = request.send().await.map_err(safe_http)?;
+        let response = request.send_told().await.map_err(safe_http)?;
         let status = response.status();
         ensure!(
             status.is_success(),

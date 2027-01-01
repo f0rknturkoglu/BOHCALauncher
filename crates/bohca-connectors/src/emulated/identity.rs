@@ -236,7 +236,7 @@ fn of_disc(platform: Platform, file: &Path) -> Option<Identity> {
 }
 
 /// The program in a line such as `BOOT = cdrom:\SLUS_000.00;1`.
-fn started_by(text: &[u8], word: &str, drive: &str) -> Option<String> {
+pub(super) fn started_by(text: &[u8], word: &str, drive: &str) -> Option<String> {
     let text = String::from_utf8_lossy(text);
     text.lines().find_map(|line| {
         let rest = line.strip_prefix(word)?.trim_start().strip_prefix('=')?;

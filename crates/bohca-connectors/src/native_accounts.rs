@@ -4,6 +4,7 @@
 use anyhow::{Context, Result, ensure};
 use bohca_core::t;
 use bohca_core::{AccountFailure, NativeAccountIdentity as Identity, Source, Uuid};
+use bohca_metadata::Told as _;
 use bohca_platform_windows::{self as platform, native_auth};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -156,7 +157,7 @@ impl Client {
         }
     }
     async fn bytes(&self, request: reqwest::RequestBuilder) -> Result<Vec<u8>> {
-        let response = self.wait(request.send()).await?;
+        let response = self.wait(request.send_told()).await?;
         self.body(response).await
     }
     async fn body(&self, mut response: reqwest::Response) -> Result<Vec<u8>> {
@@ -357,7 +358,7 @@ async fn xbox(client: &Client, profile: PathBuf, saved: Option<&Saved>) -> Resul
         .http
         .post("https://login.live.com/oauth20_token.srf")
         .form(&form);
-    let response = client.wait(request.send()).await?;
+    let response = client.wait(request.send_told()).await?;
     check_renewal(response.status().as_u16(), saved.is_some())?;
     let token: Value = serde_json::from_slice(&client.body(response).await?)
         .map_err(|_| AccountFailure::InvalidData)?;

@@ -106,6 +106,24 @@ fn is_test() -> bool {
     cfg!(test) || std::env::args().any(|arg| arg.starts_with("--smoke"))
 }
 
+/// Asks Steam what a friend has there.
+pub(super) fn ask_for_games(friend: String, settings: &Settings, tasks: &mut JoinSet<Task>) {
+    let (stand_in, offline) = (stand_in(), settings.offline);
+    tasks.spawn(async move {
+        let games = async {
+            anyhow::ensure!(!offline, t!("friends.offline"));
+            let key = match &stand_in {
+                Some(_) => "made-up".to_owned(),
+                None if is_test() => anyhow::bail!(t!("friends.no_key")),
+                None => secret("steam_key").map_err(|_| anyhow::anyhow!(t!("friends.no_key")))?,
+            };
+            Steam::new(key, stand_in)?.games_of(&friend).await
+        };
+        let games = games.await;
+        Task::GamesOfFriend { friend, games }
+    });
+}
+
 impl Friends {
     fn of(&mut self, source: Source) -> &mut Turn {
         &mut self.turns[place(source)]

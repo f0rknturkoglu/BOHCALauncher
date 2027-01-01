@@ -95,16 +95,21 @@ impl Owners {
 }
 
 /// Filename for a screenshot saved by BOHCA's in-game panel.
+pub fn screenshot_filename(title: &str, taken: LocalTime) -> String {
+    filename(title, taken, "png")
+}
+
+/// Filename for a clip of the last half minute.
+pub fn clip_filename(title: &str, taken: LocalTime) -> String {
+    filename(title, taken, "mp4")
+}
+
+/// Year, month, day, hour, minute and second.
+pub type LocalTime = (i32, u32, u32, u32, u32, u32);
+
 /// Format matches `window_title` so the gallery always attributes it back to the game.
-pub fn screenshot_filename(
-    title: &str,
-    year: i32,
-    month: u32,
-    day: u32,
-    hour: u32,
-    minute: u32,
-    second: u32,
-) -> String {
+fn filename(title: &str, taken: LocalTime, kind: &str) -> String {
+    let (year, month, day, hour, minute, second) = taken;
     let clean: String = title
         .chars()
         .filter(|c| {
@@ -113,7 +118,7 @@ pub fn screenshot_filename(
         .collect();
     let clean = clean.trim().trim_end_matches(['.', ' ']);
     let base = if clean.is_empty() { "BOHCA" } else { clean };
-    format!("{base} {year:04}-{month:02}-{day:02} {hour:02}-{minute:02}-{second:02}.png")
+    format!("{base} {year:04}-{month:02}-{day:02} {hour:02}-{minute:02}-{second:02}.{kind}")
 }
 
 /// "Halo Infinite 2026-01-05 20-11-05" is "Halo Infinite"; how the date is
@@ -127,6 +132,16 @@ fn window_title(name: &str) -> &str {
                 .all(|c| c.is_ascii_digit() || "-_./".contains(c))
     };
     let mut title = name.trim();
+    // A part that was cut out of a clip has its seconds behind the date, such as "4-13".
+    if let Some((whole, part)) = title.rsplit_once(' ')
+        && is_date(part)
+        && (whole.rsplit(' ').take(2))
+            .filter(|word| is_date(word))
+            .count()
+            == 2
+    {
+        title = whole;
+    }
     let mut dates = 0;
     while let Some((before, last)) = title.rsplit_once(char::is_whitespace) {
         if is_date(last) {
@@ -157,6 +172,7 @@ mod tests {
     fn the_date_is_taken_off_the_title() {
         for (name, title) in [
             ("Halo Infinite 2026-01-05 20-11-05", "Halo Infinite"),
+            ("Portal 2 2026-01-05 20-11-05 4-13", "Portal 2"),
             ("Portal 2 5.12.2026 21_03_11", "Portal 2"),
             ("Portal 2 1_5_2026 8_11_05 PM", "Portal 2"),
             (
@@ -196,11 +212,15 @@ mod tests {
 
     #[test]
     fn screenshot_filename_sanitizes_and_round_trips_owner() {
-        let name = screenshot_filename("DOOM: Eternal / DLC?", 2026, 12, 29, 23, 5, 9);
+        let name = screenshot_filename("DOOM: Eternal / DLC?", (2026, 12, 29, 23, 5, 9));
         assert_eq!(name, "DOOM Eternal  DLC 2026-12-29 23-05-09.png");
         assert_eq!(
-            screenshot_filename("...:***", 2026, 12, 29, 23, 5, 9),
+            screenshot_filename("...:***", (2026, 12, 29, 23, 5, 9)),
             "BOHCA 2026-12-29 23-05-09.png"
+        );
+        assert_eq!(
+            clip_filename("Portal 2", (2026, 1, 2, 3, 4, 5)),
+            "Portal 2 2026-01-02 03-04-05.mp4"
         );
         let game = Game {
             id: "portal".into(),
@@ -208,7 +228,7 @@ mod tests {
             ..Game::default()
         };
         let owners = Owners::new(&[game], &[]);
-        let file = screenshot_filename("Portal 2", 2026, 12, 29, 23, 5, 9);
+        let file = screenshot_filename("Portal 2", (2026, 12, 29, 23, 5, 9));
         let stem = file.strip_suffix(".png").unwrap_or(&file);
         assert_eq!(
             owners.of_file(stem),

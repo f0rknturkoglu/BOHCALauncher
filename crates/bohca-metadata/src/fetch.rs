@@ -1,6 +1,7 @@
 //! Fetches the large files of a game. An interrupted download goes on where it stopped: what is
 //! on the disk is checked first, and only what is missing or damaged is asked for again. So
 //! nothing needs to be noted along the way, and a power cut costs a few megabytes at most.
+use crate::Told as _;
 use anyhow::{Context, Result, bail, ensure};
 use bohca_core::t;
 use md5::{Digest, Md5};
@@ -75,6 +76,10 @@ pub trait Watch {
     /// Bytes of this file that are here and right.
     fn at(&self, bytes: u64);
     fn checking(&self, _now: bool) {}
+    /// How long to rest after so many bytes, so that others get something of the line too.
+    fn rest(&self, _bytes: usize) -> Duration {
+        Duration::ZERO
+    }
 }
 
 #[derive(Clone)]
@@ -106,7 +111,7 @@ impl Fetcher {
             .client
             .get(url)
             .header(header::RANGE, format!("bytes={from}-{to}"));
-        tokio::time::timeout(PATIENCE, request.send())
+        tokio::time::timeout(PATIENCE, request.send_told())
             .await
             .map_err(|_| Lost)?
             .map_err(|error| super::safe_http(error).context(Lost))
@@ -170,7 +175,7 @@ impl Fetcher {
         let mut address = reqwest::Url::parse(url)?;
         let path = format!("{}.xml", address.path());
         address.set_path(&path);
-        let response = tokio::time::timeout(PATIENCE, self.client.get(address).send())
+        let response = tokio::time::timeout(PATIENCE, self.client.get(address).send_told())
             .await?
             .map_err(super::safe_http)?;
         if !response.status().is_success() {
@@ -320,6 +325,10 @@ impl Fetcher {
                 ensure!(position >= found.size, Lost);
                 return Ok(Stream::Ended);
             };
+            let rest = watch.rest(chunk.len());
+            if !rest.is_zero() {
+                tokio::time::sleep(rest).await;
+            }
             heard = Instant::now();
             let room = usize::try_from(found.size - position).unwrap_or(usize::MAX);
             let mut rest = chunk.get(..room.min(chunk.len())).unwrap_or_default();

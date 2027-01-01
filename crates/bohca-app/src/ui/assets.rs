@@ -325,7 +325,7 @@ pub fn provider_logo_path(source: Source) -> Option<&'static str> {
         Source::Itch => Some("providers/itch.svg"),
         Source::Ea => Some("providers/ea.svg"),
         Source::Rockstar => Some("providers/rockstar.svg"),
-        Source::Manual | Source::Emulated => None,
+        Source::Manual | Source::Others | Source::Emulated => None,
     }
 }
 

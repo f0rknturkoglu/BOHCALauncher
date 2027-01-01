@@ -1,17 +1,13 @@
 //! Read-only Playnite library import.
 //!
-//! Playnite stores each game as a plain JSON document (one object per game,
-//! sometimes wrapped in an array or a `{ "Games": [...] }` object) alongside
-//! lookup tables such as `genres.json`, `companies.json`, `tags.json` and
-//! `sources.json`. BOHCA reads those files without ever modifying Playnite's
-//! own data and never imports credentials, cookies or authentication state.
-//!
-//! Known limitation: very new Playnite builds may keep metadata in an internal
-//! database instead of JSON files. When the selected input does not contain
-//! readable game JSON documents, BOHCA reports that clearly instead of importing
-//! placeholder data. Exporting the Playnite library to a JSON folder and
-//! selecting that folder is the supported path.
-use anyhow::{Context, Result, ensure};
+//! Playnite keeps its library in the folder `library`: one LiteDB file for the games (`games.db`),
+//! one for each kind of name they refer to (`genres.db`, `companies.db`, `sources.db` and more),
+//! and the pictures in `files`. Old versions, exports and add-ons write the same as JSON: one
+//! object per game, sometimes in an array or a `{ "Games": [...] }` object. BOHCA reads both
+//! without ever changing Playnite's own data and never imports credentials, cookies or
+//! authentication state.
+use crate::litedb;
+use anyhow::{Context, Result, anyhow, ensure};
 use bohca_core::Source;
 use bohca_core::edits::{LONGEST_NOTES, Status};
 use bohca_core::t;
@@ -29,6 +25,8 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 /// names, never guessed from a plugin GUID.
 const PLAYNOTE_STEAM_PLUGIN: &str = "cb91dfc9-b977-43bf-8e70-55f46e410fab";
 const MAX_FILE_BYTES: u64 = 128 * 1024 * 1024;
+/// Descriptions of thousands of games are in it.
+const MAX_DATABASE_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_GAMES: usize = 100_000;
 const MAX_FILES: usize = 200_000;
 const LOOKUP_FILES: [&str; 9] = [
@@ -184,8 +182,128 @@ fn map_source(name: &str) -> Option<Source> {
         None
     }
 }
+/// Everything in one of Playnite's own files, in the shape of its JSON, and how much is missing.
+fn read_database(path: &Path) -> Result<(Vec<Value>, u64)> {
+    /// Playnite keeps its files to itself while it runs.
+    const IN_USE: [i32; 2] = [32, 33];
+    let open = || -> std::io::Result<Vec<u8>> {
+        let size = std::fs::metadata(path)?.len();
+        if size > MAX_DATABASE_BYTES {
+            return Err(std::io::ErrorKind::FileTooLarge.into());
+        }
+        std::fs::read(path)
+    };
+    let bytes = open().map_err(|error| {
+        if error
+            .raw_os_error()
+            .is_some_and(|code| IN_USE.contains(&code))
+        {
+            anyhow!(t!("connectors.playnite_is_running"))
+        } else {
+            anyhow!(error).context(t!("connectors.read_playnite_file", path = path.display()))
+        }
+    })?;
+    let found = litedb::documents(&bytes).map_err(|error| {
+        if error.is::<litedb::Interrupted>() {
+            anyhow!(t!("connectors.playnite_was_interrupted"))
+        } else {
+            error.context(t!("connectors.read_playnite_file", path = path.display()))
+        }
+    })?;
+    let mut all = found.all;
+    for document in all.iter_mut().filter_map(Value::as_object_mut) {
+        if let Some(id) = document.remove("_id") {
+            document.insert("Id".into(), id);
+        }
+        if let Some(date) = document.get_mut("ReleaseDate") {
+            // "2024", "2024-5" or "2024-5-6".
+            let parts: Vec<u32> = (date.as_str().unwrap_or_default().split('-'))
+                .map_while(|part| part.parse().ok())
+                .collect();
+            *date = serde_json::json!({
+                "Year": parts.first(), "Month": parts.get(1), "Day": parts.get(2)
+            });
+        }
+        // Actions of a kind that is written as a number.
+        let actions = document
+            .get_mut("GameActions")
+            .and_then(Value::as_array_mut);
+        for action in (actions.into_iter().flatten()).filter_map(Value::as_object_mut) {
+            let kind = action.entry("Type").or_insert(Value::Null);
+            if *kind == 0 {
+                *kind = "File".into();
+            } else if !kind.is_string() {
+                *kind = "".into();
+            }
+        }
+        document.retain(|_, value| !value.is_null());
+    }
+    Ok((all, found.missing))
+}
+/// `games.db`, when a folder is Playnite's library or the one of Playnite itself.
+fn database_in(folder: &Path) -> Option<PathBuf> {
+    ["games.db", "library/games.db"]
+        .map(|file| folder.join(file))
+        .into_iter()
+        .find(|path| path.is_file())
+}
+/// The library of the Playnite that is installed for this user, if there is one.
+pub fn installed_library() -> Option<PathBuf> {
+    library_of(&PathBuf::from(std::env::var_os("APPDATA")?).join("Playnite"))
+}
+fn library_of(playnite: &Path) -> Option<PathBuf> {
+    // The folder can be another one; Playnite writes it with variables of Windows.
+    let chosen = || {
+        let text = std::fs::read_to_string(playnite.join("config.json")).ok()?;
+        let config: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
+        let path = config["DatabasePath"].as_str()?.to_owned();
+        let data = playnite.parent()?.to_string_lossy();
+        let rest = path
+            .get(..9)
+            .filter(|start| start.eq_ignore_ascii_case("%appdata%"))
+            .map(|_| &path[9..]);
+        Some(
+            rest.map_or(path.clone(), |rest| format!("{data}{rest}"))
+                .into(),
+        )
+    };
+    [chosen(), Some(playnite.join("library"))]
+        .into_iter()
+        .flatten()
+        .find(|folder: &PathBuf| folder.is_absolute() && folder.join("games.db").is_file())
+}
+fn from_database(path: &Path, library: &mut PlayniteLibrary) -> Result<()> {
+    let root = path.parent().unwrap_or(path);
+    let lookups = load_lookups(root);
+    let (games, mut missing) = read_database(path)?;
+    let expected = games.len();
+    push_games(games.into(), &root.join("files"), &lookups, library);
+    if expected <= MAX_GAMES {
+        missing += (expected - library.games.len()) as u64;
+    }
+    if missing > 0 {
+        let text = t!("connectors.playnite_games_not_read", count = missing);
+        library.warnings.push(text);
+    }
+    Ok(())
+}
 fn load_lookups(root: &Path) -> BTreeMap<String, String> {
     let mut lookups = BTreeMap::new();
+    for name in LOOKUP_FILES {
+        let path = root.join(format!("{name}.db"));
+        if !path.is_file() {
+            continue;
+        }
+        match read_database(&path) {
+            Ok((entries, _)) => lookups.extend(entries.into_iter().filter_map(|entry| {
+                let entry: RawEntry = serde_json::from_value(entry).ok()?;
+                (!entry.id.is_empty()).then_some((entry.id, entry.name))
+            })),
+            Err(error) => {
+                tracing::warn!(%name, error = %format!("{error:#}"), "Playnite's names are missing");
+            }
+        }
+    }
     for name in LOOKUP_FILES {
         let Ok(text) = std::fs::read_to_string(root.join(format!("{name}.json"))) else {
             continue;
@@ -422,14 +540,24 @@ fn walk(
     Ok(())
 }
 
-/// Read a Playnite game JSON file, a wrapper export or a library folder.
+/// Read Playnite's library, its folder or `games.db`, or JSON files with the same.
 pub fn read(path: &Path, cancel: &AtomicBool) -> Result<PlayniteLibrary> {
     ensure!(
         path.exists(),
         t!("connectors.choose_an_existing_playnite_file_or")
     );
     let mut library = PlayniteLibrary::default();
-    if path.is_file() {
+    let database = if path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("db"))
+    {
+        Some(path.to_path_buf())
+    } else {
+        database_in(path)
+    };
+    if let Some(database) = database {
+        from_database(&database, &mut library)?;
+    } else if path.is_file() {
         let base = path.parent().unwrap_or(path);
         let lookups = load_lookups(base);
         let value =
@@ -460,6 +588,57 @@ pub fn read(path: &Path, cancel: &AtomicBool) -> Result<PlayniteLibrary> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// `PLAYNITE_LIBRARY` names a folder that LiteDB itself has written.
+    #[test]
+    #[ignore = "reads a library of Playnite from this PC"]
+    fn a_library_on_this_pc_is_read() -> Result<()> {
+        let folder = std::env::var("PLAYNITE_LIBRARY")?;
+        let library = read(Path::new(&folder), &AtomicBool::new(false))?;
+        println!("{} games, {:?}", library.games.len(), library.warnings);
+        for mut game in library.games.iter().take(6).cloned() {
+            game.description = None;
+            println!("{game:?}");
+        }
+        assert!(!library.games.is_empty() && library.warnings.is_empty());
+        Ok(())
+    }
+    #[test]
+    fn the_folder_of_the_library_is_found() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let playnite = dir.path().join("Playnite");
+        for folder in ["library", "Other"] {
+            std::fs::create_dir_all(playnite.join(folder))?;
+        }
+        assert_eq!(library_of(&playnite), None);
+        std::fs::write(playnite.join("library/games.db"), "")?;
+        assert_eq!(library_of(&playnite), Some(playnite.join("library")));
+        write(
+            &playnite.join("config.json"),
+            serde_json::json!({"DatabasePath": "%AppData%\\Playnite\\Other"}),
+        )?;
+        // Nothing is there yet.
+        assert_eq!(library_of(&playnite), Some(playnite.join("library")));
+        std::fs::write(playnite.join("Other/games.db"), "")?;
+        let chosen = library_of(&playnite).context("none")?;
+        assert_eq!(
+            chosen.canonicalize()?,
+            playnite.join("Other").canonicalize()?
+        );
+        Ok(())
+    }
+    #[test]
+    fn a_damaged_library_says_what_to_do() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join("games.db");
+        std::fs::write(&file, "nothing of LiteDB")?;
+        assert!(read(dir.path(), &AtomicBool::new(false)).is_err());
+        // Entries without a name are counted, not dropped in silence.
+        let bytes = litedb::tests::file(&[litedb::tests::nameless(1)]);
+        std::fs::write(&file, &bytes)?;
+        let library = read(&file, &AtomicBool::new(false))?;
+        assert!(library.games.is_empty() && library.warnings.len() == 2);
+        Ok(())
+    }
     fn write(path: &Path, value: Value) -> Result<()> {
         std::fs::write(path, serde_json::to_vec(&value)?)?;
         Ok(())

@@ -2,6 +2,7 @@
 //! picture apart. Windows cannot follow such lists, but plays the pieces put together. So a trailer
 //! is fetched into two files: first its beginning, to start with, then the whole. The files of the
 //! last trailers are kept.
+use crate::Told as _;
 use crate::{bounded_response, safe_http};
 use anyhow::{Context, Result, bail, ensure};
 use bohca_core::{AccountFailure, t};
@@ -143,7 +144,11 @@ async fn bytes(client: &Client, url: &Url, most: usize) -> Result<Vec<u8>> {
     let mut tries = 1;
     loop {
         let answer = async {
-            let answer = client.get(url.clone()).send().await.map_err(safe_http)?;
+            let answer = client
+                .get(url.clone())
+                .send_told()
+                .await
+                .map_err(safe_http)?;
             bounded_response(answer, most).await
         };
         match answer.await {

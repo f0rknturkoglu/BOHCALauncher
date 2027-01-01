@@ -74,7 +74,7 @@ impl BohcaApp {
             )
             .on_click(cx.listener(|this, _, _, cx| {
                 this.settings.check_for_updates = !this.settings.check_for_updates;
-                this.send(Command::Settings(this.settings.clone()));
+                this.send(Command::Settings(Box::new(this.settings.clone())));
                 cx.notify();
             })),
         )

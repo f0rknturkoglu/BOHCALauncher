@@ -1,6 +1,6 @@
 use crate::Database;
 use anyhow::Result;
-use bohca_core::activity::{Activity, Day, Played, Review, date, day, day_of};
+use bohca_core::activity::{Activity, Day, Played, Review, Unlock, date, day, day_of};
 use rusqlite::params;
 
 /// SQLite asks Windows for the time zone, with the rules that held at that time.
@@ -66,6 +66,26 @@ impl Database {
         while let Some(r) = rows.next()? {
             activity.days.entry(r.get(0)?).or_default().unlocked += r.get::<_, u32>(1)?;
         }
+        let mut query = self.conn.prepare_cached(&format!(
+            "SELECT c.game_id,a.unlocked_at,{} / 86400,a.name FROM achievements a JOIN catalog_entries c ON c.id=a.catalog_id WHERE a.unlocked=1 AND a.unlocked_at BETWEEN ?1 AND ?2 AND {} ORDER BY a.unlocked_at DESC,a.name",
+            local("a.unlocked_at"),
+            VISIBLE.replace("{}", "c.game_id"),
+        ))?;
+        let mut rows = query.query(params![from, to])?;
+        while let Some(r) = rows.next()? {
+            let unlock = Unlock {
+                game: r.get(0)?,
+                at: r.get(1)?,
+                day: r.get(2)?,
+                name: r.get(3)?,
+            };
+            if (first..=last).contains(&unlock.day) {
+                activity.unlocked.push(unlock);
+            }
+        }
+        // Two copies of a game often have the same one.
+        let mut seen = std::collections::HashSet::new();
+        (activity.unlocked).retain(|u| seen.insert((u.game.clone(), u.name.clone())));
         activity.days.retain(|day, _| (first..=last).contains(day));
         Ok(activity)
     }

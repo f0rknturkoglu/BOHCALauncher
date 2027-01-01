@@ -1,3 +1,4 @@
+use crate::ui::facts::Together;
 use crate::ui::news::games_with_news;
 use crate::worker::LibraryData;
 pub use bohca_core::listing::SortBy;
@@ -8,6 +9,7 @@ use bohca_core::{
     collections::SmartCollection,
     edits::Status,
     emulation::Platform,
+    facts::{PlayMode, Voice},
     search::{Search, SearchKey},
 };
 use bohca_metadata::{ProviderMatch, hltb::HltbMatch};
@@ -87,6 +89,11 @@ pub struct LibraryFilters {
     pub minimum_rating: u8,
     /// Optional `(field_key, value)` custom field filter. Empty value checks presence.
     pub custom_field: Option<(String, String)>,
+    /// A language by its short name, and where the game should have it.
+    pub language: Option<(String, Voice)>,
+    pub mode: Option<PlayMode>,
+    /// Only what this friend has as well.
+    pub friend: Option<Together>,
     /// The smart collection that is shown.
     pub smart: Option<SmartCollection>,
 }
@@ -100,6 +107,9 @@ impl LibraryFilters {
             || self.favorite
             || self.minimum_rating > 0
             || self.custom_field.is_some()
+            || self.language.is_some()
+            || self.mode.is_some()
+            || self.friend.is_some()
             || self.smart.is_some()
     }
 
@@ -128,6 +138,10 @@ impl LibraryFilters {
                         .is_some_and(|actual| actual.eq_ignore_ascii_case(wanted))
                 }
             })
+            && (self.language.as_ref())
+                .is_none_or(|(language, voice)| game.speaks(language, *voice) == Some(true))
+            && (self.mode).is_none_or(|mode| game.is_played(mode) == Some(true))
+            && (self.friend.as_ref()).is_none_or(|friend| friend.accepts(game))
             && (self.smart.as_ref()).is_none_or(|smart| smart.accepts(game, now))
     }
 }
@@ -201,6 +215,7 @@ pub struct CardMeta {
     pub length: Option<i64>,
     pub released: Option<u16>,
     pub genres: String,
+    pub series: Option<String>,
     pub launchable: bool,
     pub playtime_minutes: i64,
     pub last_played: Option<i64>,
@@ -700,6 +715,7 @@ pub fn build_card_meta(data: &LibraryData) -> Vec<CardMeta> {
             length: g.main_story_seconds(),
             released: g.released().map(|(year, _, _)| year),
             genres: g.genres().collect::<Vec<_>>().join(", "),
+            series: g.series().map(str::to_owned),
             launchable: g
                 .profiles
                 .iter()
@@ -751,15 +767,6 @@ pub fn game_main_hltb_secs(game: &Game) -> i64 {
     game.main_story_seconds().unwrap_or(i64::MAX)
 }
 
-/// "Recently played" starts with the last one unless another order was chosen.
-pub fn effective_sort(preset: Preset, by: SortBy, ascending: bool) -> (SortBy, bool) {
-    if preset == Preset::Recent && by == SortBy::Title && ascending {
-        (SortBy::LastPlayed, false)
-    } else {
-        (by, ascending)
-    }
-}
-
 pub fn compute_filtered_indices(data: &LibraryData, criteria: &FilterCriteria<'_>) -> FilterResult {
     let search = Search::new(criteria.query, criteria.search_keys.iter());
     let now = unix_now();
@@ -782,13 +789,10 @@ pub fn compute_filtered_indices(data: &LibraryData, criteria: &FilterCriteria<'_
         .map(|(i, _)| i)
         .collect();
 
-    let (sort_by, ascending) =
-        effective_sort(criteria.preset, criteria.sort_by, criteria.sort_ascending);
-
     indices.sort_by(|&a, &b| {
         let ga = &data.games[a];
         let gb = &data.games[b];
-        sort_by.compare(ascending, ga, gb)
+        (criteria.sort_by).compare(criteria.sort_ascending, ga, gb)
     });
 
     let mut hidden_duplicate_ids = HashSet::new();

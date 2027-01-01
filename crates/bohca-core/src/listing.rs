@@ -1,6 +1,6 @@
 //! How the library is ordered and which columns its list shows.
 
-use crate::{Game, t};
+use crate::{Game, Preset, Settings, t};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 
@@ -16,10 +16,11 @@ pub enum SortBy {
     Release,
     Status,
     Store,
+    Series,
 }
 
 impl SortBy {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Title,
         Self::LastPlayed,
         Self::Playtime,
@@ -28,6 +29,7 @@ impl SortBy {
         Self::Release,
         Self::Status,
         Self::Store,
+        Self::Series,
     ];
 
     pub fn label(self) -> &'static str {
@@ -40,6 +42,7 @@ impl SortBy {
             Self::Release => t!("listing.released"),
             Self::Status => t!("common.status"),
             Self::Store => t!("listing.store"),
+            Self::Series => t!("facts.series"),
         }
     }
 
@@ -47,7 +50,7 @@ impl SortBy {
     pub fn starts_ascending(self) -> bool {
         matches!(
             self,
-            Self::Title | Self::Length | Self::Status | Self::Store
+            Self::Title | Self::Length | Self::Status | Self::Store | Self::Series
         )
     }
 
@@ -68,6 +71,9 @@ impl SortBy {
                 directed(ascending, status(a), status(b))
             }
             Self::Store => directed(ascending, a.first_store(), b.first_store()),
+            // Within a series as its parts came out.
+            Self::Series => directed(ascending, a.series(), b.series())
+                .then_with(|| directed(true, a.released(), b.released())),
         };
         order.then_with(|| a.sort_title.cmp(&b.sort_title))
     }
@@ -83,6 +89,52 @@ fn directed<T: Ord>(ascending: bool, a: Option<T>, b: Option<T>) -> Ordering {
     }
 }
 
+/// By what, and whether ascending.
+pub type Order = (SortBy, bool);
+
+/// The name under which the order of a tab or a collection is kept; all games have none.
+pub fn view(preset: Preset, tag: &str, smart: Option<u32>) -> String {
+    match (smart, preset) {
+        (Some(id), _) => format!("smart:{id}"),
+        _ if !tag.is_empty() => format!("tag:{tag}"),
+        (None, Preset::All) => String::new(),
+        (None, preset) => format!("{preset:?}"),
+    }
+}
+
+impl Settings {
+    /// Without an order of its own, a view follows that of all games.
+    pub fn order_of(&self, view: &str) -> Order {
+        let own = self.library_sorts.get(view).filter(|_| !view.is_empty());
+        own.copied().unwrap_or_else(|| self.usual_order_of(view))
+    }
+
+    fn usual_order_of(&self, view: &str) -> Order {
+        if view == format!("{:?}", Preset::Recent) {
+            (SortBy::LastPlayed, false)
+        } else {
+            (self.library_sort, self.library_sort_ascending)
+        }
+    }
+
+    /// Orders one view; choosing its order again reverses it.
+    pub fn sort_view(&mut self, view: &str, by: SortBy) {
+        let (before, ascending) = self.order_of(view);
+        let ascending = if before == by {
+            !ascending
+        } else {
+            by.starts_ascending()
+        };
+        if view.is_empty() {
+            (self.library_sort, self.library_sort_ascending) = (by, ascending);
+        } else if self.usual_order_of(view) == (by, ascending) {
+            self.library_sorts.remove(view);
+        } else {
+            self.library_sorts.insert(view.to_owned(), (by, ascending));
+        }
+    }
+}
+
 /// A column of the list, beside the title that is always there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -95,10 +147,11 @@ pub enum Column {
     Release,
     Store,
     Genres,
+    Series,
 }
 
 impl Column {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Status,
         Self::Playtime,
         Self::LastPlayed,
@@ -107,6 +160,7 @@ impl Column {
         Self::Release,
         Self::Store,
         Self::Genres,
+        Self::Series,
     ];
     pub const USUAL: [Self; 5] = [
         Self::Status,
@@ -150,6 +204,7 @@ impl Column {
             Self::Rating => SortBy::Rating,
             Self::Release => SortBy::Release,
             Self::Store => SortBy::Store,
+            Self::Series => SortBy::Series,
             Self::Genres => return None,
         })
     }
@@ -197,6 +252,38 @@ fn parse_date(text: &str) -> Option<(u16, u8, u8)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_view_keeps_its_own_order() {
+        let mut settings = Settings::default();
+        let installed = view(Preset::Installed, "", None);
+        let tag = view(Preset::All, "Co-op", None);
+        assert_eq!(view(Preset::All, "", None), "");
+        assert_ne!(tag, view(Preset::All, "", Some(3)));
+
+        settings.sort_view(&installed, SortBy::Playtime);
+        assert_eq!(settings.order_of(&installed), (SortBy::Playtime, false));
+        assert_eq!(settings.order_of(""), (SortBy::Title, true));
+        // The others follow all games.
+        settings.sort_view("", SortBy::Rating);
+        assert_eq!(settings.order_of(&tag), (SortBy::Rating, false));
+        assert_eq!(settings.order_of(&installed), (SortBy::Playtime, false));
+        // Choosing what it would have anyway makes it follow again.
+        settings.sort_view(&installed, SortBy::Rating);
+        assert!(settings.library_sorts.is_empty());
+    }
+
+    #[test]
+    fn recently_played_starts_with_the_last_one() {
+        let mut settings = Settings::default();
+        let recent = view(Preset::Recent, "", None);
+        settings.sort_view("", SortBy::Rating);
+        assert_eq!(settings.order_of(&recent), (SortBy::LastPlayed, false));
+        settings.sort_view(&recent, SortBy::Title);
+        assert_eq!(settings.order_of(&recent), (SortBy::Title, true));
+        settings.sort_view(&recent, SortBy::LastPlayed);
+        assert!(settings.library_sorts.is_empty());
+    }
 
     #[test]
     fn dates_of_every_store_are_understood() {

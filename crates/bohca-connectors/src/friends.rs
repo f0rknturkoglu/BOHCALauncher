@@ -9,6 +9,7 @@ use bohca_core::{
     i18n::Language,
     t,
 };
+use bohca_metadata::Told as _;
 use serde_json::Value;
 use std::{
     path::PathBuf,
@@ -81,7 +82,7 @@ pub(crate) fn client() -> Result<reqwest::Client> {
 /// Errors never carry the address: it may name the person's friends.
 pub(crate) async fn json(source: Source, request: reqwest::RequestBuilder) -> Result<Value> {
     let gone = || anyhow::Error::from(AccountFailure::Unavailable);
-    let mut response = request.send().await.map_err(|_| gone())?;
+    let mut response = request.send_told().await.map_err(|_| gone())?;
     let status = response.status().as_u16();
     ensure!(status != 401, AccountFailure::Expired);
     if status == 403 {

@@ -1,13 +1,14 @@
 //! What Steam, GOG and Epic ask for games, the wish list at Steam, and what Epic gives away. Only
 //! public pages of the shops are read; nothing is sent but the games, the country and a language.
 
+use crate::Told as _;
 use crate::{bounded_response, safe_http};
 use anyhow::{Context, Result, ensure};
 use bohca_core::{
-    activity::day,
+    activity::{Day, day},
     i18n::Language,
     t,
-    wishes::{Gift, Item, Money, Offer, Shop, is_slug, together},
+    wishes::{Due, Exact, Gift, Item, Money, Offer, Shop, is_slug, together},
 };
 use reqwest::Client;
 use serde_json::{Value, json};
@@ -87,8 +88,23 @@ impl Shops {
         Self::answer(request).await
     }
 
+    pub(crate) fn address<'a>(&'a self, shop: &'a str) -> &'a str {
+        self.stand_in.as_deref().unwrap_or(shop)
+    }
+
+    pub(crate) fn client(&self) -> &Client {
+        &self.client
+    }
+
+    pub(crate) fn country(&self) -> &str {
+        &self.country
+    }
+
     async fn answer(request: reqwest::RequestBuilder) -> Result<Value> {
-        let response = request.send().await.map_err(safe_http)?;
+        Self::read(request.send_told().await.map_err(safe_http)?).await
+    }
+
+    pub(crate) async fn read(response: reqwest::Response) -> Result<Value> {
         let status = response.status();
         ensure!(
             status.is_success(),
@@ -522,8 +538,23 @@ fn steam_item(item: &Value, currency: &str) -> Option<Item> {
         picture,
         page: String::new(),
         soon,
+        due: soon.then(|| steam_due(&item["release"])).flatten(),
         offer,
     })
+}
+
+/// Steam says how much of the date is meant: a game for "2027" has one in it, too.
+fn steam_due(release: &Value) -> Option<Due> {
+    let exact = match release["coming_soon_display"].as_str()? {
+        "date_full" => Exact::Day,
+        "date_month" => Exact::Month,
+        "date_quarter" => Exact::Quarter,
+        "date_year" => Exact::Year,
+        _ => return None,
+    };
+    let seconds = (release["steam_release_date"].as_i64()).filter(|at| *at > 0)?;
+    let day = Day::try_from(seconds.div_euclid(86_400)).ok()?;
+    Some(Due { day, exact })
 }
 
 fn gog_item(product: &Value) -> Option<Item> {
@@ -543,6 +574,17 @@ fn gog_item(product: &Value) -> Option<Item> {
         picture: text(&product["coverHorizontal"]),
         page: page.filter(|page| is_slug(page))?.to_owned(),
         soon: matches!(product["productState"].as_str(), Some("coming-soon")),
+        due: product["releaseDate"].as_str().and_then(|text| {
+            // `2027.03.01`
+            let mut parts = text.split(['.', '-']).map(|part| part.parse::<u32>().ok());
+            let mut next = || parts.next().flatten();
+            let (year, month, of_month) = (next()?, next()?, next()?);
+            let is_right = (1..=12).contains(&month) && (1..=31).contains(&of_month);
+            is_right.then(|| Due {
+                day: day(year as i32, month, of_month),
+                exact: Exact::Day,
+            })
+        }),
         offer: None,
     })
 }
@@ -566,7 +608,7 @@ fn gog_offer(price: &Value) -> Option<Offer> {
 }
 
 /// `2026-12-29T16:00:00.000Z` in seconds.
-fn seconds_of(time: &str) -> Option<i64> {
+pub(crate) fn seconds_of(time: &str) -> Option<i64> {
     let number = |range: std::ops::Range<usize>| time.get(range)?.parse::<u32>().ok();
     let year = i32::try_from(number(0..4)?).ok()?;
     let (month, of_month) = (number(5..7)?, number(8..10)?);
@@ -636,6 +678,13 @@ fn epic_item(item: &Value) -> Option<Item> {
             usual: usual.max(now),
             until: until.filter(|_| usual > now),
         });
+    let due = (released.filter(|_| soon))
+        .and_then(|at| Day::try_from(at.div_euclid(86_400)).ok())
+        .filter(|at| *at < day(2090, 1, 1))
+        .map(|day| Due {
+            day,
+            exact: Exact::Day,
+        });
     let makers = [&item["developerDisplayName"], &item["seller"]["name"]];
     Some(Item {
         shop: Shop::Epic,
@@ -645,6 +694,7 @@ fn epic_item(item: &Value) -> Option<Item> {
         picture: epic_picture(item),
         page: epic_page(item).unwrap_or_default(),
         soon,
+        due,
         offer,
     })
 }
@@ -678,7 +728,7 @@ fn gift(item: &Value, now: i64) -> Option<Gift> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::{
         io::{Read, Write},
@@ -686,10 +736,10 @@ mod tests {
         sync::Arc,
     };
 
-    type Asked = Arc<Mutex<Vec<String>>>;
+    pub type Asked = Arc<Mutex<Vec<String>>>;
 
     /// Answers with the first body whose name is in the question.
-    fn serve(answers: Vec<(&'static str, Value)>) -> Result<(Shops, Asked)> {
+    pub fn serve(answers: Vec<(&'static str, Value)>) -> Result<(Shops, Asked)> {
         let server = TcpListener::bind("127.0.0.1:0")?;
         let address = format!("http://{}", server.local_addr()?);
         let asked = Asked::default();

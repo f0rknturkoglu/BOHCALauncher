@@ -7,7 +7,7 @@ use crate::ui::{
     cards::{format_playtime, title_tint},
     components::{btn_icon, icon_svg, provider_mark, surface_elevated},
     edits::status_mark,
-    state::{CardMeta, effective_sort, format_relative_time},
+    state::{CardMeta, format_relative_time},
     theme::{RADIUS_MD, RADIUS_SM, SPACE_2, SPACE_3, TEXT_BASE, TEXT_SM, TEXT_XS, ThemeTokens},
 };
 use crate::worker::Command;
@@ -21,7 +21,7 @@ use gpui::{
 };
 use std::cmp::Ordering;
 
-const ROW_HEIGHT: f32 = 60.0;
+pub(super) const ROW_HEIGHT: f32 = 60.0;
 const COVER_WIDTH: f32 = 34.0;
 const BUTTON: f32 = 34.0;
 const GAP: f32 = 14.0;
@@ -37,7 +37,7 @@ const fn width(column: Column) -> f32 {
         Column::Rating => 92.0,
         Column::Release => 72.0,
         Column::Store => 104.0,
-        Column::Genres => 150.0,
+        Column::Genres | Column::Series => 150.0,
     }
 }
 
@@ -111,11 +111,7 @@ impl BohcaApp {
     }
 
     fn list_header(&self, columns: &[Column], theme: &ThemeTokens, cx: &mut Context<Self>) -> Div {
-        let (sorted, ascending) = effective_sort(
-            self.preset,
-            self.settings.library_sort,
-            self.settings.library_sort_ascending,
-        );
+        let (sorted, ascending) = self.order();
         let title = |label: &'static str, sort: Option<SortBy>| -> Stateful<Div> {
             let active = sort == Some(sorted);
             let hover = theme.text;
@@ -224,7 +220,7 @@ impl BohcaApp {
 
     fn change_columns(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Vec<Column>)) {
         change(&mut self.settings.list_columns);
-        self.send(Command::Settings(self.settings.clone()));
+        self.send(Command::Settings(Box::new(self.settings.clone())));
         cx.notify();
     }
 
@@ -510,6 +506,7 @@ fn cell(meta: &CardMeta, column: Column, theme: &ThemeTokens) -> AnyElement {
         }
         Column::Release => meta.released.map(|year| year.to_string().into()),
         Column::Store => meta.store_name().map(Into::into),
+        Column::Series => meta.series.clone().map(Into::into),
         Column::Genres => {
             (!meta.genres.is_empty()).then(|| SharedString::from(meta.genres.clone()))
         }

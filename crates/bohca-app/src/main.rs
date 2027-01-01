@@ -68,6 +68,7 @@ fn start() -> Result<()> {
     let mut scan_local = false;
     let mut start_in_tray = false;
     let mut start_in_couch = false;
+    let mut play = None;
     let mut fps_override = None;
     let mut _frame_latency = None;
     let mut _present_mode = None;
@@ -107,6 +108,9 @@ fn start() -> Result<()> {
             "--scan-local" => scan_local = true,
             "--tray" => start_in_tray = true,
             "--couch" => start_in_couch = true,
+            bohca_platform_windows::shortcuts::PLAY => {
+                play = Some(args.next().context(t!("start.play_needs_a_game"))?);
+            }
             "--quit" => {
                 anyhow::ensure!(
                     bohca_platform_windows::quit_running_copies(Duration::from_secs(15))?,
@@ -140,7 +144,7 @@ fn start() -> Result<()> {
             }
             "--help" | "-h" => {
                 println!(
-                    "BOHCA Launcher\n  --data-dir <absolute path>  Isolated library directory\n  --diagnose                  Validate/open storage without launching a window\n  --scan-local                Import Steam/Epic/GOG/Amazon local records, without launching games\n  --tray                      Start hidden, with only the tray icon\n  --couch                     Start in couch mode, on the whole screen\n  --quit                      Ask the running BOHCA of this folder to quit, and wait for it\n  --smoke-ui                  Close an idle native window after 5 seconds\n  --smoke-seconds <1-600>     Like --smoke-ui, but stay open this long\n  --smoke-scroll              Close after an 8-second native scrolling measurement\n  --smoke-review              Review saved library surfaces offline, close after 8 seconds\n  --fps <60|120|144|240>       Temporary UI frame cap\n  --frame-latency <1|2|3>      Temporary swapchain latency override\n  --present-mode <vsync|immediate>  Temporary presentation diagnostic"
+                    "BOHCA Launcher\n  --data-dir <absolute path>  Isolated library directory\n  --diagnose                  Validate/open storage without launching a window\n  --scan-local                Import Steam/Epic/GOG/Amazon local records, without launching games\n  --tray                      Start hidden, with only the tray icon\n  --couch                     Start in couch mode, on the whole screen\n  --play <game id>            Start a game of the library, as its shortcuts do\n  --quit                      Ask the running BOHCA of this folder to quit, and wait for it\n  --smoke-ui                  Close an idle native window after 5 seconds\n  --smoke-seconds <1-600>     Like --smoke-ui, but stay open this long\n  --smoke-scroll              Close after an 8-second native scrolling measurement\n  --smoke-review              Review saved library surfaces offline, close after 8 seconds\n  --fps <60|120|144|240>       Temporary UI frame cap\n  --frame-latency <1|2|3>      Temporary swapchain latency override\n  --present-mode <vsync|immediate>  Temporary presentation diagnostic"
                 );
                 return Ok(());
             }
@@ -206,8 +210,17 @@ fn start() -> Result<()> {
             "Local\\BOHCALauncher_SingleInstance_Mutex",
         )? {
             bohca_platform_windows::SingleInstanceStatus::AlreadyRunning => {
-                tracing::info!("BOHCA is already running. Existing window activated.");
-                println!("BOHCA is already running. Existing window activated.");
+                use bohca_platform_windows::TrayEvent;
+                let wanted = match play {
+                    Some(game) => TrayEvent::Play(game),
+                    None if start_in_couch => TrayEvent::Couch,
+                    None => TrayEvent::Open,
+                };
+                if !bohca_platform_windows::tell_running(&wanted) {
+                    bohca_platform_windows::activate_existing_window("BOHCA Launcher");
+                }
+                tracing::info!("BOHCA is already running and was told what is wanted");
+                println!("BOHCA is already running.");
                 return Ok(());
             }
             bohca_platform_windows::SingleInstanceStatus::Acquired(guard) => Some(guard),
@@ -216,6 +229,8 @@ fn start() -> Result<()> {
         None
     };
 
+    // A shortcut is there for the game, not for BOHCA.
+    let start_in_tray = start_in_tray || play.is_some();
     bohca_platform_windows::wake_graphics();
     // Most starts are quicker than this and never show it.
     let launch_screen = (!start_in_tray)
@@ -276,6 +291,7 @@ fn start() -> Result<()> {
                             fps_override,
                             start_in_tray,
                             start_in_couch,
+                            play,
                             launch_screen,
                         },
                         window,

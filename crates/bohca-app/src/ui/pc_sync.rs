@@ -316,7 +316,10 @@ impl BohcaApp {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.send(Command::Saves {
                         game: game.clone(),
-                        work: Work::Bring(bring.clone()),
+                        work: Work::Bring {
+                            from: bring.clone(),
+                            play: None,
+                        },
                     });
                     cx.notify();
                 })),

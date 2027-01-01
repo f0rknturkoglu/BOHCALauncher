@@ -2,6 +2,7 @@
 //!
 //! The request names nothing but the file it wants: no account, library or version. What comes
 //! back counts only with a signature from the key whose public half is part of this program.
+use crate::Told as _;
 use crate::{bounded_response, safe_http};
 use anyhow::{Context, Result, bail, ensure};
 use aws_lc_rs::{
@@ -178,7 +179,7 @@ impl Updates {
         let response = self
             .client
             .get(format!("{}/latest/download/{file}", self.releases))
-            .send()
+            .send_told()
             .await
             .map_err(safe_http)?;
         if response.status() == StatusCode::NOT_FOUND {
@@ -198,7 +199,7 @@ impl Updates {
                 "{}/download/v{}/{name}",
                 self.releases, update.version
             ))
-            .send()
+            .send_told()
             .await
             .map_err(safe_http)?;
         ensure!(

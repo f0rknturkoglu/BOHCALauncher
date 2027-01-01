@@ -11,10 +11,49 @@ use crate::ui::{
 use bohca_core::Source;
 use gpui::{
     Animation, AnimationExt, AnyElement, AnyView, App, Context, Div, ElementId, FontWeight, Hsla,
-    ObjectFit, Render, Role, SharedString, Stateful, Svg, Toggled, Transformation, Window, div,
-    img, percentage, prelude::*, px, relative, svg,
+    ObjectFit, Render, Role, ScrollAnchor, SharedString, Stateful, Svg, Toggled, Transformation,
+    Window, div, img, percentage, prelude::*, px, relative, svg,
 };
-use std::time::Duration;
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    time::Duration,
+};
+
+/// The group of settings that somebody is being led to, and the setting in it.
+#[derive(Clone)]
+pub struct Sought {
+    pub group: SharedString,
+    pub setting: Option<SharedString>,
+    pub anchor: ScrollAnchor,
+    /// Set once it is on the page; true if that is the setting itself.
+    pub drawn: Rc<Cell<Option<bool>>>,
+}
+
+thread_local! {
+    /// Groups and switches are built in many places; this spares handing it to all of them.
+    static SOUGHT: RefCell<Option<Sought>> = const { RefCell::new(None) };
+}
+
+/// Marks what is sought among the elements that `build` makes.
+pub fn marking<T>(sought: Option<Sought>, build: impl FnOnce() -> T) -> T {
+    SOUGHT.replace(sought);
+    let built = build();
+    SOUGHT.take();
+    built
+}
+
+fn sought_group(title: &SharedString) -> Option<Sought> {
+    SOUGHT
+        .with_borrow(Clone::clone)
+        .filter(|sought| sought.group == *title)
+}
+
+fn sought_switch(label: &SharedString) -> Option<Sought> {
+    SOUGHT
+        .with_borrow(Clone::clone)
+        .filter(|sought| sought.setting.as_ref() == Some(label))
+}
 
 pub fn icon_svg(icon: Icon, size_px: f32, color: Hsla) -> Svg {
     svg()
@@ -150,7 +189,26 @@ pub fn section_group(
     subtitle: impl Into<SharedString>,
 ) -> Div {
     let subtitle: SharedString = subtitle.into();
-    surface_card(theme).w_full().gap(SPACE_4).child(
+    let title = title.into();
+    let card = match sought_group(&title) {
+        Some(sought) => {
+            sought.drawn.set(sought.drawn.get().or(Some(false)));
+            surface_card(theme)
+                .border_1()
+                .border_color(theme.accent)
+                .relative()
+                // Only an element with a name can be scrolled to.
+                .child(
+                    div()
+                        .id("sought-group")
+                        .absolute()
+                        .top_0()
+                        .anchor_scroll(Some(sought.anchor)),
+                )
+        }
+        None => surface_card(theme),
+    };
+    card.w_full().gap(SPACE_4).child(
         div()
             .flex()
             .flex_col()
@@ -454,8 +512,13 @@ pub fn checkbox(
 ) -> Stateful<Div> {
     let hover_bg = theme.glass;
     let label = label.into();
+    let sought = sought_switch(&label);
     div()
         .id(id)
+        .when_some(sought, |d, sought| {
+            sought.drawn.set(Some(true));
+            d.bg(theme.selection_bg).anchor_scroll(Some(sought.anchor))
+        })
         .reach(Role::Switch, label.clone())
         .aria_toggled(if checked {
             Toggled::True

@@ -17,21 +17,29 @@ use super::{
 };
 use crate::worker::{
     Command,
-    wishes::{Ask, Sale, State},
+    wishes::{Ask, PAST_YEARS, PastPrices, Sale, State},
 };
 use bohca_core::{
-    Source, t,
-    wishes::{Gift, Item, Money, Offer, Order, Owned, Shop, Wish, sort},
+    Source,
+    activity::{date, day, day_of, month_name},
+    now, t,
+    wishes::{
+        Exact, Gift, Item, Money, Offer, Order, Owned, Past, Shop, Wish, coming, lowest_within,
+        sort,
+    },
 };
 use bohca_metadata::shops::is_country;
 use gpui::{
     AnyElement, Context, Div, Entity, Focusable, FontWeight, ObjectFit, Role, SharedString,
-    Stateful, Window, div, img, prelude::*, px,
+    Stateful, Window, div, img, prelude::*, px, relative,
 };
 
 /// Games that are shown at first, and added with each click for more.
 const STEP: usize = 40;
 const PICTURE: (f32, f32) = (150.0, 70.0);
+const SMALL_PICTURE: (f32, f32) = (86.0, 40.0);
+/// Games to come that are shown before the person asks for all.
+const SOON: usize = 5;
 
 pub(super) struct WishPage {
     state: State,
@@ -44,6 +52,8 @@ pub(super) struct WishPage {
     owned: Owned,
     order: Order,
     only_cheaper: bool,
+    /// Whether all games that are not out yet are shown.
+    all_coming: bool,
     shown: usize,
     words: Entity<TextInput>,
     /// The wish whose limit is being typed.
@@ -54,16 +64,12 @@ pub(super) struct WishPage {
 
 impl WishPage {
     pub(super) fn new(cx: &mut Context<BohcaApp>) -> Self {
-        // The field is still busy with the key that was pressed.
         let field =
             |cx: &mut Context<BohcaApp>, hint, act: fn(&mut BohcaApp, &mut Context<BohcaApp>)| {
                 let app = cx.entity().downgrade();
                 cx.new(|cx| {
                     TextInput::new(cx, hint).on_submit(move |_, _, cx| {
-                        let app = app.clone();
-                        cx.defer(move |cx| {
-                            let _ = app.update(cx, act);
-                        });
+                        let _ = app.update(cx, act);
                     })
                 })
             };
@@ -76,6 +82,7 @@ impl WishPage {
             owned: Owned::default(),
             order: Order::default(),
             only_cheaper: false,
+            all_coming: false,
             shown: STEP,
             words: field(cx, "wishes.search", BohcaApp::search_shops),
             limiting: None,
@@ -166,7 +173,7 @@ impl BohcaApp {
         let code = self.wishes.country.read(cx).text().trim().to_uppercase();
         if code.is_empty() || is_country(&code) {
             self.settings.price_country = code;
-            self.send(Command::Settings(self.settings.clone()));
+            self.send(Command::Settings(Box::new(self.settings.clone())));
         } else {
             self.error = Some(t!("wishes.not_a_country").into());
         }
@@ -291,6 +298,7 @@ impl BohcaApp {
             None => content
                 .children(trouble)
                 .child(self.render_shop_search(theme, cx))
+                .children(self.render_coming(theme, cx))
                 .child(self.render_wish_list(theme, cx))
                 .children(self.render_gifts(width, theme, cx))
                 .child(self.render_wish_sources(theme, cx)),
@@ -462,7 +470,21 @@ impl BohcaApp {
                 t!("wishes.limit_in_other_money", price = target.show())
             });
         }
-        if let Some(lowest) = wish.lowest.as_ref().filter(|l| l.price.amount > 0) {
+        if let Some(past) = wish.past.as_ref().filter(|past| past.price.amount > 0) {
+            let best = (wish.best()).filter(|best| best.now.currency == past.price.currency);
+            notes.push(
+                if best.is_some_and(|best| best.now.amount <= past.price.amount) {
+                    t!("wishes.never_cheaper").into()
+                } else {
+                    t!(
+                        "wishes.lowest_ever",
+                        price = past.price.show(),
+                        shop = past.shop,
+                        when = format_relative_time(past.at)
+                    )
+                },
+            );
+        } else if let Some(lowest) = wish.lowest.as_ref().filter(|l| l.price.amount > 0) {
             let is_now = (wish.best()).is_some_and(|best| best.now == lowest.price);
             if !is_now {
                 notes.push(t!(
@@ -520,10 +542,10 @@ impl BohcaApp {
     ) -> Div {
         let mut prices = row().flex_wrap().flex_shrink_0().gap(SPACE_2);
         if wish.offers.is_empty() {
-            return prices.child(note(theme).child(if wish.soon {
-                t!("wishes.not_out_yet")
-            } else {
-                t!("wishes.not_sold")
+            return prices.child(note(theme).child(match wish.due {
+                Some(due) if wish.soon => t!("wishes.comes_out", when = due.written()),
+                _ if wish.soon => t!("wishes.not_out_yet").into(),
+                _ => t!("wishes.not_sold").into(),
             }));
         }
         for offer in &wish.offers {
@@ -542,6 +564,70 @@ impl BohcaApp {
             ));
         }
         prices
+    }
+
+    /// What is still to come, by its day.
+    fn render_coming(&mut self, theme: &ThemeTokens, cx: &mut Context<Self>) -> Option<Div> {
+        let wishes: Vec<Wish> = coming(&self.wishes.state.wishes)
+            .into_iter()
+            .cloned()
+            .collect();
+        if wishes.is_empty() {
+            return None;
+        }
+        let (year, month, of_month, ..) = bohca_platform_windows::overlay::local_datetime();
+        let today = day(year, month, of_month);
+        let open = self.wishes.all_coming;
+        let most = if open { usize::MAX } else { SOON };
+        let mut list = page_card(theme).p(SPACE_4).gap(SPACE_2).child(
+            row()
+                .w_full()
+                .justify_between()
+                .child(section_title(theme, t!("wishes.still_to_come")))
+                .when(wishes.len() > SOON, |d| {
+                    let label = if open {
+                        t!("wishes.show_fewer").to_owned()
+                    } else {
+                        t!("wishes.show_all_coming", count = wishes.len())
+                    };
+                    d.child(
+                        btn_standard("wishes-coming", theme, label, None, open).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.wishes.all_coming = !this.wishes.all_coming;
+                                cx.notify();
+                            }),
+                        ),
+                    )
+                }),
+        );
+        for wish in wishes.iter().take(most) {
+            let when = (wish.due).map_or_else(|| t!("wishes.no_day_yet").into(), |d| d.written());
+            let left = (wish.due)
+                .filter(|due| due.exact == Exact::Day && due.day >= today)
+                .map(|due| match due.day - today {
+                    0 => t!("wishes.today").to_owned(),
+                    1 => t!("wishes.tomorrow").to_owned(),
+                    days => t!("wishes.in_days", count = days),
+                });
+            let picture = self.render_wish_picture(&wish.picture, SMALL_PICTURE, theme);
+            list = list.child(
+                row()
+                    .w_full()
+                    .gap(SPACE_3)
+                    .child(picture)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(theme.text)
+                            .child(wish.title.clone()),
+                    )
+                    .children(left.map(|left| pill(left, theme.accent_text, theme.glass)))
+                    .child(note(theme).flex_shrink_0().child(when)),
+            );
+        }
+        Some(list)
     }
 
     fn render_wish_list(&mut self, theme: &ThemeTokens, cx: &mut Context<Self>) -> Div {
@@ -642,6 +728,10 @@ impl BohcaApp {
         let (id, own) = (wish.id.clone(), wish.clone());
         let has_limit = wish.target.is_some();
         let reached = has_limit && wish.is_reached();
+        let past = (self.wishes.state.past.as_ref())
+            .filter(|past| past.wish == wish.id)
+            .map(|past| render_past(past, wish, theme));
+        let has_past = past.is_some();
         page_card(theme)
             .p(SPACE_3)
             .gap(SPACE_3)
@@ -672,6 +762,17 @@ impl BohcaApp {
                                         })),
                                 )
                             })
+                            .when(wish.past.is_some(), |d| {
+                                let id = wish.id.clone();
+                                d.child(
+                                    btn_icon(key("past"), theme, Icon::Clock, 30.0, has_past)
+                                        .tooltip(tip(t!("wishes.past_prices")))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.send(Command::Wishes(Ask::Past(id.clone())));
+                                            cx.notify();
+                                        })),
+                                )
+                            })
                             .child(
                                 btn_icon(key("drop"), theme, Icon::Close, 30.0, false)
                                     .tooltip(tip(t!("wishes.take_off")))
@@ -682,6 +783,7 @@ impl BohcaApp {
                             ),
                     ),
             )
+            .children(past)
             .when(limiting, |d| {
                 let field = self.wishes.limit.clone();
                 let id = wish.id.clone();
@@ -1016,7 +1118,7 @@ impl BohcaApp {
                             this.error = Some(t!("wishes.no_steam_id").into());
                         } else {
                             this.settings.steam_wishes = !this.settings.steam_wishes;
-                            this.send(Command::Settings(this.settings.clone()));
+                            this.send(Command::Settings(Box::new(this.settings.clone())));
                         }
                         cx.notify();
                     }),
@@ -1116,5 +1218,100 @@ fn render_offer(
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme.text)
                 .child(price),
+        )
+}
+
+/// A bar for the lowest price of each month. The lowest of all stand out.
+fn render_past(past: &PastPrices, wish: &Wish, theme: &ThemeTokens) -> Div {
+    let words = |text: String| div().w_full().child(note(theme).child(text));
+    if past.looking {
+        return words(t!("wishes.reading_past_prices").into());
+    }
+    if let Some(trouble) = &past.trouble {
+        return words(trouble.clone());
+    }
+    let (year, month, _) = date(day_of(now()));
+    let count = PAST_YEARS * 12 + 1;
+    let first = year * 12 + month as i32 - count;
+    let start = |month: i32| i64::from(day(month / 12, (month % 12) as u32 + 1, 1)) * 86_400;
+    let months: Vec<i32> = (first..first + count).collect();
+    let spans: Vec<_> = (months.iter())
+        .map(|month| (start(*month), start(month + 1).min(now() + 1)))
+        .collect();
+    let prices = lowest_within(&past.points, &spans);
+    let amounts = || prices.iter().flatten().map(|price| price.amount);
+    let (Some(least), Some(most)) = (amounts().min(), amounts().max()) else {
+        return words(t!("wishes.no_past_prices").into());
+    };
+    let mut bars = div()
+        .flex()
+        .flex_row()
+        .items_end()
+        .gap(px(3.0))
+        .w_full()
+        .h(px(72.0));
+    for (place, (month, price)) in months.iter().zip(&prices).enumerate() {
+        let name = month_name((month % 12) as u32 + 1);
+        let label = match price {
+            Some(price) => format!("{name} {}: {}", month / 12, price.show()),
+            None => format!("{name} {}: –", month / 12),
+        };
+        let share = price
+            .as_ref()
+            .map_or(0.0, |price| price.amount as f32 / most.max(1) as f32);
+        let is_least = price.as_ref().is_some_and(|price| price.amount == least);
+        bars = bars.child(
+            div()
+                .id(("past-month", place))
+                .tooltip(tip(label))
+                .flex()
+                .items_end()
+                .flex_1()
+                .h_full()
+                .child(
+                    div()
+                        .w_full()
+                        .h(relative(share.max(0.03)))
+                        .rounded(px(2.0))
+                        .bg(if is_least {
+                            theme.accent
+                        } else {
+                            theme.text_muted.opacity(0.45)
+                        }),
+                ),
+        );
+    }
+    let show = |amount: i64| {
+        let price = prices.iter().flatten().find(|price| price.amount == amount);
+        price.map(Money::show).unwrap_or_default()
+    };
+    let page = wish.past.as_ref().map(Past::page);
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(SPACE_2)
+        .child(bars)
+        .child(
+            row()
+                .w_full()
+                .flex_wrap()
+                .justify_between()
+                .gap(SPACE_2)
+                .child(note(theme).child(t!(
+                    "wishes.between",
+                    least = show(least),
+                    most = show(most)
+                )))
+                .children(page.map(|page| {
+                    btn_standard(
+                        "past-page",
+                        theme,
+                        "IsThereAnyDeal",
+                        Some(Icon::External),
+                        false,
+                    )
+                    .on_click(move |_, _, cx| cx.open_url(&page))
+                })),
         )
 }

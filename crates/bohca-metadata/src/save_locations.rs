@@ -3,6 +3,7 @@
 //! The data is never shipped with BOHCA: PCGamingWiki restricts commercial reuse. It is
 //! fetched from its public source to the user's PC and reduced there to a small index. The
 //! request names no game, so it does not reveal what is in the library.
+use crate::Told as _;
 use crate::{Providers, bounded_response};
 use anyhow::{Context, Result, bail, ensure};
 use bohca_core::saves::{GameSaves, SaveRule, title_key};
@@ -40,7 +41,7 @@ impl Providers {
             request = request.header(IF_NONE_MATCH, etag);
         }
         let response = request
-            .send()
+            .send_told()
             .await
             .context(t!("metadata.fetch_save_locations"))?;
         let index = path.to_path_buf();

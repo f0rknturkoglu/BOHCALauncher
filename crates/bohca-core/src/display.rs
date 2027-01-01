@@ -68,6 +68,7 @@ fn source_priority(source: Source) -> u8 {
         Source::Ea => 8,
         Source::Rockstar => 9,
         Source::Manual => 10,
+        Source::Others => 12,
         Source::Emulated => 11,
     }
 }

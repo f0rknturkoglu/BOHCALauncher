@@ -6,7 +6,7 @@ use crate::{
         assets::Icon,
         components::{
             btn_compact, btn_danger, btn_primary, btn_primary_md, btn_standard, checkbox, icon_svg,
-            page_header, pill, progress_bar, provider_mark, section_group, surface_card,
+            marking, page_header, pill, progress_bar, provider_mark, section_group, surface_card,
         },
         sources::key_id,
         state::Surface,
@@ -18,8 +18,8 @@ use crate::{
     worker::{Command, discord::is_possible},
 };
 use bohca_core::{
-    Assist, CustomFieldDef, GameAmbienceMode, InterfaceSize, OverlayHotkey, SavedFilter, Settings,
-    Source, ThemeMode, ThemePalette, TrailerAutoplayMode, custom_field_slug,
+    Assist, CustomFieldDef, GameAmbienceMode, InterfaceSize, Moment, OnController, OverlayHotkey,
+    SavedFilter, Settings, Source, ThemeMode, ThemePalette, TrailerAutoplayMode, custom_field_slug,
 };
 use bohca_core::{
     i18n::{LanguageChoice, text},
@@ -59,7 +59,7 @@ pub(super) struct CredentialSlot {
     pub how: &'static str,
 }
 
-pub(super) const CREDENTIAL_SLOTS: [CredentialSlot; 6] = [
+pub(super) const CREDENTIAL_SLOTS: [CredentialSlot; 7] = [
     CredentialSlot {
         id: "steamgriddb",
         label: "settings.steamgriddb_api_key",
@@ -97,6 +97,12 @@ pub(super) const CREDENTIAL_SLOTS: [CredentialSlot; 6] = [
         url: "https://retroachievements.org/settings",
         how: "how_to.retro_achievements",
     },
+    CredentialSlot {
+        id: "itad_key",
+        label: "settings.past_prices_key",
+        url: "https://isthereanydeal.com/apps/my/",
+        how: "how_to.past_prices",
+    },
 ];
 
 const MARKET_PRESETS: [&str; 10] = ["US", "GB", "DE", "FR", "TR", "CA", "AU", "JP", "BR", "PL"];
@@ -117,16 +123,17 @@ impl BohcaApp {
         });
         self.custom_field_input
             .update(cx, |input, cx| input.set_text(String::new(), cx));
-        self.send(Command::Settings(self.settings.clone()));
+        self.send(Command::Settings(Box::new(self.settings.clone())));
         cx.notify();
     }
 
     pub(super) fn render_settings(
         &self,
         theme: &ThemeTokens,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let searching = !self.settings_query.is_empty();
         let mut nav_rail = div()
             .flex()
             .flex_col()
@@ -136,12 +143,13 @@ impl BohcaApp {
             .pt(px(TITLEBAR_HEIGHT + 14.0))
             .pl(px(8.0))
             .pr(px(10.0))
-            .gap(px(2.0));
+            .gap(px(2.0))
+            .child(self.render_settings_search(theme, cx));
 
         for idx in SHOWN_TABS {
             let (label, icon) = SETTINGS_TABS[idx];
             let label = text(label);
-            let active = self.settings_section == idx;
+            let active = self.settings_section == idx && !searching;
             let hover_bg = theme.glass;
             let mut item = div()
                 .id(("settings-tab", idx))
@@ -184,21 +192,32 @@ impl BohcaApp {
             );
         }
 
-        let section_title = SETTINGS_TABS
-            .get(self.settings_section)
-            .map_or(t!("common.general"), |&(label, _)| text(label));
+        let section_title = match SETTINGS_TABS.get(self.settings_section) {
+            _ if searching => t!("common.settings"),
+            Some(&(label, _)) => text(label),
+            None => t!("common.general"),
+        };
 
         let header = page_header(theme, section_title, "");
 
-        let content = match self.settings_section {
+        let sought = self.settings_goal.as_ref().map(|goal| goal.sought.clone());
+        let content = marking(sought, || match self.settings_section {
+            _ if searching => self.render_found_settings(theme, cx),
             1 => self.render_settings_accounts(theme, cx).into_any_element(),
             2 => self.render_settings_keys(theme, cx).into_any_element(),
             3 => self.render_settings_storage(theme, cx).into_any_element(),
-            4 => self.render_settings_jobs(theme, cx).into_any_element(),
+            4 => div()
+                .flex()
+                .flex_col()
+                .gap(SPACE_4)
+                .child(self.render_settings_jobs(theme, cx))
+                .child(self.render_requests(theme, cx))
+                .into_any_element(),
             EMULATORS_TAB => self.render_emulators(theme, cx).into_any_element(),
             SYNC_TAB => self.render_pc_sync(theme, cx).into_any_element(),
             _ => self.render_settings_general(theme, cx).into_any_element(),
-        };
+        });
+        self.follow_goal(window, cx);
 
         div()
             .flex()
@@ -224,6 +243,7 @@ impl BohcaApp {
                     .child(
                         div()
                             .id("settings-scroll")
+                            .track_scroll(&self.settings_scroll)
                             .flex()
                             .flex_col()
                             .flex_1()
@@ -325,6 +345,7 @@ impl BohcaApp {
                             Source::BattleNet,
                             Source::Ea,
                             Source::Rockstar,
+                            Source::Others,
                             Source::Itch,
                         ]
                         .into_iter()
@@ -364,7 +385,7 @@ impl BohcaApp {
 
     pub(super) fn keep_assists(&mut self, cx: &mut Context<Self>) {
         self.assists_due = true;
-        self.send(Command::Settings(self.settings.clone()));
+        self.send(Command::Settings(Box::new(self.settings.clone())));
         cx.notify();
     }
 
@@ -384,7 +405,7 @@ impl BohcaApp {
                     this.settings.theme_mode = mode;
                     this.settings.dark_mode = mode != ThemeMode::Light;
                     this.refresh_theme(window.appearance(), cx);
-                    this.send(Command::Settings(this.settings.clone()));
+                    this.send(Command::Settings(Box::new(this.settings.clone())));
                     cx.notify();
                 })),
             );
@@ -437,7 +458,7 @@ impl BohcaApp {
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.settings.theme_palette = palette;
                         this.refresh_theme(window.appearance(), cx);
-                        this.send(Command::Settings(this.settings.clone()));
+                        this.send(Command::Settings(Box::new(this.settings.clone())));
                         cx.notify();
                     }))
                     .child(
@@ -493,7 +514,7 @@ impl BohcaApp {
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.settings.game_ambience = mode;
-                    this.send(Command::Settings(this.settings.clone()));
+                    this.send(Command::Settings(Box::new(this.settings.clone())));
                     cx.notify();
                 })),
             );
@@ -512,7 +533,7 @@ impl BohcaApp {
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.settings.trailer_autoplay = mode;
-                    this.send(Command::Settings(this.settings.clone()));
+                    this.send(Command::Settings(Box::new(this.settings.clone())));
                     cx.notify();
                 })),
             );
@@ -634,7 +655,7 @@ impl BohcaApp {
                 this.settings.hide_lower_priority_duplicates =
                     !this.settings.hide_lower_priority_duplicates;
                 this.refilter();
-                this.send(Command::Settings(this.settings.clone()));
+                this.send(Command::Settings(Box::new(this.settings.clone())));
                 cx.notify();
             })),
         );
@@ -729,10 +750,59 @@ impl BohcaApp {
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.settings.couch_at_start = !this.settings.couch_at_start;
-                    this.send(Command::Settings(this.settings.clone()));
+                    this.send(Command::Settings(Box::new(this.settings.clone())));
                     cx.notify();
                 })),
             )
+            .child(
+                checkbox(
+                    "set-couch-button",
+                    theme,
+                    t!("couch.open_with_the_button"),
+                    self.settings.couch_button,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.settings.couch_button = !this.settings.couch_button;
+                    this.home_button.store(
+                        this.settings.couch_button,
+                        std::sync::atomic::Ordering::Relaxed,
+                    );
+                    this.send(Command::Settings(Box::new(this.settings.clone())));
+                    cx.notify();
+                })),
+            )
+            .child({
+                let mut row = div().flex().flex_row().flex_wrap().gap(SPACE_2);
+                for what in OnController::ALL {
+                    let active = self.settings.couch_on_controller == what;
+                    row = row.child(
+                        btn_compact(
+                            ("couch-on-controller", what as usize),
+                            theme,
+                            what.label(),
+                            None,
+                            active,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.settings.couch_on_controller = what;
+                            this.send(Command::Settings(Box::new(this.settings.clone())));
+                            cx.notify();
+                        })),
+                    );
+                }
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .text_size(px(12.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.text)
+                            .child(t!("couch.when_a_controller_comes")),
+                    )
+                    .child(row)
+            })
             .child(
                 checkbox(
                     "set-couch-sounds",
@@ -742,7 +812,7 @@ impl BohcaApp {
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.settings.couch_sounds = !this.settings.couch_sounds;
-                    this.send(Command::Settings(this.settings.clone()));
+                    this.send(Command::Settings(Box::new(this.settings.clone())));
                     cx.notify();
                 })),
             )
@@ -755,7 +825,7 @@ impl BohcaApp {
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.settings.animated_covers = !this.settings.animated_covers;
-                    this.send(Command::Settings(this.settings.clone()));
+                    this.send(Command::Settings(Box::new(this.settings.clone())));
                     cx.notify();
                 })),
             )
@@ -768,7 +838,7 @@ impl BohcaApp {
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.settings.couch_trailers = !this.settings.couch_trailers;
-                    this.send(Command::Settings(this.settings.clone()));
+                    this.send(Command::Settings(Box::new(this.settings.clone())));
                     cx.notify();
                 })),
             )
@@ -781,12 +851,12 @@ impl BohcaApp {
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.settings.couch_music = !this.settings.couch_music;
-                    this.send(Command::Settings(this.settings.clone()));
+                    this.send(Command::Settings(Box::new(this.settings.clone())));
                     cx.notify();
                 })),
             );
         let mut hotkey_row = div().flex().flex_row().flex_wrap().gap(SPACE_2);
-        for key in OverlayHotkey::ALL {
+        for key in OverlayHotkey::PANEL {
             let active = self.settings.overlay_hotkey == key;
             hotkey_row = hotkey_row.child(
                 btn_compact(
@@ -799,7 +869,7 @@ impl BohcaApp {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.settings.overlay_hotkey = key;
                     this.sync_overlay_hotkey();
-                    this.send(Command::Settings(this.settings.clone()));
+                    this.send(Command::Settings(Box::new(this.settings.clone())));
                     cx.notify();
                 })),
             );
@@ -815,7 +885,7 @@ impl BohcaApp {
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.settings.game_overlay = !this.settings.game_overlay;
                     this.sync_overlay_hotkey();
-                    this.send(Command::Settings(this.settings.clone()));
+                    this.send(Command::Settings(Box::new(this.settings.clone())));
                     cx.notify();
                 })),
             )
@@ -845,6 +915,165 @@ impl BohcaApp {
                     .on_click(cx.listener(|this, _, _, cx| this.preview_overlay(cx))),
                 ),
             );
+        let mut clip_keys = div().flex().flex_row().flex_wrap().gap(SPACE_2);
+        for key in OverlayHotkey::CLIP {
+            let active = self.settings.clip_hotkey == key;
+            clip_keys = clip_keys.child(
+                btn_compact(
+                    ("clip-hotkey", key as usize),
+                    theme,
+                    key.label(),
+                    None,
+                    active,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.settings.clip_hotkey = key;
+                    this.sync_overlay_hotkey();
+                    this.send(Command::Settings(Box::new(this.settings.clone())));
+                    cx.notify();
+                })),
+            );
+        }
+        let mut clip_lengths = div().flex().flex_row().flex_wrap().gap(SPACE_2);
+        for seconds in bohca_clips::LENGTHS {
+            let active = self.settings.clip_seconds == seconds;
+            clip_lengths = clip_lengths.child(
+                btn_compact(
+                    ("clip-length", seconds as usize),
+                    theme,
+                    match seconds {
+                        0..60 => t!("clips.seconds", count = seconds),
+                        _ => t!("clips.minutes", count = seconds / 60),
+                    },
+                    None,
+                    active,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.settings.clip_seconds = seconds;
+                    this.send(Command::Settings(Box::new(this.settings.clone())));
+                    cx.notify();
+                })),
+            );
+        }
+        let clips = section_group(theme, t!("clips.title"), t!("clips.note"))
+            .children((self.clips_possible == Some(false)).then(|| {
+                div()
+                    .text_size(px(12.5))
+                    .text_color(theme.warning_text)
+                    .child(t!("clips.one_card"))
+            }))
+            .child(
+                checkbox(
+                    "set-game-clips",
+                    theme,
+                    t!("clips.enable"),
+                    self.settings.game_clips,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.settings.game_clips = !this.settings.game_clips;
+                    this.sync_overlay_hotkey();
+                    this.send(Command::Settings(Box::new(this.settings.clone())));
+                    cx.notify();
+                })),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .text_size(px(12.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.text)
+                            .child(t!("clips.length")),
+                    )
+                    .child(clip_lengths)
+                    .children((self.settings.clip_seconds > 60).then(|| {
+                        div()
+                            .text_size(px(12.0))
+                            .text_color(theme.text_muted)
+                            .child(t!("clips.long_ones_on_the_disk"))
+                    })),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .text_size(px(12.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.text)
+                            .child(t!("overlay.shortcut")),
+                    )
+                    .child(clip_keys),
+            );
+        let mut moments = div().flex().flex_row().flex_wrap().gap(SPACE_2);
+        for (n, moment) in Moment::ALL.into_iter().enumerate() {
+            let active = self.settings.achievement_moment == moment;
+            moments = moments.child(
+                btn_compact(("moment", n), theme, moment.label(), None, active).on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        this.settings.achievement_moment = moment;
+                        this.send(Command::Settings(Box::new(this.settings.clone())));
+                        cx.notify();
+                    }),
+                ),
+            );
+        }
+        let without_clips = self.settings.achievement_moment == Moment::Clip
+            && !(self.settings.game_clips && self.clips_possible == Some(true));
+        let moments = section_group(theme, t!("moments.title"), t!("moments.note"))
+            .child(moments)
+            .children(without_clips.then(|| {
+                div()
+                    .text_size(px(12.5))
+                    .text_color(theme.text_muted)
+                    .child(t!("moments.without_clips"))
+            }));
+        let needs_leave = self.settings.measure_frames && !self.frames_allowed;
+        let frames = section_group(theme, t!("frames.title"), t!("frames.note"))
+            .child(
+                checkbox(
+                    "set-measure-frames",
+                    theme,
+                    t!("frames.enable"),
+                    self.settings.measure_frames,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.settings.measure_frames = !this.settings.measure_frames;
+                    this.send(Command::Settings(Box::new(this.settings.clone())));
+                    cx.notify();
+                })),
+            )
+            .when(needs_leave, |d| {
+                d.child(
+                    div()
+                        .text_size(px(12.5))
+                        .text_color(theme.warning_text)
+                        .child(t!("frames.not_allowed")),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.5))
+                        .text_color(theme.text_muted)
+                        .child(t!("frames.how_to_allow")),
+                )
+                .child(
+                    div().flex().child(
+                        btn_standard(
+                            "allow-frames",
+                            theme,
+                            t!("frames.ask"),
+                            Some(Icon::Lock),
+                            false,
+                        )
+                        .on_click(cx.listener(|this, _, _, _| this.send(Command::AllowFrames))),
+                    ),
+                )
+            });
         let accessibility = section_group(
             theme,
             t!("settings.accessibility"),
@@ -891,9 +1120,28 @@ impl BohcaApp {
             )
             .on_click(cx.listener(|this, _, _, cx| {
                 this.settings.close_to_tray = !this.settings.close_to_tray;
-                this.send(Command::Settings(this.settings.clone()));
+                this.send(Command::Settings(Box::new(this.settings.clone())));
                 cx.notify();
             })),
+        )
+        .child(
+            checkbox(
+                "set-look-before",
+                theme,
+                t!("before.look_before_start"),
+                self.settings.look_before_start,
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.settings.look_before_start = !this.settings.look_before_start;
+                this.send(Command::Settings(Box::new(this.settings.clone())));
+                cx.notify();
+            })),
+        )
+        .child(
+            div()
+                .text_size(px(11.5))
+                .text_color(theme.text_muted)
+                .child(t!("before.about_the_look")),
         )
         .child(
             checkbox(
@@ -916,7 +1164,7 @@ impl BohcaApp {
             )
             .on_click(cx.listener(|this, _, _, cx| {
                 this.settings.sync_on_start = !this.settings.sync_on_start;
-                this.send(Command::Settings(this.settings.clone()));
+                this.send(Command::Settings(Box::new(this.settings.clone())));
                 cx.notify();
             })),
         )
@@ -929,7 +1177,7 @@ impl BohcaApp {
             )
             .on_click(cx.listener(|this, _, _, cx| {
                 this.settings.track_outside_games = !this.settings.track_outside_games;
-                this.send(Command::Settings(this.settings.clone()));
+                this.send(Command::Settings(Box::new(this.settings.clone())));
                 cx.notify();
             })),
         )
@@ -943,7 +1191,7 @@ impl BohcaApp {
             .on_click(cx.listener(|this, _, _, cx| {
                 this.settings.check_connections_on_start =
                     !this.settings.check_connections_on_start;
-                this.send(Command::Settings(this.settings.clone()));
+                this.send(Command::Settings(Box::new(this.settings.clone())));
                 cx.notify();
             })),
         )
@@ -956,7 +1204,7 @@ impl BohcaApp {
             )
             .on_click(cx.listener(|this, _, _, cx| {
                 this.settings.offline = !this.settings.offline;
-                this.send(Command::Settings(this.settings.clone()));
+                this.send(Command::Settings(Box::new(this.settings.clone())));
                 cx.notify();
             })),
         );
@@ -975,7 +1223,7 @@ impl BohcaApp {
             )
             .on_click(cx.listener(|this, _, _, cx| {
                 this.settings.automatic_metadata = !this.settings.automatic_metadata;
-                this.send(Command::Settings(this.settings.clone()));
+                this.send(Command::Settings(Box::new(this.settings.clone())));
                 cx.notify();
             })),
         )
@@ -988,7 +1236,7 @@ impl BohcaApp {
             )
             .on_click(cx.listener(|this, _, _, cx| {
                 this.settings.automatic_hltb = !this.settings.automatic_hltb;
-                this.send(Command::Settings(this.settings.clone()));
+                this.send(Command::Settings(Box::new(this.settings.clone())));
                 cx.notify();
             })),
         )
@@ -1001,7 +1249,7 @@ impl BohcaApp {
             )
             .on_click(cx.listener(|this, _, _, cx| {
                 this.settings.auto_save_backups = !this.settings.auto_save_backups;
-                this.send(Command::Settings(this.settings.clone()));
+                this.send(Command::Settings(Box::new(this.settings.clone())));
                 cx.notify();
             })),
         )
@@ -1019,12 +1267,33 @@ impl BohcaApp {
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.settings.max_auto_save_backups = keep;
-                        this.send(Command::Settings(this.settings.clone()));
+                        this.send(Command::Settings(Box::new(this.settings.clone())));
                         cx.notify();
                     })),
                 );
             }
-            d.child(
+            let mut times = div().flex().flex_row().flex_wrap().gap(SPACE_2);
+            for minutes in [0u32, 10, 20, 30, 60] {
+                let active = self.settings.save_backup_minutes == minutes;
+                times = times.child(
+                    btn_compact(
+                        ("auto-save-while-playing", minutes as usize),
+                        theme,
+                        match minutes {
+                            0 => t!("sources.never").into(),
+                            _ => t!("settings.every_minutes", count = minutes),
+                        },
+                        None,
+                        active,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.settings.save_backup_minutes = minutes;
+                        this.send(Command::Settings(Box::new(this.settings.clone())));
+                        cx.notify();
+                    })),
+                );
+            }
+            let under = |label: &'static str, row| {
                 div()
                     .flex()
                     .flex_col()
@@ -1034,10 +1303,12 @@ impl BohcaApp {
                         div()
                             .text_size(px(12.0))
                             .text_color(theme.text_muted)
-                            .child(t!("settings.keep_auto_backups")),
+                            .child(label),
                     )
-                    .child(row),
-            )
+                    .child(row)
+            };
+            d.child(under(t!("settings.keep_auto_backups"), row))
+                .child(under(t!("settings.back_up_while_playing"), times))
         })
         .child(
             checkbox(
@@ -1048,7 +1319,7 @@ impl BohcaApp {
             )
             .on_click(cx.listener(|this, _, _, cx| {
                 this.settings.news = !this.settings.news;
-                this.send(Command::Settings(this.settings.clone()));
+                this.send(Command::Settings(Box::new(this.settings.clone())));
                 cx.notify();
             })),
         )
@@ -1063,7 +1334,7 @@ impl BohcaApp {
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.settings.discord = !this.settings.discord;
-                    this.send(Command::Settings(this.settings.clone()));
+                    this.send(Command::Settings(Box::new(this.settings.clone())));
                     cx.notify();
                 })),
             )
@@ -1187,7 +1458,7 @@ impl BohcaApp {
                         if market.len() == 2 {
                             this.settings.store_market = market;
                         }
-                        this.send(Command::Settings(this.settings.clone()));
+                        this.send(Command::Settings(Box::new(this.settings.clone())));
                     } else {
                         this.error = Some(t!("settings.steam_roots_must_be_absolute_paths").into());
                     }
@@ -1295,7 +1566,9 @@ impl BohcaApp {
                                             this.filters.custom_field = None;
                                             this.refilter();
                                         }
-                                        this.send(Command::Settings(this.settings.clone()));
+                                        this.send(Command::Settings(Box::new(
+                                            this.settings.clone(),
+                                        )));
                                         cx.notify();
                                     })),
                             ),
@@ -1315,6 +1588,9 @@ impl BohcaApp {
             .child(appearance)
             .child(couch)
             .child(overlay)
+            .child(clips)
+            .child(moments)
+            .child(frames)
             .child(custom_fields)
             .child(accessibility)
             .child(connectivity)
@@ -1345,7 +1621,7 @@ impl BohcaApp {
                     this.settings.store_market = code.into();
                     this.store_market_input
                         .update(cx, |i, cx| i.set_text(code, cx));
-                    this.send(Command::Settings(this.settings.clone()));
+                    this.send(Command::Settings(Box::new(this.settings.clone())));
                     cx.notify();
                 })),
             );
@@ -1560,7 +1836,9 @@ impl BohcaApp {
                                         && steam_id != this.settings.steam_id
                                     {
                                         this.settings.steam_id = steam_id;
-                                        this.send(Command::Settings(this.settings.clone()));
+                                        this.send(Command::Settings(Box::new(
+                                            this.settings.clone(),
+                                        )));
                                         cx.notify();
                                     }
                                     if !val.is_empty() {
@@ -1605,7 +1883,7 @@ impl BohcaApp {
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.settings.retro_name =
                             this.retro_name_input.read(cx).text().trim().to_owned();
-                        this.send(Command::Settings(this.settings.clone()));
+                        this.send(Command::Settings(Box::new(this.settings.clone())));
                         cx.notify();
                     })),
                 ),
@@ -1707,6 +1985,39 @@ impl BohcaApp {
             ),
         );
 
+        let newest = crate::worker::library_backups::list(&self.paths.backups)
+            .first()
+            .map(|(at, _)| super::state::format_relative_time(*at));
+        col = col.child(
+            section_group(
+                theme,
+                t!("backups.library_title"),
+                t!("backups.library_note"),
+            )
+            .child(
+                checkbox(
+                    "stor-library-backups",
+                    theme,
+                    t!("backups.library_daily"),
+                    self.settings.library_backups,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.settings.library_backups = !this.settings.library_backups;
+                    this.send(Command::Settings(Box::new(this.settings.clone())));
+                    cx.notify();
+                })),
+            )
+            .child(
+                div()
+                    .text_size(px(12.0))
+                    .text_color(theme.text_muted)
+                    .child(match newest {
+                        Some(when) => t!("backups.library_newest", when = when),
+                        None => t!("backups.library_none").into(),
+                    }),
+            ),
+        );
+
         col = col.child(
             section_group(
                 theme,
@@ -1785,7 +2096,7 @@ impl BohcaApp {
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if idx < this.settings.saved_filters.len() {
                                 this.settings.saved_filters.remove(idx);
-                                this.send(Command::Settings(this.settings.clone()));
+                                this.send(Command::Settings(Box::new(this.settings.clone())));
                                 cx.notify();
                             }
                         })),
@@ -1824,7 +2135,7 @@ impl BohcaApp {
                                 });
                                 this.filter_name_input
                                     .update(cx, |i, cx| i.clear(window, cx));
-                                this.send(Command::Settings(this.settings.clone()));
+                                this.send(Command::Settings(Box::new(this.settings.clone())));
                                 cx.notify();
                             }
                         })),
@@ -1899,7 +2210,7 @@ impl BohcaApp {
                             cx.listener(|this, _, _, cx| {
                                 this.settings.cache_limit_mib =
                                     this.settings.cache_limit_mib.saturating_sub(256).max(64);
-                                this.send(Command::Settings(this.settings.clone()));
+                                this.send(Command::Settings(Box::new(this.settings.clone())));
                                 cx.notify();
                             }),
                         ),
@@ -1916,7 +2227,7 @@ impl BohcaApp {
                             cx.listener(|this, _, _, cx| {
                                 this.settings.cache_limit_mib =
                                     (this.settings.cache_limit_mib + 256).min(16384);
-                                this.send(Command::Settings(this.settings.clone()));
+                                this.send(Command::Settings(Box::new(this.settings.clone())));
                                 cx.notify();
                             }),
                         ),

@@ -151,6 +151,7 @@ mod tests {
         let folder = tempfile::tempdir()?;
         let path = folder.path().join("library.sqlite3");
         let make = |id: &str| Download {
+            left_out: Vec::new(),
             id: id.into(),
             source: Source::Gog,
             source_id: format!("10{id}"),
@@ -203,6 +204,7 @@ mod tests {
             version: Default::default(),
             newer: None,
             looked_at: 0,
+            left_out: Vec::new(),
         };
         db.place(make("1", "D:/Old"))?;
         db.place(make("2", "D:/Other"))?;
@@ -229,6 +231,7 @@ mod tests {
             version: Default::default(),
             newer: None,
             looked_at: 0,
+            left_out: Vec::new(),
         };
         let all = [
             make("1", place.path().join("Deleted")),

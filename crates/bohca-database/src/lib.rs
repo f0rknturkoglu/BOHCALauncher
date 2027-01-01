@@ -1,6 +1,7 @@
 //! SQLite repository, accessed exclusively from a background worker.
 use anyhow::{Context, Result, ensure};
 use bohca_core::edits::{Change, Edit, Status, UserProfile};
+use bohca_core::facts::{FACT_FIELDS, LANGUAGES_FIELD, MODES_FIELD, SERIES_FIELD, SIZE_FIELD};
 use bohca_core::t;
 use bohca_core::*;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -17,6 +18,7 @@ pub mod achievements;
 mod activity;
 mod downloads;
 mod edits;
+mod frames;
 mod galaxy;
 mod identity;
 mod notices;
@@ -24,7 +26,7 @@ mod pc_sync;
 mod playnite;
 mod sync;
 mod wishes;
-const VERSION: i64 = 15;
+const VERSION: i64 = 16;
 /// Closes sessions whose game cannot be followed any more, keeping the time saved so far.
 const CLOSE_SESSIONS: &str = "UPDATE play_sessions SET state=CASE WHEN duration_seconds>0 THEN 'complete' ELSE 'interrupted' END,ended_at=seen_at WHERE state='running'";
 const APP_ID: i64 = 0x424F4843;
@@ -168,6 +170,7 @@ impl Database {
             tx.execute_batch(include_str!("migrate_v13.sql"))?;
             tx.execute_batch(include_str!("migrate_v14.sql"))?;
             tx.execute_batch(include_str!("migrate_v15.sql"))?;
+            tx.execute_batch(include_str!("migrate_v16.sql"))?;
             tx.pragma_update(None, "user_version", VERSION)?;
             tx.pragma_update(None, "application_id", APP_ID)?;
             tx.commit()?;
@@ -258,6 +261,12 @@ impl Database {
             conn.backup(rusqlite::MAIN_DB, &recovery, None)?;
             migrate_v15(&mut conn)?;
         }
+        if (1..16).contains(&version) {
+            let recovery =
+                path.with_file_name(format!("before-schema-16-{}.sqlite3", Uuid::new_v4()));
+            conn.backup(rusqlite::MAIN_DB, &recovery, None)?;
+            migrate_v16(&mut conn)?;
+        }
         conn.execute("UPDATE store_accounts SET state='NeedsUserAction' WHERE connection_mode IN('legendary','gog_web','epic_native','amazon_native','xbox_store','itch_api') AND state IN('Connected','Connecting','Refreshing')",[])?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
@@ -302,6 +311,20 @@ impl Database {
         value.map_or(Ok(Settings::default()), |s| {
             serde_json::from_str(&s).context(t!("database.read_saved_settings"))
         })
+    }
+    /// A small thing BOHCA has to know the next time.
+    pub fn remembered(&self, key: &str) -> Result<Option<String>> {
+        let key = format!("bohca:{key}");
+        Ok(self
+            .conn
+            .query_row("SELECT value FROM settings WHERE key=?1", [key], |r| {
+                r.get(0)
+            })
+            .optional()?)
+    }
+    pub fn remember(&self, key: &str, value: &str) -> Result<()> {
+        self.conn.execute("INSERT INTO settings VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[&format!("bohca:{key}"),value])?;
+        Ok(())
     }
     pub fn save_settings(&self, settings: &Settings) -> Result<()> {
         ensure!(
@@ -620,7 +643,7 @@ impl Database {
         }
         let mut fields = self
             .conn
-            .prepare(&format!("SELECT game_id,field,value FROM metadata_values WHERE {} AND provider IN('igdb','steam','gog') AND trim(value)<>'' ORDER BY CASE provider WHEN 'igdb' THEN 0 ELSE 1 END,fetched_at DESC", one("game_id")))?;
+            .prepare(&format!("SELECT game_id,field,value FROM metadata_values WHERE {} AND provider IN('igdb','steam','gog','wikidata','bohca') AND trim(value)<>'' ORDER BY CASE provider WHEN 'igdb' THEN 0 ELSE 1 END,fetched_at DESC", one("game_id")))?;
         for row in fields.query_map(bound(), |r| {
             Ok((
                 r.get::<_, String>(0)?,
@@ -629,7 +652,7 @@ impl Database {
             ))
         })? {
             let (game, field, value) = row?;
-            if METADATA_FIELDS.contains(&field.as_str())
+            if (METADATA_FIELDS.contains(&field.as_str()) || FACT_FIELDS.contains(&field.as_str()))
                 && let Some(&i) = indices.get(&game)
             {
                 games[i].metadata.entry(field).or_insert(value);
@@ -1285,6 +1308,64 @@ impl Database {
         )?;
         Ok(())
     }
+    /// Games at Steam whose languages and ways to play nobody asked for since then, with their
+    /// numbers there. Those on this PC come first.
+    pub fn without_facts(&self, since: i64, most: usize) -> Result<Vec<(String, u32)>> {
+        let mut query = self.conn.prepare_cached("SELECT c.game_id,min(CAST(c.source_id AS INTEGER)) app FROM catalog_entries c WHERE c.source='steam' AND CAST(c.source_id AS INTEGER) BETWEEN 1 AND 4294967295 AND NOT EXISTS(SELECT 1 FROM metadata_values m WHERE m.game_id=c.game_id AND m.provider='steam' AND m.field=?1 AND m.fetched_at>=?2) GROUP BY c.game_id ORDER BY EXISTS(SELECT 1 FROM installations i WHERE i.catalog_id=c.id AND i.present=1) DESC,app LIMIT ?3")?;
+        let found = query
+            .query_map(params![MODES_FIELD, since, most as i64], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(found)
+    }
+    /// Keeps the languages and the ways to play of each game, also where nothing was told.
+    pub fn store_facts(&mut self, facts: &[(String, String, String)]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        for (game, languages, modes) in facts {
+            for (field, value) in [(LANGUAGES_FIELD, languages), (MODES_FIELD, modes)] {
+                // The game may have been joined with another one meanwhile.
+                tx.execute("INSERT INTO metadata_values SELECT ?1,?2,'steam',?3,?4 WHERE EXISTS(SELECT 1 FROM games WHERE id=?1) ON CONFLICT(game_id,field,provider) DO UPDATE SET value=excluded.value,fetched_at=excluded.fetched_at",params![game,field,value,now()])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+    /// Games whose series was not asked for since then, with their number at Steam and title.
+    pub fn without_series(
+        &self,
+        since: i64,
+        most: usize,
+    ) -> Result<Vec<(String, Option<u32>, String)>> {
+        let mut query = self.conn.prepare_cached("SELECT g.id,(SELECT min(CAST(c.source_id AS INTEGER)) FROM catalog_entries c WHERE c.game_id=g.id AND c.source='steam' AND CAST(c.source_id AS INTEGER) BETWEEN 1 AND 4294967295),g.title FROM games g WHERE EXISTS(SELECT 1 FROM catalog_entries c WHERE c.game_id=g.id) AND NOT EXISTS(SELECT 1 FROM metadata_values m WHERE m.game_id=g.id AND m.provider='wikidata' AND m.field=?1 AND m.fetched_at>=?2) ORDER BY g.id LIMIT ?3")?;
+        let found = query
+            .query_map(params![SERIES_FIELD, since, most as i64], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(found)
+    }
+    /// Keeps the series of each game, also where none is known.
+    pub fn store_series(&mut self, found: &[(String, Option<String>)]) -> Result<()> {
+        let found: Vec<_> = (found.iter())
+            .map(|(game, name)| (game.as_str(), name.clone().unwrap_or_default()))
+            .collect();
+        self.store_fact(SERIES_FIELD, "wikidata", &found)
+    }
+    pub fn store_sizes(&mut self, sizes: &[(String, u64)]) -> Result<()> {
+        let sizes: Vec<_> = (sizes.iter())
+            .map(|(game, size)| (game.as_str(), size.to_string()))
+            .collect();
+        self.store_fact(SIZE_FIELD, "bohca", &sizes)
+    }
+    fn store_fact(&mut self, field: &str, provider: &str, values: &[(&str, String)]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        for (game, value) in values {
+            tx.execute("INSERT INTO metadata_values SELECT ?1,?2,?3,?4,?5 WHERE EXISTS(SELECT 1 FROM games WHERE id=?1) ON CONFLICT(game_id,field,provider) DO UPDATE SET value=excluded.value,fetched_at=excluded.fetched_at",params![game,field,provider,value,now()])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
     pub fn apply_metadata(
         &mut self,
         game: &str,
@@ -1347,6 +1428,26 @@ impl Database {
         )?;
         self.conn
             .backup(rusqlite::MAIN_DB, file.path(), None)
+            .context(t!("database.create_consistent_sqlite_backup"))?;
+        file.as_file().sync_all()?;
+        file.persist_noclobber(path)
+            .context(t!("database.commit_sqlite_backup"))?;
+        Ok(())
+    }
+    /// Copies a library that may be in use, without stopping the work on it.
+    pub fn copy(library: &Path, path: &Path) -> Result<()> {
+        ensure!(
+            !path.exists(),
+            t!("database.backup_already_exists_choose_a_new")
+        );
+        let conn =
+            Connection::open_with_flags(library, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        conn.busy_timeout(Duration::from_secs(5))?;
+        let file = tempfile::NamedTempFile::new_in(
+            path.parent()
+                .context(t!("database.backup_requires_a_parent_directory"))?,
+        )?;
+        conn.backup(rusqlite::MAIN_DB, file.path(), None)
             .context(t!("database.create_consistent_sqlite_backup"))?;
         file.as_file().sync_all()?;
         file.persist_noclobber(path)
@@ -1430,6 +1531,9 @@ impl Database {
             }
             if conn.pragma_query_value::<i64, _>(None, "user_version", |r| r.get(0))? == 14 {
                 migrate_v15(&mut conn)?;
+            }
+            if conn.pragma_query_value::<i64, _>(None, "user_version", |r| r.get(0))? == 15 {
+                migrate_v16(&mut conn)?;
             }
         }
         self.conn
@@ -1988,6 +2092,12 @@ fn migrate_v8(conn: &mut Connection) -> Result<()> {
 fn migrate_v9(conn: &mut Connection) -> Result<()> {
     let tx = conn.transaction()?;
     tx.execute_batch(include_str!("migrate_v9.sql"))?;
+    tx.commit()?;
+    Ok(())
+}
+fn migrate_v16(conn: &mut Connection) -> Result<()> {
+    let tx = conn.transaction()?;
+    tx.execute_batch(include_str!("migrate_v16.sql"))?;
     tx.commit()?;
     Ok(())
 }

@@ -7,6 +7,7 @@ use super::{
         page_header, pill, progress_bar, provider_mark, section_group, section_title, segment,
         spinner, surface_card, surface_elevated,
     },
+    queue_rules::hour_text,
     reach::Reach,
     state::Surface,
     theme::{
@@ -20,7 +21,7 @@ use crate::worker::{
 };
 use bohca_core::{
     Source,
-    downloads::{Download, Offer, Phase, Progress, State, Why},
+    downloads::{Download, Edition, Offer, Phase, Progress, Rules, State, Why},
     t,
 };
 use bohca_platform_windows::{game_setup, save_backup::format_size};
@@ -33,6 +34,7 @@ use std::path::PathBuf;
 pub(super) struct Downloads {
     pub list: Vec<Download>,
     pub progress: Option<Progress>,
+    pub rules: Rules,
     /// Asked once whether this one shall really be removed.
     armed: Option<String>,
 }
@@ -44,6 +46,8 @@ pub(super) struct InstallDialog {
     title: String,
     offer: Option<Result<Offer, String>>,
     edition: usize,
+    /// Add-ons that shall not come along.
+    left_out: Vec<String>,
     /// Show the windows of the store's installer.
     windows: bool,
     /// Free space where the games go.
@@ -63,7 +67,7 @@ fn time_left(seconds: u64) -> String {
 }
 
 /// What happens with a download, in one line.
-fn state_line(download: &Download, progress: Option<&Progress>) -> String {
+fn state_line(download: &Download, progress: Option<&Progress>, rules: &Rules) -> String {
     let done = |done: u64, size: u64| {
         t!(
             "downloads.done_of_size",
@@ -87,9 +91,10 @@ fn state_line(download: &Download, progress: Option<&Progress>) -> String {
                 line
             }
         },
-        (State::Waiting, None) => match &download.problem {
-            Some(problem) => problem.clone(),
-            None => t!("downloads.in_the_queue").into(),
+        (State::Waiting, None) => match (&download.problem, rules.waits_until) {
+            (Some(problem), _) => problem.clone(),
+            (None, Some(hour)) => t!("queue.waits_until", hour = hour_text(hour)),
+            (None, None) => t!("downloads.in_the_queue").into(),
         },
         (State::Paused, _) => {
             let paused = t!("downloads.paused");
@@ -196,6 +201,7 @@ impl BohcaApp {
             title,
             offer: None,
             edition: 0,
+            left_out: Vec::new(),
             windows: false,
             free: None,
         });
@@ -419,6 +425,9 @@ impl BohcaApp {
                     );
                 }
                 card = card.child(self.folder_row("install-folder", theme, cx));
+                // An add-on may be left out, where the game has any.
+                let whole = edition;
+                let edition = &whole.clone().without(&dialog.left_out);
                 let about = edition.about();
                 let mut sizes = t!("downloads.download_about", size = format_size(about));
                 if let Some(free) = dialog.free {
@@ -445,14 +454,11 @@ impl BohcaApp {
                                 note(t!("downloads.probably_not_enough_space").into())
                                     .text_color(theme.error_text),
                             )
-                        })
-                        .when(!edition.add_ons.is_empty(), |d| {
-                            let names = edition.add_ons.join(", ");
-                            d.child(note(
-                                t!("downloads.with_your_add_ons", names = names).into(),
-                            ))
                         }),
                 );
+                if !whole.add_ons.is_empty() {
+                    card = card.child(self.choose_add_ons(whole, &dialog.left_out, theme, cx));
+                }
                 let has_installer = (edition.parts.iter())
                     .any(|part| part.name.as_ref().is_none_or(|name| name.ends_with(".exe")));
                 if dialog.source == Source::Itch {
@@ -535,6 +541,10 @@ impl BohcaApp {
             && dialog.edition < offer.editions.len()
         {
             let edition = offer.editions.swap_remove(dialog.edition);
+            // The other language may not have all of them.
+            let mut left_out = dialog.left_out;
+            left_out.retain(|title| edition.add_ons.iter().any(|more| more.title == *title));
+            let edition = edition.without(&left_out);
             self.send(Command::Download(Order {
                 source: dialog.source,
                 game: dialog.game,
@@ -546,9 +556,55 @@ impl BohcaApp {
                 why: Why::Install,
                 folder: None,
                 version: edition.version,
+                left_out,
             }));
         }
         cx.notify();
+    }
+
+    fn choose_add_ons(
+        &self,
+        edition: &Edition,
+        left_out: &[String],
+        theme: &ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let mut list = div()
+            .id("install-add-ons")
+            .flex()
+            .flex_col()
+            .gap(px(6.0))
+            .max_h(px(220.0))
+            .overflow_y_scroll()
+            .child(
+                div()
+                    .text_size(TEXT_SM)
+                    .text_color(theme.text_muted)
+                    .child(t!("downloads.your_add_ons")),
+            );
+        for (at, (more, parts)) in edition.of_add_ons().enumerate() {
+            let size = parts.iter().map(|part| part.about).sum();
+            let title = more.title.clone();
+            list = list.child(
+                checkbox(
+                    ("install-add-on", at),
+                    theme,
+                    format!("{title}  ·  {}", format_size(size)),
+                    !left_out.contains(&title),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(dialog) = &mut this.install_dialog {
+                        let before = dialog.left_out.len();
+                        dialog.left_out.retain(|other| *other != title);
+                        if dialog.left_out.len() == before {
+                            dialog.left_out.push(title.clone());
+                        }
+                    }
+                    cx.notify();
+                })),
+            );
+        }
+        list
     }
 
     /// Where games go, and the way to change it.
@@ -614,7 +670,7 @@ impl BohcaApp {
             )
             .on_click(cx.listener(|this, _, _, cx| {
                 this.settings.keep_installers = !this.settings.keep_installers;
-                this.send(Command::Settings(this.settings.clone()));
+                this.send(Command::Settings(Box::new(this.settings.clone())));
                 cx.notify();
             })),
         )
@@ -627,7 +683,7 @@ impl BohcaApp {
             )
             .on_click(cx.listener(|this, _, _, cx| {
                 this.settings.check_game_updates = !this.settings.check_game_updates;
-                this.send(Command::Settings(this.settings.clone()));
+                this.send(Command::Settings(Box::new(this.settings.clone())));
                 cx.notify();
             })),
         )
@@ -702,7 +758,8 @@ impl BohcaApp {
                     ))
                     .child(self.downloads_or_storage(theme, cx))
                     .child(folder.w_full().max_w(px(980.0)))
-                    .child(body),
+                    .child(body)
+                    .child(self.render_queue_rules(theme, cx)),
             )
             .into_any_element()
     }
@@ -747,7 +804,22 @@ impl BohcaApp {
                 cx.notify();
             })
         };
-        if can_go_first && !failed {
+        // Outside the chosen hours nothing runs, but the person may want this one now.
+        let held = self.downloads.rules.waits_until.is_some()
+            && progress.is_none()
+            && download.state == State::Waiting;
+        if held {
+            buttons = buttons.child(
+                btn_compact(
+                    button("now"),
+                    theme,
+                    t!("queue.fetch_now"),
+                    Some(Icon::Download),
+                    true,
+                )
+                .on_click(act(Act::First)),
+            );
+        } else if can_go_first && !failed {
             buttons = buttons.child(
                 btn_compact(
                     button("first"),
@@ -882,7 +954,11 @@ impl BohcaApp {
                                 } else {
                                     theme.text_muted
                                 })
-                                .child(state_line(download, progress.as_ref())),
+                                .child(state_line(
+                                    download,
+                                    progress.as_ref(),
+                                    &self.downloads.rules,
+                                )),
                         ),
                 )
                 .child(buttons),

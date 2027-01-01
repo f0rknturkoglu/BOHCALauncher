@@ -423,6 +423,14 @@ impl BohcaApp {
             .gap(px(16.0))
             .child(title)
             .child(meta)
+            .children(self.last_time_line(game).map(|line| {
+                div()
+                    .max_w(px(760.0))
+                    .truncate()
+                    .text_size(TEXT_MD)
+                    .text_color(soft)
+                    .child(line)
+            }))
             .when(!game.description.trim().is_empty(), |d| {
                 d.child(
                     div()

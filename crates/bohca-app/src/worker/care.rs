@@ -14,6 +14,7 @@ use bohca_core::{
     now, t,
 };
 use platform::game_setup;
+use std::collections::{BTreeSet, VecDeque};
 
 /// How often BOHCA asks a store for a newer version of a game.
 const LOOK_EVERY: i64 = 24 * 60 * 60;
@@ -32,8 +33,12 @@ pub enum Act {
         /// Also what the game made, such as saves.
         everything: bool,
     },
+    /// Also takes a game that waits out of the line.
     Stop,
 }
+
+/// Games that wait for the same to be done to them.
+pub type Line = Vec<(Source, String)>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Doing {
@@ -89,7 +94,10 @@ pub(super) struct Care {
     looking: bool,
     next_look: Instant,
     root: PathBuf,
-    told: Option<Work>,
+    line: VecDeque<(Source, String, Act)>,
+    /// Stores whose games have to be read again once that is possible.
+    stale: BTreeSet<Source>,
+    told: (Option<Work>, Line),
 }
 
 impl Drop for Care {
@@ -162,7 +170,9 @@ impl Care {
             looking: false,
             next_look: Instant::now() + BETWEEN,
             root: root.to_owned(),
-            told: None,
+            line: VecDeque::new(),
+            stale: BTreeSet::new(),
+            told: (None, Line::new()),
         }
     }
 
@@ -178,6 +188,51 @@ impl Care {
         self.tidying
     }
 
+    pub(super) fn is_busy(&self) -> bool {
+        self.tidying || self.running.is_some() || !self.line.is_empty()
+    }
+
+    /// Does the same to several games, one after the other.
+    pub(super) fn line_up(&mut self, games: Line, act: &Act) {
+        for (source, id) in games {
+            self.leave_line(source, &id);
+            self.line.push_back((source, id, act.clone()));
+        }
+    }
+
+    /// Whose turn it is now. It stays in the line until that has begun.
+    pub(super) fn next_in_line(&self) -> Option<(Source, String, Act)> {
+        (self.ensure_free().is_ok())
+            .then(|| self.line.front().cloned())
+            .flatten()
+    }
+
+    /// Returns whether the game was waiting.
+    pub(super) fn leave_line(&mut self, source: Source, source_id: &str) -> bool {
+        let before = self.line.len();
+        (self.line).retain(|(s, id, _)| (*s, id.as_str()) != (source, source_id));
+        self.line.len() < before
+    }
+
+    pub(super) fn skip_the_rest(&mut self) {
+        self.line.clear();
+    }
+
+    pub(super) fn read_later(&mut self, source: Source) {
+        self.stale.insert(source);
+    }
+
+    /// A store that has to be read again and that nothing reads now.
+    pub(super) fn next_to_read(&mut self, is_read: impl Fn(Source) -> bool) -> Option<Source> {
+        let source = self
+            .stale
+            .iter()
+            .copied()
+            .find(|source| !is_read(*source))?;
+        self.stale.remove(&source);
+        Some(source)
+    }
+
     pub(super) fn is_busy_with(&self, records: &[CatalogRecord]) -> bool {
         let same =
             |r: &CatalogRecord, w: &Running| r.source == w.source && r.source_id == w.source_id;
@@ -185,14 +240,19 @@ impl Care {
     }
 
     /// What to show, if that changed.
-    pub(super) fn progress(&mut self) -> Option<Option<Work>> {
-        let news = self.running.as_ref().map(|running| Work {
+    pub(super) fn progress(&mut self) -> Option<(Option<Work>, Line)> {
+        let work = self.running.as_ref().map(|running| Work {
             source: running.source,
             source_id: running.source_id.clone(),
             doing: running.doing,
             done: running.pace.done.load(Ordering::Relaxed),
             size: running.pace.size.load(Ordering::Relaxed),
         });
+        let waiting = self
+            .line
+            .iter()
+            .map(|(source, id, _)| (*source, id.clone()));
+        let news = (work, waiting.collect());
         (news != self.told).then(|| {
             self.told.clone_from(&news);
             news
@@ -204,7 +264,10 @@ impl Care {
         (self.running.as_ref()).map(|work| (work.source, work.source_id.clone()))
     }
 
-    pub(super) fn stop(&self) {
+    pub(super) fn stop(&mut self, source: Source, source_id: &str) {
+        if self.leave_line(source, source_id) {
+            return;
+        }
         // An uninstaller cannot be stopped halfway.
         if let Some(running) = self
             .running
@@ -387,11 +450,12 @@ impl Care {
         };
         let found = offer.now(&game.version, bohca_core::i18n::language());
         let newer = found
+            .map(|edition| edition.clone().without(&game.left_out))
             .filter(|edition| {
                 let page = edition.parts.first().map(|part| part.page.as_str());
                 is_newer(game, &edition.version, page)
             })
-            .map(|edition| edition.version.clone());
+            .map(|edition| edition.version);
         let is_news = newer.is_some() && newer != game.newer;
         db.change_placed(game.source, &game.source_id, |game| {
             game.newer = newer;
@@ -405,7 +469,9 @@ impl Care {
 pub(super) fn order(game: &Placed, record: String, offer: &Offer, why: Why) -> Result<Order> {
     let edition = offer
         .now(&game.version, bohca_core::i18n::language())
-        .context(t!("files.no_windows_version", store = game.source.name()))?;
+        .context(t!("files.no_windows_version", store = game.source.name()))?
+        .clone()
+        .without(&game.left_out);
     // Not through a link: new installers refuse that.
     let files = real_folder(&game.folder);
     ensure!(files.is_dir(), t!("care.no_game_folder"));
@@ -413,13 +479,14 @@ pub(super) fn order(game: &Placed, record: String, offer: &Offer, why: Why) -> R
         source: game.source,
         game: record,
         source_id: game.source_id.clone(),
-        language: edition.language.clone(),
-        parts: edition.parts.clone(),
+        language: edition.language,
+        parts: edition.parts,
         library: files.parent().context(t!("care.no_game_folder"))?.into(),
         quiet: true,
         why,
         folder: Some(files),
-        version: edition.version.clone(),
+        version: edition.version,
+        left_out: game.left_out.clone(),
     })
 }
 
@@ -498,6 +565,7 @@ mod tests {
             version: version("1", "a"),
             newer: None,
             looked_at: 0,
+            left_out: Vec::new(),
         }
     }
 
@@ -578,6 +646,40 @@ mod tests {
         assert!(free(Why::Install));
         std::fs::remove_file(&paper)?;
         assert!(!free(Why::Install));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn games_wait_in_line() -> Result<()> {
+        let disk = tempfile::tempdir()?;
+        let db = Database::open(&disk.path().join("library.sqlite3"))?;
+        let mut tasks = JoinSet::new();
+        let mut care = Care::new(disk.path(), &db, &mut tasks);
+        let act = Act::Uninstall { everything: false };
+        let of = |id: &str| (Source::Itch, id.to_owned());
+        care.line_up(vec![of("7"), of("8"), of("9")], &act);
+        // A second wish for the same game takes the place of the first.
+        care.line_up(vec![of("7")], &Act::Move("D:/Games".into()));
+        let (_, line) = care.progress().context("news")?;
+        assert_eq!(line, [of("8"), of("9"), of("7")]);
+        assert!(care.progress().is_none() && care.is_busy());
+
+        assert_eq!(care.next_in_line(), Some((Source::Itch, "8".into(), act)));
+        assert!(care.leave_line(Source::Itch, "8"));
+        care.begin(&game(disk.path()), Doing::Moving, &mut tasks, |_| {
+            Ok(Ended::Settled)
+        })?;
+        // Not while another is being worked on.
+        assert_eq!(care.next_in_line(), None);
+        care.stop(Source::Itch, "9");
+        assert_eq!(care.line.len(), 1);
+        care.skip_the_rest();
+        assert!(care.line.is_empty());
+
+        care.read_later(Source::Gog);
+        assert_eq!(care.next_to_read(|_| true), None);
+        assert_eq!(care.next_to_read(|_| false), Some(Source::Gog));
+        assert_eq!(care.next_to_read(|_| false), None);
         Ok(())
     }
 
@@ -663,6 +765,7 @@ mod tests {
         let mut care = Care::new(disk.path(), &db, &mut JoinSet::new());
         db.place(Placed {
             looked_at: now(),
+            left_out: Vec::new(),
             ..game(disk.path())
         })?;
         care.next_look = Instant::now();

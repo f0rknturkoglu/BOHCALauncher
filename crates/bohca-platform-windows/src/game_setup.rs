@@ -206,7 +206,7 @@ pub fn make_link(_: &Path, _: &Path) -> Result<()> {
 
 /// Starts a program with its options, waits, and returns its exit code.
 #[cfg(windows)]
-fn run(setup: &Path, options: &str, leave: &AtomicBool) -> Result<u32> {
+pub(crate) fn run(setup: &Path, options: &str, leave: &AtomicBool) -> Result<u32> {
     use windows::{
         Win32::{
             Foundation::{CloseHandle, ERROR_CANCELLED, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT},

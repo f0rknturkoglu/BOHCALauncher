@@ -129,7 +129,7 @@ impl Providers {
                 .client
                 .get("https://howlongtobeat.com/api/search/site/init")
                 .header("Referer", "https://howlongtobeat.com/")
-                .send()
+                .send_told()
                 .await
                 .map_err(safe_http)?;
             ensure!(
@@ -171,7 +171,7 @@ impl Providers {
             body[key] = json!(value);
         }
         self.throttle().await;
-        let response = request.json(&body).send().await.map_err(safe_http)?;
+        let response = request.json(&body).send_told().await.map_err(safe_http)?;
         let status = response.status();
         if !status.is_success() {
             *auth = None;

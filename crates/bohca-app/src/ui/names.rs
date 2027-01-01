@@ -3,7 +3,7 @@
 use bohca_core::{Job, Source, i18n, t};
 
 /// Where a task or a store stands. An unknown code is shown as it is.
-pub(super) fn state_name(state: &str) -> &str {
+pub(crate) fn state_name(state: &str) -> &str {
     match state {
         "failed" => t!("names.failed"),
         "pending" => t!("names.pending"),

@@ -88,6 +88,7 @@ impl Database {
                     | Source::Itch
                     | Source::Ea
                     | Source::Rockstar
+                    | Source::Others
             ),
             t!("database.no_snapshot_account_for_this_source")
         );

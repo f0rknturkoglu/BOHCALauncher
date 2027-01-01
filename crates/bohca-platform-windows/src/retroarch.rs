@@ -28,12 +28,16 @@ impl RetroArch {
         })
     }
 
-    /// A folder from its settings, if it is there.
-    fn said(&self, key: &str) -> Option<PathBuf> {
-        let value = (self.settings.lines())
+    fn value(&self, key: &str) -> Option<&str> {
+        (self.settings.lines())
             .filter_map(|line| line.split_once('='))
             .find(|(name, _)| name.trim() == key)
-            .map(|(_, value)| value.trim().trim_matches('"'))?;
+            .map(|(_, value)| value.trim().trim_matches('"'))
+    }
+
+    /// A folder from its settings, if it is there.
+    fn said(&self, key: &str) -> Option<PathBuf> {
+        let value = self.value(key)?;
         // A colon stands for the folder of the program.
         let folder = match value.strip_prefix(':') {
             Some(rest) => self.home.join(rest.trim_start_matches(['\\', '/'])),
@@ -44,6 +48,11 @@ impl RetroArch {
 
     fn folder(&self, key: &str, usual: &str) -> PathBuf {
         self.said(key).unwrap_or_else(|| self.home.join(usual))
+    }
+
+    /// Where its cores look for the programs of consoles.
+    pub fn system(&self) -> PathBuf {
+        self.folder("system_directory", "system")
     }
 
     /// Its cores by their short name, such as `snes9x`.
@@ -60,22 +69,45 @@ impl RetroArch {
         cores
     }
 
+    /// Folders with saves and with states of a game, and which of the files there are some.
+    pub(crate) fn saves(&self, file: &Path) -> Vec<(PathBuf, IsSave)> {
+        let beside = file.parent().map(Path::to_path_buf);
+        let place = |key: &str, usual: &str, in_games: &str| {
+            let with_games = self.value(in_games).is_some_and(|value| value == "true");
+            let folder = self.folder(key, usual);
+            if with_games || !folder.is_dir() {
+                beside.clone()
+            } else {
+                Some(folder)
+            }
+        };
+        let saves = place("savefile_directory", "saves", "savefiles_in_content_dir");
+        let states = place("savestate_directory", "states", "savestates_in_content_dir");
+        let mut all: Vec<(PathBuf, IsSave)> = Vec::new();
+        all.extend(saves.map(|folder| (folder, is_save as fn(&str) -> bool)));
+        all.extend(states.map(|folder| (folder, is_state as fn(&str) -> bool)));
+        all
+    }
+
+    /// What a core is shown with. Folders that are only for it have this name.
+    pub(crate) fn name_of_core(&self, core: &str) -> Option<String> {
+        let about = self.folder("libretro_info_path", "info");
+        let text = fs::read_to_string(about.join(format!("{core}_libretro.info"))).ok()?;
+        let name = (text.lines())
+            .filter_map(|line| line.split_once('='))
+            .find(|(key, _)| key.trim() == "corename")
+            .map(|(_, name)| name.trim().trim_matches('"').to_owned())?;
+        let plain = !name.is_empty() && !name.contains(['/', '\\', ':']) && name != "..";
+        plain.then_some(name)
+    }
+
     /// Where the times of games are that were played with one of these cores.
     pub fn logs(&self, cores: &[&str]) -> Vec<PathBuf> {
         let logs = (self.said("runtime_log_directory"))
             .unwrap_or_else(|| self.folder("playlist_directory", "playlists").join("logs"));
-        let about = self.folder("libretro_info_path", "info");
         (cores.iter())
-            .filter_map(|core| {
-                // The folder has the name that the core is shown with.
-                let text = fs::read_to_string(about.join(format!("{core}_libretro.info"))).ok()?;
-                let name = (text.lines())
-                    .filter_map(|line| line.split_once('='))
-                    .find(|(key, _)| key.trim() == "corename")
-                    .map(|(_, name)| name.trim().trim_matches('"').to_owned())?;
-                let plain = !name.is_empty() && !name.contains(['/', '\\', ':']) && name != "..";
-                Some(logs.join(name)).filter(|folder| plain && folder.is_dir())
-            })
+            .filter_map(|core| Some(logs.join(self.name_of_core(core)?)))
+            .filter(|folder| folder.is_dir())
             .collect()
     }
 
@@ -97,6 +129,26 @@ impl RetroArch {
         }
         names
     }
+}
+
+/// Whether the end of a file name, behind that of the game, is one of its saves.
+pub(crate) type IsSave = fn(&str) -> bool;
+
+/// Endings of what a game wrote, not of games.
+fn is_save(rest: &str) -> bool {
+    const ENDINGS: [&str; 17] = [
+        "srm", "sav", "sra", "eep", "fla", "mpk", "mcr", "mcd", "brm", "bkr", "bcr", "smpc", "rtc",
+        "nvr", "nvram", "dsv", "hi",
+    ];
+    let ending = rest.rsplit('.').next().unwrap_or(rest);
+    ENDINGS
+        .iter()
+        .any(|known| ending.eq_ignore_ascii_case(known))
+}
+
+/// `state`, `state3`, `state.auto` and their pictures.
+fn is_state(rest: &str) -> bool {
+    (rest.get(..5)).is_some_and(|start| start.eq_ignore_ascii_case("state"))
 }
 
 /// How long a file was played with the cores of these folders, in seconds.

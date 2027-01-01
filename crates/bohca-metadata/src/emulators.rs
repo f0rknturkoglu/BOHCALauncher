@@ -1,5 +1,6 @@
 //! Where emulators come from: only from the servers of their own makers. Nothing about the
 //! person or this PC is sent, and nothing is fetched that the person did not ask for.
+use crate::Told as _;
 use crate::{
     bounded_response,
     fetch::{End, Fetcher, Watch},
@@ -96,7 +97,12 @@ impl Makers {
     }
 
     async fn ask(&self, address: String) -> Result<Vec<u8>> {
-        let response = self.client.get(address).send().await.map_err(safe_http)?;
+        let response = self
+            .client
+            .get(address)
+            .send_told()
+            .await
+            .map_err(safe_http)?;
         let status = response.status();
         // GitHub answers only so often to those who do not say who they are.
         ensure!(

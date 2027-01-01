@@ -82,7 +82,7 @@ pub(super) fn account_state(
 fn has_key(id: &str) -> bool {
     matches!(
         id,
-        "steamgriddb" | "igdb" | "steam_key" | "itch_key" | "retro_key"
+        "steamgriddb" | "igdb" | "steam_key" | "itch_key" | "retro_key" | "itad_key"
     )
 }
 
@@ -801,6 +801,7 @@ impl BohcaApp {
             Source::Ubisoft | Source::Ea | Source::BattleNet => {
                 t!("sources.installed_and_from_galaxy")
             }
+            Source::Others => t!("connectors.others_found_on_this_pc"),
             Source::Rockstar => t!("sources.local_installations_and_client_launch"),
         };
 

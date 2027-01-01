@@ -472,8 +472,12 @@ impl PcSync {
             Task::PcSync(Done::SavesShared((|| {
                 let found = places.find(&game)?;
                 // A folder that only has the right name may be anything.
-                if !matches!(found.by, FoundBy::KnownLocation | FoundBy::Chosen) || found.files == 0
-                {
+                let sure = matches!(
+                    found.by,
+                    FoundBy::KnownLocation | FoundBy::Chosen | FoundBy::Emulator
+                );
+                // A card with saves of other games would take theirs along.
+                if !sure || found.files == 0 || found.with_others {
                     return Ok(None);
                 }
                 let contents = contents(&found.places, &game)?

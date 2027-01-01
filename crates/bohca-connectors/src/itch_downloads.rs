@@ -13,6 +13,7 @@ use bohca_core::{
     downloads::{Edition, Offer, Part, Placed, Version, Why, folder_name},
     now, t,
 };
+use bohca_metadata::Told as _;
 use bohca_platform_windows::{butler::Butler, game_setup};
 use reqwest::{Client, Response, StatusCode, header, redirect::Policy};
 use serde_json::Value;
@@ -68,7 +69,7 @@ impl Api {
             .client
             .get(format!("{}{path}", self.base))
             .header(header::AUTHORIZATION, format!("Bearer {}", self.key))
-            .send()
+            .send_told()
             .await
             .map_err(|_| AccountFailure::Unavailable)?;
         match response.status() {
@@ -323,6 +324,8 @@ pub struct Setup {
     pub page: String,
     pub why: Why,
     pub version: Version,
+    /// Add-ons that the person did not want.
+    pub left_out: Vec<String>,
     /// Where BOHCA writes down what belongs to the game.
     pub receipt: PathBuf,
     /// Where it writes down that one version is being replaced by another.
@@ -406,6 +409,7 @@ impl Setup {
             version: self.version.clone(),
             newer: None,
             looked_at: now(),
+            left_out: Vec::new(),
         })
     }
 

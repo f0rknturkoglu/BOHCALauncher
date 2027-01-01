@@ -409,6 +409,7 @@ impl BohcaApp {
         }
         // Another game may not have the tab that was open.
         self.look_for_captures();
+        self.look_for_similar(&game.id, cx);
         let captures = self.capture_count(&game.id);
         let tab = if tabs::has_tab(
             self.detail_tab,
@@ -436,10 +437,14 @@ impl BohcaApp {
                         main_w,
                         cx,
                     ))
-                    .child(self.render_about_card(&game, media.as_ref(), theme, cx));
+                    .child(self.render_about_card(&game, media.as_ref(), theme, cx))
+                    .children(self.render_similar(main_w, theme, cx));
                 let side = column()
+                    .children(self.render_where_you_were(page_card(theme), &game, theme))
                     .child(self.render_own_card(page_card(theme), &game, theme, cx))
                     .child(self.render_setup_card(&game, theme, cx))
+                    .children(self.render_frames_card(&game, theme))
+                    .children(self.render_series_card(page_card(theme), &game, theme, cx))
                     .child(self.render_facts_card(&game, media.as_ref(), theme, cx));
                 if two_column {
                     div()
@@ -798,6 +803,7 @@ pub(super) fn install_supported(record: &CatalogRecord) -> bool {
                 | Source::Ea
                 | Source::Xbox
                 | Source::Rockstar
+                | Source::Others
         )
 }
 

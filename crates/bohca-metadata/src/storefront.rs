@@ -13,7 +13,7 @@ impl Providers {
             .client
             .get(format!("https://api.gog.com/products/{id}"))
             .query(&[("expand", "description")])
-            .send()
+            .send_told()
             .await
             .map_err(safe_http)?;
         let value: Value = self.receive_json(response).await?;
@@ -77,7 +77,7 @@ impl Providers {
             .client
             .get("https://store.steampowered.com/api/appdetails")
             .query(&[("appids", app), ("l", "english")])
-            .send()
+            .send_told()
             .await
             .map_err(safe_http)?;
         let value: Value = self.receive_json(response).await?;
@@ -172,6 +172,33 @@ impl Providers {
         result.provider = "steam".into();
         Ok(result)
     }
+    /// The languages of these games and how they are played, all with one question. What Steam
+    /// does not tell comes back empty.
+    pub async fn steam_facts(&self, apps: &[u32]) -> Result<Vec<SteamFacts>> {
+        ensure!(apps.len() <= FACTS_AT_ONCE, "too many games at once");
+        self.throttle().await;
+        let ids: Vec<_> = (apps.iter())
+            .map(|app| serde_json::json!({ "appid": app }))
+            .collect();
+        let question = serde_json::json!({
+            "ids": ids,
+            "context": { "language": "english", "country_code": "US" },
+            "data_request": { "include_supported_languages": true },
+        });
+        let response = self
+            .client
+            .get("https://api.steampowered.com/IStoreBrowseService/GetItems/v1/")
+            .query(&[("input_json", question.to_string())])
+            .send_told()
+            .await
+            .map_err(safe_http)?;
+        let answer: Value = self.receive_json(response).await?;
+        ensure!(
+            answer["response"]["store_items"].is_array(),
+            t!("metadata.provider_returned_an_invalid_response")
+        );
+        Ok(apps.iter().map(|app| facts(&answer, *app)).collect())
+    }
     async fn steam_picture(&self, app: u32, kind: ArtworkKind) -> Result<Option<String>> {
         self.throttle().await;
         let question = serde_json::json!({
@@ -183,7 +210,7 @@ impl Providers {
             .client
             .get("https://api.steampowered.com/IStoreBrowseService/GetItems/v1/")
             .query(&[("input_json", question.to_string())])
-            .send()
+            .send_told()
             .await
             .map_err(safe_http)?;
         Ok(picture_address(
@@ -240,7 +267,7 @@ impl Providers {
             .client
             .get("https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v0002/")
             .query(&[("key", key), ("steamids", steam_id)])
-            .send()
+            .send_told()
             .await
             .map_err(safe_http)?;
         let data: Value = self.receive_json(response).await?;
@@ -258,7 +285,7 @@ impl Providers {
             .client
             .get("https://api.itch.io/profile")
             .bearer_auth(key)
-            .send()
+            .send_told()
             .await
             .map_err(safe_http)?;
         let data: Value = self.receive_json(response).await?;
@@ -279,7 +306,7 @@ impl Providers {
             .client
             .get("https://store.steampowered.com/api/storesearch/")
             .query(&[("term", title), ("l", "english"), ("cc", "US")])
-            .send()
+            .send_told()
             .await
             .map_err(safe_http)?;
         let value: Value = self.receive_json(response).await?;
@@ -333,7 +360,7 @@ impl Providers {
                 .client
                 .get("https://store.steampowered.com/api/appdetails")
                 .query(&[("appids", app_str.as_str()), ("l", "english")])
-                .send()
+                .send_told()
                 .await
                 && let Ok(value) = self.receive_json::<Value>(response).await
             {
@@ -363,6 +390,42 @@ impl Providers {
         }
 
         Ok(bundle)
+    }
+}
+
+/// As many games as one address can hold.
+pub const FACTS_AT_ONCE: usize = 50;
+
+/// What Steam tells of one game, as `bohca_core::facts` keeps it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SteamFacts {
+    pub app: u32,
+    pub languages: String,
+    pub modes: String,
+}
+
+fn facts(answer: &Value, app: u32) -> SteamFacts {
+    let game = (answer["response"]["store_items"].as_array()).and_then(|items| {
+        items
+            .iter()
+            .find(|i| i["appid"].as_u64() == Some(app.into()))
+    });
+    let empty = Value::Null;
+    let game = game.unwrap_or(&empty);
+    let spoken = game["supported_languages"].as_array().into_iter().flatten();
+    let spoken = spoken.filter_map(|language| {
+        let has = |name: &str| language[name].as_bool() == Some(true);
+        let places = [has("supported"), has("subtitles"), has("full_audio")];
+        Some((language["elanguage"].as_u64()?, places))
+    });
+    let modes = &game["categories"]["supported_player_categoryids"];
+    let modes: Vec<u64> = (modes.as_array().into_iter().flatten())
+        .filter_map(Value::as_u64)
+        .collect();
+    SteamFacts {
+        app,
+        languages: bohca_core::facts::write_languages(spoken),
+        modes: bohca_core::facts::write_modes(&modes),
     }
 }
 

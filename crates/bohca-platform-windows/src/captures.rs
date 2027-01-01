@@ -113,7 +113,7 @@ pub fn find(
         }
     }
     for path in bohca.into_iter().flat_map(entries).take(MOST) {
-        let (Some(false), Some(taken_at)) = (kind(&path), changed_at(&path)) else {
+        let (Some(video), Some(taken_at)) = (kind(&path), changed_at(&path)) else {
             continue;
         };
         let name = path.file_stem().unwrap_or_default().to_string_lossy();
@@ -123,7 +123,7 @@ pub fn find(
                 game,
                 title,
                 origin: Origin::Bohca,
-                video: false,
+                video,
                 taken_at,
                 taken_local: taken_at,
             });
@@ -305,6 +305,26 @@ mod shell {
         }
     }
 
+    /// Opens a folder in the Explorer.
+    pub(crate) fn show_folder(folder: &Path) -> Result<()> {
+        // SAFETY: the texts live until the call returns.
+        let result = unsafe {
+            ShellExecuteW(
+                None,
+                w!("explore"),
+                &shell_path(folder),
+                None,
+                None,
+                SW_SHOWNORMAL,
+            )
+        };
+        ensure!(
+            result.0 as isize > 32,
+            t!("gallery.could_not_open", path = folder.display())
+        );
+        Ok(())
+    }
+
     /// With the program that Windows has for such files.
     pub fn open(path: &Path) -> Result<()> {
         openable(path)?;
@@ -344,6 +364,8 @@ mod shell {
 }
 
 #[cfg(windows)]
+pub(crate) use shell::show_folder;
+#[cfg(windows)]
 pub use shell::{game_bar_folder, open, program_icon, show_in_folder, thumbnail};
 
 #[cfg(test)]
@@ -371,6 +393,8 @@ mod tests {
         fs::create_dir_all(&bohca)?;
         fs::write(bohca.join("Portal 2 2026-12-29 23-05-09.png"), "x")?;
         fs::write(bohca.join("Portal 2 2026-12-29 23-06-09.mp4"), "x")?;
+        // One that is still being written.
+        fs::write(bohca.join("Portal 2 2026-12-29 23-07-09.mp4.part"), "x")?;
 
         // Windows does not mind how the letters of a folder are written.
         let same = PathBuf::from(steam.to_string_lossy().to_uppercase().replace('\\', "/"));
@@ -387,16 +411,16 @@ mod tests {
             &[],
         );
         let found = find(&[steam, same], Some(&bar), Some(&bohca), &owners);
-        assert_eq!(found.len(), 4);
+        assert_eq!(found.len(), 5);
         assert!(found.iter().all(|c| c.game.as_deref() == Some("one")));
-        assert_eq!(found.iter().filter(|c| c.video).count(), 1);
+        assert_eq!(found.iter().filter(|c| c.video).count(), 2);
         assert_eq!(
             found.iter().filter(|c| c.origin == Origin::Steam).count(),
             1
         );
         assert_eq!(
             found.iter().filter(|c| c.origin == Origin::Bohca).count(),
-            1
+            2
         );
         Ok(())
     }

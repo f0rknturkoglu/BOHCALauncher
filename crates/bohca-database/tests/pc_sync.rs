@@ -267,6 +267,7 @@ fn the_wish_list_goes_along_without_its_prices() -> Result<()> {
             picture: None,
             page: String::new(),
             soon: false,
+            due: None,
             offer: None,
         };
         Wish::new(format!("{title}-{id}"), &[item], 5)

@@ -167,8 +167,8 @@ pub fn active_anticheat(game_folders: &[PathBuf]) -> Option<&'static str> {
 
 #[cfg(windows)]
 pub use native::{
-    OverlayHotKey, capture_region, inspect_foreground, local_datetime, position_overlay_window,
-    restore_focus,
+    OverlayHotKey, capture_region, front_program, inspect_foreground, is_covered, local_datetime,
+    position_overlay_window, restore_focus, screen_is_taken, tone,
 };
 
 #[cfg(not(windows))]
@@ -182,6 +182,21 @@ impl OverlayHotKey {
     pub fn arm(&mut self, _: Option<OverlayHotkey>) -> Result<()> {
         Ok(())
     }
+}
+
+#[cfg(not(windows))]
+pub fn screen_is_taken() -> bool {
+    false
+}
+
+#[cfg(not(windows))]
+pub fn front_program() -> u32 {
+    0
+}
+
+#[cfg(not(windows))]
+pub fn is_covered(_: isize) -> bool {
+    false
 }
 
 #[cfg(not(windows))]
@@ -199,6 +214,9 @@ pub fn position_overlay_window(_: isize, _: i32, _: i32, _: i32, _: i32) {}
 
 #[cfg(not(windows))]
 pub fn restore_focus(_: isize) {}
+
+#[cfg(not(windows))]
+pub fn tone(_: bool) {}
 
 #[cfg(not(windows))]
 pub fn local_datetime() -> (i32, u32, u32, u32, u32, u32) {
@@ -236,20 +254,28 @@ mod native {
                     MonitorFromWindow, ReleaseDC, SRCCOPY, SelectObject,
                 },
             },
-            System::{LibraryLoader::GetModuleHandleW, SystemInformation::GetLocalTime},
+            System::{
+                Diagnostics::Debug::MessageBeep, LibraryLoader::GetModuleHandleW,
+                SystemInformation::GetLocalTime,
+            },
             UI::{
                 HiDpi::GetDpiForWindow,
                 Input::KeyboardAndMouse::{
                     HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT,
-                    RegisterHotKey, UnregisterHotKey, VK_F8, VK_F9,
+                    RegisterHotKey, UnregisterHotKey, VK_F6, VK_F7, VK_F8, VK_F9,
                 },
-                Shell::{QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState},
+                Shell::{
+                    QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
+                    SHQueryUserNotificationState,
+                },
                 WindowsAndMessaging::{
-                    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
-                    GetForegroundWindow, GetMessageW, GetWindowRect, GetWindowThreadProcessId,
-                    HWND_MESSAGE, HWND_TOPMOST, IsWindow, MSG, PostMessageW, PostQuitMessage,
+                    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GW_HWNDPREV,
+                    GWL_EXSTYLE, GetForegroundWindow, GetMessageW, GetWindow, GetWindowLongPtrW,
+                    GetWindowRect, GetWindowThreadProcessId, HWND_MESSAGE, HWND_TOPMOST, IsIconic,
+                    IsWindow, MB_ICONERROR, MB_OK, MSG, PostMessageW, PostQuitMessage,
                     RegisterClassW, SWP_SHOWWINDOW, SetForegroundWindow, SetWindowPos,
-                    WINDOW_EX_STYLE, WM_CLOSE, WM_DESTROY, WM_HOTKEY, WNDCLASSW, WS_POPUP,
+                    WINDOW_EX_STYLE, WM_CLOSE, WM_DESTROY, WM_HOTKEY, WNDCLASSW, WS_EX_LAYERED,
+                    WS_EX_TRANSPARENT, WS_POPUP,
                 },
             },
         },
@@ -347,6 +373,10 @@ mod native {
             OverlayHotkey::AltShiftB => (MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, u32::from(b'B')),
             OverlayHotkey::CtrlShiftB => (MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, u32::from(b'B')),
             OverlayHotkey::ShiftF8 => (MOD_SHIFT | MOD_NOREPEAT, u32::from(VK_F8.0)),
+            OverlayHotkey::ShiftF7 => (MOD_SHIFT | MOD_NOREPEAT, u32::from(VK_F7.0)),
+            OverlayHotkey::ShiftF6 => (MOD_SHIFT | MOD_NOREPEAT, u32::from(VK_F6.0)),
+            OverlayHotkey::AltShiftC => (MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, u32::from(b'C')),
+            OverlayHotkey::CtrlShiftC => (MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, u32::from(b'C')),
         }
     }
 
@@ -473,6 +503,69 @@ mod native {
         }
     }
 
+    /// Whether a game, a film or a presentation fills the screen.
+    pub fn screen_is_taken() -> bool {
+        // SAFETY: only asks Windows.
+        matches!(
+            unsafe { SHQueryUserNotificationState() },
+            Ok(QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE)
+        )
+    }
+
+    /// The number of the program in front.
+    pub fn front_program() -> u32 {
+        let mut program = 0;
+        // SAFETY: a question about a window that may be none, answered into a local.
+        unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut program)) };
+        program
+    }
+
+    /// Whether nobody can see this window: it is minimized, or the one in front lies all over it.
+    pub fn is_covered(handle: isize) -> bool {
+        let window = HWND(handle as *mut _);
+        // SAFETY: read-only queries that accept any handle, with live local structs.
+        unsafe {
+            if IsIconic(window).as_bool() {
+                return true;
+            }
+            let front = GetForegroundWindow();
+            if front.is_invalid() || front == window {
+                return false;
+            }
+            // After a click on the desktop that one is "in front", although it lies behind all.
+            let mut above = GetWindow(window, GW_HWNDPREV).ok();
+            while above.is_some_and(|above| above != front) {
+                above = above.and_then(|above| GetWindow(above, GW_HWNDPREV).ok());
+            }
+            if above.is_none() {
+                return false;
+            }
+            // One that lets others shine through, such as a tool for screenshots.
+            let style = GetWindowLongPtrW(front, GWL_EXSTYLE) as u32;
+            if style & (WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0) != 0 {
+                return false;
+            }
+            let bounds = |window| {
+                let mut raw = RECT::default();
+                DwmGetWindowAttribute(
+                    window,
+                    DWMWA_EXTENDED_FRAME_BOUNDS,
+                    (&raw mut raw).cast(),
+                    std::mem::size_of::<RECT>() as u32,
+                )
+                .ok()
+                .map(|()| raw)
+            };
+            let (Some(over), Some(under)) = (bounds(front), bounds(window)) else {
+                return false;
+            };
+            over.left <= under.left
+                && over.top <= under.top
+                && over.right >= under.right
+                && over.bottom >= under.bottom
+        }
+    }
+
     /// Queries the foreground window, its monitor bounds, DPI, and exclusive fullscreen state.
     pub fn inspect_foreground() -> ForegroundTarget {
         // SAFETY: read-only Win32 queries on live local structs and handles.
@@ -544,6 +637,14 @@ mod native {
                 SWP_SHOWWINDOW,
             )
         };
+    }
+
+    /// One of Windows' own sounds: whether what was asked for while a game covers the screen
+    /// worked.
+    pub fn tone(worked: bool) {
+        let kind = if worked { MB_OK } else { MB_ICONERROR };
+        // SAFETY: plays in the background and takes no pointers.
+        let _ = unsafe { MessageBeep(kind) };
     }
 
     /// Returns keyboard focus to the game window after closing the overlay.

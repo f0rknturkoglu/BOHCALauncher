@@ -16,6 +16,8 @@ pub enum FoundBy {
     KnownLocation,
     /// The user picked this folder.
     Chosen,
+    /// An emulator keeps them there.
+    Emulator,
     /// Only a folder with the game's name was found.
     FolderName,
     #[default]
@@ -41,6 +43,8 @@ pub struct FoundSaves {
     pub registry_keys: Vec<String>,
     /// Number of registry values under `registry_keys`.
     pub registry_entries: usize,
+    /// A memory card that holds saves of other games as well.
+    pub with_others: bool,
 }
 
 /// Folders that placeholders stand for.
@@ -141,6 +145,7 @@ pub fn chosen_saves(folder: PathBuf) -> FoundSaves {
         registry: false,
         registry_keys: Vec::new(),
         registry_entries: 0,
+        with_others: false,
     }
 }
 
@@ -431,7 +436,7 @@ fn named_folder(title: &str, folders: &Folders) -> Option<PathBuf> {
     .find(|candidate| candidate.is_dir())
 }
 
-fn measure(places: &[SavePlace]) -> (usize, u64) {
+pub(crate) fn measure(places: &[SavePlace]) -> (usize, u64) {
     let mut total = (0, 0);
     for place in places {
         // What cannot be read now is reported when it is backed up.

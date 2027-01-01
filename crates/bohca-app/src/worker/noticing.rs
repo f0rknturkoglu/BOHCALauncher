@@ -2,6 +2,7 @@
 use super::{Event, Wakeup, emit};
 use anyhow::Result;
 use bohca_core::{
+    activity::{Activity, Day, Span},
     notices::{NewNotice, NoticeKind},
     t,
 };
@@ -10,6 +11,8 @@ use std::{collections::HashMap, sync::mpsc::SyncSender};
 
 /// More games than this at once were read in, not played.
 const MOST_GAMES: usize = 10;
+/// A session that ended at most this long ago is the one the person thinks of.
+const JUST_NOW: i64 = 30 * 60;
 /// A search for fewer missing things is not worth a word.
 const LONG_SEARCH: usize = 10;
 
@@ -93,21 +96,106 @@ impl Unlocked {
         if more.is_empty() || more.len() > MOST_GAMES {
             return Ok(Vec::new());
         }
+        // What was just played is told with names, as somebody wants to see what it was.
+        let today = db.today()?;
+        let activity = db.activity(today - 1, today)?;
+        let now = bohca_core::now();
         Ok((db.library()?.into_iter())
             .filter_map(|game| {
                 // Two copies of one game often count the same achievement.
                 let count = (game.records.iter())
                     .filter_map(|copy| more.get(copy.id.as_str()))
                     .max()?;
-                let text = t!(
-                    "notifications.new_achievements",
-                    title = game.title,
-                    count = count
-                );
+                let last = (activity.last_time(&game.id))
+                    .filter(|last| now - last.ended_at < JUST_NOW && !last.unlocked.is_empty());
+                let text = match last {
+                    Some(last) => t!(
+                        "notifications.unlocked_this_time",
+                        title = game.title,
+                        count = last.unlocked.len(),
+                        names = some_of(&last.unlocked)
+                    ),
+                    None => t!(
+                        "notifications.new_achievements",
+                        title = game.title,
+                        count = count
+                    ),
+                };
                 Some(NewNotice::new(NoticeKind::Achievement, text).about(Some(game.id)))
             })
             .collect())
     }
+}
+
+/// A few names, and how many more there are.
+pub(crate) fn some_of(names: &[&str]) -> String {
+    let mut text = names[..names.len().min(3)].join(", ");
+    if names.len() > 3 {
+        text += &format!(" +{}", names.len() - 3);
+    }
+    text
+}
+
+/// Looks back on the week and the month that are over, once for each.
+pub(super) fn look_back(db: &mut Database, events: &SyncSender<Event>, ctx: &Wakeup) {
+    match looks_back(db) {
+        Ok(notices) => {
+            for notice in notices {
+                keep(db, &notice, events, ctx);
+            }
+        }
+        Err(error) => tracing::warn!(error = %format!("{error:#}"), "No look back on the week"),
+    }
+}
+
+fn looks_back(db: &Database) -> Result<Vec<NewNotice>> {
+    let today = db.today()?;
+    let mut notices = Vec::new();
+    for (key, span) in [("week", Span::LastWeek), ("month", Span::LastMonth)] {
+        let (first, last) = span.days(today);
+        let key = format!("looked_back:{key}");
+        let told = db.remembered(&key)?;
+        if told.as_deref() == Some(first.to_string().as_str()) {
+            continue;
+        }
+        db.remember(&key, &first.to_string())?;
+        // Nobody wants last month's numbers in the middle of this one. And whoever just
+        // installed BOHCA was not there.
+        if told.is_none() || today - last > 7 {
+            continue;
+        }
+        let activity = db.activity(first, today)?;
+        notices.extend(told_recap(db, &activity, span, first)?);
+    }
+    Ok(notices)
+}
+
+fn told_recap(
+    db: &Database,
+    activity: &Activity,
+    span: Span,
+    first: Day,
+) -> Result<Option<NewNotice>> {
+    let recap = activity.recap(span);
+    let Some((most, _)) = recap.games.first() else {
+        return Ok(None);
+    };
+    let Some(game) = db.game(most)? else {
+        return Ok(None);
+    };
+    let hours = crate::ui::calendar::long_time(recap.seconds);
+    let (games, title) = (recap.games.len(), game.title);
+    let text = match span {
+        Span::LastMonth | Span::ThisMonth => t!(
+            "recap.the_month",
+            month = bohca_core::activity::month_name(bohca_core::activity::date(first).1),
+            time = hours,
+            games = games,
+            title = title
+        ),
+        _ => t!("recap.the_week", time = hours, games = games, title = title),
+    };
+    Ok(Some(NewNotice::new(NoticeKind::Library, text)))
 }
 
 fn count(db: &Database) -> Result<HashMap<String, u32>> {
@@ -202,6 +290,38 @@ mod tests {
                 })
                 .collect(),
         }
+    }
+
+    #[test]
+    fn the_week_is_told_once_when_it_is_over() -> Result<()> {
+        let (_dir, db, game, _) = library()?;
+        let today = db.today()?;
+        let (monday, _) = Span::LastWeek.days(today);
+        // On the first day with BOHCA there is nothing to look back on.
+        assert_eq!(looks_back(&db)?, []);
+        let first = monday.to_string();
+        assert_eq!(db.remembered("looked_back:week")?, Some(first.clone()));
+        db.remember("looked_back:week", &(monday - 7).to_string())?;
+        // Nothing was played.
+        assert_eq!(looks_back(&db)?, []);
+        assert_eq!(db.remembered("looked_back:week")?, Some(first));
+
+        let started_local = i64::from(monday) * 86_400 + 43_200;
+        let played = bohca_core::activity::Played {
+            game,
+            started_at: started_local,
+            started_local,
+            seconds: 7_200,
+        };
+        let mut activity = Activity {
+            today,
+            ..Activity::default()
+        };
+        activity.add(&played);
+        activity.sessions.push(played);
+        let told = told_recap(&db, &activity, Span::LastWeek, monday)?.context("a recap")?;
+        assert!(told.text.contains("Boxes") && told.text.contains('2'));
+        Ok(())
     }
 
     #[test]

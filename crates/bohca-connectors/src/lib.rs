@@ -14,12 +14,14 @@ pub mod game_files;
 pub mod gog_downloads;
 pub mod itch;
 pub mod itch_downloads;
+mod litedb;
 #[cfg(windows)]
 pub mod mod_files;
 pub mod native_accounts;
+pub mod others;
 pub mod pc_folder;
 pub mod playnite;
-pub mod rockstar;
+mod rockstar;
 pub mod ubisoft;
 pub mod vdf;
 mod zipped;
@@ -31,6 +33,7 @@ use bohca_core::t;
 use bohca_core::*;
 pub use ea::Ea;
 pub use itch::Itch;
+pub use others::Others;
 pub use rockstar::Rockstar;
 use serde::Deserialize;
 use std::{
@@ -62,6 +65,7 @@ pub fn capabilities(source: Source) -> Capabilities {
                 | Source::Itch
                 | Source::Ea
                 | Source::Rockstar
+                | Source::Others
                 | Source::Emulated
         ),
         owned: matches!(
@@ -122,6 +126,7 @@ pub fn account_capabilities(source: Source) -> AccountCapabilities {
             Source::Ea | Source::Ubisoft | Source::BattleNet => {
                 t!("connectors.installed_and_from_galaxy")
             }
+            Source::Others => t!("connectors.others_found_on_this_pc"),
             Source::Rockstar => {
                 t!("connectors.local_installation_discovery_via_3")
             }
@@ -640,6 +645,7 @@ pub fn scan(
         }
         Source::Ea => Ea::system().discover(cancel),
         Source::Rockstar => Rockstar::system().discover(cancel),
+        Source::Others => Others::system().discover(cancel),
         Source::Emulated => emulated::Emulated::of(settings).discover(cancel),
         Source::Manual => bail!(t!("connectors.use_add_game_to_choose_a")),
     }

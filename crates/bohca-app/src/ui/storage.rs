@@ -135,6 +135,7 @@ fn way(source: Source, by_bohca: bool) -> Option<Way> {
         | Source::Ubisoft
         | Source::Ea
         | Source::Rockstar
+        | Source::Others
         | Source::BattleNet
         | Source::Amazon
         | Source::Xbox => Some(Way::Windows),
@@ -236,6 +237,7 @@ impl BohcaApp {
         if lots.is_empty() {
             self.storage.measured_at = Some(now());
         }
+        let none_left = lots.is_empty();
         // One at a time on every drive: a hard disk gets slower with two.
         let tasks = drives.iter().map(|drive| {
             let mut lots: Vec<Lot> = (lots.iter())
@@ -271,6 +273,7 @@ impl BohcaApp {
                                 games.iter().filter_map(|g| g.usage).map(|u| u.files).sum();
                             tracing::info!(games = games.len(), files, took, "Storage measured");
                             app.storage.measured_at = Some(now());
+                            app.keep_sizes();
                         }
                         cx.notify();
                     });
@@ -301,7 +304,37 @@ impl BohcaApp {
         }
         self.storage.drives = drives;
         self.storage.tasks = tasks;
+        if none_left {
+            self.keep_sizes();
+        }
         cx.notify();
+    }
+
+    /// The library can then be asked for games of a size. Only changes are written.
+    fn keep_sizes(&mut self) {
+        let mut sizes: HashMap<&str, u64> = HashMap::new();
+        for game in &self.storage.games {
+            let Some(usage) = game.usage else {
+                continue;
+            };
+            let mut ids: Vec<&str> = game.lot.places.iter().map(|p| p.game.as_str()).collect();
+            ids.sort_unstable();
+            ids.dedup();
+            for id in ids {
+                // Copies from two stores both take room.
+                *sizes.entry(id).or_default() += usage.size;
+            }
+        }
+        let known: HashMap<&str, Option<u64>> = (self.data.games.iter())
+            .map(|game| (game.id.as_str(), game.size_on_disk()))
+            .collect();
+        let new: Vec<_> = (sizes.into_iter())
+            .filter(|(id, size)| known.get(id).is_some_and(|before| *before != Some(*size)))
+            .map(|(id, size)| (id.to_owned(), size))
+            .collect();
+        if !new.is_empty() {
+            self.send(Command::Sizes(new));
+        }
     }
 
     /// Downloads and storage are two sides of one page.

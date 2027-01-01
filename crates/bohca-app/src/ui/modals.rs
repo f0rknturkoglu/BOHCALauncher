@@ -985,7 +985,9 @@ impl BohcaApp {
                                     .on_click(cx.listener(
                                         move |this, _, _, cx| {
                                             this.settings.game_music.remove(&gid_music_clear);
-                                            this.send(Command::Settings(this.settings.clone()));
+                                            this.send(Command::Settings(Box::new(
+                                                this.settings.clone(),
+                                            )));
                                             cx.notify();
                                         },
                                     )),
@@ -1099,6 +1101,7 @@ impl BohcaApp {
                                                 this.send(Command::Launch {
                                                     game: gid_launch.clone(),
                                                     profile: pid_launch.clone(),
+                                                    anyway: false,
                                                 });
                                                 cx.notify();
                                             }),

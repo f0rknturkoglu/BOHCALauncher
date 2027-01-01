@@ -31,6 +31,36 @@ fn a_launch_that_was_never_seen_running_claims_no_playtime() -> Result<()> {
 }
 
 #[test]
+fn how_a_session_ran_stays_with_it() -> Result<()> {
+    use bohca_core::frames::GameRate;
+    let dir = tempfile::tempdir()?;
+    let mut db = Database::open(&dir.path().join("frames.db"))?;
+    apply(&mut db, &snapshot(Source::Steam, "10", "Measured", true))?;
+    let game = db.library()?.remove(0).id;
+    let rate = |average| GameRate {
+        average,
+        low: average / 2.0,
+        seconds: 600,
+    };
+    for average in [60.0, 30.0] {
+        let session = db.start_session(&game, None, true)?;
+        db.save_frame_rate(&session, rate(average))?;
+        db.end_session(&session, Some(600), 0)?;
+    }
+    let forgotten = db.start_session(&game, None, true)?;
+    db.save_frame_rate(&forgotten, rate(10.0))?;
+    db.discard_session(&forgotten)?;
+    db.save_frame_rate("nobody", rate(20.0))?;
+    let mut rates: Vec<_> = (db.frame_rates(&game)?.into_iter())
+        .map(|measured| measured.rate)
+        .collect();
+    rates.sort_by(|a, b| a.average.total_cmp(&b.average));
+    assert_eq!(rates, [rate(30.0), rate(60.0)]);
+    assert!(db.frame_rates("nobody")?.is_empty());
+    Ok(())
+}
+
+#[test]
 fn a_running_session_survives_a_restart() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("restart.db");

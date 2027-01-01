@@ -11,6 +11,7 @@ use std::{
     time::Duration,
 };
 use tokio::sync::Mutex;
+pub use told::Told;
 pub mod achievements;
 pub mod animated;
 pub mod cache;
@@ -21,10 +22,17 @@ pub mod friends;
 pub mod hltb;
 mod igdb;
 pub mod news;
+pub mod past_prices;
 pub mod save_locations;
 pub mod shops;
+/// The languages and play modes that Steam tells.
+pub mod facts {
+    pub use crate::storefront::{FACTS_AT_ONCE, SteamFacts};
+}
+pub mod series;
 mod storefront;
 pub mod thunderstore;
+mod told;
 pub mod trailer;
 pub mod updates;
 
@@ -160,7 +168,7 @@ impl Providers {
                 self.client
                     .get(url)
                     .bearer_auth(key)
-                    .send()
+                    .send_told()
                     .await
                     .map_err(safe_http)?,
             )
@@ -240,7 +248,11 @@ impl Providers {
         } else if asset == ArtworkKind::Hero {
             request = request.query(&[("types", "static")]);
         }
-        let response = request.bearer_auth(key).send().await.map_err(safe_http)?;
+        let response = request
+            .bearer_auth(key)
+            .send_told()
+            .await
+            .map_err(safe_http)?;
         let data: Envelope<Vec<Grid>> = self.receive_json(response).await?;
         ensure!(
             data.success,
@@ -393,7 +405,7 @@ impl Providers {
             .receive_bytes(
                 self.client
                     .get(url.clone())
-                    .send()
+                    .send_told()
                     .await
                     .map_err(safe_http)?,
                 20 * 1024 * 1024,
@@ -427,7 +439,7 @@ impl Providers {
         let url = asset_url(url)?;
         let bytes = self
             .receive_bytes(
-                self.client.get(url).send().await.map_err(safe_http)?,
+                self.client.get(url).send_told().await.map_err(safe_http)?,
                 6 * 1024 * 1024,
             )
             .await?;
@@ -456,7 +468,7 @@ impl Providers {
                 self.client
                     .get("https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/")
                     .query(&[("key", key), ("input_json", &input.to_string())])
-                    .send()
+                    .send_told()
                     .await
                     .map_err(safe_http)?,
             )

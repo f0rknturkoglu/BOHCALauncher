@@ -18,6 +18,7 @@ fn target(name: &str) -> Result<Vec<u16>> {
             "steam_key",
             "itch_key",
             "retro_key",
+            "itad_key",
         ]
         .contains(&name)
             || [

@@ -130,6 +130,7 @@ struct SearchScreen {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum GameButton {
+    Close,
     Play,
     Install { source: Source, source_id: String },
     OpenStore(Source),
@@ -506,6 +507,7 @@ impl BohcaApp {
         while let Ok(reply) = couch.replies.try_recv() {
             match reply {
                 Reply::Volume(volume) => couch.volume = volume,
+                Reply::Programs(_) => {}
                 Reply::Failed(error) => self.error = Some(error),
             }
         }
@@ -527,6 +529,7 @@ impl BohcaApp {
             }
         }
         self.playing = playing;
+        self.closing.retain(|id, _| self.playing.contains(id));
         self.sync_overlay_hotkey();
         self.close_overlay_if_ended(cx);
     }
@@ -546,7 +549,9 @@ impl BohcaApp {
 
     fn couch_buttons(&self, game: &Game) -> Vec<GameButton> {
         let mut buttons = Vec::new();
-        if self.preferred_ready(game) {
+        if self.playing.contains(&game.id) {
+            buttons.push(GameButton::Close);
+        } else if self.preferred_ready(game) {
             buttons.push(GameButton::Play);
         } else if !game.installed() {
             if let Some(record) = game.records.iter().find(|r| install_supported(r)) {
@@ -889,6 +894,7 @@ impl BohcaApp {
             GamepadAction::Select => {
                 match buttons.get(screen.button) {
                     Some(GameButton::Play) => self.couch_launch(&game.id, cx),
+                    Some(GameButton::Close) => self.close_running_game(&game.id, cx),
                     Some(GameButton::Install { source, source_id }) => {
                         self.couch_install(&game.id, *source, source_id.clone());
                         self.couch_cue(Cue::Select);
@@ -1008,7 +1014,7 @@ impl BohcaApp {
                 }
                 MenuItem::Sounds => {
                     self.settings.couch_sounds = !self.settings.couch_sounds;
-                    self.send(Command::Settings(self.settings.clone()));
+                    self.send(Command::Settings(Box::new(self.settings.clone())));
                     Cue::Select
                 }
                 MenuItem::Trailers => {
@@ -1020,7 +1026,7 @@ impl BohcaApp {
                             couch.trailer_settled = None;
                         }
                     }
-                    self.send(Command::Settings(self.settings.clone()));
+                    self.send(Command::Settings(Box::new(self.settings.clone())));
                     Cue::Select
                 }
                 MenuItem::Music => {
@@ -1031,7 +1037,7 @@ impl BohcaApp {
                         couch.music_player = None;
                         couch.music_game = None;
                     }
-                    self.send(Command::Settings(self.settings.clone()));
+                    self.send(Command::Settings(Box::new(self.settings.clone())));
                     Cue::Select
                 }
                 MenuItem::Sleep => {

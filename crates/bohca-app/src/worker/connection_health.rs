@@ -1,5 +1,6 @@
 use super::*;
-use bohca_core::t;
+use bohca_core::{i18n::language, t};
+use bohca_metadata::shops::Shops;
 
 const MAX_CONCURRENT_CHECKS: usize = 3;
 const ACTIVE_SECONDS: i64 = 15 * 60;
@@ -133,6 +134,7 @@ enum Probe {
     Steam(String, String),
     Itch(String),
     Retro(String, String),
+    PastPrices(String),
     Account(Source, PathBuf, String),
     Configuration(&'static str),
     SecretUnavailable,
@@ -225,6 +227,13 @@ pub(super) fn start(
                 }
             })
         }),
+    );
+    key_probe(
+        &mut probes,
+        "itad_key",
+        "IsThereAnyDeal",
+        None,
+        platform::read_secret("itad_key").map(|v| v.map(Probe::PastPrices)),
     );
     for account in db.store_accounts()? {
         if matches!(
@@ -341,6 +350,10 @@ pub(super) fn start(
                             Probe::Steam(key, id) => client.check_steam_key(&key, &id).await,
                             Probe::Itch(key) => client.check_itch_key(&key).await,
                             Probe::Retro(key, name) => client.check_retro_key(&key, &name).await,
+                            Probe::PastPrices(key) => match Shops::new("US", language()) {
+                                Ok(shops) => shops.check_past_key(&key).await,
+                                Err(error) => Err(error),
+                            },
                             Probe::SecretUnavailable => Err(anyhow::anyhow!(t!("worker.saved_credential_is_unavailable"))),
                             Probe::Configuration(_) | Probe::Account(..) => {
                                 Err(anyhow::anyhow!(t!("worker.connection_check_is_unavailable")))

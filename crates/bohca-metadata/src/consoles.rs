@@ -89,7 +89,7 @@ impl Providers {
         again.set_query(Some("listed"));
         for url in [url, &again] {
             self.throttle().await;
-            let request = self.client.get(url.clone()).send();
+            let request = self.client.get(url.clone()).send_told();
             let response = request.await.map_err(safe_http)?;
             if response.status() != reqwest::StatusCode::NOT_FOUND {
                 return Ok(Some(self.receive_bytes(response, 20 * 1024 * 1024).await?));
@@ -107,7 +107,7 @@ impl Providers {
             return Ok(names.clone());
         }
         self.throttle().await;
-        let request = self.client.get(address(&[system, folder, ""])?).send();
+        let request = self.client.get(address(&[system, folder, ""])?).send_told();
         let response = request.await.map_err(safe_http)?;
         // Some consoles have no logos.
         let names = if response.status() == reqwest::StatusCode::NOT_FOUND {

@@ -2,7 +2,7 @@
 use anyhow::{Result, ensure};
 use bohca_core::{
     AccountFailure, Source,
-    downloads::{Edition, Offer, Part, Version},
+    downloads::{AddOn, Edition, Offer, Part, Version},
     t,
 };
 use serde::Deserialize;
@@ -80,7 +80,11 @@ fn add_ons(games: &[Game], language: &str, edition: &mut Edition) {
             let before = edition.parts.len();
             edition.parts.extend(parts(&files.windows));
             if edition.parts.len() > before {
-                edition.add_ons.extend(game.title.clone());
+                edition.add_ons.push(AddOn {
+                    title: (game.title.clone())
+                        .unwrap_or_else(|| edition.parts[before].label.clone()),
+                    parts: edition.parts.len() - before,
+                });
             }
         }
         add_ons(&game.dlcs, language, edition);
@@ -96,7 +100,7 @@ fn version(language: &str, files: &[File], parts: &[Part]) -> Version {
         .filter(|v| (1..=60).contains(&v.len()) && !v.chars().any(char::is_control));
     let mut mark = name.unwrap_or_default().to_owned();
     for part in parts {
-        mark += &format!("|{} {}", part.page, part.about);
+        mark += &part.marked();
     }
     Version {
         edition: language.to_owned(),
@@ -165,7 +169,11 @@ mod tests {
             english.about(),
             (1.5 * 1024.0 * 1024.0 * 1024.0) as u64 + 310 * 1024 * 1024
         );
-        assert_eq!(english.add_ons, ["More"]);
+        assert_eq!(english.add_ons[0].title, "More");
+        let without = english.clone().without(&["More".into()]);
+        assert_eq!(without.parts, english.parts[..2]);
+        assert!(without.add_ons.is_empty() && !without.version.mark.contains("/more/"));
+        assert_eq!(english.clone().without(&[]), *english);
         assert_eq!(turkish.parts[1].page, "/downlink/more/en1installer0");
         Ok(())
     }

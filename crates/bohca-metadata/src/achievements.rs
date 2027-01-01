@@ -1,5 +1,6 @@
 //! What Steam tells online about achievements: how many players have each one, and, with the
 //! person's own key, what they unlocked in games that were never started on this PC.
+use crate::Told as _;
 use crate::{Providers, safe_http};
 use anyhow::{Context, Result};
 use bohca_core::{
@@ -140,7 +141,7 @@ impl Providers {
                 "{API}/GetGlobalAchievementPercentagesForApp/v0002/"
             ))
             .query(&[("gameid", app)])
-            .send()
+            .send_told()
             .await
             .map_err(safe_http)?;
         if matches!(response.status().as_u16(), 400 | 403 | 404) {
@@ -170,7 +171,7 @@ impl Providers {
             .client
             .get(format!("{API}/GetPlayerAchievements/v0001/"))
             .query(&[("key", key), ("steamid", steam_id), ("appid", app)])
-            .send()
+            .send_told()
             .await
             .map_err(safe_http)?;
         // Steam's answer for a game that has none.
@@ -184,7 +185,7 @@ impl Providers {
             .client
             .get(format!("{API}/GetSchemaForGame/v2/"))
             .query(&[("key", key), ("appid", app), ("l", words)])
-            .send()
+            .send_told()
             .await
             .map_err(safe_http)?;
         let schema: SchemaAnswer = self

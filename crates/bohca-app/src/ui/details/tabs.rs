@@ -7,13 +7,14 @@ use crate::{
         BohcaApp,
         assets::Icon,
         components::{
-            btn_compact, btn_danger, btn_icon, btn_standard, icon_svg, provider_mark, section_title,
+            btn_compact, btn_danger, btn_icon, btn_standard, icon_svg, provider_mark,
+            section_title, tip,
         },
         news::news_of,
         state::{format_relative_time, record_status},
         theme::{
-            RADIUS_MD, RADIUS_SM, SPACE_1, SPACE_2, SPACE_3, SPACE_4, TEXT_BASE, TEXT_LG, TEXT_SM,
-            ThemeTokens,
+            RADIUS_MD, RADIUS_SM, SPACE_1, SPACE_2, SPACE_3, SPACE_4, TEXT_BASE, TEXT_LG, TEXT_MD,
+            TEXT_SM, ThemeTokens,
         },
     },
     worker::{
@@ -22,7 +23,12 @@ use crate::{
     },
 };
 use bohca_core::{Game, LaunchAvailability, edits::Edit};
-use bohca_core::{i18n::text, t};
+use bohca_core::{
+    fits::{Fits, Part},
+    frames::{GameRate, Ran},
+    i18n::text,
+    t,
+};
 use bohca_metadata::GameMediaBundle;
 use bohca_platform_windows::{FoundBy, format_size};
 use gpui::{Context, FontWeight, Role, SharedString, div, prelude::*, px};
@@ -59,6 +65,89 @@ impl DetailTab {
     ];
 }
 
+/// One sentence about this PC, and what it has.
+fn does_it_run(bundle: &GameMediaBundle, theme: &ThemeTokens) -> Option<gpui::Div> {
+    let pc = bohca_platform_windows::pc::known()?;
+    let fits = pc.fits(
+        bundle.pc_min_requirements.as_deref(),
+        bundle.pc_rec_requirements.as_deref(),
+    )?;
+    let names = |parts: &[Part]| -> String {
+        let names: Vec<&str> = (parts.iter())
+            .map(|part| match part {
+                Part::Windows => "Windows",
+                Part::Processor => t!("fits.processor"),
+                Part::Memory => t!("fits.memory"),
+                Part::Graphics => t!("fits.graphics"),
+            })
+            .collect();
+        names.join(", ")
+    };
+    let (icon, color, sentence) = match &fits {
+        Fits::Well => (
+            Icon::Check,
+            theme.accent_text,
+            t!("fits.runs_well").to_owned(),
+        ),
+        Fits::Yes => (Icon::Check, theme.accent_text, t!("fits.runs").to_owned()),
+        Fits::No(parts) => (
+            Icon::Info,
+            theme.warning_text,
+            t!("fits.falls_short", parts = names(parts)),
+        ),
+        Fits::Unknown(parts) => (
+            Icon::Info,
+            theme.text_muted,
+            t!("fits.nobody_knows", parts = names(parts)),
+        ),
+    };
+    let strongest = pc.cards.iter().max_by_key(|(_, own)| *own);
+    let has = [
+        Some(pc.processor.replace("(R)", "").replace("(TM)", "")),
+        Some(format_size(pc.memory)),
+        strongest.map(|(name, _)| name.clone()),
+    ];
+    Some(
+        div()
+            .flex()
+            .flex_row()
+            .items_start()
+            .gap(SPACE_2)
+            .child(
+                div()
+                    .pt(px(1.0))
+                    .flex_shrink_0()
+                    .child(icon_svg(icon, 18.0, color)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .min_w_0()
+                    .child(
+                        div()
+                            .text_size(TEXT_MD)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.text)
+                            .child(sentence),
+                    )
+                    .child(
+                        div()
+                            .text_size(TEXT_SM)
+                            .text_color(theme.text_muted)
+                            .child(t!(
+                                "fits.this_pc",
+                                parts = (has.into_iter().flatten())
+                                    .filter(|part| !part.is_empty())
+                                    .collect::<Vec<_>>()
+                                    .join("  ·  ")
+                            )),
+                    ),
+            ),
+    )
+}
+
 /// Whether there is anything to see on a tab.
 pub(super) fn has_tab(
     tab: DetailTab,
@@ -78,7 +167,90 @@ pub(super) fn has_tab(
     }
 }
 
+/// "58 fps on average, 41 in the slowest 1 %".
+pub(in crate::ui) fn rate_in_words(rate: GameRate) -> String {
+    t!(
+        "frames.figures",
+        average = format!("{:.0}", rate.average),
+        low = format!("{:.0}", rate.low)
+    )
+}
+
 impl BohcaApp {
+    /// How smoothly the game ran lately. Nothing where it was never measured.
+    pub(super) fn render_frames_card(&self, game: &Game, theme: &ThemeTokens) -> Option<gpui::Div> {
+        let (_, rates) = (self.frame_rates.as_ref()).filter(|(id, _)| *id == game.id)?;
+        let last = rates.first()?.rate;
+        let (icon, color, sentence) = match last.ran() {
+            Ran::Smoothly => (Icon::Check, theme.accent_text, t!("frames.smoothly")),
+            Ran::Fairly => (Icon::Info, theme.text_muted, t!("frames.fairly")),
+            Ran::Badly => (Icon::Info, theme.warning_text, t!("frames.badly")),
+        };
+        let quiet = || div().text_size(TEXT_SM).text_color(theme.text_muted);
+        // The tallest bar is the best session, so that a change is seen at once.
+        let best = (rates.iter()).fold(1.0_f32, |best, m| best.max(m.rate.average));
+        let bars = (rates.iter().rev()).enumerate().map(|(n, measured)| {
+            let height = (measured.rate.average / best * 44.0).max(3.0);
+            let words: SharedString = format!(
+                "{}  ·  {}",
+                format_relative_time(measured.started_at),
+                rate_in_words(measured.rate)
+            )
+            .into();
+            div()
+                .id(("frame-rate", n))
+                .flex()
+                .flex_1()
+                .items_end()
+                .h(px(44.0))
+                .max_w(px(28.0))
+                .tooltip(tip(words))
+                .child(div().w_full().h(px(height)).rounded(px(3.0)).bg(
+                    if measured.rate.ran() == Ran::Badly {
+                        theme.warning_text
+                    } else {
+                        theme.accent
+                    },
+                ))
+        });
+        Some(
+            page_card(theme)
+                .gap(SPACE_3)
+                .child(section_title(theme, t!("frames.how_it_ran")))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_start()
+                        .gap(SPACE_2)
+                        .child(
+                            div()
+                                .pt(px(1.0))
+                                .flex_shrink_0()
+                                .child(icon_svg(icon, 18.0, color)),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.0))
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .text_size(TEXT_MD)
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(theme.text)
+                                        .child(sentence),
+                                )
+                                .child(quiet().child(rate_in_words(last))),
+                        ),
+                )
+                .when(rates.len() > 1, |card| {
+                    card.child(div().flex().flex_row().gap(px(4.0)).children(bars))
+                        .child(quiet().child(t!("frames.last_sessions")))
+                }),
+        )
+    }
     pub(super) fn save_snapshot_count(&self, game: &Game) -> usize {
         self.saves_of(game).map_or(0, |view| view.backups.len())
     }
@@ -343,6 +515,7 @@ impl BohcaApp {
         page_card(theme)
             .gap(SPACE_3)
             .child(section_title(theme, t!("tabs.system_requirements")))
+            .children(does_it_run(bundle, theme))
             .child(req_row)
     }
 
@@ -541,6 +714,7 @@ impl BohcaApp {
                                             this.send(Command::Launch {
                                                 game: gid_launch.clone(),
                                                 profile: pid_launch.clone(),
+                                                anyway: false,
                                             });
                                             cx.notify();
                                         },
@@ -559,6 +733,30 @@ impl BohcaApp {
             );
         }
         profiles_card
+    }
+
+    /// Gives the chosen backup the name that was typed; an empty one takes its name away.
+    pub(in crate::ui) fn name_save_backup(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.save_naming.take() else {
+            return;
+        };
+        let text = self.save_name_input.read(cx).text().trim().to_owned();
+        let found = self.saves.as_ref().and_then(|(game, view)| {
+            let game = self.data.games.iter().find(|g| g.id == *game)?;
+            let backup = view.backups.iter().find(|b| b.id == id)?;
+            Some((game.clone(), backup.clone()))
+        });
+        if let Some((game, backup)) = found {
+            self.send(Command::Saves {
+                game: Box::new(game),
+                work: Work::Mark {
+                    name: (!text.is_empty()).then_some(text),
+                    pinned: backup.pinned,
+                    backup: Box::new(backup),
+                },
+            });
+        }
+        cx.notify();
     }
 
     pub(super) fn render_saves_card(
@@ -658,6 +856,11 @@ impl BohcaApp {
                 let snap_restore = Box::new(snap.clone());
                 let snap_delete = Box::new(snap.clone());
                 let armed = self.save_delete_armed.as_ref() == Some(&snap.id);
+                let naming = self.save_naming.as_ref() == Some(&snap.id);
+                let (pinned, when) = (snap.pinned, format_relative_time(snap.timestamp));
+                let (id, name) = (snap.id.clone(), snap.name.clone());
+                let for_pin = Box::new(game.clone());
+                let snap_pin = Box::new(snap.clone());
                 let mut detail = t!(
                     "tabs.files_files_size",
                     files = snap.file_count,
@@ -669,7 +872,12 @@ impl BohcaApp {
                         entries = snap.registry_entries
                     ));
                 }
-                if snap.automatic {
+                if snap.name.is_some() {
+                    detail = format!("{when}  ·  {detail}");
+                }
+                if snap.while_playing {
+                    detail.push_str(t!("tabs.made_while_playing"));
+                } else if snap.automatic {
                     detail.push_str(t!("tabs.made_automatically"));
                 }
                 if snap.before_restore {
@@ -699,7 +907,7 @@ impl BohcaApp {
                                         .text_size(px(12.5))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(theme.text)
-                                        .child(format_relative_time(snap.timestamp)),
+                                        .child(snap.name.clone().unwrap_or(when)),
                                 )
                                 .child(
                                     div()
@@ -713,6 +921,55 @@ impl BohcaApp {
                                 .flex()
                                 .flex_row()
                                 .gap(SPACE_1)
+                                .child(
+                                    btn_compact(
+                                        ("snap-name", idx),
+                                        theme,
+                                        t!("mods.rename"),
+                                        None,
+                                        naming,
+                                    )
+                                    .on_click(cx.listener(
+                                        move |this, _, _, cx| {
+                                            if this.save_naming.as_ref() == Some(&id) {
+                                                this.save_naming = None;
+                                            } else {
+                                                this.save_naming = Some(id.clone());
+                                                let name = name.clone().unwrap_or_default();
+                                                this.save_name_input.update(cx, |input, cx| {
+                                                    input.set_text(name, cx)
+                                                });
+                                            }
+                                            cx.notify();
+                                        },
+                                    )),
+                                )
+                                .child(
+                                    btn_compact(
+                                        ("snap-pin", idx),
+                                        theme,
+                                        if pinned {
+                                            t!("tabs.unpin_backup")
+                                        } else {
+                                            t!("tabs.pin_backup")
+                                        },
+                                        None,
+                                        pinned,
+                                    )
+                                    .on_click(cx.listener(
+                                        move |this, _, _, cx| {
+                                            this.send(Command::Saves {
+                                                game: for_pin.clone(),
+                                                work: Work::Mark {
+                                                    name: snap_pin.name.clone(),
+                                                    pinned: !pinned,
+                                                    backup: snap_pin.clone(),
+                                                },
+                                            });
+                                            cx.notify();
+                                        },
+                                    )),
+                                )
                                 .child(
                                     btn_compact(
                                         ("snap-restore", idx),
@@ -731,7 +988,7 @@ impl BohcaApp {
                                         },
                                     )),
                                 )
-                                .child(
+                                .children((!pinned).then(|| {
                                     btn_danger(
                                         ("snap-delete", idx),
                                         theme,
@@ -758,9 +1015,32 @@ impl BohcaApp {
                                             }
                                             cx.notify();
                                         },
-                                    )),
-                                ),
-                        ),
+                                    ))
+                                })),
+                        )
+                        .when(naming, |d| {
+                            d.child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(SPACE_2)
+                                    .w_full()
+                                    .child(div().flex_1().child(self.save_name_input.clone()))
+                                    .child(
+                                        btn_compact(
+                                            ("snap-name-save", idx),
+                                            theme,
+                                            t!("modals.save"),
+                                            None,
+                                            true,
+                                        )
+                                        .on_click(
+                                            cx.listener(|this, _, _, cx| this.name_save_backup(cx)),
+                                        ),
+                                    ),
+                            )
+                        }),
                 );
             }
         }
@@ -792,6 +1072,7 @@ fn render_found_saves(view: Option<&SavesView>, theme: &ThemeTokens) -> gpui::Di
             t!("tabs.the_save_folder_exists_but_it").into()
         }
         FoundBy::KnownLocation => t!("tabs.found_in_the_known_save_location", amount = amount),
+        FoundBy::Emulator => t!("tabs.kept_by_the_emulator", amount = amount),
         FoundBy::Chosen => t!("tabs.from_the_folder_you_chose", amount = amount),
         FoundBy::FolderName => {
             t!("tabs.found_only_by_folder_name_so", amount = amount)
@@ -818,7 +1099,12 @@ fn render_found_saves(view: Option<&SavesView>, theme: &ThemeTokens) -> gpui::Di
         .when(found.registry && found.registry_keys.is_empty(), |d| {
             d.child(line(t!("tabs.this_game_also_keeps_saves_in").into()))
         })
-        .when(!view.has_list, |d| {
+        .when(found.with_others, |d| {
+            d.child(
+                line(t!("tabs.the_card_holds_other_games").into()).text_color(theme.warning_text),
+            )
+        })
+        .when(!view.has_list && found.by != FoundBy::Emulator, |d| {
             d.child(line(t!("tabs.the_list_of_known_save_locations").into()))
         })
         .when(found.by == FoundBy::KnownLocation, |d| {

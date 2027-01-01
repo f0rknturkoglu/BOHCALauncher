@@ -17,14 +17,20 @@ pub mod activity;
 pub mod autostart;
 pub mod butler;
 pub mod captures;
+pub mod close_game;
 pub mod couch;
+pub mod emulator_saves;
 pub mod emulators;
+pub mod firmware;
+pub mod frames;
 pub mod game_setup;
 pub mod game_watcher;
 pub mod gamepad;
 pub mod launch_screen;
 pub mod music;
+pub mod other_launchers;
 pub mod overlay;
+pub mod pc;
 pub mod process_monitor;
 pub mod retroarch;
 pub mod save_backup;
@@ -32,8 +38,10 @@ pub mod save_places;
 pub mod save_registry;
 pub mod save_travel;
 mod setup;
+pub mod shortcuts;
 pub mod single_instance;
 pub mod tray;
+pub mod why_not;
 
 pub use activity::{awake_ms, return_unused_memory};
 pub use autostart::{set_start_with_windows, starts_with_windows};
@@ -56,7 +64,7 @@ pub use single_instance::{
 pub use storage_context::{
     StorageContext, inspect_storage_context, open_desktop_library, open_folder,
 };
-pub use tray::{TrayEvent, TrayIcon};
+pub use tray::{TrayEvent, TrayIcon, tell_running};
 #[cfg(windows)]
 mod auth_popup;
 #[cfg(windows)]
@@ -188,9 +196,17 @@ pub fn launch(target: &LaunchTarget, records: &[CatalogRecord]) -> Result<Option
                 );
                 command.current_dir(dir);
             }
-            Ok(Some(command.spawn().context(t!(
-                "windows.windows_could_not_start_the_executable"
-            ))?))
+            match command.spawn() {
+                // It wants more rights than BOHCA has, so Windows asks the person for them.
+                #[cfg(windows)]
+                Err(error) if error.raw_os_error() == Some(NEEDS_MORE_RIGHTS) => {
+                    start_and_ask(path, args, working_dir.as_deref().or_else(|| path.parent()))?;
+                    Ok(None)
+                }
+                started => Ok(Some(
+                    started.context(t!("windows.windows_could_not_start_the_executable"))?,
+                )),
+            }
         }
         LaunchTarget::Steam { app_id } => {
             launch_uri(&format!("steam://rungameid/{app_id}"))?;
@@ -355,11 +371,76 @@ pub fn open_install_target(
         bohca_core::Source::Gog => launch_uri("https://www.gog.com/account"),
         bohca_core::Source::Itch => launch_uri("https://itch.io/my-collections"),
         bohca_core::Source::Rockstar => launch_uri("https://store.rockstargames.com/"),
+        bohca_core::Source::Others => launch_uri(match source_id.split(':').next() {
+            Some("riot") => "https://www.riotgames.com/",
+            Some("hoyo") => "https://hoyoplay.hoyoverse.com/",
+            _ => "https://www.minecraft.net/download",
+        }),
         bohca_core::Source::Amazon => install_with_amazon(source_id),
         bohca_core::Source::Manual | bohca_core::Source::Emulated => {
             anyhow::bail!(t!("windows.manual_games_cannot_be_installed_via"))
         }
     }
+}
+
+#[cfg(windows)]
+const NEEDS_MORE_RIGHTS: i32 = 740;
+
+/// Starts a program the way the desktop does, where Windows asks for the rights it needs.
+#[cfg(windows)]
+fn start_and_ask(path: &Path, args: &[String], folder: Option<&Path>) -> Result<()> {
+    use windows::{
+        Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
+        core::{HSTRING, PCWSTR},
+    };
+    let args = (args.iter())
+        .map(|arg| quoted(arg))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let (path, args) = (HSTRING::from(path), HSTRING::from(args));
+    let folder = folder.map(HSTRING::from);
+    // SAFETY: every text is ended by a zero and lives until the call is over.
+    let answer = unsafe {
+        ShellExecuteW(
+            None,
+            PCWSTR::null(),
+            &path,
+            &args,
+            folder
+                .as_ref()
+                .map_or(PCWSTR::null(), |f| PCWSTR(f.as_ptr())),
+            SW_SHOWNORMAL,
+        )
+    };
+    ensure!(
+        answer.0 as isize > 32,
+        t!("windows.windows_could_not_start_the_executable")
+    );
+    Ok(())
+}
+
+/// One argument as programs on Windows take a line apart.
+#[cfg(any(windows, test))]
+fn quoted(arg: &str) -> String {
+    if !arg.is_empty() && !arg.contains([' ', '\t', '"']) {
+        return arg.to_owned();
+    }
+    let mut text = String::from('"');
+    let mut slashes = 0;
+    for c in arg.chars() {
+        match c {
+            '\\' => slashes += 1,
+            '"' => {
+                text.push_str(&"\\".repeat(slashes + 1));
+                slashes = 0;
+            }
+            _ => slashes = 0,
+        }
+        text.push(c);
+    }
+    text.push_str(&"\\".repeat(slashes));
+    text.push('"');
+    text
 }
 
 /// Opens what uninstalls a game: Steam asks by itself, others are in Windows' list of apps.
@@ -374,6 +455,7 @@ pub fn open_uninstall_target(source: bohca_core::Source, source_id: &str) -> Res
         | Source::Ubisoft
         | Source::Ea
         | Source::Rockstar
+        | Source::Others
         | Source::BattleNet
         | Source::Amazon
         | Source::Xbox => launch_uri("ms-settings:appsfeatures"),
@@ -1527,6 +1609,15 @@ pub fn rockstar_installs() -> Result<Vec<RockstarInstall>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn arguments_reach_the_program_as_they_were() {
+        assert_eq!(quoted("--game=a"), "--game=a");
+        assert_eq!(quoted(""), "\"\"");
+        assert_eq!(quoted("two words"), "\"two words\"");
+        assert_eq!(quoted("C:\\my games\\"), "\"C:\\my games\\\\\"");
+        assert_eq!(quoted("say \"hi\""), "\"say \\\"hi\\\"\"");
+    }
 
     #[test]
     fn amazon_is_ready_when_all_its_processes_run() {

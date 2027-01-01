@@ -7,8 +7,8 @@ use crate::{
         assets::Icon,
         cards::format_playtime,
         components::{
-            btn_compact, btn_icon, btn_primary_md, btn_standard, icon_svg, pill, progress_bar,
-            segment, segmented, surface_elevated, text_input::TextInput,
+            btn_compact, btn_danger, btn_icon, btn_primary_md, btn_standard, icon_svg, pill,
+            progress_bar, segment, segmented, surface_elevated, text_input::TextInput,
         },
         reach::Reach,
         state::format_relative_time,
@@ -23,10 +23,11 @@ use bohca_core::{
     OverlayHotkey,
     achievements::{Achievement, AchievementSet},
     edits::{Change, Edit},
+    frames::GameRate,
     i18n::{decimal, text},
     t,
 };
-use bohca_platform_windows::couch::{Console, Reply, Request, Volume, local_time};
+use bohca_platform_windows::couch::{Console, Reply, Request, Sounding, Volume, local_time};
 use gpui::{
     AnyElement, App, Bounds, Context, Entity, FocusHandle, Focusable, FontWeight, MouseButton,
     Role, ScrollHandle, SharedString, Task, WeakEntity, Window, WindowBackgroundAppearance,
@@ -67,6 +68,10 @@ pub(super) struct OverlayInit {
     pub notes: String,
     pub hotkey: OverlayHotkey,
     pub game_hwnd: isize,
+    /// The file of the program in front, as the volume mixer knows it.
+    pub program: Option<String>,
+    pub rate: Option<GameRate>,
+    pub heat: Option<f32>,
     pub capture_rect: (i32, i32, i32, i32),
     pub reduce_motion: bool,
 }
@@ -83,6 +88,8 @@ pub(super) struct GameOverlay {
     preview: bool,
     hotkey: OverlayHotkey,
     total_before_session: i64,
+    rate: Option<GameRate>,
+    heat: Option<f32>,
     session_base: i64,
     idle_seconds: i64,
     opened_at: Instant,
@@ -100,6 +107,9 @@ pub(super) struct GameOverlay {
     console: Option<Console>,
     replies: mpsc::Receiver<Reply>,
     volume: Option<Volume>,
+    program: Option<String>,
+    /// What else plays sound; nothing while its list is closed.
+    mixer: Option<Vec<Sounding>>,
     capturing: bool,
     shot_status: Option<(bool, String)>,
     returning_to_bohca: bool,
@@ -180,6 +190,7 @@ impl GameOverlay {
                     .update(cx, |overlay, cx| {
                         overlay.clock = local_time();
                         overlay.drain_replies();
+                        overlay.read_mixer();
                         cx.notify();
                     })
                     .is_ok();
@@ -201,6 +212,8 @@ impl GameOverlay {
             preview: init.preview,
             hotkey: init.hotkey,
             total_before_session: init.total_before_session,
+            rate: init.rate,
+            heat: init.heat,
             session_base: init.session_base,
             idle_seconds: init.idle_seconds,
             opened_at: Instant::now(),
@@ -218,6 +231,8 @@ impl GameOverlay {
             console,
             replies: rx,
             volume: None,
+            program: init.program,
+            mixer: None,
             capturing: false,
             shot_status: None,
             returning_to_bohca: false,
@@ -234,6 +249,13 @@ impl GameOverlay {
         while let Ok(reply) = self.replies.try_recv() {
             match reply {
                 Reply::Volume(volume) => self.volume = volume,
+                Reply::Programs(mut programs) => {
+                    // The game comes first.
+                    programs.sort_by_key(|program| Some(&program.path) != self.program.as_ref());
+                    if self.mixer.is_some() {
+                        self.mixer = Some(programs);
+                    }
+                }
                 Reply::Failed(error) => {
                     tracing::warn!(error = %error, "Overlay volume request failed");
                 }
@@ -285,6 +307,33 @@ impl GameOverlay {
         if let Some(console) = &self.console {
             console.ask(Request::SetVolume(volume));
         }
+        cx.notify();
+    }
+
+    /// A program may start or stop playing sound at any time.
+    fn read_mixer(&self) {
+        if self.mixer.is_some()
+            && let Some(console) = &self.console
+        {
+            console.ask(Request::ReadPrograms);
+        }
+    }
+
+    fn set_program_volume(&mut self, path: &str, volume: Volume, cx: &mut Context<Self>) {
+        for program in self.mixer.iter_mut().flatten() {
+            if program.path == path {
+                program.volume = volume;
+            }
+        }
+        if let Some(console) = &self.console {
+            console.ask(Request::SetProgram(path.to_owned(), volume));
+        }
+        cx.notify();
+    }
+
+    fn close_the_game(&mut self, cx: &mut Context<Self>) {
+        let game = self.game_id.clone();
+        let _ = (self.main).update(cx, |app, cx| app.close_running_game(&game, cx));
         cx.notify();
     }
 
@@ -506,16 +555,28 @@ impl GameOverlay {
                     )
                 })
         };
+        let row = || div().flex().flex_row().gap(SPACE_2);
+        let rate = self.rate.map(|rate| {
+            let low = t!("frames.slowest", rate = format!("{:.0}", rate.low));
+            let value = t!("frames.per_second", rate = format!("{:.0}", rate.average));
+            tile(t!("frames.title"), value, Some(low))
+        });
+        let heat = (self.heat).map(|heat| tile(t!("frames.card"), format!("{heat:.0} °C"), None));
+        let measured = rate.is_some() || heat.is_some();
         div()
             .flex()
-            .flex_row()
+            .flex_col()
             .gap(SPACE_2)
-            .child(tile(
-                t!("overlay.this_session"),
-                format_session(session_secs),
-                idle_note,
-            ))
-            .child(tile(t!("overlay.total_playtime"), total_text, None))
+            .child(
+                row()
+                    .child(tile(
+                        t!("overlay.this_session"),
+                        format_session(session_secs),
+                        idle_note,
+                    ))
+                    .child(tile(t!("overlay.total_playtime"), total_text, None)),
+            )
+            .when(measured, |d| d.child(row().children(rate).children(heat)))
     }
 
     fn render_volume(&self, theme: &ThemeTokens, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -590,8 +651,130 @@ impl GameOverlay {
                             format!("{}%", volume.percent)
                         }),
                 )
+                .child(
+                    btn_icon(
+                        "overlay-mixer",
+                        theme,
+                        if self.mixer.is_some() {
+                            Icon::ChevronDown
+                        } else {
+                            Icon::ChevronRight
+                        },
+                        28.0,
+                        self.mixer.is_some(),
+                    )
+                    .named(t!("overlay.programs"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.mixer = match this.mixer {
+                            Some(_) => None,
+                            None => Some(Vec::new()),
+                        };
+                        this.read_mixer();
+                        cx.notify();
+                    })),
+                )
                 .into_any_element(),
         )
+    }
+
+    /// The volume of each program, as in Windows' own mixer.
+    fn render_mixer(&self, theme: &ThemeTokens, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let programs = self.mixer.as_ref()?;
+        let mut list = div()
+            .id("overlay-mixer-list")
+            .flex()
+            .flex_col()
+            .flex_shrink_0()
+            .gap(px(4.0))
+            .max_h(px(168.0))
+            .overflow_y_scroll();
+        if programs.is_empty() {
+            list = list.child(
+                div()
+                    .text_size(TEXT_SM)
+                    .text_color(theme.text_muted)
+                    .child(t!("overlay.no_program_plays_sound")),
+            );
+        }
+        for (at, program) in programs.iter().enumerate() {
+            let volume = program.volume;
+            let is_game = Some(&program.path) == self.program.as_ref();
+            let name = if is_game {
+                self.title.clone()
+            } else {
+                program.name.clone()
+            };
+            let set = |change: fn(Volume) -> Volume| {
+                let path = program.path.clone();
+                cx.listener(move |this: &mut Self, _, _, cx| {
+                    this.set_program_volume(&path, change(volume), cx);
+                })
+            };
+            list = list.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(SPACE_2)
+                    .pl(SPACE_3)
+                    .child(
+                        btn_icon(
+                            ("overlay-program-mute", at),
+                            theme,
+                            Icon::Volume,
+                            26.0,
+                            volume.muted,
+                        )
+                        .named(if volume.muted {
+                            t!("overlay.unmute")
+                        } else {
+                            t!("overlay.mute")
+                        })
+                        .on_click(set(|v| Volume {
+                            muted: !v.muted,
+                            ..v
+                        })),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(TEXT_SM)
+                            .text_color(theme.text)
+                            .child(name),
+                    )
+                    .child(
+                        btn_compact(("overlay-program-down", at), theme, "−", None, false)
+                            .named(t!("overlay.volume_down"))
+                            .on_click(set(|v| v.stepped(false))),
+                    )
+                    .child(
+                        div()
+                            .w(px(40.0))
+                            .text_center()
+                            .text_size(TEXT_SM)
+                            .text_color(theme.text_muted)
+                            .child(format!(
+                                "{}%",
+                                if volume.muted { 0 } else { volume.percent }
+                            )),
+                    )
+                    .child(
+                        btn_compact(("overlay-program-up", at), theme, "+", None, false)
+                            .named(t!("overlay.volume_up"))
+                            .on_click(set(|v| v.stepped(true))),
+                    ),
+            );
+        }
+        Some(list.into_any_element())
+    }
+
+    /// Only for a game that runs; a preview has none to close.
+    fn close_game_label(&self, cx: &App) -> Option<&'static str> {
+        let main = self.main.upgrade()?;
+        let app = main.read(cx);
+        (app.playing.contains(&self.game_id)).then(|| app.close_label(&self.game_id))
     }
 
     fn render_actions(&self, theme: &ThemeTokens, cx: &mut Context<Self>) -> impl IntoElement {
@@ -633,6 +816,12 @@ impl GameOverlay {
                         })),
                     ),
             )
+            .when_some(self.close_game_label(cx), |d, label| {
+                d.child(
+                    btn_danger("overlay-close-game", theme, label)
+                        .on_click(cx.listener(|this, _, _, cx| this.close_the_game(cx))),
+                )
+            })
             .when_some(self.shot_status.as_ref(), |d, (is_error, msg)| {
                 d.child(
                     div()
@@ -987,6 +1176,7 @@ impl Render for GameOverlay {
             .child(self.render_header(&theme, cx))
             .child(self.render_playtime(&theme))
             .children(self.render_volume(&theme, cx))
+            .children(self.render_mixer(&theme, cx))
             .child(self.render_actions(&theme, cx))
             .child(div().w_full().rounded(RADIUS_CONTROL).child(tabs))
             .child(body)
@@ -994,14 +1184,27 @@ impl Render for GameOverlay {
 }
 
 impl BohcaApp {
-    /// Arms the global hotkey only when enabled and a game is actually running.
+    /// Arms the global hotkeys only when enabled and a game is actually running.
     pub(super) fn sync_overlay_hotkey(&mut self) {
-        let wanted =
-            (self.settings.game_overlay && !self.playing.is_empty() && !self.smoke.enabled)
-                .then_some(self.settings.overlay_hotkey);
-        if let Err(error) = self.overlay_hotkey.arm(wanted) {
-            tracing::warn!(error = %error, "In-game panel hotkey unavailable");
-            self.error = Some(format!("{error:#}"));
+        let playing = !self.playing.is_empty() && !self.smoke.enabled;
+        let (panel, clip) = (
+            (self.settings.game_overlay && playing).then_some(self.settings.overlay_hotkey),
+            (self.settings.game_clips && playing).then_some(self.settings.clip_hotkey),
+        );
+        for (hotkey, wanted) in [
+            (&mut self.overlay_hotkey, panel),
+            (&mut self.clip_hotkey, clip),
+        ] {
+            if let Err(error) = hotkey.arm(wanted) {
+                tracing::warn!(error = %error, "A hotkey is unavailable");
+                self.error = Some(format!("{error:#}"));
+            }
+        }
+    }
+
+    pub(super) fn disarm_hotkeys(&mut self) {
+        for hotkey in [&mut self.overlay_hotkey, &mut self.clip_hotkey] {
+            let _ = hotkey.arm(None);
         }
     }
 
@@ -1112,6 +1315,9 @@ impl BohcaApp {
             notes: game.notes.clone(),
             hotkey: self.settings.overlay_hotkey,
             game_hwnd: prepared.target.hwnd,
+            program: prepared.program,
+            rate: prepared.rate,
+            heat: prepared.heat,
             capture_rect: prepared.target.window_rect,
             reduce_motion,
         };

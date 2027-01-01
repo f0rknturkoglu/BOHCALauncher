@@ -3,35 +3,46 @@ mod achievements;
 pub mod ambience;
 pub mod assets;
 mod backdrop;
+mod before_start;
 pub(crate) mod calendar;
 mod cards;
 mod care;
 mod collections;
 pub mod components;
 mod couch;
+mod cutting;
 mod details;
 mod downloads;
 mod edits;
 mod emulators;
+mod facts;
 mod friends;
 pub(crate) mod gallery;
 mod health;
 mod home;
+mod letters;
 mod library;
 mod list;
 mod modals;
-mod names;
+pub(crate) mod names;
 mod news;
 mod notices;
 mod notifications;
 mod overlay;
 mod palette;
 mod pc_sync;
+mod queue_rules;
 mod quick_view;
 mod reach;
+mod requests;
+mod resting;
 mod review;
+mod running;
+mod series;
 mod settings;
+mod settings_index;
 mod shell;
+mod similar;
 mod smart;
 mod sources;
 pub mod state;
@@ -41,7 +52,9 @@ mod suggest;
 pub mod theme;
 mod updates;
 mod welcome;
+mod why_not;
 mod wishes;
+mod year_story;
 
 pub use assets::BohcaAssets;
 pub use state::SmokeOptions;
@@ -168,6 +181,8 @@ pub struct AppLaunchConfig {
     pub fps_override: Option<FrameRate>,
     pub start_in_tray: bool,
     pub start_in_couch: bool,
+    /// Start this game as soon as the library is there.
+    pub play: Option<String>,
     pub launch_screen: Option<LaunchScreen>,
 }
 
@@ -183,6 +198,10 @@ pub struct BohcaApp {
     /// Surface to restore when a game page closes.
     details_return: Surface,
     settings_section: usize,
+    settings_input: Entity<TextInput>,
+    settings_query: String,
+    settings_scroll: ScrollHandle,
+    settings_goal: Option<settings_index::Goal>,
 
     // Home stage
     home: HomeFeed,
@@ -220,6 +239,15 @@ pub struct BohcaApp {
     candidate_games: HashSet<String>,
     known_tags: Vec<String>,
     gaps: bohca_core::extras::GapCounts,
+    facts: bohca_core::facts::FactCounts,
+    /// Series of which the library has several games.
+    series: Vec<(String, usize)>,
+    more_series_open: bool,
+    waiting_start: Option<before_start::Waiting>,
+    why_not: Option<why_not::WhyNot>,
+    fact_rows: facts::FactRows,
+    /// The computer whose requests are shown in the settings.
+    open_host: Option<String>,
     selected: Option<String>,
     settings_initialized: bool,
 
@@ -237,6 +265,8 @@ pub struct BohcaApp {
     smart_editor: Option<smart::SmartEditor>,
     suggestions: Option<suggest::Suggestions>,
     review: Option<review::ReviewDialog>,
+    story: Option<year_story::YearStory>,
+    cutting: Option<cutting::Cutting>,
     /// Games in each smart collection, in the order of the settings.
     smart_counts: Vec<usize>,
     more_collections_open: bool,
@@ -267,8 +297,13 @@ pub struct BohcaApp {
     /// Whether the current window has room for that panel; otherwise a click opens the page.
     quick_view_fits: bool,
     library_grid_cols: usize,
+    library_row_height: f32,
+    similar: similar::Found,
     custom_save_dir_editing: bool,
     custom_save_dir_input: Entity<TextInput>,
+    save_name_input: Entity<TextInput>,
+    /// The save backup that is being named.
+    save_naming: Option<String>,
     game_media: HashMap<String, GameMediaBundle>,
     game_media_loading: HashSet<String>,
     detail_media_index: usize,
@@ -398,6 +433,7 @@ pub struct BohcaApp {
     launch_screen: Option<LaunchScreen>,
     /// The window is hidden, so nothing is drawn and events must be handled elsewhere.
     in_tray: bool,
+    rest: resting::Rest,
     /// Windows was asked to hide the window and has not done it yet.
     hiding: bool,
     native_window: isize,
@@ -411,10 +447,26 @@ pub struct BohcaApp {
     couch: Option<couch::Couch>,
     /// Couch mode opens with the next frame.
     couch_due: bool,
+    pad_news: mpsc::Receiver<running::PadNews>,
+    /// Whether the thread that reads the controllers looks out for the button of the maker.
+    home_button: Arc<AtomicBool>,
     /// Games that run now, by their ids.
     playing: Vec<String>,
+    closing: HashMap<String, running::Closing>,
+    /// Those in the menus of the tray and the taskbar; nothing before the first time.
+    recent_games: Option<Vec<(String, String)>>,
+    play_due: Option<String>,
+    played_outside: Option<Instant>,
     overlay_hotkey: bohca_platform_windows::overlay::OverlayHotKey,
+    clip_hotkey: bohca_platform_windows::overlay::OverlayHotKey,
+    /// Unknown until the graphics cards have answered.
+    clips_possible: Option<bool>,
+    /// Whether Windows lets frame rates be measured.
+    frames_allowed: bool,
+    /// How the last sessions of a game ran.
+    frame_rates: Option<(String, Vec<bohca_core::frames::Measured>)>,
     overlay_trigger_rx: mpsc::Receiver<()>,
+    clip_trigger_rx: mpsc::Receiver<()>,
     overlay_window: Option<gpui::WindowHandle<overlay::GameOverlay>>,
     overlay_game_id: Option<String>,
     overlay_preview: bool,
@@ -437,7 +489,7 @@ pub struct BohcaApp {
 impl Drop for BohcaApp {
     fn drop(&mut self) {
         self.gamepad_stop.store(true, Ordering::Relaxed);
-        let _ = self.overlay_hotkey.arm(None);
+        self.disarm_hotkeys();
         if let Some(player) = self.inline_video.take() {
             player.stop();
         }
@@ -455,6 +507,7 @@ impl BohcaApp {
             fps_override,
             start_in_tray,
             start_in_couch,
+            play,
             launch_screen,
         } = config;
 
@@ -536,16 +589,18 @@ impl BohcaApp {
         let bulk_tag_input = cx.new(move |cx| {
             let weak = weak_tag.clone();
             TextInput::new(cx, "app.tag_name").on_submit(move |_, _, cx| {
-                // The field is still busy with the key that was pressed.
-                let weak = weak.clone();
-                cx.defer(move |cx| {
-                    let _ = weak.update(cx, |app, cx| app.add_typed_tag(cx));
-                });
+                let _ = weak.update(cx, |app, cx| app.add_typed_tag(cx));
             })
         });
         let tag_new_input = cx.new(|cx| TextInput::new(cx, "app.new_tag_name"));
         let custom_save_dir_input =
             cx.new(|cx| TextInput::new(cx, "app.absolute_path_to_save_folder"));
+        let weak_naming = cx.entity().downgrade();
+        let save_name_input = cx.new(|cx| {
+            TextInput::new(cx, "tabs.backup_name_hint").on_submit(move |_, _, cx| {
+                let _ = weak_naming.update(cx, |app, cx| app.name_save_backup(cx));
+            })
+        });
 
         let secret_value_input =
             cx.new(|cx| TextInput::new(cx, "app.paste_api_key_or_token").masked(true));
@@ -622,13 +677,15 @@ impl BohcaApp {
         };
         let (tray_tx, tray_rx) = mpsc::channel();
         let (overlay_tx, overlay_trigger_rx) = mpsc::channel();
-        let overlay_hotkey = {
+        let (clip_tx, clip_trigger_rx) = mpsc::channel();
+        let hotkey = |pressed: mpsc::Sender<()>| {
             let wakeup = wakeup.clone();
             bohca_platform_windows::overlay::OverlayHotKey::new(Arc::new(move || {
-                let _ = overlay_tx.send(());
+                let _ = pressed.send(());
                 wakeup.notify_one();
             }))
         };
+        let (overlay_hotkey, clip_hotkey) = (hotkey(overlay_tx), hotkey(clip_tx));
         // Test windows stay out of the user's tray unless one is being tested.
         let tray = (!smoke.enabled || start_in_tray)
             .then(|| {
@@ -661,7 +718,10 @@ impl BohcaApp {
         let window_minimized = Arc::new(AtomicBool::new(false));
         let gamepad_stop = Arc::new(AtomicBool::new(false));
         let (gamepad_tx, gamepad_rx) = mpsc::channel();
+        let (pad_tx, pad_news) = mpsc::channel();
+        let home_button = Arc::new(AtomicBool::new(false));
         {
+            let home_wanted = home_button.clone();
             let minimized_flag = window_minimized.clone();
             let stop_flag = gamepad_stop.clone();
             let wakeup_gp = wakeup.clone();
@@ -670,10 +730,24 @@ impl BohcaApp {
                 .spawn(move || {
                     let mut nav = GamepadNavigator::new();
                     let mut away = false;
+                    let tell = |news| {
+                        if pad_tx.send(news).is_ok() {
+                            wakeup_gp.notify_one();
+                        }
+                    };
                     while !stop_flag.load(Ordering::Relaxed) {
+                        let home = home_wanted.load(Ordering::Relaxed);
+                        if home && nav.home_pressed() {
+                            tell(running::PadNews::Home);
+                        }
+                        if nav.arrived() {
+                            tell(running::PadNews::Arrived);
+                        }
                         if minimized_flag.load(Ordering::Relaxed) {
                             away = true;
-                            std::thread::sleep(Duration::from_millis(300));
+                            // A short press must not fall between two looks.
+                            let pause = if home && nav.is_connected() { 40 } else { 300 };
+                            std::thread::sleep(Duration::from_millis(pause));
                             continue;
                         }
                         if std::mem::take(&mut away) {
@@ -694,6 +768,12 @@ impl BohcaApp {
                 });
         }
 
+        // Needed to say whether a game runs here; asked for while nobody waits.
+        cx.background_executor()
+            .spawn(async {
+                bohca_platform_windows::pc::this_pc();
+            })
+            .detach();
         let smoke_task = if smoke.enabled || smoke.scroll || smoke.review {
             Some(cx.spawn(async move |this, cx| {
                 if smoke.review {
@@ -769,7 +849,7 @@ impl BohcaApp {
                         "GPUI smoke run completed; exiting cleanly"
                     );
                     app.close_overlay(false, cx);
-                    let _ = app.overlay_hotkey.arm(None);
+                    app.disarm_hotkeys();
                     app.tray = None;
                     cx.quit();
                 });
@@ -786,7 +866,7 @@ impl BohcaApp {
                     let hidden = app.settings.close_to_tray && app.hide_to_tray();
                     if !hidden {
                         app.close_overlay(false, cx);
-                        let _ = app.overlay_hotkey.arm(None);
+                        app.disarm_hotkeys();
                         app.tray = None;
                     }
                     !hidden
@@ -816,6 +896,10 @@ impl BohcaApp {
             surface: Surface::Home,
             details_return: Surface::Home,
             settings_section: 0,
+            settings_input: Self::settings_search(cx),
+            settings_query: String::new(),
+            settings_scroll: ScrollHandle::new(),
+            settings_goal: None,
             home: HomeFeed::default(),
             home_list: ListState::new(0, ListAlignment::Top, px(600.0)),
             home_layout: HomeLayout::default(),
@@ -845,6 +929,13 @@ impl BohcaApp {
             candidate_games: HashSet::new(),
             known_tags: Vec::new(),
             gaps: Default::default(),
+            facts: Default::default(),
+            series: Vec::new(),
+            more_series_open: false,
+            waiting_start: None,
+            why_not: None,
+            fact_rows: Default::default(),
+            open_host: None,
             selected: None,
             settings_initialized: false,
             library_grid_scroll: UniformListScrollHandle::new(),
@@ -860,6 +951,8 @@ impl BohcaApp {
             smart_editor: None,
             suggestions: None,
             review: None,
+            story: None,
+            cutting: None,
             smart_counts: Vec::new(),
             more_collections_open: false,
             saved_views_open: false,
@@ -884,8 +977,12 @@ impl BohcaApp {
             quick_view: None,
             quick_view_fits: false,
             library_grid_cols: 0,
+            library_row_height: 0.0,
+            similar: similar::Found::default(),
             custom_save_dir_editing: false,
             custom_save_dir_input,
+            save_name_input,
+            save_naming: None,
             game_media: HashMap::new(),
             game_media_loading: HashSet::new(),
             detail_media_index: 0,
@@ -997,6 +1094,7 @@ impl BohcaApp {
             tray_explained: false,
             launch_screen,
             in_tray: start_in_tray,
+            rest: resting::Rest::default(),
             hiding: false,
             native_window,
             starts_with_windows: false,
@@ -1006,8 +1104,19 @@ impl BohcaApp {
             pad_family: PadFamily::default(),
             couch: None,
             couch_due: start_in_couch && !start_in_tray,
+            pad_news,
+            home_button,
             playing: Vec::new(),
+            closing: HashMap::new(),
+            recent_games: None,
+            play_due: play,
+            played_outside: None,
             overlay_hotkey,
+            clip_hotkey,
+            clips_possible: None,
+            frames_allowed: false,
+            frame_rates: None,
+            clip_trigger_rx,
             overlay_trigger_rx,
             overlay_window: None,
             overlay_game_id: None,
@@ -1041,23 +1150,43 @@ impl BohcaApp {
         while let Ok(event) = self.tray_rx.try_recv() {
             match event {
                 TrayEvent::Open => self.leave_tray(window, cx),
+                TrayEvent::Play(game) => self.play_from_outside(game, window, cx),
+                TrayEvent::Couch => {
+                    self.leave_tray(window, cx);
+                    self.couch_due = self.couch.is_none();
+                }
                 TrayEvent::Quit => {
                     self.keep_notes(cx);
                     self.close_overlay(false, cx);
-                    let _ = self.overlay_hotkey.arm(None);
+                    self.disarm_hotkeys();
                     self.tray = None;
                     cx.quit();
                 }
             }
         }
+        while let Ok(news) = self.pad_news.try_recv() {
+            self.on_pad_news(news, window, cx);
+        }
+        while self.clip_trigger_rx.try_recv().is_ok() {
+            self.send(Command::SaveClip);
+        }
         while self.overlay_trigger_rx.try_recv().is_ok() {
             self.toggle_overlay_from_hotkey(cx);
         }
-        if self.in_tray || self.couch.is_some() || self.overlay_window.is_some() {
+        if self.in_tray || self.rest.now || self.couch.is_some() || self.overlay_window.is_some() {
             // Nothing is drawn now, or a game covers it, and a full queue would stop the worker.
             self.drain_worker_events(Some(window), cx);
         }
+        self.play_what_is_due(window, cx);
         cx.notify();
+    }
+
+    fn play_what_is_due(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.loaded
+            && let Some(game) = self.play_due.take()
+        {
+            self.play_from_outside(game, window, cx);
+        }
     }
 
     /// Returns false when there is no icon to come back with.
@@ -1093,11 +1222,15 @@ impl BohcaApp {
             && matches!(
                 command,
                 Command::Launch { .. }
+                    | Command::CloseGame { .. }
+                    | Command::Shortcut { .. }
+                    | Command::ShowRecent(_)
                     | Command::InstallGame { .. }
                     | Command::UninstallGame { .. }
                     | Command::OpenStore(_)
                     | Command::OpenDesktopLibrary
                     | Command::StartWithWindows(_)
+                    | Command::AllowFrames
                     | Command::InstallUpdate
                     | Command::Saves {
                         work: saves::Work::Restore(_),
@@ -1109,7 +1242,7 @@ impl BohcaApp {
                 && matches!(
                     command,
                     Command::Saves {
-                        work: saves::Work::Bring(_),
+                        work: saves::Work::Bring { .. },
                         ..
                     }
                 )
@@ -1121,6 +1254,7 @@ impl BohcaApp {
                         | Command::Download(_)
                         | Command::DownloadAct { .. }
                         | Command::Care { .. }
+                        | Command::Fix(_)
                 )
         {
             self.status = t!("app.test_window_nothing_was_started_or").into();
@@ -1156,6 +1290,7 @@ impl BohcaApp {
     }
 
     fn refilter(&mut self) {
+        let (sort_by, sort_ascending) = self.order();
         let result = compute_filtered_indices(
             &self.data,
             &FilterCriteria {
@@ -1164,8 +1299,8 @@ impl BohcaApp {
                 query: &self.query,
                 preset: self.preset,
                 filters: &self.filters,
-                sort_by: self.settings.library_sort,
-                sort_ascending: self.settings.library_sort_ascending,
+                sort_by,
+                sort_ascending,
                 hide_lower_priority_duplicates: self.settings.hide_lower_priority_duplicates,
             },
         );
@@ -1197,7 +1332,7 @@ impl BohcaApp {
         self.settings.language = choice;
         self.show_language();
         // The worker keeps the choice and writes its own findings again.
-        self.send(Command::Settings(self.settings.clone()));
+        self.send(Command::Settings(Box::new(self.settings.clone())));
         cx.notify();
     }
 
@@ -1245,8 +1380,10 @@ impl BohcaApp {
             self.selected = Some(id.clone());
             self.images.drop_originals_except(Some(&id), None);
             self.save_delete_armed = None;
+            self.save_naming = None;
             self.look_for_saves();
             self.look_for_mods();
+            self.send(Command::FrameRates(id));
         }
     }
 
@@ -1535,6 +1672,7 @@ impl BohcaApp {
             self.send(Command::Launch {
                 game: game_id.to_string(),
                 profile: profile_id,
+                anyway: false,
             });
         }
     }
@@ -1579,6 +1717,8 @@ impl BohcaApp {
             || self.hltb_dialog.is_some()
             || self.install_dialog.is_some()
             || self.care_dialog.is_some()
+            || self.waiting_start.is_some()
+            || self.why_not.is_some()
             || self.notifications_open
             || self.details_edit_open
             || self.metadata_editor.is_some()
@@ -1653,13 +1793,32 @@ impl BohcaApp {
                 }
                 Event::Offer { source_id, result } => self.on_offer(&source_id, result),
                 Event::Downloads(list) => self.downloads.list = list,
+                Event::DownloadRules(rules) => {
+                    self.on_queue_rules(rules, window.as_deref_mut(), cx);
+                }
                 Event::DownloadProgress(progress) => self.downloads.progress = progress,
                 Event::Placed(games) => self.care.placed = games,
-                Event::Emulators(found) => self.emulators.found = Some(found),
+                Event::Emulators(found) => {
+                    self.emulators.found = Some(found);
+                    self.look_for_firmware(cx);
+                }
                 Event::OwnEmulators(state) => self.emulators.own = state,
                 Event::Mods(state) => self.told_mods(*state, cx),
                 Event::Wishes(state) => self.wishes.told(*state),
                 Event::Friends(state) => self.friends.told(state),
+                Event::WhyNot {
+                    game,
+                    profile,
+                    reasons,
+                } => self.on_why_not(game, profile, reasons, cx),
+                Event::BeforeStart {
+                    game,
+                    profile,
+                    concerns,
+                } => self.before_start(game, profile, concerns, cx),
+                Event::GamesOfFriend { friend, games } => {
+                    self.on_games_of_friend(&friend, games, cx)
+                }
                 Event::ModShelf(shelf, list) => self.told_all_mods(shelf, list, cx),
                 Event::PcSync(state) => {
                     let wrote = state.others != self.pc_sync.state.others;
@@ -1669,7 +1828,7 @@ impl BohcaApp {
                         self.look_for_saves();
                     }
                 }
-                Event::Care(work) => self.care.work = work,
+                Event::Care(work, line) => (self.care.work, self.care.line) = (work, line),
                 Event::MoveFolder(folder) => self.on_move_folder(folder, cx),
                 Event::Storage(storage) => self.storage_context = Some(storage),
                 Event::OverlayPrepared(prepared) => self.open_overlay_window(prepared, cx),
@@ -1679,12 +1838,21 @@ impl BohcaApp {
                         self.show_toast(reason, None, cx);
                     }
                 }
+                Event::ClipsPossible(possible) => self.clips_possible = Some(possible),
+                Event::FramesAllowed(allowed) => self.frames_allowed = allowed,
+                Event::FrameRates { game, rates } => {
+                    if self.selected.as_ref() == Some(&game) {
+                        self.frame_rates = Some((game, rates));
+                    }
+                }
+                Event::ClipSaved => self.gallery.outdated = true,
                 Event::OverlayScreenshot(result) => self.on_overlay_screenshot(result, cx),
                 Event::GameMusic { game, path } => {
                     self.settings.game_music.insert(game, path);
-                    self.send(Command::Settings(self.settings.clone()));
+                    self.send(Command::Settings(Box::new(self.settings.clone())));
                 }
                 Event::Playing(games) => self.on_playing(games, cx),
+                Event::GameClose { game, closed } => self.on_game_close(game, closed, cx),
                 Event::StartsWithWindows(enabled) => self.starts_with_windows = enabled,
                 Event::Update(state) => self.update = state,
                 Event::MetadataActivity(busy) => self.metadata_busy = busy,
@@ -1733,9 +1901,12 @@ impl BohcaApp {
                         .collect();
                     self.card_meta = build_card_meta(&data);
                     self.gaps = bohca_core::extras::GapCounts::of(&data.games);
+                    self.facts = bohca_core::facts::FactCounts::of(&data.games);
+                    self.series = series::count(&data.games);
                     self.images.clear_failed();
                     self.data = data;
                     self.calendar.asked = false;
+                    self.ask_for_activity();
                     self.gallery.outdated = true;
                     self.refill_edit_dialog(cx);
                     if self
@@ -1757,6 +1928,7 @@ impl BohcaApp {
                     self.refilter();
                     self.refresh_home();
                     self.refresh_palette();
+                    self.show_recent_games();
                     if self.surface == Surface::Storage {
                         self.look_at_storage(false, cx);
                     }
@@ -1777,6 +1949,8 @@ impl BohcaApp {
                 Event::NotEdited { step, changes } => self.on_not_edited(step, changes),
                 Event::LibraryReplaced => self.forget_edits(),
                 Event::Settings(settings) => {
+                    self.home_button
+                        .store(settings.couch_button, Ordering::Relaxed);
                     let steam_roots = settings
                         .steam_roots
                         .iter()
@@ -1808,12 +1982,9 @@ impl BohcaApp {
                     let duplicates_changed = self.settings.hide_lower_priority_duplicates
                         != settings.hide_lower_priority_duplicates;
                     let language_changed = self.settings.language != settings.language;
-                    let sort_changed =
-                        (
-                            self.settings.library_sort,
-                            self.settings.library_sort_ascending,
-                        ) != (settings.library_sort, settings.library_sort_ascending);
+                    let order = self.order();
                     self.settings = settings;
+                    let sort_changed = self.order() != order;
                     self.sync_overlay_hotkey();
                     if moved {
                         self.look_for_free_space(cx);
@@ -1837,6 +2008,7 @@ impl BohcaApp {
                 Event::Error(error) => {
                     tracing::warn!(message = %error, "operation failed");
                     self.keep_notice(bohca_core::notices::NewNotice::problem(error.clone()));
+                    self.tell_outside(&error);
                     self.error = Some(error);
                 }
                 Event::Notice(message) => self.status = message,
@@ -1959,6 +2131,9 @@ impl BohcaApp {
     }
 
     fn previous_media(&mut self, cx: &mut Context<Self>) {
+        if self.story.is_some() {
+            return self.turn_story(false, cx);
+        }
         if self.has_open_capture() {
             self.step_capture(false, cx);
             return;
@@ -1979,6 +2154,9 @@ impl BohcaApp {
     }
 
     fn next_media(&mut self, cx: &mut Context<Self>) {
+        if self.story.is_some() {
+            return self.turn_story(true, cx);
+        }
         if self.has_open_capture() {
             self.step_capture(true, cx);
             return;
@@ -2023,6 +2201,9 @@ impl BohcaApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.keep_pc_on(cx) {
+            return;
+        }
         if self.palette.is_some() {
             self.palette = None;
             cx.notify();
@@ -2041,6 +2222,10 @@ impl BohcaApp {
             cx.notify();
         } else if self.suggestions.is_some() {
             self.close_suggestions(cx);
+        } else if self.story.is_some() {
+            self.close_year_story(cx);
+        } else if self.cutting.is_some() {
+            self.close_cutting(cx);
         } else if self.has_open_capture() {
             self.close_capture(cx);
         } else if self.review.is_some() {
@@ -2052,6 +2237,11 @@ impl BohcaApp {
             cx.notify();
         } else if self.metadata_editor.is_some() {
             self.metadata_editor = None;
+            cx.notify();
+        } else if self.why_not.is_some() {
+            self.why_not = None;
+        } else if self.waiting_start.is_some() {
+            self.waiting_start = None;
             cx.notify();
         } else if self.care_dialog.is_some() {
             self.care_dialog = None;
@@ -2091,6 +2281,8 @@ impl BohcaApp {
         } else if self.notifications_open {
             self.notifications_open = false;
             cx.notify();
+        } else if self.surface == Surface::Settings && !self.settings_query.is_empty() {
+            self.clear_settings_search(cx);
         } else if self.welcome.is_some() {
             self.step_welcome(false, cx);
         } else if self.notes_editor.is_some() {
@@ -2114,6 +2306,9 @@ impl BohcaApp {
             }
             self.gamepad_active = true;
             self.pad_family = family;
+            if self.keep_pc_on(cx) {
+                continue;
+            }
             if let Some(couch) = &mut self.couch {
                 let hands = couch::Hands::Pad(family);
                 if std::mem::replace(&mut couch.hands, hands) == couch::Hands::Keys {
@@ -2395,8 +2590,12 @@ impl Render for BohcaApp {
         }
         // A second start of BOHCA shows the window without asking this one.
         let hidden = self.in_tray && !bohca_platform_windows::window_is_visible(self.native_window);
+        self.rest_while_playing(window, cx);
         if hidden {
             self.hiding = false;
+        }
+        let hidden = hidden || self.rest.now;
+        if hidden {
             self.images.drop_all(Some(window));
             if let Some(backdrop) = self.backdrop.take() {
                 self.images.retire(backdrop.image);
@@ -2430,6 +2629,7 @@ impl Render for BohcaApp {
         self.poll_gamepad(in_front, window, cx);
         self.drain_worker_events(Some(window), cx);
         self.welcome_if_due(cx);
+        self.play_what_is_due(window, cx);
         if std::mem::take(&mut self.couch_due) && self.couch.is_none() {
             self.toggle_couch(window, cx);
         }
@@ -2438,7 +2638,9 @@ impl Render for BohcaApp {
         );
         if self.couch.is_some() {
             self.couch_replies();
-            return self.render_couch(root, window, cx);
+            let theme = cx.try_global::<ThemeTokens>().copied();
+            let warning = theme.and_then(|theme| self.render_power_warning(&theme, cx));
+            return self.render_couch(root, window, cx).children(warning);
         }
         let was = window.focused(cx);
         if let Some(handle) = self.take_focus_next() {
@@ -2571,6 +2773,12 @@ impl Render for BohcaApp {
         let care_el = self
             .render_care_dialog(&theme, cx)
             .map(IntoElement::into_any_element);
+        let why_el = self
+            .render_why_not(&theme, cx)
+            .map(IntoElement::into_any_element);
+        let before_el = self
+            .render_before_start(&theme, cx)
+            .map(IntoElement::into_any_element);
         let hltb_el = self
             .render_hltb_modal(&theme, cx)
             .map(IntoElement::into_any_element);
@@ -2582,6 +2790,9 @@ impl Render for BohcaApp {
             .map(IntoElement::into_any_element);
         let review_el = self
             .render_review(&theme, window.viewport_size().height.into(), cx)
+            .map(IntoElement::into_any_element);
+        let story_el = self
+            .render_year_story(&theme, window, cx)
             .map(IntoElement::into_any_element);
         let smart_el = self
             .render_smart_editor(&theme, cx)
@@ -2618,7 +2829,10 @@ impl Render for BohcaApp {
             suggest_el,
             install_el,
             care_el,
+            before_el,
+            why_el,
             review_el,
+            story_el,
             edit_game_el,
             copy_info_el,
             source_details_el,
@@ -2709,6 +2923,7 @@ impl Render for BohcaApp {
             .children(self.dialog_layer(dialogs))
             .children(error_toast_el)
             .children(edit_toast_el)
+            .children(self.render_power_warning(&theme, cx))
             .children(self.menu_layer(context_menu_el))
             .children(palette_el)
             .child(self.focus_ring(theme.focus_ring, cx))

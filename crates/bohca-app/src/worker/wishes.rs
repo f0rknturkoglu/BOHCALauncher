@@ -4,11 +4,15 @@ use super::{Database, Duration, Instant, JoinSet, Result, Settings, Task, Uuid, 
 use anyhow::{Context, ensure};
 use bohca_core::{
     Game,
+    activity::{date, day_of},
     i18n::language,
     t,
-    wishes::{Deal, Gift, Item, Money, Offer, Owned, Shop, Wish},
+    wishes::{Deal, Gift, Item, Money, Offer, Owned, Past, PricePoint, Shop, Wish},
 };
-use bohca_metadata::shops::{PAGE, Shops, is_country};
+use bohca_metadata::{
+    past_prices::Wanted,
+    shops::{PAGE, Shops, is_country},
+};
 use std::collections::HashMap;
 
 const BY_ITSELF: i64 = 12 * 60 * 60;
@@ -19,6 +23,10 @@ const AFTER_TROUBLE: Duration = Duration::from_secs(60 * 60);
 const MATCHES: usize = 10;
 const MATCH_AGAIN: i64 = 14 * DAY;
 const DAY: i64 = 24 * 60 * 60;
+/// Lowest prices of all time change rarely.
+const PAST_AGAIN: i64 = 3 * DAY;
+/// How far back the prices of one game are shown.
+pub const PAST_YEARS: i32 = 2;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ask {
@@ -33,6 +41,17 @@ pub enum Ask {
     /// Shows what is cheaper at a shop.
     Sale(Shop),
     MoreOfSale(Shop),
+    /// What a wish cost before. Asked again, it is put away.
+    Past(String),
+}
+
+/// What one wish cost in the last months.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PastPrices {
+    pub wish: String,
+    pub looking: bool,
+    pub points: Vec<PricePoint>,
+    pub trouble: Option<String>,
 }
 
 /// What a shop sells for less now, as far as it was read.
@@ -69,6 +88,7 @@ pub struct State {
     pub country: String,
     /// The list at Steam was read, but there was nothing in it.
     pub steam_is_empty: bool,
+    pub past: Option<PastPrices>,
 }
 
 /// The numbers and days of what is on the list at Steam.
@@ -86,7 +106,12 @@ pub struct Answers {
     gog: Option<Result<Prices>>,
     epic: Option<Result<EpicItems>>,
     gifts: Option<Result<Vec<Gift>>>,
+    /// What was asked for, and the lowest prices that are known.
+    past: Option<Result<Lowest>>,
 }
+
+/// The games that were asked for, and those of them with a price.
+type Lowest = (Vec<String>, Vec<(String, Past)>);
 
 /// What the other shops have for a wish.
 pub struct Match {
@@ -121,6 +146,8 @@ pub(super) struct Wishes {
     /// Prices of another country are no news.
     moved: bool,
     held: bool,
+    /// Games that came out since the person was told last.
+    out: Vec<String>,
 }
 
 fn is_test() -> bool {
@@ -141,6 +168,7 @@ impl Wishes {
             trouble_at: None,
             gifts_at: None,
             moved: false,
+            out: Vec::new(),
             held: cfg!(test)
                 || !is_test() && std::env::args().any(|arg| arg.starts_with("--smoke")),
         };
@@ -343,12 +371,79 @@ impl Wishes {
                     self.read_sale(shop, tasks);
                 }
             }
+            Ask::Past(id) => {
+                let open = self.state.past.take().is_some_and(|past| past.wish == id);
+                self.changed = true;
+                let wish = self.all.iter().find(|wish| wish.id == id);
+                let Some(past) = wish.and_then(|wish| wish.past.as_ref()).filter(|_| !open) else {
+                    return Ok(());
+                };
+                ensure!(!settings.offline, t!("wishes.offline"));
+                let key = platform::read_secret("itad_key")?.context(t!("wishes.key_refused"))?;
+                let shops = Shops::new(&self.state.country, language())?;
+                let (year, month, _) = date(day_of(now()));
+                let since = format!("{:04}-{month:02}-01", year - PAST_YEARS);
+                let name = past.id.clone();
+                self.state.past = Some(PastPrices {
+                    wish: id.clone(),
+                    looking: true,
+                    points: Vec::new(),
+                    trouble: None,
+                });
+                tasks.spawn(async move {
+                    let result = shops.past_prices(&key, &name, &since).await;
+                    Task::PastPrices { wish: id, result }
+                });
+            }
             Ask::MoreOfSale(shop) => {
                 ensure!(!settings.offline, t!("wishes.offline"));
                 self.read_sale(shop, tasks);
             }
         }
         Ok(())
+    }
+
+    pub(super) fn past_read(&mut self, wish: &str, result: Result<Vec<PricePoint>>) {
+        if let Some(past) = self.state.past.as_mut().filter(|past| past.wish == wish) {
+            past.looking = false;
+            match result {
+                Ok(points) => past.points = points,
+                Err(error) => past.trouble = Some(format!("{error:#}")),
+            }
+            self.changed = true;
+        }
+    }
+
+    /// The wishes whose lowest price was not asked for lately, and the key for it.
+    fn past_wanted(&self) -> Option<(String, Vec<Wanted>)> {
+        if is_test() {
+            return None;
+        }
+        let wanted: Vec<_> = (self.all.iter())
+            .filter(|wish| !wish.dropped && !wish.soon)
+            .filter(|wish| wish.past_at.is_none_or(|at| now() - at >= PAST_AGAIN))
+            .map(|wish| Wanted {
+                wish: wish.id.clone(),
+                title: wish.title.clone(),
+                steam: wish.steam,
+                known: wish.past.as_ref().map(|past| past.id.clone()),
+            })
+            .collect();
+        if wanted.is_empty() {
+            return None;
+        }
+        let key = platform::read_secret("itad_key").ok().flatten()?;
+        Some((key, wanted))
+    }
+
+    /// Wished games that can be bought since the last look.
+    pub(super) fn tell_out(&mut self) -> Option<String> {
+        let out = std::mem::take(&mut self.out);
+        match out.as_slice() {
+            [] => None,
+            [title] => Some(t!("wishes.is_out", title = title)),
+            titles => Some(t!("wishes.are_out", titles = titles.join(", "))),
+        }
     }
 
     /// The next games of a sale.
@@ -477,8 +572,14 @@ impl Wishes {
         let epic = (self.all.iter()).filter(|wish| !wish.dropped);
         let epic: Vec<_> = epic.filter_map(|wish| wish.epic.clone()).collect();
         let money = self.usual_money();
+        let past = self.past_wanted();
         tasks.spawn(async move {
             let mut answers = Answers::default();
+            if let Some((key, wanted)) = past {
+                let found = shops.lowest_ever(&key, &wanted).await;
+                let asked = wanted.into_iter().map(|wanted| wanted.wish).collect();
+                answers.past = Some(found.map(|found| (asked, found)));
+            }
             if let Some(account) = account {
                 let list = shops.steam_list(&account).await;
                 if let Ok(list) = &list {
@@ -550,7 +651,8 @@ impl Wishes {
             (Shop::Epic, error(&answers.gifts)),
         ];
         let trouble = (troubles.into_iter())
-            .find_map(|(shop, error)| Some(format!("{}: {:#}", shop.name(), error?)));
+            .find_map(|(shop, error)| Some(format!("{}: {:#}", shop.name(), error?)))
+            .or_else(|| Some(format!("IsThereAnyDeal: {:#}", error(&answers.past)?)));
         if let Some(error) = trouble {
             tracing::warn!(%error, "A shop did not answer");
             self.state.trouble = Some(error);
@@ -564,7 +666,15 @@ impl Wishes {
             gog,
             epic,
             gifts,
+            past,
         } = answers;
+        if let Some(Ok((asked, found))) = past {
+            for wish in self.all.iter_mut().filter(|wish| asked.contains(&wish.id)) {
+                wish.past_at = Some(now());
+                let new = found.iter().find(|(id, _)| *id == wish.id);
+                wish.past = new.map(|(_, past)| past.clone());
+            }
+        }
         if let Some(Ok(gifts)) = gifts {
             self.state.gifts = gifts;
             self.gifts_at = Some(now());
@@ -578,6 +688,11 @@ impl Wishes {
             now(),
         );
         self.forget(&gone, db)?;
+        for wish in &mut self.all {
+            if wish.came_out() {
+                self.out.push(wish.title.clone());
+            }
+        }
         db.save_wishes(&self.all)?;
         let is_quiet = self.moved && self.state.trouble.is_none();
         self.moved &= !is_quiet;
@@ -830,6 +945,7 @@ mod tests {
             picture: None,
             page: String::new(),
             soon: false,
+            due: None,
             offer: Some(Offer {
                 shop: Shop::Steam,
                 now: Money::new(now, "USD"),

@@ -2,16 +2,18 @@
 use super::{
     BohcaApp,
     assets::Icon,
-    components::{btn_compact, section_title, tip},
+    components::{btn_compact, section_title, segment, segmented, tip},
     reach::Reach,
+    state::format_relative_time,
     stats::{Figure, figures},
     theme::{
         RADIUS_SM, SPACE_2, SPACE_3, SPACE_4, TEXT_BASE, TEXT_MD, TEXT_SM, TEXT_XS, ThemeTokens,
     },
 };
-use crate::worker::Command;
+use crate::worker::{Command, noticing::some_of};
 use bohca_core::{
-    activity::{Activity, Day, DayTotal, date, day_of, level, short_month, weekday, written},
+    Game,
+    activity::{Activity, Day, DayTotal, Span, date, day_of, level, short_month, weekday, written},
     t,
 };
 use gpui::{AnyElement, Context, FontWeight, Role, SharedString, div, prelude::*, px};
@@ -31,11 +33,12 @@ pub(super) struct CalendarState {
     /// Whether what is shown may be outdated.
     pub(super) asked: bool,
     chosen: Option<Day>,
+    span: Span,
     sessions: usize,
 }
 
 /// "3 h 20 min", "45 min".
-pub(super) fn long_time(seconds: i64) -> String {
+pub(crate) fn long_time(seconds: i64) -> String {
     let (hours, minutes) = (seconds / 3_600, seconds % 3_600 / 60);
     match (hours, minutes) {
         (0, 0) if seconds > 0 => t!("calendar.under_a_minute").into(),
@@ -75,26 +78,144 @@ fn fitting(width: f32) -> (i32, f32) {
 }
 
 impl BohcaApp {
+    /// What was played lately, if it is not known yet or has changed.
+    pub(super) fn ask_for_activity(&mut self) {
+        if !std::mem::replace(&mut self.calendar.asked, true) {
+            self.send(Command::Activity);
+        }
+    }
+
+    /// Where the person was in a game, in one line: for how long it was played the last time,
+    /// and what was unlocked then.
+    pub(super) fn last_time_line(&self, game: &Game) -> Option<String> {
+        if self.playing.contains(&game.id) {
+            return None;
+        }
+        let last = self.calendar.activity.as_ref()?.last_time(&game.id)?;
+        let mut line = t!("recap.last_time", time = long_time(last.seconds));
+        if !last.unlocked.is_empty() {
+            line += &format!(
+                "   ·   {}",
+                t!("recap.unlocked", names = some_of(&last.unlocked))
+            );
+        }
+        Some(line)
+    }
+
+    /// The same as a card.
+    pub(super) fn render_where_you_were(
+        &self,
+        card: gpui::Div,
+        game: &Game,
+        theme: &ThemeTokens,
+    ) -> Option<gpui::Div> {
+        let last = (self.calendar.activity.as_ref())
+            .filter(|_| !self.playing.contains(&game.id))?
+            .last_time(&game.id)?;
+        let line = |text: String| {
+            div()
+                .text_size(TEXT_BASE)
+                .line_height(px(20.0))
+                .text_color(theme.text)
+                .child(text)
+        };
+        Some(
+            card.gap(SPACE_2)
+                .child(section_title(theme, t!("recap.where_you_were")))
+                .child(line(format!(
+                    "{} · {}",
+                    format_relative_time(last.ended_at),
+                    long_time(last.seconds)
+                )))
+                .children((!last.unlocked.is_empty()).then(|| {
+                    line(t!("recap.unlocked", names = some_of(&last.unlocked)))
+                        .text_color(theme.text_muted)
+                })),
+        )
+    }
+
+    /// This week or month against the one before.
+    fn render_recap(
+        &self,
+        activity: &Activity,
+        theme: &ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let span = self.calendar.span;
+        let recap = activity.recap(span);
+        let mut choice = segmented(theme);
+        for which in Span::ALL {
+            let label = match which {
+                Span::ThisWeek => t!("recap.this_week"),
+                Span::LastWeek => t!("recap.last_week"),
+                Span::ThisMonth => t!("recap.this_month"),
+                Span::LastMonth => t!("recap.last_month"),
+            };
+            choice = choice.child(
+                segment(
+                    ("recap-span", which as usize),
+                    theme,
+                    label,
+                    None,
+                    which == span,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.calendar.span = which;
+                    cx.notify();
+                })),
+            );
+        }
+        let title = |id: &str| {
+            (self.data.games.iter().find(|g| g.id == id)).map_or("–".into(), |g| g.title.clone())
+        };
+        let most = match recap.games.first() {
+            Some((game, seconds)) => (title(game), long_time(*seconds)),
+            None => ("–".into(), String::new()),
+        };
+        let before = match recap.seconds_before {
+            0 => t!("recap.nothing_before").into(),
+            seconds => t!("recap.before", time = long_time(seconds)),
+        };
+        div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .gap(px(20.0))
+            .child(div().flex().flex_row().child(choice))
+            .child(figures(
+                theme,
+                28.0,
+                [
+                    (t!("calendar.playtime"), long_time(recap.seconds), before),
+                    (t!("recap.played_most"), most.0, most.1),
+                    (
+                        t!("calendar.days_played"),
+                        recap.days.to_string(),
+                        t!("recap.games", count = recap.games.len()),
+                    ),
+                    (
+                        t!("achievements.achievements"),
+                        recap.unlocked.to_string(),
+                        String::new(),
+                    ),
+                ],
+            ))
+    }
+
     pub(super) fn render_calendar(
         &mut self,
         width: f32,
         theme: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
-        if !std::mem::replace(&mut self.calendar.asked, true) {
-            self.send(Command::Activity);
-        }
-        let section = div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .gap(px(24.0))
-            .child(section_title(theme, t!("calendar.past_year")));
+        self.ask_for_activity();
+        let title = section_title(theme, t!("calendar.past_year"));
+        let section = div().flex().flex_col().w_full().gap(px(24.0));
         let Some(activity) = self.calendar.activity.take() else {
-            return section;
+            return section.child(title);
         };
         let section = if activity.days.is_empty() {
-            section.child(
+            section.child(title).child(
                 div()
                     .max_w(px(620.0))
                     .text_size(TEXT_MD)
@@ -104,6 +225,8 @@ impl BohcaApp {
             )
         } else {
             section
+                .child(self.render_recap(&activity, theme, cx).pb(px(16.0)))
+                .child(title)
                 .child(figures(theme, 28.0, summary(&activity)))
                 .child(self.render_days(&activity, width, theme, cx))
                 .child(self.render_sessions(&activity, theme, cx))

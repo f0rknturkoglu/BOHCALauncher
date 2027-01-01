@@ -23,6 +23,20 @@ pub struct Picture {
     pub years: Vec<i32>,
     /// Nothing when there is nothing to show about the year.
     pub drawn: Option<Drawn>,
+    /// The same as a story, a page for each thing. Empty when there is nothing to tell.
+    pub story: Vec<Slide>,
+}
+
+/// One page of the story.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Slide {
+    pub kicker: String,
+    pub big: String,
+    pub line: String,
+    /// Whose pictures belong to it.
+    pub game: Option<String>,
+    /// Names with an amount, and how long its bar is.
+    pub bars: Vec<(String, String, f32)>,
 }
 
 pub struct Drawn {
@@ -37,8 +51,18 @@ pub struct Facts {
     /// The title of the most played games with the time, or without any time
     /// with the achievements unlocked in them.
     games: Vec<(String, i64)>,
+    /// The first of them.
+    most_played: Option<String>,
     cover: Option<PathBuf>,
     rarest_game: Option<String>,
+}
+
+/// A game that was begun on New Year's Eve belongs to the old year, but its hours after
+/// midnight are in the new one.
+fn games_in(review: &Review) -> usize {
+    (review.games.len())
+        .max(review.unlocked_in.len())
+        .max(usize::from(review.days_played() > 0))
 }
 
 pub fn facts(db: &Database, year: Option<i32>) -> Result<Facts> {
@@ -65,11 +89,13 @@ pub fn facts(db: &Database, year: Option<i32>) -> Result<Facts> {
             .collect()
     };
     let mut cover = None;
+    let mut most_played = None;
     let mut games = Vec::new();
     for (id, amount) in &ranked {
         let Some(game) = game(id) else { continue };
         if games.is_empty() {
             cover = game.thumbnail.clone();
+            most_played = Some(id.clone());
         }
         games.push((game.title.clone(), *amount));
         if games.len() == MOST_GAMES {
@@ -83,6 +109,7 @@ pub fn facts(db: &Database, year: Option<i32>) -> Result<Facts> {
         review,
         years,
         games,
+        most_played,
         cover,
         rarest_game,
     })
@@ -99,7 +126,113 @@ pub fn draw(facts: &Facts) -> Result<Picture> {
         year: review.year,
         years: facts.years.clone(),
         drawn,
+        story: story(facts),
     })
+}
+
+/// What a page has nothing to say about is left out.
+fn story(facts: &Facts) -> Vec<Slide> {
+    let review = &facts.review;
+    let mut all = Vec::new();
+    if review.activity.days.is_empty() {
+        return all;
+    }
+    let seconds = review.seconds();
+    let games = games_in(review);
+    all.push(Slide {
+        kicker: t!("review.my_year_in_games").into(),
+        big: review.year.to_string(),
+        game: facts.most_played.clone(),
+        ..Slide::default()
+    });
+    let amount = |amount: i64| {
+        if seconds > 0 {
+            whole_hours(amount)
+        } else {
+            amount.to_string()
+        }
+    };
+    if seconds > 0 {
+        let days = review.days_played();
+        all.push(Slide {
+            kicker: t!("story.in_all").into(),
+            big: whole_hours(seconds),
+            line: format!(
+                "{}  ·  {}",
+                t!("collections.count_games", count = games),
+                t!("wishes.days", count = days)
+            ),
+            ..Slide::default()
+        });
+    }
+    if let Some((title, most)) = facts.games.first() {
+        all.push(Slide {
+            kicker: t!("story.game_of_the_year").into(),
+            big: title.clone(),
+            line: if seconds > 0 {
+                whole_hours(*most)
+            } else {
+                t!("review.unlocked", count = *most)
+            },
+            game: facts.most_played.clone(),
+            ..Slide::default()
+        });
+        if facts.games.len() > 2 {
+            let longest = (*most).max(1) as f32;
+            all.push(Slide {
+                kicker: t!("story.most_played").into(),
+                big: t!("story.top", count = facts.games.len()),
+                bars: (facts.games.iter())
+                    .map(|(title, time)| (title.clone(), amount(*time), *time as f32 / longest))
+                    .collect(),
+                ..Slide::default()
+            });
+        }
+    }
+    if let Some((best, time)) = review.best_month() {
+        let months: Vec<(u32, i64)> = (1..=12).map(|month| (month, review.month(month))).collect();
+        all.push(Slide {
+            kicker: t!("story.busiest_month").into(),
+            big: month_name(best).into(),
+            line: whole_hours(time),
+            bars: (months.into_iter())
+                .filter(|(_, seconds)| *seconds > 0)
+                .map(|(month, seconds)| {
+                    let share = seconds as f32 / time.max(1) as f32;
+                    (month_name(month).into(), whole_hours(seconds), share)
+                })
+                .collect(),
+            ..Slide::default()
+        });
+    }
+    let streak = review.activity.streaks().0;
+    if streak > 2 {
+        all.push(Slide {
+            kicker: t!("story.longest_run").into(),
+            big: t!("wishes.days", count = streak),
+            line: t!("story.without_a_break").into(),
+            ..Slide::default()
+        });
+    }
+    if review.unlocked > 0 {
+        let rarest = (review.rarest.as_ref()).zip(facts.rarest_game.as_ref());
+        all.push(Slide {
+            kicker: t!("review.achievements").into(),
+            big: t!("review.unlocked", count = review.unlocked),
+            line: rarest.map_or_else(String::new, |(rarest, game)| {
+                let share = rarest.achievement.rarity.unwrap_or_default();
+                t!(
+                    "review.rarest",
+                    name = rarest.achievement.name,
+                    game = game,
+                    percent = decimal(f64::from(share), 1)
+                )
+            }),
+            game: (review.rarest.as_ref()).map(|rarest| rarest.game.clone()),
+            ..Slide::default()
+        });
+    }
+    all
 }
 
 fn paint(facts: &Facts) -> Result<Drawn> {
@@ -272,7 +405,7 @@ fn layout(facts: &Facts, has_cover: bool, [r, g, b]: [u8; 3]) -> String {
     }
 
     // Four numbers.
-    let games = review.games.len().max(review.unlocked_in.len());
+    let games = games_in(review);
     let figures = [
         (games, t!("review.games")),
         (review.days_played(), t!("review.days_played")),
@@ -398,9 +531,33 @@ mod tests {
                     90_000,
                 ),
             ],
+            most_played: Some("game 1".into()),
             cover: None,
             rarest_game: None,
         }
+    }
+
+    #[test]
+    fn a_year_becomes_a_story() {
+        let mut facts = sample();
+        let pages = story(&facts);
+        assert_eq!(pages[0].big, "2026");
+        assert_eq!(pages[2].big, "Tom & Jerry <3");
+        assert_eq!(pages[2].game.as_deref(), Some("game 1"));
+        // Two games make no list, and nothing was unlocked.
+        let month = &pages[3];
+        assert_eq!(month.bars.len(), 12);
+        assert!(
+            month
+                .bars
+                .iter()
+                .all(|(_, _, share)| (0.0..=1.0).contains(share))
+        );
+        assert_eq!(pages.len(), 4);
+        facts.games.push(("Third".into(), 1));
+        assert_eq!(story(&facts).len(), 5);
+        facts.review = Review::new(2026, Activity::default());
+        assert!(story(&facts).is_empty());
     }
 
     #[test]

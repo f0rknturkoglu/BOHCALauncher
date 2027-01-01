@@ -8,7 +8,7 @@ use gpui::{
     Role, ShapedLine, SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window,
     WindowAppearance, actions, div, fill, hsla, point, prelude::*, px, relative, size,
 };
-use std::ops::Range;
+use std::{ops::Range, rc::Rc};
 use unicode_segmentation::UnicodeSegmentation;
 
 actions!(
@@ -59,7 +59,7 @@ pub fn bind_keys(cx: &mut App) {
 }
 
 type ChangeCallback = Box<dyn Fn(&str, &mut Window, &mut Context<TextInput>) + 'static>;
-type SubmitCallback = Box<dyn Fn(&str, &mut Window, &mut Context<TextInput>) + 'static>;
+type SubmitCallback = Rc<dyn Fn(&str, &mut Window, &mut App) + 'static>;
 
 pub struct TextInput {
     focus_handle: FocusHandle,
@@ -134,11 +134,10 @@ impl TextInput {
         self
     }
 
-    pub fn on_submit(
-        mut self,
-        cb: impl Fn(&str, &mut Window, &mut Context<Self>) + 'static,
-    ) -> Self {
-        self.on_submit = Some(Box::new(cb));
+    /// Called for Enter once the field can be read and changed again: as long as it is busy
+    /// with the key, touching it would end BOHCA.
+    pub fn on_submit(mut self, cb: impl Fn(&str, &mut Window, &mut App) + 'static) -> Self {
+        self.on_submit = Some(Rc::new(cb));
         self
     }
 
@@ -275,10 +274,9 @@ impl TextInput {
     fn enter(&mut self, _: &Enter, window: &mut Window, cx: &mut Context<Self>) {
         if self.multiline {
             self.replace_text_in_range(None, "\n", window, cx);
-        } else if let Some(cb) = self.on_submit.take() {
+        } else if let Some(cb) = self.on_submit.clone() {
             let text = self.content.clone();
-            cb(&text, window, cx);
-            self.on_submit = Some(cb);
+            window.defer(cx, move |window, cx| cb(&text, window, cx));
         }
     }
 

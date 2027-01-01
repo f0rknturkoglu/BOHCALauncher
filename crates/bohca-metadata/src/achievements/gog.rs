@@ -1,5 +1,6 @@
 //! The achievements on a public GOG profile. Read from the page that everyone can open, so
 //! that they are there without GOG Galaxy. No sign-in is used or sent.
+use crate::Told as _;
 use crate::{Providers, safe_http};
 use anyhow::{Context, Result, ensure};
 use bohca_core::{
@@ -120,7 +121,7 @@ impl Providers {
             .pop_if_empty()
             .extend([name, "game", game]);
         self.throttle().await;
-        let response = self.client.get(url).send().await.map_err(safe_http)?;
+        let response = self.client.get(url).send_told().await.map_err(safe_http)?;
         let mut set = AchievementSet {
             source: Source::Gog,
             source_id: game.to_owned(),

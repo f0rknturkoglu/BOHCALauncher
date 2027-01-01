@@ -1,8 +1,9 @@
 # Roadmap and handover
 
-Brought up to date on 2026-12-31. This file and the [README](README.md) are the only documents:
+Brought up to date on 2027-01-01. This file and the [README](README.md) are the documents:
 the README is for people who use BOHCA, this one is for whoever works on it next, person or
-agent. [AGENTS.md](AGENTS.md) holds the standing orders and comes first.
+agent. Beside them stands only the owner's list of ideas, [alınabilecekler.md](al%C4%B1nabilecekler.md).
+[AGENTS.md](AGENTS.md) holds the standing orders and comes first.
 
 **Goal:** be the best game library on Windows, then widen. Eleven projects chosen by the owner are
 the measure.
@@ -14,15 +15,15 @@ the measure.
 
 ## Where we are
 
-- **Version 0.6.3**, library schema 15, about 121,000 lines of Rust. Phases 1 to 6, steps 7.1 to
-  7.6, Phase 9 (9.1 to 9.3), the first Phase 10 items (10.1 to 10.3), Phase 11 and steps 12.1 to
-  12.6 are built. The interface speaks 20 languages (English, Turkish, German, French, Spanish, Brazilian Portuguese, Italian,
+- **Version 0.6.3**, library schema 16, about 139,000 lines of Rust. Phases 1 to 6, steps 7.1 to
+  7.6, Phase 9 (9.1 to 9.3), the first Phase 10 items (10.1 to 10.3), Phase 11, steps 12.1 to
+  12.9, Phase 13 (13.1 to 13.8) and step 14.1 are built. The interface speaks 20 languages (English, Turkish, German, French, Spanish, Brazilian Portuguese, Italian,
   Russian, Polish, Japanese, Korean, Simplified Chinese, Traditional Chinese, Dutch, Ukrainian,
   Czech, Swedish, Hungarian, Romanian and Vietnamese).
 - **Nobody can download it yet.** There is no release and no version tag; the version number has not
   been raised since 0.6.3, although much has been added.
 - Work happens on the branch `feat/gpui-sahne`. `main` follows it once GitHub's checks pass.
-- The last full run on 2027-01-01: 575 tests passed, 18 left out because they ask real services,
+- The last full run on 2027-01-02: 664 tests passed, 24 left out because they ask real services,
   clippy without a warning.
 - **The owner uses it for real since 2026-12-31:** 1,819 store copies from Steam, Epic, GOG, Amazon and
   Xbox. The first evening showed a crash when couch mode opened: covers that arrive in numbers asked
@@ -38,6 +39,16 @@ the measure.
 - **Then, on the same day:** friends at Epic and GOG (12.4). Each store has a switch of its own.
 - **Then:** games of EA, Ubisoft and Battle.net that are owned but not installed, out of GOG
   Galaxy's database (12.5), and texts that left their cards (12.6).
+- **Then:** clips of the last half minute of a game (12.7), Playnite's library read without an export
+  (12.8), and a look through the 18 new languages (12.9).
+- **Last:** 37 of the 39 ideas that were marked in [alınabilecekler.md](alınabilecekler.md), from
+  small to large in eight groups (13.1 to 13.8). Two wait: clips on PCs with one graphics card, and
+  being the home app of Windows' Xbox mode; why is under [What comes next](#what-comes-next).
+  Most of Phase 13 has only met stand-ins; see [Not proven yet](#not-proven-yet).
+- **Now:** the ideas were marked again, in groups of five. The first group is built (14.1).
+  Looking at it on screen showed a crash: Enter in a text field ran its action while the field was
+  still busy, and an action that touched the field ended BOHCA. Three older fields had it too (a
+  new collection, a smart collection, a custom field). Every field now waits until it is free.
 - **Two partial marks are left outside of Phase 8** in the [comparison](#rivals): friends (no chat,
   and none proven with a real account yet) and mods (no Nexus Mods).
 - **Before that, on 2026-12-31:** a look through everything that was taken over from the time
@@ -87,11 +98,11 @@ Independent items; order by what users ask for.
 
 | Step | Size | Notes |
 | --- | :-: | --- |
-| Wording of the 18 new languages | S | As far as is known, no native speaker has read them |
+| Wording of the 18 new languages | S | Looked through once (12.9), but not by native speakers. Error messages and the rarer pages were only checked by rules, not read |
 | More mods | L | Thunderstore covers 6 loaders, and local `.zip` files work too (10.1). Nexus Mods waits for the owner, see below |
-| Playnite's own library | M | Playnite keeps its games in LiteDB files; only JSON exports are read today, which few people have. Needs a reader for LiteDB in Rust, or a small export add-on for Playnite |
-| Epic, look again | S | When the preview of Epic's new launcher ends. It began on 2026-10-14 and still runs |
-| Replay and clips | L | Kuro shows the demand. A project of its own |
+| Epic, look again | S | When the preview of Epic's new launcher ends. Looked at on 2027-01-01: it still runs (since 2026-10-14, versions 0.125 to 0.129 in December, no date for the end), and Epic still sends players of Fortnite and Rocket League to the old launcher. Nothing to change yet |
+| Clips, go on | M | The first version is built (12.7). Left: PCs with one graphics card, which has to be measured on one; switching it per game. To measure it there, start BOHCA with the environment variable `BOHCA_TRY_CLIPS_ON_ONE_CARD` set. See [Recording a game](#recording-a-game) |
+| Home app of Windows' Xbox mode | M | Looked at on 2027-01-01. Windows shows a list of home apps under Settings → Gaming → Full screen experience. Microsoft's page for makers of launchers has moved and could not be read, so what an app must have to be in that list is not confirmed; other projects get there with a packaged app. BOHCA has no package and no signature, which is Phase 8. The first step costs nothing: let the owner choose [AnyFSE](https://codeberg.org/ashpynov/AnyFSE) there and have it start `bohca.exe --couch` |
 | Community themes and metadata sources | L | After the first release; needs a stable format |
 
 ### Waiting for the owner
@@ -105,6 +116,9 @@ Independent items; order by what users ask for.
 - **The signing key** for updates needs a copy that is not on this PC. See [Releases](#releases).
 - **Friends at Xbox, Epic and GOG:** switch them on in Settings → General and see whether the right
   people appear.
+- **Frame rates:** switch them on in Settings → General, press **Ask Windows**, allow it, and sign out of
+  Windows and in again. It adds the account to the group *Performance Log Users*.
+- **A free key from IsThereAnyDeal** (<https://isthereanydeal.com/apps/my/>), if past prices are wanted.
 - **Yes or no** to a public release, and to signing.
 
 ## Not proven yet
@@ -115,10 +129,13 @@ Built and tested with stand-ins, made-up games or made-up answers, but not with 
 | --- | --- |
 | Playtime | Within a minute of real time, for real games of each store, started in and outside BOHCA |
 | GOG and itch.io downloads | A real account: install, update, repair, move, uninstall |
+| Moving and uninstalling several games at once | Real games. Tried with four made-up ones, where a failure of one did not stop the rest |
 | Epic's new launcher, Amazon | Install and Play with a real game |
 | Achievements | One that is really unlocked at Epic, GOG, Xbox, EA, Ubisoft and RetroAchievements. The owner knows of none at Epic (319 games read) and GOG (95, where Galaxy and the profile agree). Steam was compared for one game |
 | Library sync | A library at itch.io. Epic and GOG through Google: both now reach Google's own page, but nobody has signed in there yet. Confirmed with the owner's accounts on 2026-12-31: Steam (1,017), Epic (345), GOG (190), Amazon (220), Xbox (47, one product without a name) |
 | Couch mode | Any real controller, Xbox and PlayStation |
+| Clips | A real game, with its real sound; an AMD card; a screen of 1440p or 4K; Windows 10. Tried with a made-up game on the owner's laptop |
+| Playnite | A library that Playnite itself has written. Tried with one of 271 games written by the same version of LiteDB (4.1.4) with Playnite's settings and field names, not with Playnite |
 | In-game panel | Real borderless and exclusive full-screen games, and beside anti-cheat software |
 | Starting EA, Rockstar and Battle.net games | One real game each. The ways to start them were rewritten on 2026-12-31 from what other programs do; none of the three is on this PC |
 | Couch trailers and music | Looping local audio files in couch mode. Trailers of today were seen on the game page only |
@@ -127,6 +144,17 @@ Built and tested with stand-ins, made-up games or made-up answers, but not with 
 | Save backups by themselves | A real game, one with files and one with saves in the registry |
 | Sync between PCs | Two PCs and a real cloud drive |
 | Friends at the four stores, wish list at Steam | A real account. Xbox and Epic were built from notes of others and answers made up after them. At GOG the page and the status service were looked at without a sign-in; whether a status names the game is not confirmed |
+| Frame rates | Windows' events were never read, because no account here may. The numbers of the events were compared with this Windows' own list; counting and storing are tested with made-up times |
+| The moment of an achievement | One that is really unlocked at Steam. Whether Steam writes its file at once or only after the game is not known; if late, nothing is kept |
+| Saves of emulators | Real saves and memory cards; tried with made-up folders |
+| Newer saves before the start | Two real PCs |
+| Past prices | A real key at IsThereAnyDeal |
+| Download limits, hours, sleep and shutdown | A real download; the PC was never put to sleep or shut down |
+| Why a game did not open | A game that really fails; a runtime installer that is really run |
+| Volume of each program, closing a game, menus of the icons, shortcuts | Tried by hand with a real game |
+| Games both have, missing BIOS files, weak controllers | A real friends list, real files, a real controller |
+| Resting behind a game | That it frees memory of the graphics card. Windows counted the same 46 MB with and without it, in a window that lay behind others; nothing was drawn and no processor time was used. To be measured with a real game in front |
+| New parts that were not looked at on the screen | The tiles for frame rate and heat in the panel, the sentence on the requirements, the add-ons to leave out, the check before the start |
 | Uninstalling through Steam or Windows | The buttons were never pressed |
 | Installer | A clean Windows 10 and 11, and an update from a real release |
 | Accessibility | A whole session with Narrator or NVDA |
@@ -301,6 +329,7 @@ the signing key and `dist/`. Sign-ins and API keys cannot be moved; they have to
 | `bohca-database` | SQLite: schema, migrations, syncing with sources, backups, exports |
 | `bohca-connectors` | Reading stores, launchers, emulators and folders on this PC; account libraries; archives |
 | `bohca-metadata` | Everything asked from the internet: pictures, texts, achievements, prices, news, mods, updates |
+| `bohca-clips` | Keeps the last half minute of a running game and writes it as a clip |
 | `bohca-platform-windows` | Registry, credentials, sign-in windows, processes, saves, controllers, tray |
 | `bohca-app` | The interface (`src/ui`) and the background work (`src/worker.rs`, `src/worker/`) |
 
@@ -317,7 +346,7 @@ refused by clippy, in tests too.
 
 ### Database
 
-Schema 15. Every change of the schema is a new `migrate_v<n>.sql` that only adds, and before it runs
+Schema 16. Every change of the schema is a new `migrate_v<n>.sql` that only adds, and before it runs
 BOHCA writes a backup `before-schema-<n>-…`. An older BOHCA refuses a newer library. Restoring works
 on a copy that is upgraded first.
 
@@ -335,6 +364,7 @@ on a copy that is upgraded first.
 | `pc_values`, `pc_sessions` | Schema 13, the sync between PCs |
 | `wishes` | Schema 14 |
 | `notices` | Schema 15. The newest 100 notifications, on this PC only and not part of the export |
+| `frame_rates` | Schema 16. How a session ran, on this PC only and not part of the export |
 | `settings` | Settings as JSON; `placed` lists itch.io games that BOHCA unpacked |
 
 The JSON export (`bohca-library`, version 1) leaves out jobs, sync history, downloads and secrets.
@@ -387,7 +417,7 @@ Learned from the stores' files and pages, mostly undocumented, and therefore the
 | EA | Registry `EA Games`, then the uninstall list with EA as publisher | GOG Galaxy's database on this PC | `origin2://` link with the content id from `__Installer\installerdata.xml` |
 | Rockstar | Registry `Rockstar Games\<title>` | — | `Launcher.exe -launchTitleInFolder <folder>`; there are no links |
 | itch.io | `butler.db` of the itch app, `.itch.toml` | Official API with a key or PKCE, until an empty page | The game's program |
-| Playnite | JSON exports, one file or a folder of them | — | The imported program |
+| Playnite | Its library folder (`games.db` and the files beside it), or JSON exports, one file or a folder of them | — | The imported program |
 
 - Databases of launchers are copied and read as a copy. Nothing is ever written there, and their files
   with sign-ins (`auth\`, `device.json`, `secure.sqlite`, GOG Galaxy's registry key) are not opened.
@@ -522,7 +552,9 @@ a time that is always later than that of the value it replaces, so a wrong clock
 | News | `store.steampowered.com/feeds/news/app/<id>`, kept in `news.json` | Every six hours |
 
 Two shops have the same game only if title and one maker agree. Prices in different money are never
-compared. Services that collect prices are not used, because they need a key.
+compared. Past prices come from `api.isthereanydeal.com` with the person's own key in the header
+`ITAD-API-Key`: `lookup/id/shop/61/v1`, `games/historylow/v1` and `games/history/v2` over two years,
+again after three days. Without a key it is never asked.
 
 ### The rest
 
@@ -530,6 +562,19 @@ compared. Services that collect prices are not used, because they need a key.
   cleared about 20 seconds after the game, when it is certain that no launcher handed over to another.
 - **Playtime:** a session follows every process from the game's folders and ends 20 seconds after the
   last one. Games started elsewhere are looked for every five seconds.
+- **Frame rate:** a trace session of Windows with three events that say "a picture was shown": 42 and 55 of
+  DXGI, 1 of Direct3D 9, and 184 of the graphics kernel for Vulkan and OpenGL. Only the program in front
+  is counted, in places of a tenth of a millisecond, so memory does not grow. Gaps of a second and
+  more are loading. Needs the group *Performance Log Users*. The heat of the card comes from
+  `D3DKMTQueryAdapterInfo` without any right.
+- **Resting:** after five seconds behind the window of a game or minimized, BOHCA draws nothing and drops
+  its pictures from the graphics card (`ui/resting.rs`). `BOHCA_TEST_REST` does so without a game.
+- **Cutting a clip:** it can only begin at a whole picture. BOHCA asks the encoder for one every second,
+  which an ignored test checks on the real encoder without a window. Clips of other programs may have
+  them more rarely; then the cut says how much earlier it begins, or refuses if nothing would be cut.
+- **The moment of an achievement:** every three seconds the date of Steam's file of the running game; new
+  entries count only if they are at most 15 seconds old, or as old as a clip is long.
+- **What BOHCA asked for:** every request passes one list in memory, shown in Settings by address.
 - **Save places:** the Ludusavi Manifest, by Steam or GOG number, then by title. It must never be put into
   the repository or a package, because PCGamingWiki allows no commercial use.
 - **Screenshots:** Steam's `userdata/<account>/760/remote` and the Game Bar's folder, read only.
@@ -624,17 +669,65 @@ After step 1.9, same PC, 1,000 games, on 2026-12-28:
 Their own figures, not comparable with these: Irori 131 MiB idle and 0.07 % CPU (Linux), Heronite about
 150 MB, 0.1 % and 215 ms to start, OpenPlay 180 to 240 MB.
 
+### Recording a game
+
+Measured on 2027-01-01, before anything was built. A made-up game at 1920x1080 on the owner's laptop
+(Intel HD 630 drives the screen, games run on the GTX 1050 Ti), recorded at 60 pictures a second and
+20 Mbit/s with the last seconds kept in memory. Each run was compared with the game alone just
+before and after it. Not measured: a real game, sound, AMD, a PC with one graphics card, 1440p, 4K.
+
+| Recorded on | Game at full load | Fast game | Clip |
+| --- | --- | --- | --- |
+| No recording | 72 fps, slowest 1% 65 | 280 fps, slowest 1% 220 | |
+| Intel, the card of the screen | 72 fps, slowest 1% 58 | 280 fps, slowest 1% 140 | 56 to 59 pictures a second |
+| NVIDIA, the card of the game | 67 fps, slowest 1% 55 | 259 fps, slowest 1% 120 | 21 to 23 pictures a second |
+
+- The way: `Windows.Graphics.Capture`, the card's video processor to NV12, and its H.264 encoder from
+  Media Foundation. Nothing has to be shipped with BOHCA, and nothing enters the game.
+- **The card that drives the screen has to record.** It costs about a tenth of one processor core and
+  was as good with all processor threads busy. Thirty seconds need about 75 MB of memory.
+- The card of a game at full load has no time left for it. A higher graphics priority changed
+  nothing. Part of this may be the way of the pictures from Intel to NVIDIA, which a PC with one
+  card does not have; that has to be measured there before the function is offered on one.
+- The yellow frame around a recorded window can be switched off. Asking for at most 60 pictures
+  works.
+- NVIDIA's encoder does not start on such a laptop unless the program exports `NvOptimusEnablement`.
+  BOHCA must not do that, as it would then draw with the gaming card itself. A helper process could.
+
+**What is built** (`bohca-clips`, off by default). One thread looks once a second which window is in
+front. If it belongs to a running game, is large enough, not in exclusive full screen and not beside
+anti-cheat software, its pictures and its sound are kept for 30 seconds:
+
+- It records only where the screen hangs on another card than the one Windows calls the fastest.
+  Everywhere else it refuses and says why.
+- The sound comes from Windows' process loopback, so it is that of the game and its child processes
+  alone. Pictures and sound carry the same clock. In the clip, a tone that the made-up game played
+  together with a flash came 63 to 87 ms after it. That includes what Windows needs before it
+  plays a sound, so the true gap is smaller; how much was not measured.
+- Encoded pictures are dropped only up to a whole one, so a clip has 30 to 32 seconds. Intel's encoder
+  makes a whole one every 2.1 seconds, although it is asked for one each second.
+- A screen on which nothing moves gives no pictures. Without care a clip after a pause would be
+  minutes long; `ring::times` puts old pictures at the beginning.
+- The file is written beside its final name by a thread of its own while the recording goes on. It took
+  half a second for 55 MB.
+- When the size of the window changes, the recording begins anew.
+
 ## Rivals
 
-Stars, releases and the notes of the newest versions were read on 2026-12-29; the rest comes from the
-READMEs and file trees of 2026-12-27. **No rival was installed or run**, so nothing here says how well
+Stars, releases, notes and READMEs were read on 2027-01-01, together with about 300 further projects
+that GitHub's search gave. The marks of the older rivals come from 2026-12-27. **No rival was installed or run**, so nothing here says how well
 something works.
 
 | Project | Built with | Runs on | Stars | What it is best at |
 | --- | --- | --- | ---: | --- |
-| [Heronite](https://github.com/RafaelGoulartB/Heronite) | Rust, GPUI | Windows, Linux | 836 | The closest rival: same toolkit, broad library, achievements, console mode, sync, add-ons |
-| [Irori](https://github.com/irori-app/irori) | Rust, GPUI | Windows, Linux, macOS | 531 | Widest scope: store installs, emulators, mods, deals, tuning; published benchmarks |
-| [Kuro](https://github.com/kurolauncher/kuro-launcher) | Rust, Tauri | Windows, Linux, macOS | 30 | Instant replay, automatic clips, per-game performance boost |
+| [Heronite](https://github.com/RafaelGoulartB/Heronite) | Rust, GPUI | Windows, Linux | 910 | The closest rival: same toolkit, broad library, achievements, console mode, sync, add-ons |
+| [Irori](https://github.com/irori-app/irori) | Rust, GPUI | Windows, Linux, macOS | 586 | Widest scope: store installs, emulators, mods, deals, tuning; published benchmarks |
+| [Kuro](https://github.com/kurolauncher/kuro-launcher) | Rust, Tauri | Windows, Linux, macOS | 31 | Instant replay, automatic clips, per-game performance boost |
+| [efxlve Launcher](https://github.com/efxlve/efxlve_launcher) | Rust, Tauri | Windows, Linux, macOS | 20 | **New here.** Installs from seven stores, overlay with frame times and volume per program, clips, release calendar, 16 languages with Turkish |
+| [PS5 Game Launcher](https://github.com/arisqz/PS5-GameLauncher) | Rust, Tauri | Windows | 171 | **New here.** The look of a PlayStation 5 on the PC, Discord calls, YouTube and Spotify. About 33,000 downloads since October |
+| [Cove](https://github.com/bjoernhar10/Cove-Launcher) | Rust, Tauri | Windows, Linux, macOS | 5 | **New here.** Calm, MIT, sync through one's own cloud, price alerts |
+| [Kanso](https://github.com/SpheralComa441/Kanso) | Rust, Tauri | Windows, macOS | 3 | **New here.** Deals, renews the DLSS of a game, plugins in a sandbox |
+| [Hoard](https://github.com/rleeon/hoard) | Rust | Windows, Linux, macOS | 276 | **New here.** Every version of every save, synced; a launcher since 2.0 |
 | [OpenPlay](https://github.com/Screamycat/OpenPlay) | Electron, Rust core | Windows, Linux, Android | 3 | Animated covers, achievement hub, device sync, themes |
 | [Hearth](https://github.com/koubayashi/Hearth) | Rust, Tauri | Windows | 2 | Accurate playtime, with idle time separated |
 | [Hex Launcher](https://github.com/HexArchy/hex-launcher) | Rust, web UI | Windows, macOS, Linux | 1 | "What to play", "will it run", family profiles, phone remote |
@@ -644,52 +737,66 @@ something works.
 | [Gameyfin](https://github.com/gameyfin/gameyfin) | Kotlin server | Browser | 1186 | Self-hosted library sharing |
 | [Retrom](https://github.com/retrom-project/retrom) | Go, Next.js server | Browser | 3 | Self-hosted emulation in the browser |
 
-Gameyfin and Retrom are servers and only listed for completeness. Playnite, which many people come
-from, is still at version 10; version 11 is an unfinished alpha as far as could be found.
+Gameyfin and Retrom are servers and only listed for completeness. Further ones that were looked at:
+LiftOff and Mantel (Windows handhelds), Boxshelf and Kame (game cases in 3D), Hurbex and Chez Haruo
+(installed games, small and quick), Playnite Fullscreen GPUI (GPUI over a Playnite library), Omakade
+(Linux), Heroic (13,057 stars, 3.0 in beta). Hydra, VEXA and Arachnel also lead to games from
+elsewhere than the stores and are no example. Some projects of December 2026 with names of well-known
+programs and over 200 stars within weeks look like bait; they were left out.
 
-**New since the last look**
+**The large ones**
 
-- **Irori 1.7.0** (2026-12-29): a panel over the game, sync through Google Drive, Battle.net games
-  without its launcher, collections from Nexus Mods, cheats and patches for emulators, trailers and
-  music in its big-screen mode.
-- **Heronite 2.5.0** (2026-12-26): animated covers, fields of one's own, ports of console games, playtime
-  also for games started elsewhere. About 6,000 downloads per version.
-- **Hex 0.6.0** (2026-12-28): a panel over the game with friends, Discord and a browser.
-- The others are quiet: Vitra and Arnav Games since October, CouchDesk since November.
+- **Playnite** 10.68 (2026-12-24) had 73,660 downloads in a week. Version 11 is written in private and
+  has no date; its full-screen mode is planned for the second beta.
+- **GOG Galaxy** gets a new client in 2027 ([TechPowerUp](https://www.techpowerup.com/354548/gog-announces-new-galaxy-launcher-for-linux-in-2027-with-faster-launching-for-macos-and-windows-also-coming)).
+  BOHCA reads the database of today's (12.5), so this has to be looked at when the beta comes.
+- **Xbox mode** of Windows 11 starts a full-screen "home app" since April 2026
+  ([Microsoft](https://support.microsoft.com/help/5070297)). No official way for other launchers to
+  become one was found. [AnyFSE](https://github.com/ashpynov/AnyFSE) makes it possible for any program.
+
+**New since the last look (2026-12-29)**
+
+- **Heronite 2.6.0** (2026-12-30): a picture at the moment of an achievement, volume per program in
+  its panel, six themes that change the layout, a table with columns of one's choice, Playnite and GOG
+  Galaxy imports, a build for ARM. Ukrainian is being added. About 71,000 downloads in all.
+- **Irori 1.7.1** (2026-12-29) only repairs 1.7.0, which brought its panel, Google Drive, Battle.net
+  without its launcher, Nexus collections, and cheats and texture packs for emulators.
+- **Hex** works on its Discord connection since 0.6.0. **Kuro** 2.0.1 (2026-12-20), no news since.
+- Quiet: OpenPlay and Hearth since December, CouchDesk since November, Vitra and Arnav Games since October.
 
 ✅ present · ◐ partial · — not present (BOHCA), or not found (rivals)
 
-| | BOHCA | Irori | Heronite | Hex | OpenPlay | Kuro | Hearth | Arnav | Vitra | CouchDesk |
+| | BOHCA | Irori | Heronite | Hex | OpenPlay | Kuro | Hearth | Arnav | efxlve | Cove |
 | --- | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
 | **Library** | | | | | | | | | | |
-| Many PC stores in one library | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ◐ | ✅ | ✅ | ◐ |
-| Owned but not installed games | ✅ | ✅ | ✅ | ✅ | ✅ | — | ✅ | ◐ | ✅ | — |
-| One entry for duplicate copies | ✅ | ✅ | ◐ | ✅ | ✅ | — | ✅ | ✅ | ✅ | — |
+| Many PC stores in one library | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ◐ | ✅ | ✅ | ✅ |
+| Owned but not installed games | ✅ | ✅ | ✅ | ✅ | ✅ | — | ✅ | ◐ | ✅ | ✅ |
+| One entry for duplicate copies | ✅ | ✅ | ◐ | ✅ | ✅ | — | ✅ | ✅ | — | — |
 | Shows where each metadata value came from | ✅ | — | — | — | — | — | — | — | — | — |
 | Library health and repair page | ✅ | ◐ | — | — | — | — | — | ✅ | — | — |
-| Command palette | ✅ | ✅ | ✅ | — | — | — | — | ✅ | — | — |
-| Playnite import | ✅ | ✅ | ✅ | ✅ | ✅ | — | — | — | — | — |
+| Command palette | ✅ | ✅ | ✅ | — | — | — | — | ✅ | ✅ | ✅ |
+| Playnite import | ✅ | ✅ | ✅ | ✅ | ✅ | — | — | — | — | ✅ |
 | **Playing** | | | | | | | | | | |
-| Playtime for games started in the app | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — |
-| Playtime for games started anywhere | ✅ | — | ✅ | — | — | ◐ | ✅ | ✅ | ✅ | — |
-| Achievements | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — | ✅ | ✅ | — |
-| Local save backups | ✅ | ✅ | ✅ | ✅ | ✅ | — | ◐ | — | — | — |
-| Sync between PCs | ✅ | ✅ | ✅ | ✅ | ✅ | — | — | — | — | — |
+| Playtime for games started in the app | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Playtime for games started anywhere | ✅ | — | ✅ | — | — | ◐ | ✅ | ✅ | — | — |
+| Achievements | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — | ✅ | ✅ | ✅ |
+| Local save backups | ✅ | ✅ | ✅ | ✅ | ✅ | — | ◐ | — | ✅ | ✅ |
+| Sync between PCs | ✅ | ✅ | ✅ | ✅ | ✅ | — | — | — | ✅ | ✅ |
 | **Couch** | | | | | | | | | | |
 | Controller navigation | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Fullscreen console mode | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Panel over the running game | ✅ | ✅ | ✅ | ✅ | — | — | — | — | — | — |
+| Panel over the running game | ✅ | ✅ | ✅ | ✅ | — | — | — | — | ✅ | — |
 | **Beyond the library** | | | | | | | | | | |
-| Installs or updates some store games itself | ✅ | ✅ | ✅ | ✅ | — | — | — | — | — | — |
+| Installs or updates some store games itself | ✅ | ✅ | ✅ | ✅ | — | — | — | — | ✅ | ✅ |
 | Emulators and ROMs | ✅ | ✅ | ✅ | ✅ | ✅ | ◐ | — | — | — | ✅ |
-| Mods | ◐ | ✅ | ◐ | ✅ | — | ◐ | — | — | — | — |
-| Deals or prices | ✅ | ✅ | — | ✅ | — | — | — | ✅ | — | — |
-| Friends | ◐ | ◐ | — | ✅ | — | ✅ | — | ✅ | ✅ | — |
+| Mods | ◐ | ✅ | ◐ | ✅ | — | ◐ | — | — | — | ◐ |
+| Deals or prices | ✅ | ✅ | — | ✅ | — | — | — | ✅ | — | ✅ |
+| Friends | ◐ | ◐ | — | ✅ | — | ✅ | — | ✅ | — | — |
 | **Product** | | | | | | | | | | |
 | Public download | — | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Updates itself | ◐ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — |
-| Interface languages | 20 | 19 | 10 | 12 | — | 5 | — | — | — | 6 |
-| Turkish interface | ✅ | ✅ | ✅ | ✅ | — | — | — | — | — | — |
+| Interface languages | 20 | 19 | 10 | 12 | — | 5 | — | — | 16 | — |
+| Turkish interface | ✅ | ✅ | ✅ | ✅ | — | — | — | — | ✅ | — |
 | Permissive licence | ✅ | — | — | — | — | — | — | ✅ | — | ✅ |
 
 BOHCA's partial ones: mods cover Thunderstore (BepInEx, MelonLoader, Shimloader, ReturnOfModding,
@@ -699,13 +806,18 @@ Xbox, Epic and GOG, without chat. The update check works, but there is no releas
 **Ahead:** every value shows its source, nothing is merged or lost silently, custom fields, 20
 interface languages (ahead of Irori's 19), prices and achievements from many stores, a permissive
 licence unlike Irori and Heronite. **Behind:** no download, little tried with the real thing, fewer
-mod sources.
+mod sources, no themes that change the layout.
+
+**What the rivals have and BOHCA has not** is in [alınabilecekler.md](al%C4%B1nabilecekler.md), in Turkish:
+182 ideas from 73 projects by area, with who has them, size and risk. None is decided. An
+idea the owner chooses becomes a step in this file and leaves that one.
 
 | Rival | What BOHCA can honestly aim at |
 | --- | --- |
 | Vitra, Hearth, Arnav Games, CouchDesk | The more complete library: reached on paper |
+| efxlve | The nearest new one: as broad and with a download. BOHCA leads with emulators, mods, duplicates and sources of values, and without a web interface |
 | OpenPlay, Hex | The same essentials without a web interface; Hex now leads with its panel |
-| Kuro | The better library; clips remain its advantage |
+| Kuro | The better library. Saving the last moments is now in both; clips that it makes on its own remain its advantage |
 | Heronite | Better on Windows: data quality, design, no lost playtime |
 | Irori | The better focused Windows library. Matching all it does is not a goal |
 
@@ -772,6 +884,18 @@ mod sources.
 | 12.4 | Friends at Epic and GOG | Both do tell who is online, without a connection that stays open; how is under [Prices, wish list, friends, news](#prices-wish-list-friends-news). One store that fails leaves the others alone. **Not yet tried with a real account** |
 | 12.5 | Owned games of EA, Ubisoft and Battle.net | From GOG Galaxy's database on this PC, because the first two forbid asking them and the third offers no list; why is under [Which games are here](#which-games-are-here-and-which-are-owned). Seen on a copy of the owner's library: 5 games of EA, 11 of Ubisoft, 8 of Battle.net. Galaxy had only one of Ubisoft's until the connection was refreshed there; the other ten then came by themselves |
 | 12.6 | Texts that left their cards | System requirements now wrap inside their column. On the Connections page a long state goes below the store's name, and the buttons wrap. Looked at in German with made-up errors |
+| 12.7 | Clips of the last half minute | Off until switched on; a shortcut writes the last 30 seconds with the sound of the game to the Gallery. How, and what it costs, is under [Recording a game](#recording-a-game). **Not yet tried with a real game** |
+| 12.8 | Playnite's own library | A small reader for LiteDB 4 (`bohca-connectors/src/litedb.rs`), so nobody needs an export. It reads the pages of data and the chains of long entries, never an index, and never writes. A file in use, one whose last change was not finished, and entries that cannot be read are each said in words. **Not yet tried with a library of Playnite itself** |
+| 12.9 | Looking through 18 languages | The 430 texts seen most were read in each language, all 2,580 checked by rules: names and numbers that got lost, one word for one thing, formal or informal address. About 180 texts changed, mostly friends, clips, and the heading "Right now", which many languages had as "just now" |
+| 13.1 | Small things for every day | Close a running game from BOHCA and the panel, asking first; the last games in the menus of the taskbar and the tray; shortcuts through `bohca.exe --play <id>`; the volume of each program; the library itself backed up daily, seven kept |
+| 13.2 | Backups and downloads that obey | Backups while playing, names and pins; speed limit, hours and "slow for an hour"; sleep or shutdown after the queue with a countdown; clips from 15 seconds to 5 minutes, long ones on the drive |
+| 13.3 | Couch and recap | A controller that is switched on offers or opens couch mode, its big button too from beside the clock; "Where you were"; what was unlocked in the session; weeks and months |
+| 13.4 | More to filter by | Languages of interface, subtitles and audio, ways of playing, games you both have; Riot, HoYoPlay and Minecraft; the list of everything BOHCA asked the internet for |
+| 13.5 | Ask in words, look ahead | Sentences in the search by fixed rules; series; a missing BIOS named with its folder; a check before the start; a calendar of games to come |
+| 13.6 | Does it run, and why not | One sentence on the requirements, from rough values for processors and cards; reasons out of Windows' event log and the game's files; leaving out add-ons at GOG; cutting clips without encoding; the year as a story |
+| 13.7 | Saves and prices, further | Saves and memory cards of five emulators; newer saves of another PC offered before the start; past prices from IsThereAnyDeal; BOHCA rests while a game covers it |
+| 13.8 | While the game runs | Frame rate, slowest hundredth and heat of the card in the panel, twelve sessions on the page of the game; a picture or a clip when an achievement is unlocked at Steam |
+| 14.1 | Finding one's way in the library | Each tab and collection keeps its order; letters beside a long library; games of the own library that resemble the one that is open; a search for single settings, also in Ctrl+K; several games moved or uninstalled one after the other |
 
 ## Not planned
 

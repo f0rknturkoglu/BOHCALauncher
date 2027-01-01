@@ -99,6 +99,7 @@ impl BohcaApp {
     }
 
     pub(super) fn close_capture(&mut self, cx: &mut Context<Self>) {
+        self.close_cutting(cx);
         if self.gallery.open.take().is_some() {
             self.images.drop_prefix(LARGE, None);
             self.focus_next = Some(self.focus_handle.clone());
@@ -107,6 +108,9 @@ impl BohcaApp {
     }
 
     pub(super) fn step_capture(&mut self, forward: bool, cx: &mut Context<Self>) {
+        if self.cutting.is_some() {
+            return;
+        }
         if let Some(at) = self.gallery.open {
             let next = if forward {
                 Some(at + 1)
@@ -129,6 +133,13 @@ impl BohcaApp {
             state.outdated = false;
             self.send(Command::Captures);
         }
+    }
+
+    /// There is a new one, so the folders are read right away.
+    pub(super) fn captures_changed(&mut self) {
+        self.gallery.outdated = true;
+        self.gallery.asked_at = None;
+        self.look_for_captures();
     }
 
     pub(super) fn on_captures(&mut self, all: Vec<Capture>) {
@@ -515,6 +526,13 @@ impl BohcaApp {
             .clone()
             .filter(|_| self.surface == Surface::Gallery);
 
+        let is_cutting = self.is_cutting(&capture.path);
+        let cut = (capture.video && !is_cutting && Self::can_cut(&capture.path))
+            .then(|| capture.path.clone());
+        let cutting = is_cutting
+            .then(|| self.render_cutting(theme, (height - 170.0).max(320.0), cx))
+            .flatten();
+
         let bar = div()
             .flex()
             .flex_row()
@@ -581,6 +599,18 @@ impl BohcaApp {
                             this.send(Command::ShowCapture(folder.clone()));
                         })),
                     )
+                    .children(cut.map(|path| {
+                        btn_compact(
+                            "capture-cut",
+                            theme,
+                            t!("cutting.cut"),
+                            Some(Icon::Edit),
+                            false,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.open_cutting(path.clone(), cx);
+                        }))
+                    }))
                     .children(game.map(|id| {
                         btn_compact(
                             "capture-game",
@@ -666,7 +696,10 @@ impl BohcaApp {
                         .gap(SPACE_4)
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .child(bar)
-                        .child(stage),
+                        .map(|d| match cutting {
+                            Some(cutting) => d.child(cutting),
+                            None => d.child(stage),
+                        }),
                 ),
         )
     }

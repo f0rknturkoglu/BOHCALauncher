@@ -98,7 +98,7 @@ impl Step {
 }
 
 /// The stores whose games lie on this PC and can be found without an account.
-const LOCAL: [Source; 9] = [
+const LOCAL: [Source; 10] = [
     Source::Steam,
     Source::Epic,
     Source::Gog,
@@ -107,6 +107,7 @@ const LOCAL: [Source; 9] = [
     Source::BattleNet,
     Source::Ea,
     Source::Rockstar,
+    Source::Others,
     Source::Itch,
 ];
 const ACCOUNTS: [Source; 6] = [
@@ -134,6 +135,7 @@ fn about_key(slot: &str) -> (&'static str, Option<&'static str>) {
         "igdb_token" => (t!("welcome.for_details_too"), Some("providers/twitch.svg")),
         "steam_key" => (t!("welcome.for_steam"), Some("providers/steam.svg")),
         "itch_key" => (t!("welcome.for_itch"), Some("providers/itch.svg")),
+        "itad_key" => (t!("welcome.for_past_prices"), None),
         _ => (t!("welcome.for_retro"), None),
     }
 }
@@ -197,11 +199,7 @@ impl BohcaApp {
                 TextInput::new(cx, "app.paste_api_key_or_token")
                     .masked(true)
                     .on_submit(move |_, window, cx| {
-                        // The field is still busy with the key that was pressed.
-                        let app = app.clone();
-                        window.defer(cx, move |window, cx| {
-                            let _ = app.update(cx, |app, cx| app.save_typed_key(slot, window, cx));
-                        });
+                        let _ = app.update(cx, |app, cx| app.save_typed_key(slot, window, cx));
                     })
             })
         });
@@ -230,7 +228,7 @@ impl BohcaApp {
                 {
                     self.settings.store_market.clone_from(&country);
                     (self.store_market_input).update(cx, |i, cx| i.set_text(country, cx));
-                    self.send(Command::Settings(self.settings.clone()));
+                    self.send(Command::Settings(Box::new(self.settings.clone())));
                 }
                 self.open_setup(cx);
             }
@@ -255,7 +253,7 @@ impl BohcaApp {
             self.welcome_scroll.set_offset(gpui::Point::default());
             if !self.settings.setup_complete {
                 self.settings.setup_step = step.index();
-                self.send(Command::Settings(self.settings.clone()));
+                self.send(Command::Settings(Box::new(self.settings.clone())));
             }
             cx.notify();
         }
@@ -265,7 +263,7 @@ impl BohcaApp {
         self.welcome = None;
         self.settings.setup_complete = true;
         self.settings.setup_step = 0;
-        self.send(Command::Settings(self.settings.clone()));
+        self.send(Command::Settings(Box::new(self.settings.clone())));
         // The key may have come after the sign-in, and only both together show what is owned.
         if !self.settings.steam_id.is_empty() && self.has_key("steam_key") && !self.settings.offline
         {
@@ -297,7 +295,7 @@ impl BohcaApp {
             _ => {}
         }
         if kept.0 != self.settings.retro_name || kept.1 != self.settings.steam_id {
-            self.send(Command::Settings(self.settings.clone()));
+            self.send(Command::Settings(Box::new(self.settings.clone())));
         }
         // After the names, because the key is tried out at once.
         if !value.is_empty() {
@@ -759,7 +757,7 @@ impl BohcaApp {
                 this.settings.theme_mode = mode;
                 this.settings.dark_mode = mode != ThemeMode::Light;
                 this.refresh_theme(window.appearance(), cx);
-                this.send(Command::Settings(this.settings.clone()));
+                this.send(Command::Settings(Box::new(this.settings.clone())));
                 cx.notify();
             }))
         });
@@ -791,7 +789,7 @@ impl BohcaApp {
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.settings.theme_palette = palette;
                     this.refresh_theme(window.appearance(), cx);
-                    this.send(Command::Settings(this.settings.clone()));
+                    this.send(Command::Settings(Box::new(this.settings.clone())));
                     cx.notify();
                 }))
                 // A small BOHCA in these colours.
@@ -1328,7 +1326,7 @@ impl BohcaApp {
         checkbox(id, theme, label, is_on).on_click(cx.listener(move |this, _, _, cx| {
             let value = of(&mut this.settings);
             *value = !*value;
-            this.send(Command::Settings(this.settings.clone()));
+            this.send(Command::Settings(Box::new(this.settings.clone())));
             cx.notify();
         }))
     }

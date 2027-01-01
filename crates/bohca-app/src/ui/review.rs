@@ -30,6 +30,7 @@ pub(super) struct ReviewDialog {
     year: Option<i32>,
     years: Vec<i32>,
     picture: Option<(Arc<RenderImage>, Arc<Vec<u8>>)>,
+    pub(super) story: Vec<review::Slide>,
     drawing: bool,
     copied: bool,
 }
@@ -68,6 +69,7 @@ impl BohcaApp {
         if let Some(picture) = picture {
             dialog.year = Some(picture.year);
             dialog.years = picture.years;
+            dialog.story = picture.story;
             dialog.picture =
                 (picture.drawn).and_then(|drawn| Some((texture(drawn.preview)?, drawn.png)));
         }
@@ -82,7 +84,8 @@ impl BohcaApp {
         viewport_h: f32,
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
-        let dialog = self.review.as_ref()?;
+        // Its story hides it, or the ring of the keyboard would shine through.
+        let dialog = (self.review.as_ref()).filter(|_| self.story.is_none())?;
         let head = div()
             .flex()
             .flex_row()
@@ -152,12 +155,19 @@ impl BohcaApp {
                 .flex_wrap()
                 .justify_center()
                 .gap(SPACE_2)
+                .when(!dialog.story.is_empty(), |d| {
+                    d.child(
+                        btn_primary("review-story", theme, t!("story.watch"), Some(Icon::Play))
+                            .on_click(cx.listener(|this, _, _, cx| this.open_year_story(cx))),
+                    )
+                })
                 .child(
-                    btn_primary(
+                    btn_standard(
                         "review-save",
                         theme,
                         t!("review.save_picture"),
                         Some(Icon::Download),
+                        false,
                     )
                     .on_click(cx.listener(move |this, _, _, _| {
                         this.send(Command::SaveReview {

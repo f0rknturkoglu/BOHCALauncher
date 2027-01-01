@@ -7,17 +7,23 @@ use anyhow::{Context, bail, ensure};
 use bohca_connectors::itch_downloads::{self, Api, Setup};
 use bohca_core::{
     AccountFailure, CatalogRecord, Settings, Source, Uuid,
-    downloads::{self, Download, Offer, Part, Phase, Placed, Progress, State, Version, Why},
+    downloads::{
+        self, Download, Offer, Part, Phase, Placed, Progress, Rules, State, Version, WhenDone, Why,
+    },
     now, t,
 };
 use bohca_metadata::fetch::{End, Fetcher, Found, Lost, Watch};
 use bohca_platform_windows::{
     butler::{self, Butler},
+    couch::{Power, local_time},
     game_setup::Maker,
 };
 use std::{
-    collections::HashMap,
-    sync::atomic::{AtomicU8, AtomicU64},
+    collections::{HashMap, HashSet},
+    sync::{
+        Mutex, PoisonError,
+        atomic::{AtomicU8, AtomicU64},
+    },
 };
 
 /// How often the state of a running download is written down, for the list after a crash.
@@ -27,6 +33,46 @@ const MARGIN: u64 = 512 * 1024 * 1024;
 
 /// Without a connection, a download is tried this often before it needs the person.
 const TRIES: u32 = 60;
+
+const MB: u64 = 1024 * 1024;
+/// "Slow for now" leaves most of any line to others, for this long.
+const SLOW: u64 = MB;
+const SLOW_FOR: Duration = Duration::from_secs(3600);
+/// So long the person can still say no before the PC sleeps or shuts down.
+const GRACE: Duration = Duration::from_secs(60);
+
+/// What the person wants of the whole queue.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rule {
+    Slow(bool),
+    WhenDone(WhenDone),
+}
+
+/// How fast games may be fetched.
+#[derive(Default)]
+struct Pace {
+    /// Bytes a second, or 0.
+    limit: AtomicU64,
+    /// When the bytes that came are paid for.
+    paid: Mutex<Option<Instant>>,
+}
+
+impl Pace {
+    /// How long to rest after so many bytes.
+    fn rest(&self, bytes: usize, now: Instant) -> Duration {
+        let limit = self.limit.load(Ordering::Relaxed);
+        let mut paid = self.paid.lock().unwrap_or_else(PoisonError::into_inner);
+        if limit == 0 {
+            *paid = None;
+            return Duration::ZERO;
+        }
+        // Time in which nothing came is not saved up.
+        let from = paid.map_or(now, |paid| paid.max(now));
+        let until = from + Duration::from_secs_f64(bytes as f64 / limit as f64);
+        *paid = Some(until);
+        until - now
+    }
+}
 
 /// What the person chose.
 #[derive(Clone, Debug)]
@@ -42,6 +88,8 @@ pub struct Order {
     /// Where the game is already.
     pub folder: Option<PathBuf>,
     pub version: Version,
+    /// Add-ons that the person did not want.
+    pub left_out: Vec<String>,
 }
 
 /// What happens with the answer of a store.
@@ -108,6 +156,16 @@ pub(super) struct Downloads {
     told: Option<Progress>,
     /// Test windows run on copies of real libraries: they must not go on with real downloads.
     held: bool,
+    pace: Arc<Pace>,
+    slow_until: Option<Instant>,
+    /// Goes on at any hour, because the person said so.
+    at_once: HashSet<String>,
+    when_done: WhenDone,
+    /// Something was fetched or installed since that was chosen.
+    worked: bool,
+    /// When the PC sleeps or shuts down.
+    ends: Option<Instant>,
+    told_rules: Rules,
 }
 
 impl Drop for Downloads {
@@ -220,7 +278,70 @@ impl Downloads {
             saved: Instant::now(),
             told: None,
             held: !is_test() && std::env::args().any(|arg| arg.starts_with("--smoke")),
+            pace: Arc::default(),
+            slow_until: None,
+            at_once: HashSet::new(),
+            when_done: WhenDone::default(),
+            worked: false,
+            ends: None,
+            told_rules: Rules::default(),
         })
+    }
+
+    pub(super) fn rule(&mut self, rule: Rule) {
+        match rule {
+            Rule::Slow(slow) => self.slow_until = slow.then(|| Instant::now() + SLOW_FOR),
+            Rule::WhenDone(when_done) => {
+                self.when_done = when_done;
+                (self.worked, self.ends) = (false, None);
+            }
+        }
+    }
+
+    /// The hour at which the queue goes on, if it has to wait for it.
+    fn waits_until(&self, settings: &Settings, hour: u8) -> Option<u8> {
+        let hours = settings.download_hours?;
+        let waits = |d: &Download| d.state == State::Waiting && !self.at_once.contains(&d.id);
+        (!downloads::is_within(hours, hour) && self.list.iter().any(waits)).then_some(hours.0)
+    }
+
+    /// What holds the queue back and what comes after it, if that changed.
+    pub(super) fn rules(&mut self, settings: &Settings) -> Option<Rules> {
+        let now = Instant::now();
+        let rules = Rules {
+            waits_until: self.waits_until(settings, local_time().0 as u8),
+            slow: self.slow_until.is_some(),
+            when_done: self.when_done,
+            ends_in: (self.ends)
+                .map(|at| at.saturating_duration_since(now).as_secs_f64().ceil() as u32),
+        };
+        (std::mem::replace(&mut self.told_rules, rules) != rules).then_some(rules)
+    }
+
+    /// Whether the PC shall sleep or shut down now. The queue is finished, and the minute in
+    /// which the person could have said no is over.
+    pub(super) fn power(&mut self, playing: bool, now: Instant) -> Option<Power> {
+        let open = |d: &Download| {
+            matches!(d.state, State::Waiting | State::Installing)
+                || d.state == State::Ready && d.install
+        };
+        let busy =
+            self.running.is_some() || self.installing.is_some() || self.list.iter().any(open);
+        self.worked |= busy;
+        if self.held || busy || playing || !self.worked || self.when_done == WhenDone::Nothing {
+            self.ends = None;
+            return None;
+        }
+        if *self.ends.get_or_insert(now + GRACE) > now {
+            return None;
+        }
+        let power = match self.when_done {
+            WhenDone::Nothing => None,
+            WhenDone::Sleep => Some(Power::Sleep),
+            WhenDone::ShutDown => Some(Power::ShutDown),
+        };
+        self.rule(Rule::WhenDone(WhenDone::Nothing));
+        power
     }
 
     pub(super) fn list(&self) -> Vec<Download> {
@@ -309,6 +430,7 @@ impl Downloads {
             why: Why::Install,
             folder: None,
             version: edition.version.clone(),
+            left_out: Vec::new(),
         })
     }
 
@@ -344,6 +466,7 @@ impl Downloads {
             why: order.why,
             folder: order.folder,
             version: order.version,
+            left_out: order.left_out,
         });
         Ok(())
     }
@@ -366,6 +489,7 @@ impl Downloads {
                     return Ok(());
                 }
                 self.again.remove(id);
+                self.at_once.insert(id.to_owned());
                 download.problem = None;
                 download.sign_in = false;
                 download.install = true;
@@ -422,19 +546,41 @@ impl Downloads {
     }
 
     /// Starts what is due. Returns whether the list looks different now.
-    pub(super) fn turn(&mut self, offline: bool, playing: bool, tasks: &mut JoinSet<Task>) -> bool {
+    pub(super) fn turn(
+        &mut self,
+        settings: &Settings,
+        playing: bool,
+        tasks: &mut JoinSet<Task>,
+    ) -> bool {
+        let offline = settings.offline;
         let mut changed = false;
         if self.held {
             return false;
         }
-        if offline && let Some(running) = &self.running {
+        self.slow_until.take_if(|until| *until <= Instant::now());
+        let limit = u64::from(settings.download_limit) * MB;
+        let limit = match self.slow_until {
+            Some(_) if limit == 0 => SLOW,
+            Some(_) => limit.min(SLOW),
+            None => limit,
+        };
+        self.pace.limit.store(limit, Ordering::Relaxed);
+        self.at_once
+            .retain(|id| self.list.iter().any(|d| d.id == *id && !d.is_over()));
+        let closed = (settings.download_hours)
+            .is_some_and(|hours| !downloads::is_within(hours, local_time().0 as u8));
+        if let Some(running) = &self.running
+            && (offline || closed && !self.at_once.contains(&running.id))
+        {
             running.cancel.store(true, Ordering::Relaxed);
         }
         if self.running.is_none()
             && !offline
             && let Some(next) = self.list.iter_mut().find(|d| {
                 let due = |(at, _): &(Instant, u32)| *at <= Instant::now();
-                d.state == State::Waiting && self.again.get(&d.id).is_none_or(due)
+                d.state == State::Waiting
+                    && self.again.get(&d.id).is_none_or(due)
+                    && (!closed || self.at_once.contains(&d.id))
             })
         {
             next.problem = None;
@@ -465,6 +611,7 @@ impl Downloads {
                 receipt,
                 cancel,
                 shared,
+                pace: self.pace.clone(),
             });
             let id = next.id.clone();
             tasks.spawn_blocking(move || Task::Downloaded {
@@ -499,6 +646,7 @@ impl Downloads {
                     .unwrap_or_default(),
                 why: next.why,
                 version: next.version.clone(),
+                left_out: next.left_out.clone(),
                 receipt: care::receipt(&self.root, next.source, &next.source_id),
                 journal: care::update_journal(&self.root),
             };
@@ -721,6 +869,7 @@ fn install(shop: &Shop, setup: &Setup, leave: &Arc<AtomicBool>) -> Result<Placed
                 version: setup.version.clone(),
                 newer: None,
                 looked_at: now(),
+                left_out: setup.left_out.clone(),
             }),
         Shop::Itch { tools, .. } => {
             let butler = Butler::find(tools).context(t!("itch.wrong_butler"))?;
@@ -739,6 +888,7 @@ struct Work {
     receipt: PathBuf,
     cancel: Arc<AtomicBool>,
     shared: Arc<Shared>,
+    pace: Arc<Pace>,
 }
 
 struct Eye<'a> {
@@ -763,6 +913,9 @@ impl Watch for Eye<'_> {
     }
     fn at(&self, bytes: u64) {
         (self.work.shared.done).store(self.before + bytes, Ordering::Relaxed);
+    }
+    fn rest(&self, bytes: usize) -> Duration {
+        self.work.pace.rest(bytes, Instant::now())
     }
     fn checking(&self, now: bool) {
         self.work.phase(if now {
@@ -943,6 +1096,7 @@ mod tests {
             why: Why::Install,
             folder: None,
             version: Version::default(),
+            left_out: Vec::new(),
         }
     }
 
@@ -963,6 +1117,71 @@ mod tests {
         let db = Database::open(&folder.join("library.sqlite3"))?;
         let downloads = Downloads::load(&db, folder)?;
         Ok((db, downloads))
+    }
+
+    #[test]
+    fn a_limit_makes_the_bytes_rest() {
+        let pace = Pace::default();
+        let now = Instant::now();
+        assert_eq!(pace.rest(1 << 20, now), Duration::ZERO);
+        pace.limit.store(MB, Ordering::Relaxed);
+        assert_eq!(pace.rest(1 << 19, now), Duration::from_millis(500));
+        // The next ones came while the first were still resting.
+        assert_eq!(pace.rest(1 << 19, now), Duration::from_secs(1));
+        // A pause is not made up for.
+        let later = now + Duration::from_secs(60);
+        assert_eq!(pace.rest(1 << 20, later), Duration::from_secs(1));
+    }
+
+    #[test]
+    fn the_queue_waits_for_its_hours_unless_told_otherwise() -> Result<()> {
+        let folder = tempfile::tempdir()?;
+        let (_, mut downloads) = queue(folder.path())?;
+        downloads.add(order("1", folder.path()), "Example".into())?;
+        let mut settings = Settings::default();
+        assert_eq!(downloads.waits_until(&settings, 12), None);
+        settings.download_hours = Some((2, 8));
+        assert_eq!(downloads.waits_until(&settings, 12), Some(2));
+        assert_eq!(downloads.waits_until(&settings, 3), None);
+        let id = downloads.list[0].id.clone();
+        downloads.act(&id, Act::First)?;
+        assert_eq!(downloads.waits_until(&settings, 12), None);
+        Ok(())
+    }
+
+    #[test]
+    fn the_pc_sleeps_only_after_the_work_and_a_minute() -> Result<()> {
+        let folder = tempfile::tempdir()?;
+        let (_, mut downloads) = queue(folder.path())?;
+        let (now, second) = (Instant::now(), Duration::from_secs(1));
+        // Chosen with nothing to do: nothing happens.
+        downloads.rule(Rule::WhenDone(WhenDone::Sleep));
+        assert_eq!(downloads.power(false, now), None);
+        assert!(downloads.ends.is_none());
+        downloads.add(order("1", folder.path()), "Example".into())?;
+        assert_eq!(downloads.power(false, now), None);
+        downloads.list[0].state = State::Done;
+        // Never while somebody plays.
+        assert_eq!(downloads.power(true, now), None);
+        assert!(downloads.ends.is_none());
+        assert_eq!(downloads.power(false, now), None);
+        assert_eq!(downloads.power(false, now + 59 * second), None);
+        assert_eq!(
+            downloads.power(false, now + 61 * second),
+            Some(Power::Sleep)
+        );
+        // Once, not every evening from now on.
+        assert_eq!(downloads.power(false, now + 200 * second), None);
+        // And the person can still say no.
+        downloads.list[0].state = State::Waiting;
+        downloads.rule(Rule::WhenDone(WhenDone::ShutDown));
+        downloads.power(false, now);
+        downloads.list[0].state = State::Done;
+        downloads.power(false, now);
+        assert!(downloads.ends.is_some());
+        downloads.rule(Rule::WhenDone(WhenDone::Nothing));
+        assert_eq!(downloads.power(false, now + 61 * second), None);
+        Ok(())
     }
 
     #[test]
