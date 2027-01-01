@@ -7,9 +7,9 @@
 //!   exists, BOHCA reads it in bounded read-only mode ONLY to enrich already
 //!   installed game IDs with human-readable titles and relative executable paths.
 //!   The configuration cache is never treated as proof of account ownership.
-//! - Live Ubisoft account ownership is not claimed because Ubisoft Connect does
-//!   not offer an official public third-party library API or stable public OAuth
-//!   flow without extracting private client secrets or reverse-engineered tickets.
+//! - Ubisoft is not asked what the person owns: its terms allow that to no other program, and its
+//!   own files about it are encrypted. Owned games come from GOG Galaxy's database, see
+//!   `galaxy_library`.
 use super::*;
 use bohca_core::t;
 use bohca_platform_windows::UbisoftInstall;

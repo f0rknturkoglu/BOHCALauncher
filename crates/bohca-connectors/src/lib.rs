@@ -9,6 +9,7 @@ pub mod emulated;
 pub mod emulator_files;
 pub mod epic;
 pub mod friends;
+pub mod galaxy_library;
 pub mod game_files;
 pub mod gog_downloads;
 pub mod itch;
@@ -118,14 +119,8 @@ pub fn account_capabilities(source: Source) -> AccountCapabilities {
             Source::Itch => {
                 t!("connectors.official_itch_io_http_api_sync")
             }
-            Source::Ubisoft => {
-                t!("connectors.local_installation_discovery_via")
-            }
-            Source::BattleNet => {
-                t!("connectors.local_installation_discovery_via_2")
-            }
-            Source::Ea => {
-                t!("connectors.local_installation_discovery_via_ea")
+            Source::Ea | Source::Ubisoft | Source::BattleNet => {
+                t!("connectors.installed_and_from_galaxy")
             }
             Source::Rockstar => {
                 t!("connectors.local_installation_discovery_via_3")

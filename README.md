@@ -73,9 +73,9 @@ Finding a game on the PC and knowing that you own it are two things. BOHCA keeps
 | Xbox / Microsoft Store | you choose the apps | ✅ and PC Game Pass | — | ✅ |
 | Amazon Games | ✅ | ✅ | — | there are none |
 | itch.io | ✅ | ✅ | ✅ | there are none |
-| Ubisoft Connect | ✅ | — | — | ✅ |
-| EA app | ✅ | — | — | ✅ |
-| Battle.net | ✅ | — | — | — |
+| Ubisoft Connect | ✅ | through GOG Galaxy | — | ✅ |
+| EA app | ✅ | through GOG Galaxy | — | ✅ |
+| Battle.net | ✅ | through GOG Galaxy | — | — |
 | Rockstar Games | ✅ | — | — | — |
 | Console games | your folders | — | — | RetroAchievements |
 | Anything else | any `.exe` | — | — | — |
@@ -196,6 +196,11 @@ and counts as unverified.
 - **Connections** looks for installed games of Steam, Epic, GOG, Amazon, Ubisoft Connect,
   Battle.net, EA, Rockstar and itch.io. Further Steam folders can be entered in Settings, one per
   line. **Choose installed applications** lists the apps of Windows; pick the games yourself.
+- **EA, Ubisoft and Battle.net** do not let other programs ask what you own. If you use GOG Galaxy
+  and connected them there, BOHCA reads those games from Galaxy's file on this PC, at its start and
+  whenever you scan one of the three. No sign-in is needed. The list is as complete and as new as
+  Galaxy's own: if a game is missing, open Galaxy and refresh the connection there. Games that you
+  bought at Steam or Epic come from there.
 - **Add game** takes any `.exe`. Check the title, folder and options (one per line), then save. This
   does not start it.
 - Finding a game never starts it, and BOHCA only reads the files of the launchers.
@@ -355,6 +360,8 @@ remains available.
   and the texts are in English.
 - **Xbox, EA and Ubisoft Connect:** select **Sign in** next to the store and sign in on its
   own page. BOHCA never sees your password. **Sign out** removes the sign-in from this PC.
+  The terms of EA and Ubisoft do not provide for other programs asking their services. Without this
+  sign-in BOHCA asks them nothing.
 - **RetroAchievements,** for console games: enter your name there and your own web API key in
   **Settings → Metadata & keys**. See below.
 - **GOG Galaxy,** if it is installed, is read as well, for the accounts connected in it.

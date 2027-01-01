@@ -300,6 +300,7 @@ impl BohcaApp {
                                     .flex()
                                     .flex_row()
                                     .items_center()
+                                    .flex_wrap()
                                     .gap(SPACE_2)
                                     .child(
                                         div()
@@ -797,9 +798,10 @@ impl BohcaApp {
             Source::Xbox => t!("sources.microsoft_store_licenses_and_pc_game_2"),
             Source::Amazon => t!("sources.amazon_game_library_and_installed_game"),
             Source::Itch => t!("sources.itch_io_api_oauth_and_installed"),
-            Source::Ubisoft | Source::BattleNet | Source::Ea | Source::Rockstar => {
-                t!("sources.local_installations_and_client_launch")
+            Source::Ubisoft | Source::Ea | Source::BattleNet => {
+                t!("sources.installed_and_from_galaxy")
             }
+            Source::Rockstar => t!("sources.local_installations_and_client_launch"),
         };
 
         let status_badge = if is_account {
@@ -826,10 +828,16 @@ impl BohcaApp {
             .flex_row()
             .items_center()
             .justify_between()
+            .flex_wrap()
             .gap(SPACE_2)
             .mt_auto();
 
-        let mut left_actions = div().flex().flex_row().items_center().gap(SPACE_1);
+        let mut left_actions = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .flex_wrap()
+            .gap(SPACE_1);
         if is_account {
             if is_signed_in {
                 left_actions = left_actions
@@ -991,7 +999,7 @@ impl BohcaApp {
         surface_card(theme)
             .flex_1()
             .min_w(px(310.0))
-            .h(px(220.0))
+            .min_h(px(220.0))
             .gap(SPACE_2)
             .child(
                 div()
@@ -999,6 +1007,8 @@ impl BohcaApp {
                     .flex_row()
                     .items_center()
                     .justify_between()
+                    // A long state goes below a long name instead of out of the card.
+                    .flex_wrap()
                     .gap(SPACE_2)
                     .child(
                         div()
@@ -1021,6 +1031,7 @@ impl BohcaApp {
                 div()
                     .flex()
                     .flex_row()
+                    .flex_wrap()
                     .gap(SPACE_2)
                     .child(pill(
                         t!("sources.in_library", owned = owned),

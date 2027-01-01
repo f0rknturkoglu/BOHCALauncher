@@ -38,18 +38,20 @@ impl Galaxy {
     }
 
     /// Galaxy's name for a store copy.
-    fn key(source: Source, id: &str) -> Option<String> {
+    pub(crate) fn key(source: Source, id: &str) -> Option<String> {
         let store = match source {
             Source::Gog => "gog",
             Source::Steam => "steam",
             Source::Epic => "epic",
             Source::Ea => "origin",
+            Source::Ubisoft => "uplay",
+            Source::BattleNet => "battlenet",
             _ => return None,
         };
         (!id.is_empty()).then(|| format!("{store}_{id}"))
     }
 
-    fn open(&self) -> Result<Connection> {
+    pub(crate) fn open(&self) -> Result<Connection> {
         let mut path = url::Url::from_file_path(&self.database)
             .map_err(|()| anyhow::anyhow!(t!("connectors.galaxy_achievements_unreadable")))?;
         // Without a log Galaxy is closed. Reading the file as it is then leaves no files

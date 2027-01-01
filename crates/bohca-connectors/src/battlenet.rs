@@ -6,7 +6,8 @@
 //! binary file written by the Battle.net Update Agent — NOT a SQLite database.
 //! BOHCA parses the Protobuf wire format directly with strict bounds checking
 //! and combines it with Windows registry Uninstall entries (`Battle.net` /
-//! `Blizzard Entertainment`) without modifying any Battle.net state.
+//! `Blizzard Entertainment`) without modifying any Battle.net state. Battle.net has no list of what
+//! somebody owns for other programs; that comes from GOG Galaxy, see `galaxy_library`.
 use super::*;
 use bohca_core::t;
 use bohca_platform_windows::BattleNetUninstallEntry;
@@ -297,6 +298,19 @@ fn match_known_product(uid: &str, code: &str) -> Option<&'static KnownProduct> {
         }
     }
     None
+}
+
+/// The code and the name that BOHCA has for a game of GOG Galaxy's.
+pub(crate) fn galaxy_product(id: &str) -> Option<(&'static str, &'static str)> {
+    let uid = match id {
+        "prometheus" => "pro",
+        "diablo3" => "d3",
+        "heroes" => "hero",
+        "lazarus" => "lazr",
+        id => id,
+    };
+    let known = KNOWN_PRODUCTS.iter().find(|k| k.uid_prefix == uid)?;
+    Some((known.uri_code, known.title))
 }
 
 impl Connector for BattleNet {

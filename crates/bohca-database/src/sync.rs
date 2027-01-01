@@ -416,6 +416,11 @@ impl Database {
         let mut summaries: HashMap<String, (&str, bool)> = HashMap::new();
         let mut seen = HashSet::new();
         for record in &snapshot.games {
+            if snapshot.scope == SnapshotScope::Local
+                && crate::galaxy::has_two_numbers(snapshot.source)
+            {
+                crate::galaxy::take_over(&tx, snapshot.source, record)?;
+            }
             let previous:Option<(String,String,String,Option<i64>)>=tx.query_row("SELECT id,game_id,title,imported_playtime_seconds FROM catalog_entries WHERE source=?1 AND source_id=?2",params![snapshot.source.key(),record.source_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()?;
             let is_new = previous.is_none();
             let (catalog, game, old_title, old_playtime) = if let Some(p) = previous {

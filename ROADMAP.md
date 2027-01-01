@@ -16,13 +16,13 @@ the measure.
 
 - **Version 0.6.3**, library schema 15, about 121,000 lines of Rust. Phases 1 to 6, steps 7.1 to
   7.6, Phase 9 (9.1 to 9.3), the first Phase 10 items (10.1 to 10.3), Phase 11 and steps 12.1 to
-  12.4 are built. The interface speaks 20 languages (English, Turkish, German, French, Spanish, Brazilian Portuguese, Italian,
+  12.6 are built. The interface speaks 20 languages (English, Turkish, German, French, Spanish, Brazilian Portuguese, Italian,
   Russian, Polish, Japanese, Korean, Simplified Chinese, Traditional Chinese, Dutch, Ukrainian,
   Czech, Swedish, Hungarian, Romanian and Vietnamese).
 - **Nobody can download it yet.** There is no release and no version tag; the version number has not
   been raised since 0.6.3, although much has been added.
 - Work happens on the branch `feat/gpui-sahne`. `main` follows it once GitHub's checks pass.
-- The last full run on 2027-01-01: 572 tests passed, 18 left out because they ask real services,
+- The last full run on 2027-01-01: 575 tests passed, 18 left out because they ask real services,
   clippy without a warning.
 - **The owner uses it for real since 2026-12-31:** 1,819 store copies from Steam, Epic, GOG, Amazon and
   Xbox. The first evening showed a crash when couch mode opened: covers that arrive in numbers asked
@@ -36,6 +36,8 @@ the measure.
   Xbox came beside those at Steam (12.1 to 12.3). A sign-in at Xbox that ran out now says so; it
   looked like a server that does not answer.
 - **Then, on the same day:** friends at Epic and GOG (12.4). Each store has a switch of its own.
+- **Then:** games of EA, Ubisoft and Battle.net that are owned but not installed, out of GOG
+  Galaxy's database (12.5), and texts that left their cards (12.6).
 - **Two partial marks are left outside of Phase 8** in the [comparison](#rivals): friends (no chat,
   and none proven with a real account yet) and mods (no Nexus Mods).
 - **Before that, on 2026-12-31:** a look through everything that was taken over from the time
@@ -87,7 +89,6 @@ Independent items; order by what users ask for.
 | --- | :-: | --- |
 | Wording of the 18 new languages | S | As far as is known, no native speaker has read them |
 | More mods | L | Thunderstore covers 6 loaders, and local `.zip` files work too (10.1). Nexus Mods waits for the owner, see below |
-| Owned games of EA, Ubisoft and Battle.net | L | Only installed ones are listed today. BOHCA already has sign-ins of its own for EA and Ubisoft achievements to begin with. Look at the terms first |
 | Playnite's own library | M | Playnite keeps its games in LiteDB files; only JSON exports are read today, which few people have. Needs a reader for LiteDB in Rust, or a small export add-on for Playnite |
 | Epic, look again | S | When the preview of Epic's new launcher ends. It began on 2026-10-14 and still runs |
 | Replay and clips | L | Kuro shows the demand. A project of its own |
@@ -381,9 +382,9 @@ Learned from the stores' files and pages, mostly undocumented, and therefore the
 | GOG | Registry, 32 and 64 bit; entries with `dependsOn` are add-ons | The website's product list in BOHCA's own session, visible and hidden apart | The game's program with `launchParam` in `workingDir` |
 | Xbox | Windows packages that the person picks | Microsoft Store collections; PC Game Pass and Ultimate apart, good for 24 hours | Windows app activation |
 | Amazon | `GameInstallInfo.sqlite` of the launcher | Entitlements, all pages; only `state = "LIVE"` counts | `amazon-games://play/<id>` |
-| Ubisoft | Registry `Ubisoft\Launcher\Installs\<id>`, names from the launcher's `configurations` file | — | `uplay://launch/<id>/0` |
-| Battle.net | `product.db`, which is Protobuf and not SQLite, and the uninstall list | — | `battlenet://<code>` for the page, then `Battle.net.exe --exec="launch <code>"` |
-| EA | Registry `EA Games`, then the uninstall list with EA as publisher | — | `origin2://` link with the content id from `__Installer\installerdata.xml` |
+| Ubisoft | Registry `Ubisoft\Launcher\Installs\<id>`, names from the launcher's `configurations` file | GOG Galaxy's database on this PC | `uplay://launch/<id>/0` |
+| Battle.net | `product.db`, which is Protobuf and not SQLite, and the uninstall list | GOG Galaxy's database on this PC | `battlenet://<code>` for the page, then `Battle.net.exe --exec="launch <code>"` |
+| EA | Registry `EA Games`, then the uninstall list with EA as publisher | GOG Galaxy's database on this PC | `origin2://` link with the content id from `__Installer\installerdata.xml` |
 | Rockstar | Registry `Rockstar Games\<title>` | — | `Launcher.exe -launchTitleInFolder <folder>`; there are no links |
 | itch.io | `butler.db` of the itch app, `.itch.toml` | Official API with a key or PKCE, until an empty page | The game's program |
 | Playnite | JSON exports, one file or a folder of them | — | The imported program |
@@ -397,6 +398,24 @@ Learned from the stores' files and pages, mostly undocumented, and therefore the
   launcher's record wins over the old one.
 - Microsoft leaves out products that are gone or not sold in the region. They are asked for once more
   one by one; if some stay unknown, the rest is imported and old knowledge stays.
+- **EA and Ubisoft are not asked what somebody owns** (terms read on 2027-01-01). [Ubisoft's
+  terms](https://www.ubisoft.com/legal/documents/termsofuse/en-US) name launchers of others and access
+  to services that are not public among what is forbidden; [EA's
+  agreement](https://tos.ea.com/legalapp/WEBTERMS/US/en/PC/) forbids access and taking data without
+  its permission. Accounts are at stake. Ubisoft Connect's own files about it are encrypted and stay
+  untouched. The owner chose GOG Galaxy's database instead: `LibraryReleases` with
+  `LicensedReleases.isOwned`, keys `origin_…` and `uplay_…`; a key with `@steam` was bought there and
+  is left out. Galaxy uses other numbers than the launchers, so a copy is recognised by its name
+  and takes the launcher's number once it is installed.
+- **Battle.net** has no list of owned games for other programs either, so it is read the same way.
+  Galaxy's names (`battlenet_prometheus`) are turned into Battle.net's codes (`Pro`) with the table in
+  `battlenet.rs`; the code is also what recognises a copy. Classic and test versions share the code
+  of their game and stay copies of their own.
+- **The achievements of EA and Ubisoft (3.2) ask the same services**, so the same terms speak against
+  them. Nothing is asked before the person signs in for it. To be decided by the owner before a
+  release.
+- Newer versions of Ubisoft Connect write `configurations.vdat`, which is encrypted. Names of
+  installed games then come from the registry or the folder.
 - Amazon's cached list on this PC is protected with DPAPI and marked as possibly out of date.
 
 **No own downloads from Epic and Amazon** (looked at on 2026-12-29). Epic's terms allow no other
@@ -751,6 +770,8 @@ mod sources.
 | 12.2 | Notifications that stay | The bell keeps the newest 100 with read and unread, and opens what they are about: achievements, deals, new games, installs, sign-ins, problems. What BOHCA is doing is the other side of the same window |
 | 12.3 | Friends at Xbox | Through the sign-in of the library, with a switch of its own, beside those of Steam. **Not yet tried with a real account** |
 | 12.4 | Friends at Epic and GOG | Both do tell who is online, without a connection that stays open; how is under [Prices, wish list, friends, news](#prices-wish-list-friends-news). One store that fails leaves the others alone. **Not yet tried with a real account** |
+| 12.5 | Owned games of EA, Ubisoft and Battle.net | From GOG Galaxy's database on this PC, because the first two forbid asking them and the third offers no list; why is under [Which games are here](#which-games-are-here-and-which-are-owned). Seen on a copy of the owner's library: 5 games of EA, 11 of Ubisoft, 8 of Battle.net. Galaxy had only one of Ubisoft's until the connection was refreshed there; the other ten then came by themselves |
+| 12.6 | Texts that left their cards | System requirements now wrap inside their column. On the Connections page a long state goes below the store's name, and the buttons wrap. Looked at in German with made-up errors |
 
 ## Not planned
 

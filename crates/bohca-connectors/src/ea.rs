@@ -6,7 +6,8 @@
 //!   `SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall` entries.
 //! - Launch target is `LaunchTarget::Ea { content_id }` started with `origin2://game/launch?offerIds=...`,
 //!   or the program of the game where its number is not known.
-//! - Live EA account ownership is not claimed; discovery is local installation only.
+//! - EA is not asked what the person owns: its terms allow that to no other program. Owned games
+//!   come from GOG Galaxy's database, see `galaxy_library`.
 use super::*;
 use bohca_core::t;
 use bohca_platform_windows::EaInstall;

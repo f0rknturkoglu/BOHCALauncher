@@ -331,6 +331,10 @@ pub fn open_install_target(
     match source {
         bohca_core::Source::Steam => launch_uri(&format!("steam://install/{source_id}")),
         bohca_core::Source::Epic => launch_uri(&epic_link(source_id, records, "install")?),
+        // GOG Galaxy knows other numbers than Ubisoft Connect, which then only opens.
+        bohca_core::Source::Ubisoft if source_id.parse::<u32>().is_err() => {
+            launch_uri("uplay://open/games")
+        }
         bohca_core::Source::Ubisoft => launch_uri(&format!("uplay://install/{source_id}")),
         bohca_core::Source::Xbox => {
             launch_uri(&format!("ms-windows-store://pdp/?ProductId={source_id}"))

@@ -38,6 +38,7 @@ pub mod discord;
 pub mod downloads;
 pub mod emulators;
 pub mod friends;
+mod galaxy_library;
 mod matching;
 pub mod mods;
 pub mod noticing;
@@ -1151,6 +1152,7 @@ enum Task {
         label: String,
         result: Result<Option<ManualAccountInventory>>,
     },
+    GalaxyLibrary(Result<galaxy_library::Found>),
     Scan {
         run: i64,
         source: Source,
@@ -1327,6 +1329,8 @@ async fn run(
     let mut care = care::Care::new(&paths.root, &db, &mut tasks);
     emit(&events, &ctx, Event::Placed(care::shown(&db)?));
     refresh(&db, &events, &ctx, &mut cached_identity)?;
+    // Reads one file that is there already, so it does not wait for a scan.
+    galaxy_library::look(&mut tasks);
     if settings.sync_on_start {
         start_scan(
             Source::Steam,
@@ -2247,6 +2251,17 @@ async fn run(
                                     let applied=if let Some(id)=steam_id {db.apply_steam_inventory(run,&snapshot,&id)}else{db.apply_snapshot_reviewed(run,&snapshot,allow_large_removals)}; if let Err(e)=applied{db.fail_sync(run,source,&format!("{e:#}"))?;return Err(e);}
                                     if let Some(summary)=db.sync_history()?.into_iter().find(|s|s.id==run){if summary.added>0 {noticing::keep(&mut db,&NewNotice::new(NoticeKind::Library,t!("notifications.new_games",store=source.name(),count=summary.added)),&events,&ctx);}emit(&events,&ctx,Event::Notice(t!("worker.added_updated_unchanged_unavailable", source = source.name(), state = summary.state, added = summary.added, changed = summary.changed, unchanged = summary.unchanged, unavailable = summary.unavailable)));}
                                 },Err(e)=>{db.fail_sync(run,source,&format!("{e:#}"))?;emit(&events,&ctx,Event::Error(format!("{}: {e:#}",source.name())));}}
+                                if bohca_connectors::galaxy_library::SOURCES.contains(&source) {galaxy_library::look(&mut tasks);}
+                            },
+                            Task::GalaxyLibrary(found)=>{
+                                // The person did not ask for it, and most have no Galaxy.
+                                let found=match found{Ok(found)=>found,Err(error)=>{tracing::warn!(error=%format!("{error:#}"),"The library of GOG Galaxy could not be read");return Ok(false);}};
+                                let mut changed=false;
+                                for (source,games) in found {
+                                    let added=db.apply_galaxy_library(source,games)?;
+                                    if added>0 {changed=true;cached_identity=None;noticing::keep(&mut db,&NewNotice::new(NoticeKind::Library,t!("notifications.new_games",store=source.name(),count=added)),&events,&ctx);}
+                                }
+                                return Ok(changed);
                             },
                             Task::Connection{mut health,guarded,generation}=>{
                                 if guarded && health_pending.owns(&health.id,generation) && let Some(source)=health.source {scans.remove(&source);emit(&events,&ctx,Event::AccountActivity{source,busy:false});}

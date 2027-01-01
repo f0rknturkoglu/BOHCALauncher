@@ -17,6 +17,7 @@ pub mod achievements;
 mod activity;
 mod downloads;
 mod edits;
+mod galaxy;
 mod identity;
 mod notices;
 mod pc_sync;

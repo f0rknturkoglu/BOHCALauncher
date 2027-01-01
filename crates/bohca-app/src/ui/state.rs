@@ -615,7 +615,13 @@ pub fn record_status(record: &CatalogRecord) -> String {
     if record.installed {
         parts.push(t!("state.installed_locally").to_owned());
     }
-    if record.active_owned {
+    let is_from_galaxy = matches!(
+        record.source,
+        Source::Ea | Source::Ubisoft | Source::BattleNet
+    ) && record.observations.iter().any(|o| o.origin == "cached");
+    if is_from_galaxy {
+        parts.push(t!("state.owned_as_galaxy_knows").to_owned());
+    } else if record.active_owned {
         if record.source == Source::Amazon {
             parts.push(t!("state.owned_live_amazon_entitlement").to_owned());
         } else if record.source == Source::Itch {
