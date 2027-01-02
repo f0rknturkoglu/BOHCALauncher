@@ -2861,5 +2861,19 @@
   "after.in_total": "Totalt: {time}",
   "after.unlocked": "Upplåsta prestationer: {count}",
   "after.and_more": "och {count} till",
-  "after.in_a_line": "{title}: {time}. Totalt: {total}"
+  "after.in_a_line": "{title}: {time}. Totalt: {total}",
+  "song.title": "Musik",
+  "song.play": "Spela vidare",
+  "song.pause": "Pausa",
+  "song.next": "Nästa låt",
+  "song.previous": "Föregående låt",
+  "overlay.shows": "Vad den visar",
+  "pad_keys.title": "Handkontroll under spelet",
+  "pad_keys.note": "Håll in View-knappen och tryck på den du väljer här. Båda når också spelet. Fungerar med Xbox-kompatibla handkontroller; andra talar bara med spelet.",
+  "pad_keys.panel": "Öppna panelen",
+  "pad_keys.clip": "Spara ett klipp",
+  "pad_keys.none": "Ingen",
+  "pad_keys.clips_are_off": "Klippinspelningen är av, så den här knappen gör ingenting än.",
+  "pad_keys.picture_saved": "Skärmdump från {title} sparad i galleriet",
+  "pad_keys.not_in_front": "spelet ligger inte överst"
 }

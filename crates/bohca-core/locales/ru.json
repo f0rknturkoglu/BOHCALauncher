@@ -2861,5 +2861,19 @@
   "after.in_total": "Всего: {time}",
   "after.unlocked": "Открыто достижений: {count}",
   "after.and_more": "и ещё {count}",
-  "after.in_a_line": "{title}: {time}. Всего: {total}"
+  "after.in_a_line": "{title}: {time}. Всего: {total}",
+  "song.title": "Музыка",
+  "song.play": "Продолжить",
+  "song.pause": "Пауза",
+  "song.next": "Следующая песня",
+  "song.previous": "Предыдущая песня",
+  "overlay.shows": "Что показывать",
+  "pad_keys.title": "Геймпад во время игры",
+  "pad_keys.note": "Удерживай кнопку View и нажми выбранную здесь. Обе получит и игра. Работает с геймпадами, совместимыми с Xbox; остальные сообщают о нажатиях только игре.",
+  "pad_keys.panel": "Открыть панель",
+  "pad_keys.clip": "Сохранить клип",
+  "pad_keys.none": "Нет",
+  "pad_keys.clips_are_off": "Запись клипов выключена, поэтому кнопка пока ничего не делает.",
+  "pad_keys.picture_saved": "Скриншот {title} сохранён в галерею",
+  "pad_keys.not_in_front": "игра не на переднем плане"
 }

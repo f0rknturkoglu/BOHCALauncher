@@ -29,6 +29,7 @@ pub mod identity;
 pub mod listing;
 pub mod mods;
 pub mod notices;
+pub mod panel;
 pub mod pc_sync;
 pub mod playnite;
 pub mod requests;
@@ -1421,6 +1422,10 @@ pub struct Settings {
     /// Open BOHCA's own panel over windowed or borderless games.
     pub game_overlay: bool,
     pub overlay_hotkey: OverlayHotkey,
+    /// What the panel leaves out.
+    pub panel_hides: Vec<panel::PanelPart>,
+    /// What a controller does while a game runs.
+    pub pad_keys: panel::PadKeys,
     /// Keep the newest moments of a running game for clips.
     pub game_clips: bool,
     /// How long a clip is.
@@ -1532,6 +1537,8 @@ impl Default for Settings {
             custom_fields: vec![],
             game_overlay: true,
             overlay_hotkey: OverlayHotkey::default(),
+            panel_hides: vec![],
+            pad_keys: panel::PadKeys::default(),
             game_clips: false,
             clip_seconds: 30,
             achievement_moment: Moment::Nothing,

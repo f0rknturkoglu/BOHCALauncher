@@ -47,6 +47,7 @@ const EMBEDDED: &[(&str, &[u8])] = embedded![
     "icons/arrows-clockwise.svg",
     "icons/bell-bold.svg",
     "icons/bell.svg",
+    "icons/bolt-fill.svg",
     "icons/bookmark-simple-bold.svg",
     "icons/bookmark-simple.svg",
     "icons/caret-down-bold.svg",
@@ -109,6 +110,8 @@ const EMBEDDED: &[(&str, &[u8])] = embedded![
     "icons/magnifying-glass.svg",
     "icons/moon-bold.svg",
     "icons/moon.svg",
+    "icons/music-note-bold.svg",
+    "icons/music-note.svg",
     "icons/news-bold.svg",
     "icons/news.svg",
     "icons/pad-circle.svg",
@@ -130,6 +133,8 @@ const EMBEDDED: &[(&str, &[u8])] = embedded![
     "icons/puzzle.svg",
     "icons/sidebar-simple-bold.svg",
     "icons/sidebar-simple.svg",
+    "icons/skip-back-fill.svg",
+    "icons/skip-forward-fill.svg",
     "icons/sliders-horizontal-bold.svg",
     "icons/sliders-horizontal.svg",
     "icons/speaker-bold.svg",
@@ -149,6 +154,12 @@ const EMBEDDED: &[(&str, &[u8])] = embedded![
     "icons/trophy-bold.svg",
     "icons/trophy-fill.svg",
     "icons/trophy.svg",
+    "icons/wifi-1-bold.svg",
+    "icons/wifi-1.svg",
+    "icons/wifi-2-bold.svg",
+    "icons/wifi-2.svg",
+    "icons/wifi-3-bold.svg",
+    "icons/wifi-3.svg",
     "icons/window-close.svg",
     "icons/window-maximize.svg",
     "icons/window-minimize.svg",
@@ -285,6 +296,13 @@ icons! {
     PadSquare => "pad-square", "pad-square";
     PadTriangle => "pad-triangle", "pad-triangle";
     Volume => "speaker", "speaker-bold";
+    SkipBack => "skip-back-fill", "skip-back-fill";
+    SkipForward => "skip-forward-fill", "skip-forward-fill";
+    Song => "music-note", "music-note-bold";
+    Wifi1 => "wifi-1", "wifi-1-bold";
+    Wifi2 => "wifi-2", "wifi-2-bold";
+    Wifi3 => "wifi-3", "wifi-3-bold";
+    Bolt => "bolt-fill", "bolt-fill";
     Moon => "moon", "moon-bold";
     Power => "power", "power-bold";
     Television => "television", "television-bold";

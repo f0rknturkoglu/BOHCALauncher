@@ -3,14 +3,14 @@
 //! Only exists while open: when closed, no hidden window, no timer and no audio handle remain.
 use crate::{
     ui::{
-        BohcaApp, DismissOverlay,
+        BohcaApp, DismissOverlay, FocusNext, FocusPrev,
         assets::Icon,
         cards::format_playtime,
         components::{
             btn_compact, btn_danger, btn_icon, btn_primary_md, btn_standard, icon_svg, pill,
             progress_bar, segment, segmented, surface_elevated, text_input::TextInput,
         },
-        reach::Reach,
+        reach::{Reach, ring_around},
         state::format_relative_time,
         theme::{
             RADIUS_CONTROL, RADIUS_MD, RADIUS_SM, RADIUS_SURFACE, SPACE_1, SPACE_2, SPACE_3,
@@ -25,20 +25,29 @@ use bohca_core::{
     edits::{Change, Edit},
     frames::GameRate,
     i18n::{decimal, text},
+    panel::{PadAct, PadKey, PanelPart},
     t,
 };
-use bohca_platform_windows::couch::{Console, Reply, Request, Sounding, Volume, local_time};
+use bohca_platform_windows::{
+    GamepadAction, NavDirection,
+    couch::{Console, Reply, Request, Sounding, Volume, local_time},
+    now_playing::{Song, Wish},
+};
 use gpui::{
-    AnyElement, App, Bounds, Context, Entity, FocusHandle, Focusable, FontWeight, MouseButton,
-    Role, ScrollHandle, SharedString, Task, WeakEntity, Window, WindowBackgroundAppearance,
-    WindowBounds, WindowKind, WindowOptions, div, prelude::*, px, size,
+    AnyElement, App, Bounds, Context, Entity, FocusHandle, Focusable, FontWeight, KeyDownEvent,
+    KeyUpEvent, Keystroke, MouseButton, PlatformInput, Role, ScrollHandle, SharedString, Task,
+    WeakEntity, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div,
+    prelude::*, px, size,
 };
 use std::{
     collections::HashSet,
     path::PathBuf,
-    sync::mpsc,
+    sync::{atomic::Ordering, mpsc},
     time::{Duration, Instant},
 };
+
+/// How long answers of other programs are looked for more often than once a second.
+const HURRY: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum OverlayTab {
@@ -76,6 +85,7 @@ pub(super) struct OverlayInit {
     pub heat: Option<f32>,
     pub capture_rect: (i32, i32, i32, i32),
     pub reduce_motion: bool,
+    pub hides: Vec<PanelPart>,
 }
 
 pub(super) struct GameOverlay {
@@ -113,6 +123,14 @@ pub(super) struct GameOverlay {
     program: Option<String>,
     /// What else plays sound; nothing while its list is closed.
     mixer: Option<Vec<Sounding>>,
+    hides: Vec<PanelPart>,
+    song: Option<Song>,
+    /// An answer about the song is on its way.
+    song_asked: bool,
+    /// When the person last wanted something.
+    wished: Instant,
+    /// Scroll to what the keyboard is on, at most this many times.
+    follow: u8,
     capturing: bool,
     shot_status: Option<(bool, String)>,
     returning_to_bohca: bool,
@@ -188,18 +206,20 @@ impl GameOverlay {
 
         let tick = cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor().timer(Duration::from_secs(1)).await;
-                let alive = this
-                    .update(cx, |overlay, cx| {
-                        overlay.clock = local_time();
-                        overlay.drain_replies();
-                        overlay.read_mixer();
-                        cx.notify();
-                    })
-                    .is_ok();
-                if !alive {
+                let Ok(hurry) = this.update(cx, |overlay, cx| {
+                    overlay.clock = local_time();
+                    overlay.drain_replies();
+                    overlay.read_mixer();
+                    overlay.read_song();
+                    cx.notify();
+                    overlay.wished.elapsed() < HURRY
+                }) else {
                     break;
-                }
+                };
+                let pause = if hurry { 150 } else { 1000 };
+                cx.background_executor()
+                    .timer(Duration::from_millis(pause))
+                    .await;
             }
         });
 
@@ -223,7 +243,16 @@ impl GameOverlay {
             opened_at: Instant::now(),
             clock: local_time(),
             reduce_motion: init.reduce_motion,
-            tab: OverlayTab::Achievements,
+            tab: if init.hides.contains(&PanelPart::Achievements) {
+                OverlayTab::Notes
+            } else {
+                OverlayTab::Achievements
+            },
+            hides: init.hides,
+            song: None,
+            song_asked: false,
+            wished: Instant::now(),
+            follow: 0,
             sets: init.sets,
             copy: 0,
             filter: AchievementFilter::All,
@@ -260,8 +289,13 @@ impl GameOverlay {
                         self.mixer = Some(programs);
                     }
                 }
+                Reply::Song(song) => {
+                    self.song = song;
+                    self.song_asked = false;
+                }
+                Reply::Around(_) => {}
                 Reply::Failed(error) => {
-                    tracing::warn!(error = %error, "Overlay volume request failed");
+                    tracing::warn!(error = %error, "A request of the in-game panel failed");
                 }
             }
         }
@@ -323,6 +357,90 @@ impl GameOverlay {
         }
     }
 
+    fn shows(&self, part: PanelPart) -> bool {
+        !self.hides.contains(&part)
+    }
+
+    fn read_song(&mut self) {
+        if self.shows(PanelPart::Song)
+            && !self.song_asked
+            && let Some(console) = &self.console
+        {
+            console.ask(Request::ReadSong);
+            self.song_asked = true;
+        }
+    }
+
+    fn wish(&mut self, wish: Wish, cx: &mut Context<Self>) {
+        if let Some(console) = &self.console {
+            console.ask(Request::Song(wish));
+        }
+        if let Some(song) = self.song.as_mut().filter(|_| wish == Wish::Toggle) {
+            song.playing = !song.playing;
+        }
+        self.wished = Instant::now();
+        cx.notify();
+    }
+
+    fn show_tab(&mut self, tab: OverlayTab, cx: &mut Context<Self>) {
+        let part = match tab {
+            OverlayTab::Achievements => PanelPart::Achievements,
+            OverlayTab::Notes => PanelPart::Notes,
+        };
+        if self.tab == tab || !self.shows(part) {
+            return;
+        }
+        self.save_notes(false, cx);
+        self.notes_status = None;
+        self.tab = tab;
+        cx.notify();
+    }
+
+    /// The controller uses the panel as the keyboard does: a direction goes from one button to
+    /// the next, and the lower one presses it.
+    pub(super) fn on_pad(
+        &mut self,
+        action: GamepadAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Otherwise it is meant for the game beside it.
+        if !window.is_window_active() || self.capturing {
+            return;
+        }
+        let key = match action {
+            GamepadAction::Navigate(NavDirection::Down | NavDirection::Right) => "tab",
+            GamepadAction::Navigate(NavDirection::Up | NavDirection::Left) => "shift-tab",
+            GamepadAction::Select => "enter",
+            GamepadAction::Back => return self.close_panel(window, cx),
+            GamepadAction::PrevTab => return self.show_tab(OverlayTab::Achievements, cx),
+            GamepadAction::NextTab => return self.show_tab(OverlayTab::Notes, cx),
+            GamepadAction::PrevPage | GamepadAction::NextPage => {
+                let down = action == GamepadAction::NextPage;
+                let by = self.achievements_scroll.bounds().size.height * 0.8;
+                let mut to = self.achievements_scroll.offset();
+                let most = self.achievements_scroll.max_offset().y;
+                to.y = (to.y + if down { -by } else { by }).clamp(-most, px(0.0));
+                self.achievements_scroll.set_offset(to);
+                return cx.notify();
+            }
+            _ => return,
+        };
+        let Ok(keystroke) = Keystroke::parse(key) else {
+            return;
+        };
+        // The answer to the key changes this panel, which is in use until then.
+        window.defer(cx, move |window, cx| {
+            let down = KeyDownEvent {
+                keystroke: keystroke.clone(),
+                is_held: false,
+                prefer_character_input: false,
+            };
+            window.dispatch_event(PlatformInput::KeyDown(down), cx);
+            window.dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke }), cx);
+        });
+    }
+
     fn set_program_volume(&mut self, path: &str, volume: Volume, cx: &mut Context<Self>) {
         for program in self.mixer.iter_mut().flatten() {
             if program.path == path {
@@ -350,7 +468,7 @@ impl GameOverlay {
         cx.notify();
     }
 
-    fn take_screenshot(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn take_screenshot(&mut self, cx: &mut Context<Self>) {
         if self.capturing {
             return;
         }
@@ -526,7 +644,89 @@ impl GameOverlay {
             )
     }
 
-    fn render_playtime(&self, theme: &ThemeTokens) -> impl IntoElement {
+    /// What plays in another program. Nothing when it is silent.
+    fn render_song(&self, theme: &ThemeTokens, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let song = (self.song.as_ref()).filter(|_| self.shows(PanelPart::Song))?;
+        let mut buttons = div().flex().flex_row().flex_shrink_0().gap(px(2.0));
+        let (toggle, name) = if song.playing {
+            (Icon::Pause, t!("song.pause"))
+        } else {
+            (Icon::Play, t!("song.play"))
+        };
+        for (id, icon, name, may, wish) in [
+            (
+                "overlay-song-back",
+                Icon::SkipBack,
+                t!("song.previous"),
+                song.can_go_back,
+                Wish::Previous,
+            ),
+            (
+                "overlay-song-toggle",
+                toggle,
+                name,
+                song.can_toggle,
+                Wish::Toggle,
+            ),
+            (
+                "overlay-song-next",
+                Icon::SkipForward,
+                t!("song.next"),
+                song.can_go_on,
+                Wish::Next,
+            ),
+        ] {
+            if may {
+                buttons = buttons.child(
+                    btn_icon(id, theme, icon, 30.0, false)
+                        .named(name)
+                        .on_click(cx.listener(move |this, _, _, cx| this.wish(wish, cx))),
+                );
+            }
+        }
+        Some(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(SPACE_2)
+                .px(SPACE_3)
+                .py(px(8.0))
+                .rounded(RADIUS_MD)
+                .bg(theme.faint_bg)
+                .border_1()
+                .border_color(theme.border_subtle)
+                .child(icon_svg(Icon::Song, 16.0, theme.text_muted))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(TEXT_BASE)
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(theme.text)
+                                .child(song.title.clone()),
+                        )
+                        .when(!song.artist.is_empty(), |d| {
+                            d.child(
+                                div()
+                                    .truncate()
+                                    .text_size(TEXT_XS)
+                                    .text_color(theme.text_muted)
+                                    .child(song.artist.clone()),
+                            )
+                        }),
+                )
+                .child(buttons)
+                .into_any_element(),
+        )
+    }
+
+    fn render_playtime(&self, theme: &ThemeTokens) -> Option<AnyElement> {
         let session_secs = self.live_session_seconds();
         let total_mins = (self.total_before_session + session_secs) / 60;
         let total_text =
@@ -569,31 +769,39 @@ impl GameOverlay {
                 })
         };
         let row = || div().flex().flex_row().gap(SPACE_2);
-        let rate = self.rate.map(|rate| {
+        let smoothness = self.shows(PanelPart::Smoothness);
+        let rate = self.rate.filter(|_| smoothness).map(|rate| {
             let low = t!("frames.slowest", rate = format!("{:.0}", rate.low));
             let value = t!("frames.per_second", rate = format!("{:.0}", rate.average));
             tile(t!("frames.title"), value, Some(low))
         });
-        let heat = (self.heat).map(|heat| tile(t!("frames.card"), format!("{heat:.0} °C"), None));
+        let heat = (self.heat.filter(|_| smoothness))
+            .map(|heat| tile(t!("frames.card"), format!("{heat:.0} °C"), None));
         let measured = rate.is_some() || heat.is_some();
-        div()
-            .flex()
-            .flex_col()
-            .gap(SPACE_2)
-            .child(
-                row()
-                    .child(tile(
-                        t!("overlay.this_session"),
-                        format_session(session_secs),
-                        idle_note,
-                    ))
-                    .child(tile(t!("overlay.total_playtime"), total_text, None)),
-            )
-            .when(measured, |d| d.child(row().children(rate).children(heat)))
+        let time = self.shows(PanelPart::Time);
+        (time || measured).then(|| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(SPACE_2)
+                .when(time, |d| {
+                    d.child(
+                        row()
+                            .child(tile(
+                                t!("overlay.this_session"),
+                                format_session(session_secs),
+                                idle_note,
+                            ))
+                            .child(tile(t!("overlay.total_playtime"), total_text, None)),
+                    )
+                })
+                .when(measured, |d| d.child(row().children(rate).children(heat)))
+                .into_any_element()
+        })
     }
 
     fn render_volume(&self, theme: &ThemeTokens, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let volume = self.volume?;
+        let volume = self.volume.filter(|_| self.shows(PanelPart::Volume))?;
         let display_percent = if volume.muted { 0 } else { volume.percent };
         let bar_fraction = f32::from(display_percent) / 100.0;
         let muted = volume.muted;
@@ -692,7 +900,7 @@ impl GameOverlay {
 
     /// The volume of each program, as in Windows' own mixer.
     fn render_mixer(&self, theme: &ThemeTokens, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let programs = self.mixer.as_ref()?;
+        let programs = (self.mixer.as_ref()).filter(|_| self.shows(PanelPart::Volume))?;
         let mut list = div()
             .id("overlay-mixer-list")
             .flex()
@@ -1144,50 +1352,64 @@ impl Render for GameOverlay {
         } else {
             theme.elevated_bg.opacity(0.96)
         };
-        let tabs = segmented(&theme)
-            .child(
-                segment(
-                    "overlay-tab-ach",
-                    &theme,
-                    t!("overlay.tab_achievements"),
-                    Some(Icon::Trophy),
-                    self.tab == OverlayTab::Achievements,
+        let (achievements, notes) = (
+            self.shows(PanelPart::Achievements),
+            self.shows(PanelPart::Notes),
+        );
+        // One of them alone needs nothing to choose from.
+        let tabs = (achievements && notes).then(|| {
+            segmented(&theme)
+                .child(
+                    segment(
+                        "overlay-tab-ach",
+                        &theme,
+                        t!("overlay.tab_achievements"),
+                        Some(Icon::Trophy),
+                        self.tab == OverlayTab::Achievements,
+                    )
+                    .flex_1()
+                    .on_click(
+                        cx.listener(|this, _, _, cx| this.show_tab(OverlayTab::Achievements, cx)),
+                    ),
                 )
-                .flex_1()
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.save_notes(false, cx);
-                    this.tab = OverlayTab::Achievements;
-                    cx.notify();
-                })),
-            )
-            .child(
-                segment(
-                    "overlay-tab-notes",
-                    &theme,
-                    t!("overlay.tab_notes"),
-                    Some(Icon::Edit),
-                    self.tab == OverlayTab::Notes,
+                .child(
+                    segment(
+                        "overlay-tab-notes",
+                        &theme,
+                        t!("overlay.tab_notes"),
+                        Some(Icon::Edit),
+                        self.tab == OverlayTab::Notes,
+                    )
+                    .flex_1()
+                    .on_click(cx.listener(|this, _, _, cx| this.show_tab(OverlayTab::Notes, cx))),
                 )
-                .flex_1()
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.tab = OverlayTab::Notes;
-                    this.notes_status = None;
-                    cx.notify();
-                })),
-            );
-        let body = match self.tab {
+        });
+        let tall = achievements || notes;
+        let body = tall.then(|| match self.tab {
             OverlayTab::Achievements => self.render_achievements(&theme, cx),
             OverlayTab::Notes => self.render_notes(&theme, cx),
-        };
-        surface_elevated(&theme)
+        });
+        let panel = surface_elevated(&theme)
             .id("bohca-overlay-root")
             .key_context("BohcaApp")
             .track_focus(&self.focus_handle(cx))
             .on_action(cx.listener(|this, _: &DismissOverlay, window, cx| {
                 this.close_panel(window, cx);
             }))
+            .on_action(cx.listener(|this, _: &FocusNext, window, cx| {
+                window.focus_next(cx);
+                this.follow = 3;
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &FocusPrev, window, cx| {
+                window.focus_prev(cx);
+                this.follow = 3;
+                cx.notify();
+            }))
             .on_mouse_down(MouseButton::Right, |_, _, _| {})
-            .size_full()
+            .w_full()
+            // Without its long lists it is only as high as what it shows.
+            .when(tall || theme.contrast, |d| d.h_full())
             .flex()
             .flex_col()
             .p(SPACE_4)
@@ -1204,19 +1426,35 @@ impl Render for GameOverlay {
             .text_color(theme.text)
             .overflow_hidden()
             .child(self.render_header(&theme, cx))
-            .child(self.render_playtime(&theme))
+            .children(self.render_playtime(&theme))
+            .children(self.render_song(&theme, cx))
             .children(self.render_volume(&theme, cx))
             .children(self.render_mixer(&theme, cx))
             .child(self.render_actions(&theme, cx))
-            .child(div().w_full().rounded(RADIUS_CONTROL).child(tabs))
-            .child(body)
+            .children(tabs.map(|tabs| div().w_full().rounded(RADIUS_CONTROL).child(tabs)))
+            .children(body);
+        div()
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .justify_center()
+            .child(panel)
+            .child(ring_around(theme.focus_ring, cx, |this: &mut Self| {
+                &mut this.follow
+            }))
     }
 }
 
 impl BohcaApp {
-    /// Arms the global hotkeys only when enabled and a game is actually running.
+    /// Arms the global hotkeys and the buttons of the controller only when enabled and a game is
+    /// actually running.
     pub(super) fn sync_overlay_hotkey(&mut self) {
         let playing = !self.playing.is_empty() && !self.smoke.enabled;
+        (self.pad_wants.keys).store(
+            playing && !self.settings.pad_keys.is_empty(),
+            Ordering::Relaxed,
+        );
         let (panel, clip) = (
             (self.settings.game_overlay && playing).then_some(self.settings.overlay_hotkey),
             (self.settings.game_clips && playing).then_some(self.settings.clip_hotkey),
@@ -1236,6 +1474,36 @@ impl BohcaApp {
         for hotkey in [&mut self.overlay_hotkey, &mut self.clip_hotkey] {
             let _ = hotkey.arm(None);
         }
+    }
+
+    /// A second button was pressed while View was held, in the game or in the panel above it.
+    pub(super) fn on_pad_key(&mut self, key: PadKey, cx: &mut Context<Self>) {
+        if self.playing.is_empty() || self.smoke.enabled {
+            return;
+        }
+        match self.settings.pad_keys.act(key) {
+            Some(PadAct::Panel) => self.toggle_overlay_from_hotkey(cx),
+            Some(PadAct::Clip) if self.settings.game_clips => self.send(Command::SaveClip),
+            Some(PadAct::Picture) => match self.overlay_window {
+                // It hides itself first.
+                Some(panel) => {
+                    let _ = panel.update(cx, |panel, _, cx| panel.take_screenshot(cx));
+                }
+                None => self.send(Command::PictureOfGame),
+            },
+            Some(PadAct::Clip) | None => {}
+        }
+    }
+
+    /// Hands what a controller did to the panel. True if there is one.
+    pub(super) fn pad_to_panel(&self, action: GamepadAction, cx: &mut Context<Self>) -> bool {
+        let Some(panel) = self.overlay_window else {
+            return false;
+        };
+        cx.defer(move |cx| {
+            let _ = panel.update(cx, |panel, window, cx| panel.on_pad(action, window, cx));
+        });
+        true
     }
 
     pub(super) fn toggle_overlay_from_hotkey(&mut self, cx: &mut Context<Self>) {
@@ -1351,6 +1619,7 @@ impl BohcaApp {
             heat: prepared.heat,
             capture_rect: prepared.target.window_rect,
             reduce_motion,
+            hides: self.settings.panel_hides.clone(),
         };
         let game_id = prepared.game;
         let preview = prepared.preview;
@@ -1368,6 +1637,7 @@ impl BohcaApp {
                     app.overlay_game_id = Some(game_id);
                     app.overlay_preview = preview;
                     app.overlay_window = Some(handle);
+                    app.pad_wants.panel.store(true, Ordering::Relaxed);
                 });
             }
             Err(error) => {
@@ -1398,6 +1668,7 @@ impl BohcaApp {
 
     pub(super) fn close_overlay(&mut self, restore_game_focus: bool, cx: &mut Context<Self>) {
         if let Some(handle) = self.overlay_window.take() {
+            self.pad_wants.panel.store(false, Ordering::Relaxed);
             self.overlay_game_id = None;
             self.overlay_preview = false;
             let dirty = handle
@@ -1434,6 +1705,7 @@ impl BohcaApp {
 
     pub(super) fn clear_overlay_state(&mut self, cx: &mut Context<Self>) {
         self.overlay_window = None;
+        self.pad_wants.panel.store(false, Ordering::Relaxed);
         self.overlay_game_id = None;
         self.overlay_preview = false;
         cx.notify();

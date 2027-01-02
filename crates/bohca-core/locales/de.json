@@ -2861,5 +2861,19 @@
   "after.in_total": "Insgesamt: {time}",
   "after.unlocked": "Freigeschaltete Erfolge: {count}",
   "after.and_more": "und {count} weitere",
-  "after.in_a_line": "{title}: {time}. Insgesamt: {total}"
+  "after.in_a_line": "{title}: {time}. Insgesamt: {total}",
+  "song.title": "Musik",
+  "song.play": "Weiterspielen",
+  "song.pause": "Pause",
+  "song.next": "Nächstes Lied",
+  "song.previous": "Vorheriges Lied",
+  "overlay.shows": "Was es zeigt",
+  "pad_keys.title": "Controller während des Spiels",
+  "pad_keys.note": "Halte die Ansicht-Taste (View) und drücke die hier gewählte. Beide erreichen auch das Spiel. Geht mit Xbox-kompatiblen Controllern; andere melden sich nur beim Spiel.",
+  "pad_keys.panel": "Panel öffnen",
+  "pad_keys.clip": "Clip speichern",
+  "pad_keys.none": "Keine",
+  "pad_keys.clips_are_off": "Die Clip-Aufnahme ist aus, daher macht diese Taste noch nichts.",
+  "pad_keys.picture_saved": "Screenshot von {title} in der Galerie gespeichert",
+  "pad_keys.not_in_front": "das Spiel ist nicht vorn"
 }

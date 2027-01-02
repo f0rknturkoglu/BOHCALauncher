@@ -2814,5 +2814,19 @@
   "after.in_total": "总计：{time}",
   "after.unlocked": "解锁的成就：{count}",
   "after.and_more": "另有 {count} 个",
-  "after.in_a_line": "{title}：{time}。总计：{total}"
+  "after.in_a_line": "{title}：{time}。总计：{total}",
+  "song.title": "音乐",
+  "song.play": "继续播放",
+  "song.pause": "暂停",
+  "song.next": "下一首",
+  "song.previous": "上一首",
+  "overlay.shows": "显示内容",
+  "pad_keys.title": "游戏时的手柄",
+  "pad_keys.note": "按住 View 键，再按这里选择的键。游戏也会收到这两个键。适用于兼容 Xbox 的手柄；其他手柄只把操作告诉游戏。",
+  "pad_keys.panel": "打开面板",
+  "pad_keys.clip": "保存片段",
+  "pad_keys.none": "无",
+  "pad_keys.clips_are_off": "片段录制已关闭，此键暂时不起作用。",
+  "pad_keys.picture_saved": "{title} 的截图已保存到图库",
+  "pad_keys.not_in_front": "游戏不在最前面"
 }

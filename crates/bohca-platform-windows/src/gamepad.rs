@@ -1,5 +1,6 @@
 //! Controllers for couch and handheld navigation. Xbox-compatible ones are read through
 //! XInput, all others through Windows' own list of controllers. Several can be used at once.
+use bohca_core::panel::PadKey;
 use std::time::{Duration, Instant};
 
 /// Asking XInput for a controller that is not there is slow, so new ones are looked for rarely.
@@ -106,6 +107,8 @@ pub struct GamepadNavigator {
     repeated: Option<Instant>,
     arrivals: Arrivals,
     home_held: bool,
+    /// What was held when somebody last asked for two buttons at once.
+    pair: PadState,
 }
 
 /// How long a controller has to be away before it counts as new. Batteries and radio make them
@@ -148,6 +151,15 @@ impl GamepadNavigator {
         let held = self.pads.home_held();
         let before = std::mem::replace(&mut self.home_held, held);
         held && !before
+    }
+
+    /// The button that was pressed while View was held, since the last time. Like the one
+    /// above, this may be asked while a game is in front. Controllers that are not
+    /// Xbox-compatible tell only the program in front what they do.
+    pub fn pressed_with_view(&mut self) -> Option<PadKey> {
+        let state = self.pads.read();
+        let before = std::mem::replace(&mut self.pair, state);
+        second_button(&before, &state)
     }
 
     pub fn new() -> Self {
@@ -214,6 +226,21 @@ impl GamepadNavigator {
         self.before = state;
         done
     }
+}
+
+/// Someone who already held the other button did something in the game and then pressed View.
+fn second_button(before: &PadState, now: &PadState) -> Option<PadKey> {
+    let button = |key| match key {
+        PadKey::LeftShoulder => PadButton::LeftShoulder,
+        PadKey::RightShoulder => PadButton::RightShoulder,
+        PadKey::Bottom => PadButton::Confirm,
+        PadKey::Right => PadButton::Back,
+        PadKey::Left => PadButton::Left,
+        PadKey::Top => PadButton::Top,
+    };
+    (PadKey::ALL.into_iter())
+        .filter(|_| now.holds(PadButton::View))
+        .find(|key| now.holds(button(*key)) && !before.holds(button(*key)))
 }
 
 /// The controllers that are connected now.
@@ -322,27 +349,77 @@ fn direction(
     }
 }
 
+/// How full the battery of a controller is. Most of them know no more than this.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Charge {
+    Empty,
+    Low,
+    Medium,
+    Full,
+}
+
+impl Charge {
+    /// From what Windows tells in thousandths of a watt-hour.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    fn of(left: i32, full: i32) -> Option<Self> {
+        if full <= 0 || left < 0 {
+            return None;
+        }
+        Some(match i64::from(left) * 100 / i64::from(full) {
+            0..10 => Self::Empty,
+            10..35 => Self::Low,
+            35..70 => Self::Medium,
+            _ => Self::Full,
+        })
+    }
+}
+
+/// The batteries of the controllers that are connected without a cable and tell about them.
+pub fn charges() -> Vec<Charge> {
+    #[cfg(windows)]
+    {
+        let told = other::charges();
+        if told.is_empty() {
+            (0..4).filter_map(xbox_charge).collect()
+        } else {
+            told
+        }
+    }
+    #[cfg(not(windows))]
+    Vec::new()
+}
+
 /// Whether a controller without a cable is about to turn itself off.
 pub fn is_battery_low() -> bool {
     #[cfg(windows)]
     {
-        use windows::Win32::UI::Input::XboxController::{
-            BATTERY_DEVTYPE_GAMEPAD, BATTERY_LEVEL_LOW, BATTERY_TYPE_ALKALINE, BATTERY_TYPE_NIMH,
-            XINPUT_BATTERY_INFORMATION, XInputGetBatteryInformation,
-        };
-        (0..4).any(|index| {
-            let mut battery = XINPUT_BATTERY_INFORMATION::default();
-            // SAFETY: `battery` is live and writable for the duration of the call.
-            let answer = unsafe {
-                XInputGetBatteryInformation(index, BATTERY_DEVTYPE_GAMEPAD, &mut battery)
-            };
-            answer == 0
-                && [BATTERY_TYPE_ALKALINE, BATTERY_TYPE_NIMH].contains(&battery.BatteryType)
-                && battery.BatteryLevel.0 <= BATTERY_LEVEL_LOW.0
-        })
+        (0..4).any(|index| xbox_charge(index).is_some_and(|charge| charge <= Charge::Low))
     }
     #[cfg(not(windows))]
     false
+}
+
+/// Only for one that has a battery in use and tells it.
+#[cfg(windows)]
+fn xbox_charge(index: u32) -> Option<Charge> {
+    use windows::Win32::UI::Input::XboxController::{
+        BATTERY_DEVTYPE_GAMEPAD, BATTERY_LEVEL_EMPTY, BATTERY_LEVEL_LOW, BATTERY_LEVEL_MEDIUM,
+        BATTERY_TYPE_ALKALINE, BATTERY_TYPE_NIMH, XINPUT_BATTERY_INFORMATION,
+        XInputGetBatteryInformation,
+    };
+    let mut battery = XINPUT_BATTERY_INFORMATION::default();
+    // SAFETY: `battery` is live and writable for the duration of the call.
+    let answer =
+        unsafe { XInputGetBatteryInformation(index, BATTERY_DEVTYPE_GAMEPAD, &mut battery) };
+    if answer != 0 || ![BATTERY_TYPE_ALKALINE, BATTERY_TYPE_NIMH].contains(&battery.BatteryType) {
+        return None;
+    }
+    Some(match battery.BatteryLevel {
+        BATTERY_LEVEL_EMPTY => Charge::Empty,
+        BATTERY_LEVEL_LOW => Charge::Low,
+        BATTERY_LEVEL_MEDIUM => Charge::Medium,
+        _ => Charge::Full,
+    })
 }
 
 /// Whether any button, trigger or stick is being used; `None` when nothing is connected.
@@ -490,7 +567,7 @@ pub(crate) fn has_silent_controller() -> bool {
 /// PlayStation, Nintendo and other controllers that XInput does not know.
 #[cfg(windows)]
 mod other {
-    use super::{PadButton, PadFamily, PadState, direction};
+    use super::{Charge, PadButton, PadFamily, PadState, direction};
     use windows::Gaming::Input::{
         GameControllerButtonLabel as Label, GameControllerSwitchPosition as Switch, Gamepad,
         RawGameController,
@@ -511,6 +588,36 @@ mod other {
         /// Where the stick was at first. Until it moved, some drivers report a corner.
         rest: Option<(f64, f64)>,
         moved: bool,
+    }
+
+    /// From every controller, also those that are read through XInput.
+    pub(super) fn charges() -> Vec<Charge> {
+        let Ok(list) = RawGameController::RawGameControllers() else {
+            return Vec::new();
+        };
+        (0..list.Size().unwrap_or(0))
+            .filter_map(|i| charge(&list.GetAt(i).ok()?))
+            .collect()
+    }
+
+    fn charge(controller: &RawGameController) -> Option<Charge> {
+        // One with a cable says that it has no battery.
+        if !controller.IsWireless().ok()? {
+            return None;
+        }
+        let report = controller.TryGetBatteryReport().ok()?;
+        Charge::of(
+            report
+                .RemainingCapacityInMilliwattHours()
+                .ok()?
+                .Value()
+                .ok()?,
+            report
+                .FullChargeCapacityInMilliwattHours()
+                .ok()?
+                .Value()
+                .ok()?,
+        )
     }
 
     /// Keeps the ones that are still there and adds new ones.
@@ -723,6 +830,38 @@ mod tests {
         let mut state = PadState::default();
         state.press(button);
         state
+    }
+
+    #[test]
+    fn two_buttons_count_when_the_second_comes_while_view_is_held() {
+        let both = {
+            let mut state = holding(PadButton::View);
+            state.press(PadButton::LeftShoulder);
+            state
+        };
+        let (none, view) = (PadState::default(), holding(PadButton::View));
+        let shoulder = holding(PadButton::LeftShoulder);
+        assert_eq!(second_button(&view, &both), Some(PadKey::LeftShoulder));
+        // Both between two looks.
+        assert_eq!(second_button(&none, &both), Some(PadKey::LeftShoulder));
+        // Held on, let go, or the game's own.
+        assert_eq!(second_button(&both, &both), None);
+        assert_eq!(second_button(&both, &view), None);
+        assert_eq!(second_button(&none, &shoulder), None);
+        assert_eq!(second_button(&shoulder, &both), None);
+        assert_eq!(second_button(&none, &view), None);
+    }
+
+    #[test]
+    fn the_charge_of_a_controller_has_four_steps() {
+        let of = |left| Charge::of(left, 1000);
+        assert_eq!(of(50), Some(Charge::Empty));
+        assert_eq!(of(200), Some(Charge::Low));
+        assert_eq!(of(500), Some(Charge::Medium));
+        assert_eq!(of(1000), Some(Charge::Full));
+        assert_eq!(of(-1), None);
+        assert_eq!(Charge::of(10, 0), None);
+        assert!(Charge::Low < Charge::Medium);
     }
 
     #[test]

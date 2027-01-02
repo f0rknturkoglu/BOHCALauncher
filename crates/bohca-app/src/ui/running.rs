@@ -1,10 +1,13 @@
 //! Games that run, and the ways to start one without opening BOHCA first.
 use super::{BohcaApp, assets::Icon, edits::Offer};
 use crate::worker::Command;
-use bohca_core::{OnController, t};
+use bohca_core::{OnController, panel::PadKey, t};
 use bohca_platform_windows::{close_game::Closed, shortcuts::Place};
 use gpui::{Context, Window};
-use std::time::{Duration, Instant};
+use std::{
+    sync::atomic::AtomicBool,
+    time::{Duration, Instant},
+};
 
 /// How long a first click waits for the second.
 const SURE: Duration = Duration::from_secs(5);
@@ -28,6 +31,19 @@ pub(super) enum PadNews {
     Arrived,
     /// The Xbox or PlayStation button was pressed.
     Home,
+    /// Pressed while View was held.
+    Key(PadKey),
+}
+
+/// What the thread that reads the controllers has to look out for.
+#[derive(Default)]
+pub(super) struct PadWants {
+    /// The button of the maker.
+    pub home: AtomicBool,
+    /// Two buttons at once, while a game runs.
+    pub keys: AtomicBool,
+    /// The in-game panel is open and wants everything.
+    pub panel: AtomicBool,
 }
 
 impl BohcaApp {
@@ -39,6 +55,10 @@ impl BohcaApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let PadNews::Key(key) = news {
+            self.on_pad_key(key, cx);
+            return;
+        }
         if self.couch.is_some() && !self.in_tray && window.is_window_active()
             || !self.playing.is_empty()
             || self.smoke.enabled
@@ -48,7 +68,7 @@ impl BohcaApp {
         let in_front = !self.in_tray && window.is_window_active();
         let opens = match (news, self.settings.couch_on_controller) {
             (PadNews::Home, _) | (PadNews::Arrived, OnController::Open) => true,
-            (PadNews::Arrived, OnController::Nothing) => false,
+            (PadNews::Key(_), _) | (PadNews::Arrived, OnController::Nothing) => false,
             (PadNews::Arrived, OnController::Offer) => {
                 if in_front && self.couch.is_none() {
                     let text = t!("couch.a_controller_is_there").into();

@@ -2814,5 +2814,19 @@
   "after.in_total": "합계: {time}",
   "after.unlocked": "달성한 도전 과제: {count}",
   "after.and_more": "외 {count}개",
-  "after.in_a_line": "{title}: {time}. 합계: {total}"
+  "after.in_a_line": "{title}: {time}. 합계: {total}",
+  "song.title": "음악",
+  "song.play": "계속 재생",
+  "song.pause": "일시 정지",
+  "song.next": "다음 곡",
+  "song.previous": "이전 곡",
+  "overlay.shows": "표시할 항목",
+  "pad_keys.title": "게임 중 컨트롤러",
+  "pad_keys.note": "View 버튼을 누른 채 여기서 고른 버튼을 누르세요. 두 버튼 모두 게임에도 전달됩니다. Xbox 호환 컨트롤러에서 작동하며, 다른 컨트롤러는 게임에만 입력을 알립니다.",
+  "pad_keys.panel": "패널 열기",
+  "pad_keys.clip": "클립 저장",
+  "pad_keys.none": "없음",
+  "pad_keys.clips_are_off": "클립 녹화가 꺼져 있어 이 버튼은 아직 아무 일도 하지 않습니다.",
+  "pad_keys.picture_saved": "{title} 스크린샷을 갤러리에 저장했습니다",
+  "pad_keys.not_in_front": "게임이 맨 앞에 있지 않습니다"
 }

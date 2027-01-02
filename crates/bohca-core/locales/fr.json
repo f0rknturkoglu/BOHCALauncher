@@ -2861,5 +2861,19 @@
   "after.in_total": "Au total : {time}",
   "after.unlocked": "Succès débloqués : {count}",
   "after.and_more": "et {count} de plus",
-  "after.in_a_line": "{title} : {time}. Au total : {total}"
+  "after.in_a_line": "{title} : {time}. Au total : {total}",
+  "song.title": "Musique",
+  "song.play": "Reprendre",
+  "song.pause": "Pause",
+  "song.next": "Chanson suivante",
+  "song.previous": "Chanson précédente",
+  "overlay.shows": "Ce qu'il affiche",
+  "pad_keys.title": "Manette pendant le jeu",
+  "pad_keys.note": "Maintiens le bouton Affichage (View) et appuie sur celui choisi ici. Le jeu les reçoit aussi. Marche avec les manettes compatibles Xbox ; les autres ne parlent qu'au jeu.",
+  "pad_keys.panel": "Ouvrir le panneau",
+  "pad_keys.clip": "Enregistrer un clip",
+  "pad_keys.none": "Aucun",
+  "pad_keys.clips_are_off": "L'enregistrement de clips est désactivé, ce bouton ne fait donc rien pour l'instant.",
+  "pad_keys.picture_saved": "Capture de {title} enregistrée dans la galerie",
+  "pad_keys.not_in_front": "le jeu n'est pas au premier plan"
 }

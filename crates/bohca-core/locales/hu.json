@@ -2814,5 +2814,19 @@
   "after.in_total": "Összesen: {time}",
   "after.unlocked": "Feloldott teljesítmények: {count}",
   "after.and_more": "és még {count}",
-  "after.in_a_line": "{title}: {time}. Összesen: {total}"
+  "after.in_a_line": "{title}: {time}. Összesen: {total}",
+  "song.title": "Zene",
+  "song.play": "Folytatás",
+  "song.pause": "Szünet",
+  "song.next": "Következő szám",
+  "song.previous": "Előző szám",
+  "overlay.shows": "Mit mutasson",
+  "pad_keys.title": "Kontroller játék közben",
+  "pad_keys.note": "Tartsd lenyomva a View gombot, és nyomd meg az itt választottat. Mindkettőt a játék is megkapja. Xbox-kompatibilis kontrollerrel működik; a többi csak a játéknak szól.",
+  "pad_keys.panel": "Panel megnyitása",
+  "pad_keys.clip": "Klip mentése",
+  "pad_keys.none": "Nincs",
+  "pad_keys.clips_are_off": "A klipek felvétele ki van kapcsolva, ezért ez a gomb még nem csinál semmit.",
+  "pad_keys.picture_saved": "Képernyőkép mentve a galériába: {title}",
+  "pad_keys.not_in_front": "a játék nincs előtérben"
 }

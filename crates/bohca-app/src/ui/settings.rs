@@ -23,6 +23,7 @@ use bohca_core::{
 };
 use bohca_core::{
     i18n::{LanguageChoice, text},
+    panel::{PadAct, PadKey, PanelPart},
     t,
 };
 use gpui::{
@@ -763,7 +764,7 @@ impl BohcaApp {
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.settings.couch_button = !this.settings.couch_button;
-                    this.home_button.store(
+                    this.pad_wants.home.store(
                         this.settings.couch_button,
                         std::sync::atomic::Ordering::Relaxed,
                     );
@@ -874,6 +875,29 @@ impl BohcaApp {
                 })),
             );
         }
+        let mut parts = div().flex().flex_row().flex_wrap().gap(SPACE_2);
+        for part in PanelPart::ALL {
+            let shown = !self.settings.panel_hides.contains(&part);
+            parts = parts.child(
+                btn_compact(
+                    ("panel-part", part as usize),
+                    theme,
+                    part.label(),
+                    shown.then_some(Icon::Check),
+                    shown,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let hides = &mut this.settings.panel_hides;
+                    if shown {
+                        hides.push(part);
+                    } else {
+                        hides.retain(|hidden| *hidden != part);
+                    }
+                    this.send(Command::Settings(Box::new(this.settings.clone())));
+                    cx.notify();
+                })),
+            );
+        }
         let overlay = section_group(theme, t!("overlay.title"), t!("overlay.note"))
             .child(
                 checkbox(
@@ -902,6 +926,20 @@ impl BohcaApp {
                             .child(t!("overlay.shortcut")),
                     )
                     .child(hotkey_row),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .text_size(px(12.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.text)
+                            .child(t!("overlay.shows")),
+                    )
+                    .child(parts),
             )
             .child(
                 div().flex().child(
@@ -1010,6 +1048,54 @@ impl BohcaApp {
                     )
                     .child(clip_keys),
             );
+        let mut pad_keys = section_group(theme, t!("pad_keys.title"), t!("pad_keys.note"));
+        for act in PadAct::ALL {
+            let chosen = self.settings.pad_keys.of(act);
+            let mut row = div().flex().flex_row().flex_wrap().gap(SPACE_2);
+            let keys = (PadKey::ALL.into_iter()).map(Some);
+            for (n, key) in std::iter::once(None).chain(keys).enumerate() {
+                let label = key.map_or(t!("pad_keys.none"), PadKey::sign);
+                row = row.child(
+                    btn_compact(
+                        ("pad-key", act as usize * 10 + n),
+                        theme,
+                        label,
+                        None,
+                        chosen == key,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.settings.pad_keys.choose(act, key);
+                        this.sync_overlay_hotkey();
+                        this.send(Command::Settings(Box::new(this.settings.clone())));
+                        cx.notify();
+                    })),
+                );
+            }
+            let without_clips =
+                act == PadAct::Clip && chosen.is_some() && !self.settings.game_clips;
+            pad_keys = pad_keys.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .text_size(px(12.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.text)
+                            .child(act.label()),
+                    )
+                    .child(row)
+                    .when(without_clips, |d| {
+                        d.child(
+                            div()
+                                .text_size(px(12.5))
+                                .text_color(theme.warning_text)
+                                .child(t!("pad_keys.clips_are_off")),
+                        )
+                    }),
+            );
+        }
         let mut moments = div().flex().flex_row().flex_wrap().gap(SPACE_2);
         for (n, moment) in Moment::ALL.into_iter().enumerate() {
             let active = self.settings.achievement_moment == moment;
@@ -1616,6 +1702,7 @@ impl BohcaApp {
             .child(couch)
             .child(overlay)
             .child(clips)
+            .child(pad_keys)
             .child(moments)
             .child(frames)
             .child(after)

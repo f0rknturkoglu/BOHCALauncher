@@ -2861,5 +2861,19 @@
   "after.in_total": "No total: {time}",
   "after.unlocked": "Conquistas desbloqueadas: {count}",
   "after.and_more": "e mais {count}",
-  "after.in_a_line": "{title}: {time}. No total: {total}"
+  "after.in_a_line": "{title}: {time}. No total: {total}",
+  "song.title": "Música",
+  "song.play": "Continuar",
+  "song.pause": "Pausar",
+  "song.next": "Próxima música",
+  "song.previous": "Música anterior",
+  "overlay.shows": "O que ele mostra",
+  "pad_keys.title": "Controle durante o jogo",
+  "pad_keys.note": "Segure o botão Exibir (View) e aperte o que você escolher aqui. Os dois também chegam ao jogo. Funciona com controles compatíveis com Xbox; os outros só avisam o jogo.",
+  "pad_keys.panel": "Abrir o painel",
+  "pad_keys.clip": "Salvar um clipe",
+  "pad_keys.none": "Nenhum",
+  "pad_keys.clips_are_off": "A gravação de clipes está desligada, então este botão ainda não faz nada.",
+  "pad_keys.picture_saved": "Captura de {title} salva na galeria",
+  "pad_keys.not_in_front": "o jogo não está na frente"
 }

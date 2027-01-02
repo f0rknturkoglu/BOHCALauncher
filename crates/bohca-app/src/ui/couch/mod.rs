@@ -16,7 +16,7 @@ use crate::worker::{
 use bohca_core::{ArtworkKind, Game, Preset, Source, downloads::State, i18n, t};
 use bohca_platform_windows::{
     GamepadAction, NavDirection, PadFamily,
-    couch::{Console, Cue, Power, Reply, Request, Volume, local_time, saves_power},
+    couch::{Around, Console, Cue, Power, Reply, Request, Volume, local_time, saves_power},
 };
 use gpui::{
     AppContext, Context, FocusHandle, Focusable, KeyDownEvent, KeyUpEvent, RenderImage, Task,
@@ -229,6 +229,7 @@ pub(super) struct Couch {
     volume: Option<Volume>,
     time: (u16, u16),
     saves_power: bool,
+    around: Around,
     made_fullscreen: bool,
     _clock: Task<()>,
 }
@@ -332,6 +333,7 @@ impl BohcaApp {
         .ok();
         if let Some(console) = &console {
             console.ask(Request::ReadVolume);
+            console.ask(Request::ReadAround);
         }
         // Test windows keep their size.
         let made_fullscreen = !self.smoke.enabled && !window.is_fullscreen();
@@ -353,6 +355,9 @@ impl BohcaApp {
                     if let Some(couch) = &mut app.couch {
                         couch.time = local_time();
                         couch.saves_power = saves_power();
+                        if let Some(console) = &couch.console {
+                            console.ask(Request::ReadAround);
+                        }
                         cx.notify();
                     }
                 });
@@ -397,6 +402,7 @@ impl BohcaApp {
             volume: None,
             time: local_time(),
             saves_power: saves_power(),
+            around: Around::default(),
             made_fullscreen,
             _clock: clock,
         });
@@ -508,7 +514,8 @@ impl BohcaApp {
         while let Ok(reply) = couch.replies.try_recv() {
             match reply {
                 Reply::Volume(volume) => couch.volume = volume,
-                Reply::Programs(_) => {}
+                Reply::Around(around) => couch.around = around,
+                Reply::Programs(_) | Reply::Song(_) => {}
                 Reply::Failed(error) => self.error = Some(error),
             }
         }

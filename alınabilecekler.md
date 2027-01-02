@@ -8,7 +8,7 @@ Buradakilerin hiçbiri kararlaştırılmış iş değil; neyin yapılacağını 
 
 **Nasıl okunur**
 
-- **No** fikri kısaca söylemek içindir: "D2'yi yap" ya da "1. grubu yap" yeter.
+- **No** fikri kısaca söylemek içindir: "A4'ü yap" ya da "1. grubu yap" yeter.
 - **★** benim önerim: işe yarar, riski az. Hepsi [Önce bunlar](#önce-bunlar) bölümünde gruplu.
 - **⚠** hukuk, hesap ya da oyunun bozulması yönünden önce karar ister.
 - **Boy:** S küçük, M orta, L büyük iş. Tahmindir.
@@ -42,20 +42,10 @@ denenmedi. Bir fikrin yanında adı geçen proje onu yaptığını söylüyor; i
 
 ## Önce bunlar
 
-20 yıldızlı fikir, beşerli dört grupta. Küçük işler önde, büyükler sonda; her grup kendi başına bitebilir.
+15 yıldızlı fikir, beşerli üç grupta. Küçük işler önde, büyükler sonda; her grup kendi başına bitebilir.
 Hiçbiri ⚠ taşımıyor. Ayrıntılar aşağıda, kendi bölümlerinde.
 
-**1. Panel ve kumanda** (hepsi S)
-
-| No | Fikir | Neden şimdi |
-| --- | --- | --- |
-| D2 | Çalan şarkı; sonraki, duraklat | Oyundan çıkmadan |
-| D9 | Panelde ne görüneceğini seçmek | Panel kalabalıklaştı |
-| D10 | Paneli kumandadan açmak | Kısayol yalnız klavyede |
-| E13 | Kumandayla klip ve ekran görüntüsü | D10 ile aynı altyapı |
-| H4 | Pil, Wi-Fi ve kumandanın pili | Koltukta saatten başka bir şey görünmüyor |
-
-**2. Başarım ve süre** (hepsi S)
+**1. Başarım ve süre** (hepsi S)
 
 | No | Fikir | Neden şimdi |
 | --- | --- | --- |
@@ -65,7 +55,7 @@ Hiçbiri ⚠ taşımıyor. Ayrıntılar aşağıda, kendi bölümlerinde.
 | G3 | Haftanın günü, günün saati | Oturumlar kayıtlı, yalnız çizilecek |
 | G5 | Yıllık hedef | Durumların üstüne kurulur |
 
-**3. Haber ve güven** (hepsi S)
+**2. Haber ve güven** (hepsi S)
 
 | No | Fikir | Neden şimdi |
 | --- | --- | --- |
@@ -75,7 +65,7 @@ Hiçbiri ⚠ taşımıyor. Ayrıntılar aşağıda, kendi bölümlerinde.
 | J5 | Geri yüklemeden önce ne değişecek | Yanlış yedeği geri yüklemeyi önler |
 | Q9 | Tanı paketi | Bir şey bozulunca tek dosya göndermek yeter |
 
-**4. Daha büyük işler** (hepsi M)
+**3. Daha büyük işler** (hepsi M)
 
 | No | Fikir | Neden şimdi |
 | --- | --- | --- |
@@ -138,14 +128,11 @@ sıcaklığı, oyunu kapatma.
 
 | No | Fikir | Kimde var | Boy | Not |
 | --- | --- | --- | :-: | --- |
-| D2 ★ | Çalan şarkı; sonraki, duraklat | [PS5 Launcher], [CouchDesk], [EmberDeck] | S | Windows her müzik programı için ortak yol veriyor |
 | D4 | Saat, pil ve "iki saattir oynuyorsun" hatırlatması | [OmniMeter] | S | Hatırlatma kapalı gelmeli |
 | D5 | Panelin bir parçasını ekrana sabitlemek | [efxlve] | M | Örneğin yalnız not ya da kare hızı |
 | D6 | Rehber videosunu oyunun yanında küçük pencerede açmak | [efxlve] | L | WebView ister; ana pencere kuralını bozmaz ama ağırdır |
 | D7 | Panel açıkken oyunu durdurmak | [PS5 Launcher], [Omakade] | M | ⚠ Çevrim içi oyunda bağlantı kopar. Omakade bu yüzden geri adım attı |
 | D8 | Oyunu askıya alıp başka oyuna geçmek, sonra kaldığı yerden sürdürmek | [SquareDeck] | L | ⚠ Hile korumalı oyunlarda olmaz; her oyun uyanmaz |
-| D9 ★ | Panelde hangi parçaların görüneceğini seçmek | [PS5 Launcher], [Irori] | S | |
-| D10 ★ | Paneli koldan açmak için düğme seçmek | [Heronite], [Irori] | S | Kısayol yalnız klavyeden; değiştirilebiliyor |
 | D11 | İkinci ekranda ya da telefonda canlı panel | [EmberDeck], [Hex] | L | Ev ağında küçük bir sunucu açmak demek |
 
 ## E Klip ve ekran görüntüsü
@@ -165,7 +152,6 @@ yalnız iki ekran kartlı bilgisayarlarda.
 | E10 | Maç olaylarından kendiliğinden klip: CS2, Dota, LoL | [Kuro], [Haymaker] | L | Oyunların verdiği resmî olay kanalıyla; ekran okumadan |
 | E11 | Yüksek ses anlarını bulup önermek | [Haymaker] | M | Her oyunda çalışır, yanılabilir |
 | E12 | Oyunların kendi ekran görüntüsü klasörleri | [Cove] | S | Steam, Game Bar ve kendi görüntülerimiz var |
-| E13 ★ | Kol düğmesiyle klip ve ekran görüntüsü | [PS5 Launcher], [Haymaker], [Hydra] | S | |
 | E14 | Kaydın oyunu ne kadar yavaşlattığını ölçen küçük deneme | [Haymaker], [Kuro] | M | "Sende %2" demek güven verir |
 
 ## F Başarımlar
@@ -203,7 +189,6 @@ yalnız iki ekran kartlı bilgisayarlarda.
 | No | Fikir | Kimde var | Boy | BOHCA'da bugün ve not |
 | --- | --- | --- | :-: | --- |
 | H2 | Windows'un Xbox modunda ana uygulama olmak | [Mantel], [AnyFSE], [PS5 Launcher] | M | Bekliyor: büyük ihtimalle paketli kurulum, yani ertelenen Faz 8 gerek. BOHCA'yı AnyFSE ile denemek bugün mümkün |
-| H4 ★ | Pil, Wi-Fi ve kolun pili | [Mantel], [Cove], [Hurbex] | S | Pil biliniyor ama gösterilmiyor |
 | H5 | Ekran parlaklığı | [LiftOff], [Mantel], [PS5 Launcher] | S | Dizüstünde kolay, dış monitörde her zaman çalışmaz |
 | H6 | Bluetooth ile kol eşlemek | [PS5 Launcher], [Arkor] | M | |
 | H7 | Wi-Fi'ye koltuktan bağlanmak | [PS5 Launcher], [CouchDesk], [Arkor] | M | El konsolunda şart, masaüstünde gereksiz |

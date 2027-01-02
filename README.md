@@ -30,8 +30,8 @@ on your PC and opens without a connection.
   one in your cloud drive, encrypted with your password. No account, no server.
 - **Look back:** screenshots and clips from Steam, the Game Bar and BOHCA's in-game panel, sorted by game and month.
 - **In-game panel:** press Shift+F9 (configurable) over windowed and borderless games for live
-  playtime, achievements, notes, the volume of each program, a screenshot, pausing the count, closing
-  the game and a quick way back to BOHCA.
+  playtime, achievements, notes, the song that plays, the volume of each program, a screenshot, pausing
+  the count, closing the game and a quick way back to BOHCA. A controller can open it too.
   Nothing is put into the game's process, and it stays off in exclusive full screen and beside
   anti-cheat software.
 - **Clips of the last moments:** off until you want it. While a game runs, BOHCA keeps its last
@@ -349,6 +349,19 @@ one, and offers what helps. An installer runs only after your click.
 
 **Close game** in BOHCA and in the in-game panel asks the game to close, as its own cross would. If it
 stays open you can force it, after a warning, since what it has not saved is then lost.
+
+**The in-game panel** opens with Shift+F9, or the keys you choose in Settings → General. There you also
+choose what it shows: playtime, frame rate, music, volume, achievements and notes. The music is
+whatever program on this PC plays and answers to the media keys of a keyboard, such as Spotify or a
+browser; you can pause it and go to the next or previous song. BOHCA asks Windows for the title only
+while the panel is open and does not keep it.
+
+**From a controller:** choose a button for the panel, for a clip or for a screenshot in Settings →
+General → **Controller while a game runs**. Hold View and press it. None is chosen at first, because both
+buttons also reach the game. In the panel, a direction goes from one button to the next, A presses
+it, B closes the panel and LB and RB change between achievements and notes. Some games keep listening to
+the controller while the panel is open. This works with Xbox-compatible controllers; others tell only
+the program in front what they do. A short tone tells whether the screenshot was taken.
 
 **Shortcuts:** the menu of a game puts one on the desktop or in the Start menu. It starts the game
 through BOHCA, so playtime and save backups go on. The games you played last are also in the menus of
@@ -894,6 +907,10 @@ away. Open and close it with **F11**, the screen button in the title bar, the pa
 **When a controller is switched on,** BOHCA offers couch mode if it is in front. In the settings you can
 let it open at once or not at all. The Xbox or PlayStation button opens it too, even while BOHCA is
 beside the clock.
+
+The top of the screen shows the clock and, where the PC has them, the battery and the strength of the
+Wi-Fi. Beside them is the battery of each controller without a cable that tells it; many connected by
+Bluetooth do not.
 
 The bottom of the screen always shows the buttons of what you used last. Controllers can be
 connected and removed at any time. Xbox-compatible ones and those that Windows lists as game

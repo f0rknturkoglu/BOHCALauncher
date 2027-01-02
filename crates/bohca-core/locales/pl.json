@@ -2908,5 +2908,19 @@
   "after.in_total": "Łącznie: {time}",
   "after.unlocked": "Odblokowane osiągnięcia: {count}",
   "after.and_more": "i jeszcze {count}",
-  "after.in_a_line": "{title}: {time}. Łącznie: {total}"
+  "after.in_a_line": "{title}: {time}. Łącznie: {total}",
+  "song.title": "Muzyka",
+  "song.play": "Odtwarzaj dalej",
+  "song.pause": "Wstrzymaj",
+  "song.next": "Następny utwór",
+  "song.previous": "Poprzedni utwór",
+  "overlay.shows": "Co pokazuje",
+  "pad_keys.title": "Kontroler podczas gry",
+  "pad_keys.note": "Przytrzymaj przycisk View i naciśnij ten wybrany tutaj. Oba trafiają też do gry. Działa z kontrolerami zgodnymi z Xboxem; inne mówią tylko grze, co robią.",
+  "pad_keys.panel": "Otwórz panel",
+  "pad_keys.clip": "Zapisz klip",
+  "pad_keys.none": "Żaden",
+  "pad_keys.clips_are_off": "Nagrywanie klipów jest wyłączone, więc ten przycisk na razie nic nie robi.",
+  "pad_keys.picture_saved": "Zrzut ekranu z {title} zapisano w galerii",
+  "pad_keys.not_in_front": "gra nie jest na wierzchu"
 }

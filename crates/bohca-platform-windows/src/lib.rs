@@ -29,6 +29,7 @@ pub mod game_watcher;
 pub mod gamepad;
 pub mod launch_screen;
 pub mod music;
+pub mod now_playing;
 pub mod other_launchers;
 pub mod overlay;
 pub mod pc;

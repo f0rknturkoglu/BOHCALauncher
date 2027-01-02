@@ -2,6 +2,7 @@
 //! while the game runs; the other stores tell it later.
 use super::{Database, HashMap, HashSet, Instant, JoinSet, PathBuf, Result, Task, find_game, now};
 use super::{Settings, sessions::Sessions};
+use anyhow::Context;
 use bohca_connectors::achievements::SteamFiles;
 use bohca_core::{Moment, Source, achievements::AchievementSet, i18n::language, t};
 use bohca_platform_windows::{overlay, process_monitor::is_program_of};
@@ -165,17 +166,27 @@ fn new_ones(before: &HashSet<String>, set: &AchievementSet, game: &Watched) -> V
 }
 
 /// Takes a picture of the game if it is in front and may be looked at.
-pub fn picture(fresh: &Fresh, folder: &Path) -> Result<PathBuf> {
+pub fn picture(title: &str, folders: &[PathBuf], folder: &Path) -> Result<PathBuf> {
     let front = overlay::inspect_foreground();
     anyhow::ensure!(
-        is_program_of(front.pid, &fresh.folders),
-        "the game is not in front"
+        is_program_of(front.pid, folders),
+        t!("pad_keys.not_in_front")
     );
     anyhow::ensure!(!front.exclusive_fullscreen, t!("clips.full_screen"));
-    if let Some(name) = overlay::active_anticheat(&fresh.folders) {
+    if let Some(name) = overlay::active_anticheat(folders) {
         anyhow::bail!(t!("clips.anticheat", name = name));
     }
-    save_picture(&fresh.title, front.window_rect, folder)
+    save_picture(title, front.window_rect, folder)
+}
+
+/// The same for whichever of the running games is in front. Gives its title.
+pub fn picture_of_any(running: &[(String, Vec<PathBuf>)], folder: &Path) -> Result<String> {
+    let front = overlay::inspect_foreground();
+    let (title, folders) = (running.iter())
+        .find(|(_, folders)| is_program_of(front.pid, folders))
+        .context(t!("pad_keys.not_in_front"))?;
+    picture(title, folders, folder)?;
+    Ok(title.clone())
 }
 
 /// Writes what is on that part of the screen into the folder for pictures.

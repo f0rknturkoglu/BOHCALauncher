@@ -2814,5 +2814,19 @@
   "after.in_total": "Toplam: {time}",
   "after.unlocked": "Açılan başarım: {count}",
   "after.and_more": "ve {count} tane daha",
-  "after.in_a_line": "{title}: {time} oynadın. Toplam: {total}"
+  "after.in_a_line": "{title}: {time} oynadın. Toplam: {total}",
+  "song.title": "Müzik",
+  "song.play": "Devam ettir",
+  "song.pause": "Duraklat",
+  "song.next": "Sonraki şarkı",
+  "song.previous": "Önceki şarkı",
+  "overlay.shows": "Neler görünsün",
+  "pad_keys.title": "Oyun sırasında kumanda",
+  "pad_keys.note": "View düğmesini basılı tutup burada seçtiğin düğmeye bas. İkisi de oyuna da gider. Xbox uyumlu kumandalarla çalışır; diğerleri ne yaptığını yalnızca oyuna söyler.",
+  "pad_keys.panel": "Paneli aç",
+  "pad_keys.clip": "Klip kaydet",
+  "pad_keys.none": "Yok",
+  "pad_keys.clips_are_off": "Klip kaydı kapalı, bu düğme şimdilik bir şey yapmaz.",
+  "pad_keys.picture_saved": "Ekran görüntüsü galeriye kaydedildi: {title}",
+  "pad_keys.not_in_front": "oyun önde değil"
 }

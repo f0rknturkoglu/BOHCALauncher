@@ -2861,5 +2861,19 @@
   "after.in_total": "In total: {time}",
   "after.unlocked": "Achievements unlocked: {count}",
   "after.and_more": "and {count} more",
-  "after.in_a_line": "{title}: {time}. In total: {total}"
+  "after.in_a_line": "{title}: {time}. In total: {total}",
+  "song.title": "Music",
+  "song.play": "Play on",
+  "song.pause": "Pause",
+  "song.next": "Next song",
+  "song.previous": "Previous song",
+  "overlay.shows": "What it shows",
+  "pad_keys.title": "Controller while a game runs",
+  "pad_keys.note": "Hold the View button and press the one you choose here. Both also reach the game. Works with Xbox-compatible controllers; others tell only the game what they do.",
+  "pad_keys.panel": "Open the panel",
+  "pad_keys.clip": "Save a clip",
+  "pad_keys.none": "None",
+  "pad_keys.clips_are_off": "Clip recording is off, so this button does nothing yet.",
+  "pad_keys.picture_saved": "Screenshot of {title} saved to the gallery",
+  "pad_keys.not_in_front": "the game is not in front"
 }

@@ -2861,5 +2861,19 @@
   "after.in_total": "In totale: {time}",
   "after.unlocked": "Obiettivi sbloccati: {count}",
   "after.and_more": "e altri {count}",
-  "after.in_a_line": "{title}: {time}. In totale: {total}"
+  "after.in_a_line": "{title}: {time}. In totale: {total}",
+  "song.title": "Musica",
+  "song.play": "Riprendi",
+  "song.pause": "Pausa",
+  "song.next": "Brano successivo",
+  "song.previous": "Brano precedente",
+  "overlay.shows": "Cosa mostra",
+  "pad_keys.title": "Controller durante il gioco",
+  "pad_keys.note": "Tieni premuto il pulsante Visualizza (View) e premi quello scelto qui. Entrambi arrivano anche al gioco. Funziona con i controller compatibili con Xbox; gli altri parlano solo con il gioco.",
+  "pad_keys.panel": "Apri il pannello",
+  "pad_keys.clip": "Salva una clip",
+  "pad_keys.none": "Nessuno",
+  "pad_keys.clips_are_off": "La registrazione delle clip è disattivata, quindi questo pulsante non fa ancora nulla.",
+  "pad_keys.picture_saved": "Screenshot di {title} salvato nella galleria",
+  "pad_keys.not_in_front": "il gioco non è in primo piano"
 }

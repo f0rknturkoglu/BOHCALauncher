@@ -2814,5 +2814,19 @@
   "after.in_total": "合計: {time}",
   "after.unlocked": "解除した実績: {count}",
   "after.and_more": "ほか {count} 件",
-  "after.in_a_line": "{title}: {time}。合計: {total}"
+  "after.in_a_line": "{title}: {time}。合計: {total}",
+  "song.title": "音楽",
+  "song.play": "再生",
+  "song.pause": "一時停止",
+  "song.next": "次の曲",
+  "song.previous": "前の曲",
+  "overlay.shows": "表示する項目",
+  "pad_keys.title": "ゲーム中のコントローラー",
+  "pad_keys.note": "View ボタンを押したまま、ここで選んだボタンを押します。どちらもゲームにも届きます。Xbox 互換コントローラーで使えます。ほかのものはゲームにしか操作を伝えません。",
+  "pad_keys.panel": "パネルを開く",
+  "pad_keys.clip": "クリップを保存",
+  "pad_keys.none": "なし",
+  "pad_keys.clips_are_off": "クリップの記録がオフなので、このボタンはまだ何もしません。",
+  "pad_keys.picture_saved": "{title} のスクリーンショットをギャラリーに保存しました",
+  "pad_keys.not_in_front": "ゲームが前面にありません"
 }

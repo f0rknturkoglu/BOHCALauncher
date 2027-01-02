@@ -54,7 +54,7 @@ const DISCORD: &str = "friends.show_in_discord";
 const KEYS: &str = "settings.saved_credentials_windows_credential";
 
 /// In the order of the pages. A test compares it with them.
-static GROUPS: [Group; 36] = [
+static GROUPS: [Group; 37] = [
     group(0, "settings.language", "settings.language_note", &[]),
     group(
         0,
@@ -83,12 +83,23 @@ static GROUPS: [Group; 36] = [
             "couch.play_music",
         ],
     ),
-    group(0, "overlay.title", "overlay.note", &["overlay.enable"]),
+    group(
+        0,
+        "overlay.title",
+        "overlay.note",
+        &["overlay.enable", "overlay.shows"],
+    ),
     group(
         0,
         "clips.title",
         "clips.note",
         &["clips.enable", "clips.length"],
+    ),
+    group(
+        0,
+        "pad_keys.title",
+        "pad_keys.note",
+        &["pad_keys.panel", "pad_keys.clip", "overlay.screenshot"],
     ),
     group(0, "moments.title", "moments.note", &[]),
     group(0, "frames.title", "frames.note", &["frames.enable"]),

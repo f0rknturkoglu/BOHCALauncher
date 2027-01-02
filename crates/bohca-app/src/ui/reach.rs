@@ -489,56 +489,7 @@ impl BohcaApp {
 
     /// The ring around what the keyboard is on, above everything else. It also scrolls there.
     pub(super) fn focus_ring(&mut self, ring: Hsla, cx: &mut Context<Self>) -> impl IntoElement {
-        let app = cx.weak_entity();
-        SPOT.set(None);
-        canvas(
-            move |_, window, cx| {
-                let spot = SPOT.take()?;
-                app.update(cx, |app, cx| {
-                    if app.keyboard.follow == 0 {
-                        return;
-                    }
-                    app.keyboard.follow -= 1;
-                    if let Some(event) = scroll_for(spot) {
-                        window.defer(cx, move |window, cx| {
-                            window.dispatch_event(PlatformInput::Scroll(event), cx);
-                        });
-                        cx.notify();
-                    }
-                })
-                .ok();
-                Some(spot)
-            },
-            move |_, spot, window, _| {
-                let Some(spot) = spot.filter(|spot| spot.ring) else {
-                    return;
-                };
-                let seen = spot.bounds.intersect(&spot.visible);
-                if seen.is_empty() {
-                    return;
-                }
-                // The dark line keeps the ring visible on artwork of its own colour.
-                for (gap, width, color) in [
-                    (4.0, 1.0, gpui::black().opacity(0.7)),
-                    (3.0, 2.0, ring.alpha(1.0)),
-                ] {
-                    let around = Bounds::new(
-                        seen.origin - point(px(gap), px(gap)),
-                        seen.size + size(px(2.0 * gap), px(2.0 * gap)),
-                    );
-                    window.paint_quad(quad(
-                        around,
-                        RADIUS_CONTROL + px(gap),
-                        transparent_black(),
-                        px(width),
-                        color,
-                        Default::default(),
-                    ));
-                }
-            },
-        )
-        .absolute()
-        .inset_0()
+        ring_around(ring, cx, |app| &mut app.keyboard.follow)
     }
 
     /// Applies what the settings and Windows say about size, contrast and motion.
@@ -567,6 +518,66 @@ impl BohcaApp {
             .reduce_motion
             .resolve(self.system_theme.reduce_motion)
     }
+}
+
+/// Draws the ring in the window of `V`. While the number that `follow` gives is not 0, it also
+/// scrolls to what the keyboard is on.
+pub(super) fn ring_around<V: 'static>(
+    ring: Hsla,
+    cx: &mut Context<V>,
+    follow: impl Fn(&mut V) -> &mut u8 + 'static,
+) -> impl IntoElement {
+    let view = cx.weak_entity();
+    SPOT.set(None);
+    canvas(
+        move |_, window, cx| {
+            let spot = SPOT.take()?;
+            view.update(cx, |view, cx| {
+                let left = follow(view);
+                if *left == 0 {
+                    return;
+                }
+                *left -= 1;
+                if let Some(event) = scroll_for(spot) {
+                    window.defer(cx, move |window, cx| {
+                        window.dispatch_event(PlatformInput::Scroll(event), cx);
+                    });
+                    cx.notify();
+                }
+            })
+            .ok();
+            Some(spot)
+        },
+        move |_, spot, window, _| {
+            let Some(spot) = spot.filter(|spot| spot.ring) else {
+                return;
+            };
+            let seen = spot.bounds.intersect(&spot.visible);
+            if seen.is_empty() {
+                return;
+            }
+            // The dark line keeps the ring visible on artwork of its own colour.
+            for (gap, width, color) in [
+                (4.0, 1.0, gpui::black().opacity(0.7)),
+                (3.0, 2.0, ring.alpha(1.0)),
+            ] {
+                let around = Bounds::new(
+                    seen.origin - point(px(gap), px(gap)),
+                    seen.size + size(px(2.0 * gap), px(2.0 * gap)),
+                );
+                window.paint_quad(quad(
+                    around,
+                    RADIUS_CONTROL + px(gap),
+                    transparent_black(),
+                    px(width),
+                    color,
+                    Default::default(),
+                ));
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
 }
 
 fn layer_box(handle: &FocusHandle) -> Div {

@@ -14,7 +14,10 @@ use crate::ui::{
     theme::{ThemeTokens, font_family, rgba_u8},
 };
 use bohca_core::{ArtworkKind, Game, ThemeMode, i18n, t};
-use bohca_platform_windows::{GamepadAction, PadFamily, gamepad::PadButton};
+use bohca_platform_windows::{
+    GamepadAction, PadFamily,
+    gamepad::{Charge, PadButton},
+};
 use gpui::{
     Animation, AnimationExt, AnyElement, BoxShadow, Context, Div, FontWeight, Hsla, KeyDownEvent,
     KeyUpEvent, MouseButton, ObjectFit, Pixels, RenderImage, Role, ScrollDelta, ScrollEvent,
@@ -1485,15 +1488,102 @@ impl BohcaApp {
     }
 }
 
+/// The clock, and before it what Windows tells about the batteries and the Wi-Fi.
 fn couch_clock(couch: &Couch, stage: &Stage) -> AnyElement {
     let (hour, minute) = couch.time;
-    stage
-        .text(27.0, FontWeight::SEMIBOLD, light())
+    let around = &couch.around;
+    let group = || div().flex().flex_row().items_center().gap(stage.px(9.0));
+    let icon = |icon: Icon, size: f32, color| icon_svg(icon, size * stage.unit, color);
+    let pads = around.pads.iter().map(|charge| {
+        let (full, low) = match charge {
+            Charge::Empty => (0.06, true),
+            Charge::Low => (0.28, true),
+            Charge::Medium => (0.62, false),
+            Charge::Full => (1.0, false),
+        };
+        group()
+            .child(icon(Icon::Library, 25.0, soft()))
+            .child(battery_sign(stage, full, low))
+    });
+    let wifi = around.wifi.map(|bars| {
+        let strong = match bars {
+            1 => Icon::Wifi1,
+            2 => Icon::Wifi2,
+            _ => Icon::Wifi3,
+        };
+        // The bars that are missing stay visible behind it.
+        div()
+            .relative()
+            .child(icon(Icon::Wifi3, 27.0, light().opacity(0.28)))
+            .child(div().absolute().inset_0().child(icon(strong, 27.0, soft())))
+    });
+    let battery = around.battery.map(|battery| {
+        let low = battery.percent <= 20 && !battery.charging;
+        group()
+            .when(battery.charging, |d| {
+                d.child(icon(Icon::Bolt, 19.0, soft()))
+            })
+            .child(battery_sign(stage, f32::from(battery.percent) / 100.0, low))
+            .child(
+                stage
+                    .text(20.0, FontWeight::MEDIUM, soft())
+                    .child(format!("{}%", battery.percent)),
+            )
+    });
+    div()
         .absolute()
         .right(stage.px(SIDE))
         .top(stage.px(52.0))
-        .child(format!("{hour:02}:{minute:02}"))
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(stage.px(24.0))
+        .children(pads)
+        .children(wifi)
+        .children(battery)
+        .child(
+            stage
+                .text(27.0, FontWeight::SEMIBOLD, light())
+                .child(format!("{hour:02}:{minute:02}")),
+        )
         .into_any_element()
+}
+
+/// A battery that is so full. One that is nearly empty is red.
+fn battery_sign(stage: &Stage, full: f32, low: bool) -> Div {
+    let color = if low {
+        rgba_u8(255, 120, 110, 255)
+    } else {
+        soft()
+    };
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(stage.px(1.5))
+        .child(
+            div()
+                .w(stage.px(33.0))
+                .h(stage.px(17.0))
+                .p(stage.px(2.5))
+                .rounded(stage.px(5.0))
+                .border(stage.px(2.0))
+                .border_color(color)
+                .child(
+                    div()
+                        .h_full()
+                        .w(relative(full.clamp(0.06, 1.0)))
+                        .rounded(stage.px(1.5))
+                        .bg(color),
+                ),
+        )
+        .child(
+            div()
+                .w(stage.px(2.5))
+                .h(stage.px(7.0))
+                .rounded(stage.px(1.0))
+                .bg(color),
+        )
 }
 
 /// The white line around what is chosen, with a dark one so that it shows on bright art.

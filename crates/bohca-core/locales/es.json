@@ -2861,5 +2861,19 @@
   "after.in_total": "En total: {time}",
   "after.unlocked": "Logros desbloqueados: {count}",
   "after.and_more": "y {count} más",
-  "after.in_a_line": "{title}: {time}. En total: {total}"
+  "after.in_a_line": "{title}: {time}. En total: {total}",
+  "song.title": "Música",
+  "song.play": "Reanudar",
+  "song.pause": "Pausar",
+  "song.next": "Canción siguiente",
+  "song.previous": "Canción anterior",
+  "overlay.shows": "Qué muestra",
+  "pad_keys.title": "Mando durante el juego",
+  "pad_keys.note": "Mantén pulsado el botón Vista (View) y pulsa el que elijas aquí. Ambos llegan también al juego. Funciona con mandos compatibles con Xbox; los demás solo informan al juego.",
+  "pad_keys.panel": "Abrir el panel",
+  "pad_keys.clip": "Guardar un clip",
+  "pad_keys.none": "Ninguno",
+  "pad_keys.clips_are_off": "La grabación de clips está desactivada, así que este botón aún no hace nada.",
+  "pad_keys.picture_saved": "Captura de {title} guardada en la galería",
+  "pad_keys.not_in_front": "el juego no está delante"
 }

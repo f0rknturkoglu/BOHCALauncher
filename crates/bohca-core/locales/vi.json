@@ -2814,5 +2814,19 @@
   "after.in_total": "Tổng cộng: {time}",
   "after.unlocked": "Thành tích đã mở: {count}",
   "after.and_more": "và {count} nữa",
-  "after.in_a_line": "{title}: {time}. Tổng cộng: {total}"
+  "after.in_a_line": "{title}: {time}. Tổng cộng: {total}",
+  "song.title": "Nhạc",
+  "song.play": "Phát tiếp",
+  "song.pause": "Tạm dừng",
+  "song.next": "Bài tiếp theo",
+  "song.previous": "Bài trước",
+  "overlay.shows": "Những gì hiển thị",
+  "pad_keys.title": "Tay cầm khi đang chơi",
+  "pad_keys.note": "Giữ nút View rồi nhấn nút bạn chọn ở đây. Trò chơi cũng nhận cả hai nút. Dùng được với tay cầm tương thích Xbox; các loại khác chỉ báo cho trò chơi.",
+  "pad_keys.panel": "Mở bảng điều khiển",
+  "pad_keys.clip": "Lưu clip",
+  "pad_keys.none": "Không",
+  "pad_keys.clips_are_off": "Tính năng ghi clip đang tắt nên nút này chưa có tác dụng.",
+  "pad_keys.picture_saved": "Đã lưu ảnh chụp {title} vào thư viện ảnh",
+  "pad_keys.not_in_front": "trò chơi không ở phía trước"
 }

@@ -304,6 +304,8 @@ pub enum Command {
         title: String,
         rect: (i32, i32, i32, i32),
     },
+    /// Takes a picture of the game that is in front.
+    PictureOfGame,
     PickGameMusic(String),
     StartWithWindows(bool),
     /// Asks Windows to let frame rates be measured.
@@ -1194,6 +1196,8 @@ enum Task {
     RecentShown(Result<()>),
     LibraryCopied(Result<()>),
     OverlayScreenshot(Result<PathBuf, String>),
+    /// The title of the game, if it was in front.
+    GamePicture(Result<String>),
     GameMusic {
         game: String,
         path: Option<PathBuf>,
@@ -1655,6 +1659,19 @@ async fn run(
                                     tasks.spawn_blocking(move||{
                                         let result=moments::save_picture(&title,rect,&dir).map_err(|error|format!("{error:#}"));
                                         Task::OverlayScreenshot(result)
+                                    });
+                                    return Ok(false);
+                                },
+                                Command::PictureOfGame=>{
+                                    let running:Vec<_>=sessions.running().into_iter()
+                                        .filter_map(|(game,folders)|Some((find_game(&db,&game).ok()?.title,folders)))
+                                        .collect();
+                                    let dir=paths.captures.clone();
+                                    tasks.spawn_blocking(move||{
+                                        let taken=moments::picture_of_any(&running,&dir);
+                                        // Heard at once, while the game covers everything else.
+                                        platform::overlay::tone(taken.is_ok());
+                                        Task::GamePicture(taken)
                                     });
                                     return Ok(false);
                                 },
@@ -2742,7 +2759,7 @@ async fn run(
                                     clips.save();
                                 } else if let Some(fresh)=fresh.into_iter().next() {
                                     let folder=paths.captures.clone();
-                                    tasks.spawn_blocking(move||Task::MomentKept{saved:moments::picture(&fresh,&folder),title:fresh.title,name:fresh.name});
+                                    tasks.spawn_blocking(move||Task::MomentKept{saved:moments::picture(&fresh.title,&fresh.folders,&folder),title:fresh.title,name:fresh.name});
                                 }
                                 return Ok(false);
                             },
@@ -2758,6 +2775,21 @@ async fn run(
                             },
                             Task::OverlayScreenshot(result)=>{
                                 emit(&events,&ctx,Event::OverlayScreenshot(result));
+                                return Ok(false);
+                            },
+                            Task::GamePicture(taken)=>{
+                                let notice=match taken {
+                                    Ok(title)=>{
+                                        emit(&events,&ctx,Event::ClipSaved);
+                                        NewNotice::new(NoticeKind::Clip,t!("pad_keys.picture_saved",title=title))
+                                    },
+                                    Err(error)=>{
+                                        let error=format!("{error:#}");
+                                        tracing::info!(%error,"No picture of the game was taken");
+                                        NewNotice::problem(t!("overlay.screenshot_failed",error=error))
+                                    },
+                                };
+                                noticing::keep(&mut db,&notice,&events,&ctx);
                                 return Ok(false);
                             },
                             Task::GameMusic{game,path}=>{

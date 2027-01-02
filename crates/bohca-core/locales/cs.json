@@ -2909,5 +2909,19 @@
   "after.in_total": "Celkem: {time}",
   "after.unlocked": "Odemčené úspěchy: {count}",
   "after.and_more": "a další: {count}",
-  "after.in_a_line": "{title}: {time}. Celkem: {total}"
+  "after.in_a_line": "{title}: {time}. Celkem: {total}",
+  "song.title": "Hudba",
+  "song.play": "Pokračovat",
+  "song.pause": "Pozastavit",
+  "song.next": "Další skladba",
+  "song.previous": "Předchozí skladba",
+  "overlay.shows": "Co zobrazuje",
+  "pad_keys.title": "Ovladač během hry",
+  "pad_keys.note": "Podrž tlačítko View a stiskni to, které tu zvolíš. Obě dostane i hra. Funguje s ovladači kompatibilními s Xboxem; ostatní mluví jen se hrou.",
+  "pad_keys.panel": "Otevřít panel",
+  "pad_keys.clip": "Uložit klip",
+  "pad_keys.none": "Žádné",
+  "pad_keys.clips_are_off": "Nahrávání klipů je vypnuté, takže toto tlačítko zatím nic nedělá.",
+  "pad_keys.picture_saved": "Snímek ze hry {title} uložen do galerie",
+  "pad_keys.not_in_front": "hra není v popředí"
 }

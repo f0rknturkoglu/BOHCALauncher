@@ -2861,5 +2861,19 @@
   "after.in_total": "In totaal: {time}",
   "after.unlocked": "Behaalde prestaties: {count}",
   "after.and_more": "en nog {count}",
-  "after.in_a_line": "{title}: {time}. In totaal: {total}"
+  "after.in_a_line": "{title}: {time}. In totaal: {total}",
+  "song.title": "Muziek",
+  "song.play": "Verder spelen",
+  "song.pause": "Pauzeren",
+  "song.next": "Volgend nummer",
+  "song.previous": "Vorig nummer",
+  "overlay.shows": "Wat het toont",
+  "pad_keys.title": "Controller tijdens het spelen",
+  "pad_keys.note": "Houd de View-knop ingedrukt en druk op de knop die je hier kiest. Beide gaan ook naar het spel. Werkt met Xbox-compatibele controllers; andere praten alleen met het spel.",
+  "pad_keys.panel": "Paneel openen",
+  "pad_keys.clip": "Clip opslaan",
+  "pad_keys.none": "Geen",
+  "pad_keys.clips_are_off": "Het opnemen van clips staat uit, dus deze knop doet nog niets.",
+  "pad_keys.picture_saved": "Screenshot van {title} opgeslagen in de galerij",
+  "pad_keys.not_in_front": "het spel staat niet vooraan"
 }

@@ -2908,5 +2908,19 @@
   "after.in_total": "În total: {time}",
   "after.unlocked": "Realizări deblocate: {count}",
   "after.and_more": "și încă {count}",
-  "after.in_a_line": "{title}: {time}. În total: {total}"
+  "after.in_a_line": "{title}: {time}. În total: {total}",
+  "song.title": "Muzică",
+  "song.play": "Redă în continuare",
+  "song.pause": "Pauză",
+  "song.next": "Melodia următoare",
+  "song.previous": "Melodia anterioară",
+  "overlay.shows": "Ce arată",
+  "pad_keys.title": "Controllerul în timpul jocului",
+  "pad_keys.note": "Ține apăsat butonul View și apasă-l pe cel ales aici. Ambele ajung și la joc. Merge cu controllere compatibile Xbox; celelalte îi spun doar jocului ce fac.",
+  "pad_keys.panel": "Deschide panoul",
+  "pad_keys.clip": "Salvează un clip",
+  "pad_keys.none": "Niciunul",
+  "pad_keys.clips_are_off": "Înregistrarea clipurilor este oprită, așa că butonul nu face nimic deocamdată.",
+  "pad_keys.picture_saved": "Captura din {title} a fost salvată în galerie",
+  "pad_keys.not_in_front": "jocul nu este în față"
 }

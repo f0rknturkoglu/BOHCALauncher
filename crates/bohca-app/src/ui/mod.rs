@@ -453,8 +453,7 @@ pub struct BohcaApp {
     /// Couch mode opens with the next frame.
     couch_due: bool,
     pad_news: mpsc::Receiver<running::PadNews>,
-    /// Whether the thread that reads the controllers looks out for the button of the maker.
-    home_button: Arc<AtomicBool>,
+    pad_wants: Arc<running::PadWants>,
     /// Games that run now, by their ids.
     playing: Vec<String>,
     closing: HashMap<String, running::Closing>,
@@ -728,9 +727,9 @@ impl BohcaApp {
         let gamepad_stop = Arc::new(AtomicBool::new(false));
         let (gamepad_tx, gamepad_rx) = mpsc::channel();
         let (pad_tx, pad_news) = mpsc::channel();
-        let home_button = Arc::new(AtomicBool::new(false));
+        let pad_wants = Arc::new(running::PadWants::default());
         {
-            let home_wanted = home_button.clone();
+            let wants = pad_wants.clone();
             let minimized_flag = window_minimized.clone();
             let stop_flag = gamepad_stop.clone();
             let wakeup_gp = wakeup.clone();
@@ -745,17 +744,24 @@ impl BohcaApp {
                         }
                     };
                     while !stop_flag.load(Ordering::Relaxed) {
-                        let home = home_wanted.load(Ordering::Relaxed);
+                        let home = wants.home.load(Ordering::Relaxed);
+                        let keys = wants.keys.load(Ordering::Relaxed);
                         if home && nav.home_pressed() {
                             tell(running::PadNews::Home);
+                        }
+                        if let Some(key) = keys.then(|| nav.pressed_with_view()).flatten() {
+                            tell(running::PadNews::Key(key));
                         }
                         if nav.arrived() {
                             tell(running::PadNews::Arrived);
                         }
-                        if minimized_flag.load(Ordering::Relaxed) {
+                        if minimized_flag.load(Ordering::Relaxed)
+                            && !wants.panel.load(Ordering::Relaxed)
+                        {
                             away = true;
                             // A short press must not fall between two looks.
-                            let pause = if home && nav.is_connected() { 40 } else { 300 };
+                            let watched = (home || keys) && nav.is_connected();
+                            let pause = if watched { 40 } else { 300 };
                             std::thread::sleep(Duration::from_millis(pause));
                             continue;
                         }
@@ -1117,7 +1123,7 @@ impl BohcaApp {
             couch: None,
             couch_due: start_in_couch && !start_in_tray,
             pad_news,
-            home_button,
+            pad_wants,
             playing: Vec::new(),
             closing: HashMap::new(),
             paused: Vec::new(),
@@ -1179,6 +1185,11 @@ impl BohcaApp {
         }
         while let Ok(news) = self.pad_news.try_recv() {
             self.on_pad_news(news, window, cx);
+        }
+        if self.overlay_window.is_some() && !window.is_window_active() {
+            while let Ok((action, _)) = self.gamepad_rx.try_recv() {
+                self.pad_to_panel(action, cx);
+            }
         }
         while self.clip_trigger_rx.try_recv().is_ok() {
             self.send(Command::SaveClip);
@@ -1967,8 +1978,7 @@ impl BohcaApp {
                 Event::NotEdited { step, changes } => self.on_not_edited(step, changes),
                 Event::LibraryReplaced => self.forget_edits(),
                 Event::Settings(settings) => {
-                    self.home_button
-                        .store(settings.couch_button, Ordering::Relaxed);
+                    (self.pad_wants.home).store(settings.couch_button, Ordering::Relaxed);
                     let steam_roots = settings
                         .steam_roots
                         .iter()
@@ -2332,8 +2342,10 @@ impl BohcaApp {
 
     fn poll_gamepad(&mut self, in_front: bool, window: &mut Window, cx: &mut Context<Self>) {
         while let Ok((action, family)) = self.gamepad_rx.try_recv() {
-            // Meant for the game that is being played, not for the window behind it.
+            // Meant for the game that is being played, or for the panel above it, but not for
+            // the window behind them.
             if !in_front {
+                self.pad_to_panel(action, cx);
                 continue;
             }
             self.gamepad_active = true;

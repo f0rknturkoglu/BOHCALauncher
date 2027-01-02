@@ -1,6 +1,11 @@
-//! What the full-screen mode needs from Windows: the volume, putting the PC to sleep or
-//! turning it off, short sounds, the clock and whether the PC runs on its battery.
+//! What the full-screen mode and the in-game panel need from Windows: the volume, the song that
+//! plays, putting the PC to sleep or turning it off, short sounds, the clock, the batteries and
+//! the Wi-Fi.
 //! Everything that may take a moment happens on a thread of its own.
+use crate::{
+    gamepad::{Charge, charges},
+    now_playing::{self, Song, Wish},
+};
 use anyhow::{Context, Result};
 use bohca_core::t;
 use std::sync::mpsc;
@@ -36,6 +41,23 @@ pub struct Sounding {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Battery {
+    pub percent: u8,
+    pub charging: bool,
+}
+
+/// What a person without a taskbar would like to know.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Around {
+    /// Nothing when the PC has no battery.
+    pub battery: Option<Battery>,
+    /// How strong the Wi-Fi is, from 1 to 3. Nothing when the internet comes another way.
+    pub wifi: Option<u8>,
+    /// One for each controller that tells it.
+    pub pads: Vec<Charge>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Power {
     Sleep,
     Restart,
@@ -60,6 +82,10 @@ pub enum Request {
     ReadPrograms,
     /// The path of a program as it was told.
     SetProgram(String, Volume),
+    /// What plays in another program.
+    ReadSong,
+    Song(Wish),
+    ReadAround,
     Power(Power),
     Play(Cue),
 }
@@ -68,6 +94,8 @@ pub enum Reply {
     /// `None` when the PC has nothing to play sound on.
     Volume(Option<Volume>),
     Programs(Vec<Sounding>),
+    Song(Option<Song>),
+    Around(Around),
     Failed(String),
 }
 
@@ -107,6 +135,21 @@ fn serve(requests: &mpsc::Receiver<Request>, reply: &dyn Fn(Reply)) {
                 Ok(())
             }
             Request::SetProgram(path, volume) => system::set_program(&path, volume),
+            Request::ReadSong => {
+                let song = now_playing::read()
+                    .inspect_err(|error| tracing::debug!(%error, "The song is unknown"));
+                reply(Reply::Song(song.unwrap_or_default()));
+                Ok(())
+            }
+            Request::Song(wish) => now_playing::ask(wish),
+            Request::ReadAround => {
+                reply(Reply::Around(Around {
+                    battery: system::battery(),
+                    wifi: system::wifi(),
+                    pads: charges(),
+                }));
+                Ok(())
+            }
             Request::Power(power) => system::power(power),
             Request::Play(cue) => {
                 // Someone who moves fast hears the last step, not a queue of old ones.
@@ -219,21 +262,40 @@ pub fn local_time() -> (u16, u16) {
     system::local_time()
 }
 
-/// Whether the PC runs on its battery, or saves power for another reason.
 /// Sleeps, restarts or shuts down. Never forced: a program with unsaved work may ask to wait.
 pub fn power(power: Power) -> Result<()> {
     system::power(power)
 }
 
+/// Whether the PC runs on its battery, or saves power for another reason.
 pub fn saves_power() -> bool {
     system::saves_power()
 }
 
+/// What Windows tells about the battery: 128 says that there is none, and 255 that it does not
+/// know. 8 is for charging.
+fn battery(flags: u8, percent: u8) -> Option<Battery> {
+    (flags != 255 && flags & 128 == 0 && percent <= 100).then_some(Battery {
+        percent,
+        charging: flags & 8 != 0,
+    })
+}
+
+/// Windows tells up to five bars; the sign has three.
+fn strength(bars: u8) -> u8 {
+    match bars {
+        0..=1 => 1,
+        2..=3 => 2,
+        _ => 3,
+    }
+}
+
 #[cfg(windows)]
 mod system {
-    use super::{Context, Power, Result, Sounding, Volume, t};
+    use super::{Battery, Context, Power, Result, Sounding, Volume, battery as told, strength, t};
     use anyhow::ensure;
     use windows::{
+        Networking::Connectivity::NetworkInformation,
         Win32::{
             Foundation::{CloseHandle, HANDLE, LUID},
             Media::Audio::{
@@ -473,11 +535,33 @@ mod system {
         // 0 means no mains; the flag is Windows' battery saver.
         known && (status.ACLineStatus == 0 || status.SystemStatusFlag == 1)
     }
+
+    pub(super) fn battery() -> Option<Battery> {
+        let mut status = SYSTEM_POWER_STATUS::default();
+        // SAFETY: `status` is live and writable.
+        unsafe { GetSystemPowerStatus(&mut status) }.ok()?;
+        told(status.BatteryFlag, status.BatteryLifePercent)
+    }
+
+    pub(super) fn wifi() -> Option<u8> {
+        // An error when there is no internet.
+        let way = NetworkInformation::GetInternetConnectionProfile().ok()?;
+        if !way.IsWlanConnectionProfile().ok()? {
+            return None;
+        }
+        Some(strength(way.GetSignalBars().ok()?.Value().ok()?))
+    }
 }
 
 #[cfg(not(windows))]
 mod system {
-    use super::{Power, Result, Sounding, Volume};
+    use super::{Battery, Power, Result, Sounding, Volume};
+    pub(super) fn battery() -> Option<Battery> {
+        None
+    }
+    pub(super) fn wifi() -> Option<u8> {
+        None
+    }
     pub(super) fn programs() -> Result<Vec<Sounding>> {
         Ok(Vec::new())
     }
@@ -539,6 +623,37 @@ mod tests {
             );
             assert!((samples.last()).is_some_and(|s| i16::from_le_bytes(*s).abs() < 20));
         }
+    }
+
+    #[test]
+    fn a_pc_without_a_battery_shows_none() {
+        let at = |percent, charging| Some(Battery { percent, charging });
+        assert_eq!(battery(128, 255), None);
+        assert_eq!(battery(255, 50), None);
+        assert_eq!(battery(0, 255), None);
+        // High, low and being charged, critical.
+        assert_eq!(battery(1, 90), at(90, false));
+        assert_eq!(battery(2 | 8, 20), at(20, true));
+        assert_eq!(battery(4, 3), at(3, false));
+    }
+
+    #[test]
+    fn a_wifi_that_works_shows_at_least_one_bar() {
+        assert_eq!([0, 1, 2, 3, 4, 5].map(strength), [1, 1, 2, 2, 3, 3]);
+    }
+
+    /// Only reads. `cargo test -p bohca-platform-windows -- --ignored --nocapture what_is_around`
+    #[test]
+    #[ignore = "depends on this PC"]
+    fn what_is_around() {
+        let _ = charges();
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        println!(
+            "{:?} {:?} {:?}",
+            system::battery(),
+            system::wifi(),
+            charges()
+        );
     }
 
     #[test]
