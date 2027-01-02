@@ -48,7 +48,11 @@ fn letter_at(stops: &[Stop], place: usize) -> Option<char> {
 impl BohcaApp {
     /// Nothing for a short library, or one in another order.
     pub(super) fn letters(&self) -> Option<Vec<Stop>> {
-        if self.order().0 != SortBy::Title || self.filtered.len() < FEWEST_GAMES {
+        // The letters begin anew in each group.
+        if self.is_grouped()
+            || self.order().0 != SortBy::Title
+            || self.filtered.len() < FEWEST_GAMES
+        {
             return None;
         }
         let titles = (self.filtered.iter()).filter_map(|&game| self.data.games.get(game));

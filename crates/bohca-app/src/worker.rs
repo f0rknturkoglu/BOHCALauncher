@@ -49,13 +49,18 @@ pub mod library_backups;
 mod matching;
 pub mod mods;
 mod moments;
+pub mod moving;
 pub mod noticing;
 mod outside_play;
+pub mod packages;
 pub mod pc_sync;
+mod report;
 pub mod review;
 pub mod saves;
+mod screens;
 mod sessions;
 mod smart_metadata;
+pub mod steam_family;
 pub mod updates;
 mod ways_in;
 pub mod wishes;
@@ -225,6 +230,10 @@ pub enum Event {
     Notice(String),
     /// How something the person waited for has ended.
     Told(String),
+    /// What a backup would change.
+    LookedInto(Box<moving::Seen>),
+    MissingPackages(Vec<packages::MissingPackage>),
+    Report(String),
     /// The same, and the bell keeps it.
     Happened(NewNotice),
     /// Everything the bell keeps.
@@ -262,6 +271,7 @@ pub enum Event {
     AchievementOverview(bohca_core::achievements::Overview),
     /// The sign-ins for achievements, and why Epic or GOG does not answer.
     AchievementAccounts(Vec<achievements::Account>),
+    SteamFamily(steam_family::Account),
     /// Every screenshot and clip there is.
     Captures(Vec<bohca_core::captures::Capture>),
     /// The picture of a year, or nothing if it could not be made.
@@ -564,7 +574,19 @@ pub enum Command {
     ExportJson,
     ImportJson,
     Backup,
+    /// Lets the person choose a backup or a file from another PC and looks into it.
     Restore,
+    LookInto(PathBuf),
+    /// Puts what was looked at in the place of the library.
+    RestoreNow(PathBuf),
+    /// Writes the library into one file for another PC, with or without the pictures.
+    PackForAnotherPc(bool),
+    SteamFamily(steam_family::Action),
+    /// Looks which packages of Microsoft and others the installed games lack.
+    CheckPackages,
+    /// Facts that the window knows, and names to take out.
+    WriteReport(Vec<String>, Vec<String>),
+    SaveReport(String),
     ImportPlayniteFile,
     ImportPlayniteFolder,
     ApplyPlaynite(bohca_core::playnite::PlayniteImportOptions),
@@ -1324,6 +1346,7 @@ enum Task {
         result: Result<Option<ManualAccountInventory>>,
     },
     GalaxyLibrary(Result<galaxy_library::Found>),
+    SteamFamily(Result<steam_family::Visited>),
     Scan {
         run: i64,
         source: Source,
@@ -1357,6 +1380,11 @@ enum Task {
         action: FileAction,
         path: Option<PathBuf>,
     },
+    LookedInto(Result<moving::Seen>),
+    RestoreReady(Result<moving::Ready>),
+    Packed(Result<PathBuf>),
+    MissingPackages(Vec<packages::MissingPackage>),
+    Report(String),
     Session {
         game: String,
         session: String,
@@ -1412,7 +1440,11 @@ enum FileAction {
     Export,
     Import,
     Backup,
+    /// A file to look into, before it takes the place of the library.
     Restore,
+    /// For another PC, with or without the pictures.
+    Pack(bool),
+    SaveReport,
 }
 
 async fn run(
@@ -1438,6 +1470,7 @@ async fn run(
         Err(error) => tracing::warn!(error = %error, "Windows startup list is not readable"),
     }
     let mut settings = db.settings()?;
+    let mut report_text = String::new();
     bohca_core::i18n::set_language(settings.language);
     let providers = Providers::new()?;
     let mut sessions = sessions::Sessions::default();
@@ -1451,6 +1484,8 @@ async fn run(
         &ctx,
         Event::AchievementAccounts(achievement_accounts.list()),
     );
+    let mut family = steam_family::SteamFamily::new(paths.root.join("auth"), &db)?;
+    emit(&events, &ctx, family.event());
     let mut downloads = downloads::Downloads::load(&db, &paths.root)?;
     emit(&events, &ctx, Event::Downloads(downloads.list()));
     let mut updates = updates::Watch::new(&paths.root, custom_data_dir)?;
@@ -1566,6 +1601,7 @@ async fn run(
     }
     let running = sessions.running().into_iter().map(|(game, _)| game);
     let mut companions = companions::Companions::new(running);
+    let mut screens = screens::Screens::new(&paths.root);
     let mut drives = platform::storage::drive_letters();
     let mut interval = tokio::time::interval(Duration::from_millis(500));
     loop {
@@ -1879,6 +1915,12 @@ async fn run(
                                     emit(&events,&ctx,Event::AchievementAccounts(achievements.with_trouble(&achievement_accounts)));
                                     return Ok(false);
                                 },
+                                Command::SteamFamily(action)=>{
+                                    ensure!(!settings.offline||action==steam_family::Action::SignOut,t!("worker.offline_mode_disable_it_to_sign"));
+                                    family.visit(action,&mut tasks);
+                                    emit(&events,&ctx,family.event());
+                                    return Ok(false);
+                                },
                                 Command::VerifyGog=>{gog_verify.as_ref().context(t!("worker.start_gog_sign_in_first"))?.store(true,Ordering::Relaxed);return Ok(false);},
                                 Command::ConnectAccount{source,interactive}=>{
                                     ensure!(matches!(source,Source::Epic|Source::Gog|Source::Amazon|Source::Xbox|Source::Itch),t!("worker.account_connection_unavailable"));
@@ -2156,6 +2198,12 @@ async fn run(
                                         folders.clear();
                                     }
                                     let session = db.start_session(&game.id, Some(&profile.id), emulated || !folders.is_empty())?;
+                                    // Without folders nobody would know when the game is over.
+                                    if let Some(screen)=screens.wanted(&settings,&game.id).filter(|_|emulated||!folders.is_empty())
+                                        && let Err(error)=screens.change(screen,&session)
+                                    {
+                                        emit(&events,&ctx,Event::Error(format!("{error:#}")));
+                                    }
                                     match platform::launch_with(&profile.target, &game.records, &more) {
                                         Ok(child) if child.is_none() && folders.is_empty() => {
                                             emit(&events, &ctx, Event::Notice(t!("worker.launched_bohca_does_not_know_this").into()));
@@ -2165,7 +2213,7 @@ async fn run(
                                             starts.insert(session.clone(), (profile.id.clone(), profile.target.clone(), folders.clone(), Instant::now()));
                                             sessions.follow(sessions::Start { game: game.id.clone(), session, outside: false, child, folders }, &mut tasks);
                                         }
-                                        Err(error) => { db.end_session(&session, None, 0)?; return Err(error); }
+                                        Err(error) => { screens.over(&session); db.end_session(&session, None, 0)?; return Err(error); }
                                     }
                                     if settings.look_before_start && !cfg!(test) && platform::gamepad::is_battery_low() {
                                         emit(&events, &ctx, Event::Notice(t!("before.controller_is_low").into()));
@@ -2298,11 +2346,22 @@ async fn run(
                                     }
                                     emit(&events,&ctx,Event::Notice(t!("worker.playnite_import_new_updated_linked", created = report.created, updated = report.updated, linked = report.linked, artwork_errors = artwork_errors, recovery = recovery.display())));
                                 },
+                                Command::LookInto(path)=>{let (paths,games)=(paths.clone(),db.library()?);tasks.spawn_blocking(move||Task::LookedInto(moving::look(path,&paths,&games)));return Ok(false);},
+                                Command::RestoreNow(path)=>{
+                                    ensure!(jobs.is_empty()&&scans.is_empty(),t!("worker.cancel_active_operations_before"));
+                                    let paths=paths.clone();
+                                    tasks.spawn_blocking(move||Task::RestoreReady(moving::ready(path,&paths)));
+                                    return Ok(false);
+                                },
+                                Command::CheckPackages=>{let games=db.library()?;tasks.spawn_blocking(move||Task::MissingPackages(packages::missing(&games)));return Ok(false);},
+                                Command::WriteReport(facts,names)=>{let logs=paths.logs.clone();tasks.spawn_blocking(move||Task::Report(report::write(&logs,&facts,names)));return Ok(false);},
+                                Command::SaveReport(text)=>{report_text=text;let name=format!("bohca-report-{}.txt",now());tasks.spawn_blocking(move||Task::File{action:FileAction::SaveReport,path:rfd::FileDialog::new().add_filter("TXT",&["txt"]).set_file_name(name).save_file()});return Ok(false);},
+                                Command::PackForAnotherPc(pictures)=>{tasks.spawn_blocking(move||Task::File{action:FileAction::Pack(pictures),path:rfd::FileDialog::new().add_filter("BOHCA",&[moving::ENDING]).set_file_name(format!("bohca-library.{}",moving::ENDING)).save_file()});return Ok(false);},
                                 Command::ExportJson|Command::ImportJson|Command::Backup|Command::Restore=>{
                                     let action=match command{Command::ExportJson=>FileAction::Export,Command::ImportJson=>FileAction::Import,Command::Backup=>FileAction::Backup,_=>FileAction::Restore};
                                     let backups=paths.backups.clone();
                                     tasks.spawn_blocking(move||{
-                                        let dialog=rfd::FileDialog::new();let path=match action {FileAction::Export=>dialog.add_filter("BOHCA JSON",&["json"]).set_file_name(format!("bohca-{}.json",now())).save_file(),FileAction::Import=>dialog.add_filter("BOHCA JSON",&["json"]).pick_file(),FileAction::Backup=>dialog.add_filter(t!("worker.sqlite_backup"),&["sqlite3"]).set_file_name(format!("bohca-{}.sqlite3",now())).save_file(),FileAction::Restore=>dialog.add_filter(t!("worker.sqlite_backup"),&["sqlite3","db"]).set_directory(backups).pick_file()};Task::File{action,path}
+                                        let dialog=rfd::FileDialog::new();let path=match action {FileAction::Export=>dialog.add_filter("BOHCA JSON",&["json"]).set_file_name(format!("bohca-{}.json",now())).save_file(),FileAction::Import=>dialog.add_filter("BOHCA JSON",&["json"]).pick_file(),FileAction::Backup=>dialog.add_filter(t!("worker.sqlite_backup"),&["sqlite3"]).set_file_name(format!("bohca-{}.sqlite3",now())).save_file(),FileAction::Restore=>dialog.add_filter(t!("worker.sqlite_backup"),&["sqlite3","db",moving::ENDING]).set_directory(backups).pick_file(),FileAction::Pack(_)|FileAction::SaveReport=>None};Task::File{action,path}
                                     });return Ok(false);
                                 },
                             }Ok(true)
@@ -2507,6 +2566,7 @@ async fn run(
                             Task::WishesRead{round,answers}=>{
                                 let deals=wished.answered(round,*answers,&mut db)?;
                                 if let Some(text)=wished.tell_out() {emit(&events,&ctx,Event::Happened(NewNotice::new(NoticeKind::Deal,text)));}
+                                if let Some(text)=wished.tell_ending(&db.library()?) {emit(&events,&ctx,Event::Happened(NewNotice::new(NoticeKind::Deal,text)));}
                                 if !deals.is_empty() && let Some(text)=wishes::tell(&deals,&db.library()?) {emit(&events,&ctx,Event::Happened(NewNotice::new(NoticeKind::Deal,text)));}
                                 return Ok(false);
                             },
@@ -2584,6 +2644,14 @@ async fn run(
                                     if let Some(summary)=db.sync_history()?.into_iter().find(|s|s.id==run){if summary.added>0 {noticing::keep(&mut db,&NewNotice::new(NoticeKind::Library,t!("notifications.new_games",store=source.name(),count=summary.added)),&events,&ctx);}emit(&events,&ctx,Event::Notice(t!("worker.added_updated_unchanged_unavailable", source = source.name(), state = crate::ui::names::state_name(&summary.state), added = summary.added, changed = summary.changed, unchanged = summary.unchanged, unavailable = summary.unavailable)));}
                                 },Err(e)=>{db.fail_sync(run,source,&format!("{e:#}"))?;emit(&events,&ctx,Event::Error(format!("{}: {e:#}",source.name())));}}
                                 if bohca_connectors::galaxy_library::SOURCES.contains(&source) {galaxy_library::look(&mut tasks);}
+                            },
+                            Task::SteamFamily(result)=>{
+                                let done=family.visited(&mut db,result);
+                                emit(&events,&ctx,family.event());
+                                let (added,changed)=done?;
+                                if changed {cached_identity=None;}
+                                if added>0 {noticing::keep(&mut db,&NewNotice::new(NoticeKind::Library,t!("notifications.new_games",store=t!("family.title"),count=added)),&events,&ctx);}
+                                return Ok(changed);
                             },
                             Task::GalaxyLibrary(found)=>{
                                 // The person did not ask for it, and most have no Galaxy.
@@ -2849,7 +2917,7 @@ async fn run(
                                 }
                                 return Ok(false);
                             },
-                            Task::Session{game,session,outside,result}=>{let copies=db.copies_of(&game)?;achievements.soon(&copies);achievement_accounts.soon(&copies);
+                            Task::Session{game,session,outside,result}=>{screens.over(&session);let copies=db.copies_of(&game)?;achievements.soon(&copies);achievement_accounts.soon(&copies);
                             let soon_over=matches!(&result,Ok(None)) || matches!(&result,Ok(Some(seconds)) if *seconds<SOON_OVER);
                             let started=starts.remove(&session);
                             let rate=frames.finish(&game);
@@ -2903,7 +2971,27 @@ async fn run(
                                 return Ok(false);
                             }
                             Task::GameMedia{game,result}=>{if let Ok(bundle)=&result{media_cache.insert(game.clone(),bundle.clone());}emit(&events,&ctx,Event::GameMedia{game,media:result.map_err(|e|format!("{e:#}"))});return Ok(false);},
-                            Task::File{action,path}=>{cached_identity = None; if let Some(path)=path {if matches!(action,FileAction::Import|FileAction::Restore){metadata_plan=None;emit(&events,&ctx,Event::MetadataActivity(false));ensure!(!cache_running,t!("worker.wait_for_cache_maintenance_before"));}match action{FileAction::Export=>db.export_json(&path)?,FileAction::Import=>{db.import_json(&path)?;wished.load_again(&db,&settings);unlocked=noticing::Unlocked::known(&db);noticing::show(&db,&events,&ctx);emit(&events,&ctx,Event::LibraryReplaced);},FileAction::Backup=>db.backup(&path)?,FileAction::Restore=>{ensure!(jobs.is_empty()&&scans.is_empty(),t!("worker.cancel_active_operations_before"));let recovery=paths.backups.join(format!("before-restore-{}-{}.sqlite3",now(),Uuid::new_v4()));db.restore(&path,&recovery)?;downloads.save(&mut db)?;settings=db.settings()?;bohca_core::i18n::set_language(settings.language);wished.load_again(&db,&settings);achievements.start_over();achievement_accounts.start_over();unlocked=noticing::Unlocked::known(&db);noticing::show(&db,&events,&ctx);emit(&events,&ctx,Event::LibraryReplaced);emit(&events,&ctx,Event::Settings(settings.clone()));}}emit(&events,&ctx,Event::Notice(t!("worker.completed", path = path.display())));}},
+                            Task::File{action,path}=>{cached_identity = None; if let Some(path)=path {if matches!(action,FileAction::Import){metadata_plan=None;emit(&events,&ctx,Event::MetadataActivity(false));ensure!(!cache_running,t!("worker.wait_for_cache_maintenance_before"));}match action{FileAction::Export=>db.export_json(&path)?,FileAction::Import=>{db.import_json(&path)?;wished.load_again(&db,&settings);unlocked=noticing::Unlocked::known(&db);noticing::show(&db,&events,&ctx);emit(&events,&ctx,Event::LibraryReplaced);},FileAction::Backup=>db.backup(&path)?,FileAction::Restore=>{let (paths,games)=(paths.clone(),db.library()?);tasks.spawn_blocking(move||Task::LookedInto(moving::look(path,&paths,&games)));return Ok(false);},
+                                FileAction::SaveReport=>std::fs::write(&path,std::mem::take(&mut report_text).replace('\n',"\r\n"))?,
+                                FileAction::Pack(pictures)=>{
+                                    let pictures=if pictures {db.pictures()?} else {Vec::new()};
+                                    let paths=paths.clone();
+                                    emit(&events,&ctx,Event::Told(t!("moving.is_written").into()));
+                                    tasks.spawn_blocking(move||Task::Packed(moving::pack(&paths,&pictures,&path).map(|()|path)));
+                                    return Ok(false);
+                                }}emit(&events,&ctx,Event::Notice(t!("worker.completed", path = path.display())));}},
+                            Task::LookedInto(seen)=>{emit(&events,&ctx,Event::LookedInto(Box::new(seen?)));return Ok(false);},
+                            Task::MissingPackages(all)=>{emit(&events,&ctx,Event::MissingPackages(all));return Ok(false);},
+                            Task::Report(text)=>{emit(&events,&ctx,Event::Report(text));return Ok(false);},
+                            Task::Packed(path)=>{emit(&events,&ctx,Event::Told(t!("moving.is_ready",file=path?.display())));return Ok(false);},
+                            Task::RestoreReady(ready)=>{
+                                let ready=ready?;
+                                cached_identity=None;metadata_plan=None;
+                                emit(&events,&ctx,Event::MetadataActivity(false));
+                                ensure!(!cache_running,t!("worker.wait_for_cache_maintenance_before"));
+                                ensure!(jobs.is_empty()&&scans.is_empty(),t!("worker.cancel_active_operations_before"));let recovery=paths.backups.join(format!("before-restore-{}-{}.sqlite3",now(),Uuid::new_v4()));db.restore(&ready.file,&recovery)?;drop(ready);downloads.save(&mut db)?;settings=db.settings()?;bohca_core::i18n::set_language(settings.language);wished.load_again(&db,&settings);achievements.start_over();achievement_accounts.start_over();unlocked=noticing::Unlocked::known(&db);noticing::show(&db,&events,&ctx);emit(&events,&ctx,Event::LibraryReplaced);emit(&events,&ctx,Event::Settings(settings.clone()));
+                                emit(&events,&ctx,Event::Told(t!("restoring.done").into()));
+                            },
                         }Ok(true)})();
                         match result {Ok(true)=>{if let Err(e)=refresh(&db,&events,&ctx,&mut cached_identity){emit(&events,&ctx,Event::Error(format!("{e:#}")));}},Ok(false)=>{},Err(e)=>emit(&events,&ctx,Event::Error(format!("{e:#}")))}
                     },
@@ -3025,6 +3113,10 @@ async fn run(
                             if settings.automatic_metadata && !settings.offline && !settings.jobs_paused
                                 && let Err(error)=achievements.ask_if_due(&mut db,&settings,&providers,&mut tasks) {
                                 tracing::warn!(error=%error,"Asking about achievements failed");
+                            }
+                            if family.is_due() && !settings.offline {
+                                family.visit(steam_family::Action::Read,&mut tasks);
+                                emit(&events,&ctx,family.event());
                             }
                             if settings.automatic_metadata && !settings.offline && !settings.jobs_paused
                                 && let Some(source)=achievement_accounts.due() && !scans.contains_key(&source) {

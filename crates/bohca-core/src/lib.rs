@@ -20,10 +20,12 @@ pub mod edits;
 pub mod emulation;
 pub mod extras;
 pub mod facts;
+pub mod family;
 pub mod firmware;
 pub mod fits;
 pub mod frames;
 pub mod friends;
+pub mod game_screen;
 pub mod goal;
 pub mod i18n;
 pub mod identity;
@@ -33,7 +35,9 @@ pub mod notices;
 pub mod panel;
 pub mod pc_sync;
 pub mod playnite;
+pub mod report;
 pub mod requests;
+pub mod restoring;
 pub mod saves;
 pub mod search;
 pub mod similar;
@@ -203,7 +207,7 @@ pub fn battlenet_is_branch(product: &str) -> bool {
 pub const STEAM_NO_GAMES: [u32; 3] = [228_980, 1007, 250_820];
 /// What a record can say about itself besides its number. The library takes nothing else, so a
 /// source that adds a field has to add it here.
-pub const IDENTITY_FIELDS: [&str; 11] = [
+pub const IDENTITY_FIELDS: [&str; 12] = [
     "namespace",
     "catalog_id",
     "product_id",
@@ -214,6 +218,7 @@ pub const IDENTITY_FIELDS: [&str; 11] = [
     "itch_claim_type",
     "battlenet_region",
     "battlenet_branch",
+    family::SHARED,
     "platform",
 ];
 impl LaunchTarget {
@@ -956,6 +961,7 @@ pub enum Preset {
     AmazonCached,
     OwnedUninstalled,
     Subscription,
+    FamilyShared,
     DuplicateCandidates,
     ReadyToPlay,
     QuickBites,
@@ -968,7 +974,7 @@ pub enum Preset {
     Extras,
 }
 impl Preset {
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 31] = [
         Self::All,
         Self::Installed,
         Self::NotInstalled,
@@ -990,6 +996,7 @@ impl Preset {
         Self::AmazonCached,
         Self::OwnedUninstalled,
         Self::Subscription,
+        Self::FamilyShared,
         Self::DuplicateCandidates,
         Self::ReadyToPlay,
         Self::QuickBites,
@@ -1041,6 +1048,7 @@ impl Preset {
             Self::AmazonCached => "core.amazon_cached_games",
             Self::OwnedUninstalled => "common.owned_but_not_installed",
             Self::Subscription => "core.game_pass_access",
+            Self::FamilyShared => "family.title",
             Self::DuplicateCandidates => "core.duplicate_candidates",
             Self::ReadyToPlay => "core.ready_to_play_installed_backlog",
             Self::QuickBites => "core.quick_bites_5_hours",
@@ -1117,6 +1125,7 @@ impl Preset {
             Self::RockstarLibrary => g.records.iter().any(|r| r.source == Source::Rockstar),
             Self::OwnedUninstalled => !g.installed() && g.records.iter().any(|r| r.active_owned),
             Self::Subscription => g.records.iter().any(|r| r.subscription),
+            Self::FamilyShared => g.records.iter().any(CatalogRecord::is_shared),
             Self::Playing | Self::Backlog | Self::Completed | Self::Dropped => {
                 g.status == self.status()
             }
@@ -1502,6 +1511,8 @@ pub struct Settings {
     pub discord: bool,
     /// Bring the wish list at Steam into the one here.
     pub steam_wishes: bool,
+    /// Show what Amazon Prime gives its members.
+    pub prime_gifts: bool,
     /// Two letters, for prices. Empty means the country that Windows is set to.
     pub price_country: String,
     pub hide_lower_priority_duplicates: bool,
@@ -1515,6 +1526,14 @@ pub struct Settings {
     pub jobs_paused: bool,
     pub cache_limit_mib: u64,
     pub offline: bool,
+    /// What the bell leaves out.
+    pub muted: Vec<notices::NoticeKind>,
+    /// What the screen is like while a game runs, by the game's id.
+    pub game_screens: BTreeMap<String, game_screen::GameScreen>,
+    /// Keep news for the end while a game runs.
+    pub quiet_in_game: bool,
+    /// How the games of a library are put together.
+    pub library_group: listing::GroupBy,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -1588,6 +1607,7 @@ impl Default for Settings {
             discord: false,
             hide_lower_priority_duplicates: true,
             steam_wishes: false,
+            prime_gifts: false,
             price_country: String::new(),
             steam_id: String::new(),
             retro_name: String::new(),
@@ -1598,6 +1618,10 @@ impl Default for Settings {
             jobs_paused: false,
             cache_limit_mib: 1024,
             offline: false,
+            muted: vec![],
+            game_screens: BTreeMap::new(),
+            quiet_in_game: true,
+            library_group: listing::GroupBy::default(),
         }
     }
 }

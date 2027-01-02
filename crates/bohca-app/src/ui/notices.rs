@@ -3,7 +3,7 @@ use crate::{
     ui::{
         BohcaApp,
         assets::Icon,
-        components::{btn_compact, icon_svg, segment, segmented, tip},
+        components::{btn_compact, checkbox, icon_svg, section_group, segment, segmented, tip},
         reach::Reach,
         state::{Surface, format_relative_time},
         theme::{
@@ -17,7 +17,7 @@ use bohca_core::{
     notices::{NewNotice, Notice, NoticeKind, sign_in_key},
     t,
 };
-use gpui::{AnyElement, Context, FontWeight, Hsla, Role, div, prelude::*, px};
+use gpui::{AnyElement, Context, Div, FontWeight, Hsla, Role, div, prelude::*, px};
 
 #[derive(Default)]
 pub(super) struct Bell {
@@ -25,6 +25,8 @@ pub(super) struct Bell {
     only_unread: bool,
     /// The other side: what BOHCA is doing.
     pub shows_work: bool,
+    /// What came while a game ran and was not shown.
+    held: usize,
 }
 
 impl Bell {
@@ -61,6 +63,74 @@ fn look(kind: NoticeKind, theme: &ThemeTokens) -> (Icon, Hsla) {
 }
 
 impl BohcaApp {
+    /// Shows news for a moment, unless the person does not want them, or not now.
+    pub(super) fn tell_of(&mut self, notice: &NewNotice, cx: &mut Context<Self>) {
+        if self.settings.muted.contains(&notice.kind) {
+            return;
+        }
+        if self.settings.quiet_in_game && !self.playing.is_empty() && !notice.kind.is_alarm() {
+            self.bell.held += 1;
+            return;
+        }
+        self.show_toast(notice.text.clone(), None, cx);
+    }
+
+    pub(super) fn tell_what_was_held(&mut self, cx: &mut Context<Self>) {
+        if !self.playing.is_empty() || self.bell.held == 0 {
+            return;
+        }
+        let count = std::mem::take(&mut self.bell.held);
+        // Couch mode sums up the game there.
+        if self.couch.is_none() {
+            self.show_toast(t!("notices.came_in_game", count = count), None, cx);
+        }
+    }
+
+    pub(super) fn render_notice_settings(
+        &self,
+        theme: &ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let mut kinds = div().flex().flex_row().flex_wrap().gap(SPACE_2);
+        for kind in NoticeKind::NEWS {
+            let wanted = !self.settings.muted.contains(&kind);
+            kinds = kinds.child(
+                btn_compact(
+                    ("notice-kind", kind as usize),
+                    theme,
+                    kind.label(),
+                    wanted.then_some(Icon::Check),
+                    wanted,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let muted = &mut this.settings.muted;
+                    if wanted {
+                        muted.push(kind);
+                    } else {
+                        muted.retain(|other| *other != kind);
+                    }
+                    this.send(Command::Settings(Box::new(this.settings.clone())));
+                    cx.notify();
+                })),
+            );
+        }
+        section_group(theme, t!("notices.title"), t!("notices.note"))
+            .child(kinds)
+            .child(
+                checkbox(
+                    "set-quiet-in-game",
+                    theme,
+                    t!("notices.quiet_in_game"),
+                    self.settings.quiet_in_game,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.settings.quiet_in_game = !this.settings.quiet_in_game;
+                    this.send(Command::Settings(Box::new(this.settings.clone())));
+                    cx.notify();
+                })),
+            )
+    }
+
     pub(super) fn keep_notice(&mut self, notice: NewNotice) {
         self.send(Command::Notices(Act::Keep(notice)));
     }

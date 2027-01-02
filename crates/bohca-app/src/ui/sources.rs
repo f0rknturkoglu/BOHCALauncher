@@ -1422,6 +1422,9 @@ impl BohcaApp {
             );
         }
         body = body.child(actions);
+        if source == Source::Steam {
+            body = body.child(self.render_steam_family(theme, cx));
+        }
 
         // Large-removal confirmation rescan
         if source != Source::Manual {

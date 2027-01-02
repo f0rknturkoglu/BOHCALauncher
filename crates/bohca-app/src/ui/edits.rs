@@ -672,7 +672,7 @@ impl BohcaApp {
         }
         let count = self.selection.games.len();
         let some = count > 0;
-        let shown = self.filtered.len();
+        let shown = self.games_in_view();
         let favorites = some && self.chosen_games().all(|game| game.favorite);
         let open = self.selection.menu.filter(|_| some);
         let toggle = |id: &'static str, label, icon, menu: BulkMenu| {

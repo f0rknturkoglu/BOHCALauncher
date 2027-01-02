@@ -479,6 +479,10 @@ impl Database {
                             |r| r.get(0),
                         )
                         .optional()?;
+                    // Only worth a note where the library thought otherwise.
+                    if key == bohca_core::family::SHARED && value == "no" && old.is_none() {
+                        continue;
+                    }
                     ensure!(
                         is_new
                             || snapshot.source != Source::Epic
@@ -499,7 +503,10 @@ impl Database {
                         ) && connected.is_some_and(|c| c.mode == ConnectionMode::XboxStore))
                         || matches!(
                             key.as_str(),
-                            "itch_claim_type" | "battlenet_region" | "battlenet_branch"
+                            "itch_claim_type"
+                                | "battlenet_region"
+                                | "battlenet_branch"
+                                | bohca_core::family::SHARED
                         );
                     ensure!(
                         old.as_ref().is_none_or(|v| v == value) || classification,

@@ -111,6 +111,13 @@ fn start() -> Result<()> {
             bohca_platform_windows::shortcuts::PLAY => {
                 play = Some(args.next().context(t!("start.play_needs_a_game"))?);
             }
+            bohca_platform_windows::screen_mode::MIND => {
+                let bohca = args.next().and_then(|id| id.parse().ok());
+                if let (Some(bohca), Some(note)) = (bohca, args.next()) {
+                    bohca_platform_windows::screen_mode::mind(bohca, &PathBuf::from(note))?;
+                }
+                return Ok(());
+            }
             "--quit" => {
                 anyhow::ensure!(
                     bohca_platform_windows::quit_running_copies(Duration::from_secs(15))?,

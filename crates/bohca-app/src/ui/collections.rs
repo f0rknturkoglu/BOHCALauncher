@@ -52,8 +52,9 @@ impl BohcaApp {
             .flex_col()
             .flex_shrink_0()
             .w(px(COLLECTIONS_WIDTH))
-            .h_full()
-            .pt(px(TITLEBAR_HEIGHT + 14.0))
+            // Below the title bar also when it is scrolled.
+            .mt(px(TITLEBAR_HEIGHT))
+            .pt(px(14.0))
             .pb(px(24.0))
             .pl(px(8.0))
             .pr(px(10.0))

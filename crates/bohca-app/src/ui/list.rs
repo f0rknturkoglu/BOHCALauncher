@@ -85,29 +85,32 @@ impl BohcaApp {
         let columns = fitting(&self.settings.list_columns, avail);
         let header = self.list_header(&columns, theme, cx);
         let tokens = *theme;
-        div()
+        let page = div()
             .flex()
             .flex_col()
             .flex_1()
             .min_h_0()
             .w_full()
             .gap(px(4.0))
-            .child(header)
-            .child(
-                uniform_list(
-                    "library-list",
-                    self.filtered.len(),
-                    cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
-                        range
-                            .filter_map(|row| this.list_row(row, &columns, &tokens, cx))
-                            .collect::<Vec<_>>()
-                    }),
-                )
-                .track_scroll(&self.library_list_scroll)
-                .flex_1()
-                .min_h_0()
-                .w_full(),
+            .child(header);
+        if self.is_grouped() {
+            return page.child(self.render_grouped_rows(columns, theme, cx));
+        }
+        page.child(
+            uniform_list(
+                "library-list",
+                self.filtered.len(),
+                cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
+                    range
+                        .filter_map(|row| this.list_row(row, &columns, &tokens, cx))
+                        .collect::<Vec<_>>()
+                }),
             )
+            .track_scroll(&self.library_list_scroll)
+            .flex_1()
+            .min_h_0()
+            .w_full(),
+        )
     }
 
     fn list_header(&self, columns: &[Column], theme: &ThemeTokens, cx: &mut Context<Self>) -> Div {
@@ -312,7 +315,7 @@ impl BohcaApp {
         menu
     }
 
-    fn list_row(
+    pub(super) fn list_row(
         &mut self,
         row: usize,
         columns: &[Column],

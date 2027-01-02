@@ -1,6 +1,6 @@
 # Alınabilecekler
 
-Başka oyun kitaplıklarında olup BOHCA'da olmayan fikirler. Son bakış: 1 Ocak 2027, 73 proje.
+Başka oyun kitaplıklarında olup BOHCA'da olmayan fikirler. Son bakış: 1 Ocak 2027, 73 proje. Son temizlik: 2 Ocak 2027.
 
 Buradakilerin hiçbiri kararlaştırılmış iş değil; neyin yapılacağını sahibi seçer. Seçilen fikir
 [yol haritasına](ROADMAP.md) adım olarak geçer, buradan silinir. Rakiplerle karşılaştırma da orada,
@@ -9,7 +9,7 @@ Buradakilerin hiçbiri kararlaştırılmış iş değil; neyin yapılacağını 
 **Nasıl okunur**
 
 - **No** fikri kısaca söylemek içindir: "A4'ü yap" ya da "1. grubu yap" yeter.
-- **★** benim önerim: işe yarar, riski az. Hepsi [Önce bunlar](#önce-bunlar) bölümünde gruplu.
+- **★** benim önerim: işe yarar, riski az. Şu an yıldızlı fikir yok, hepsi yapıldı.
 - **⚠** hukuk, hesap ya da oyunun bozulması yönünden önce karar ister.
 - **Boy:** S küçük, M orta, L büyük iş. Tahmindir.
 - **BOHCA'da bugün** boşsa kodda ve kılavuzda karşılığını bulamadım.
@@ -18,7 +18,7 @@ Buradakilerin hiçbiri kararlaştırılmış iş değil; neyin yapılacağını 
 **Ne kadar güvenilir:** Projelerin tanıtım sayfaları ve sürüm notları okundu, hiçbiri kurulup
 denenmedi. Bir fikrin yanında adı geçen proje onu yaptığını söylüyor; iyi yapıp yapmadığı bilinmiyor.
 
-[Önce bunlar](#önce-bunlar) ·
+[Yapılanlar](#yapılanlar) ·
 [A Kitaplık](#a-kitaplık-ve-arama) ·
 [B Oyun sayfası](#b-oyun-sayfası) ·
 [C Başlatma](#c-oyunu-başlatma-ve-kapatma) ·
@@ -40,36 +40,30 @@ denenmedi. Bir fikrin yanında adı geçen proje onu yaptığını söylüyor; i
 [Almayalım](#almayalım) ·
 [Gezilen projeler](#gezilen-projeler)
 
-## Önce bunlar
+## Yapılanlar
 
-10 yıldızlı fikir, beşerli iki grupta. Küçük işler önde, büyükler sonda; her grup kendi başına bitebilir.
-Hiçbiri ⚠ taşımıyor. Ayrıntılar aşağıda, kendi bölümlerinde.
+İşaretlenen fikirlerin hepsi yapıldı ve aşağıdaki tablolardan silindi. Ayrıntısı yol haritasındaki
+[Finished steps](ROADMAP.md#finished-steps) bölümünde, yanındaki adım numarasıyla.
 
-**1. Haber ve güven** (hepsi S)
+| Adım | Ne yapıldı |
+| --- | --- |
+| 13.1 – 13.8 | İlk tur, 37 fikir: kısayollar, yedekler, indirme sınırları, koltuk modu, süzgeçler, cümleyle arama, kare hızı ve ötekiler |
+| 14.1 | Kitaplıkta gezinme: sekmeye göre sıralama, harfler, benzer oyunlar, ayarlarda arama, toplu taşıma ve kaldırma |
+| 14.2 | Oyunla açılan programlar, ortam değişkenleri, oyun sonu özeti, sayımı duraklatma, takılı olmayan disk |
+| 14.3 | Panelde çalan şarkı, panel parçalarını ve düğmesini seçme, koldan klip ve görüntü, pil ve Wi-Fi |
+| 14.4 | Üç başarım sabitleme, elle işaretleme, nadir başarım çerçevesi, gün ve saatler, yıllık hedef |
+| 14.5 | İndirim bitmeden haber, GOG ve Prime bedavaları, bildirim türleri, geri yükleme önizlemesi, tanı dosyası |
+| 14.6 | Gruplama, eksik paketler, oyuna özel ekran, yeni PC'ye taşınma, Steam Ailesi |
 
-| No | Fikir | Neden şimdi |
-| --- | --- | --- |
-| K4 | İndirim bitmeden haber vermek | İstek listesi ve bildirimler hazır |
-| K5 | Amazon Prime ve GOG'un bedava oyunları | Epic'inkiler var. Önce açık bir kaynak bulunmalı |
-| Q16 | Bildirimleri türüne göre seçmek | Oyun sırasında susturmak da burada |
-| J5 | Geri yüklemeden önce ne değişecek | Yanlış yedeği geri yüklemeyi önler |
-| Q9 | Tanı paketi | Bir şey bozulunca tek dosya göndermek yeter |
+**İki fikir bekliyor:** E1 (tek ekran kartında klip, ölçecek PC gerek) ve H2 (Xbox modunda ana uygulama,
+paketli kurulum gerek).
 
-**2. Daha büyük işler** (hepsi M)
-
-| No | Fikir | Neden şimdi |
-| --- | --- | --- |
-| A4 | Listeyi gruplara bölmek | Kitaplığın en görünür eksiği |
-| C4 | Eksik Visual C++, DirectX ve .NET'i bulmak | "Neden açılmadı" bölümünü tamamlar |
-| C8 | Oyuna özel çözünürlük, yenileme hızı, HDR | Ekran her durumda eski hâline dönmeli |
-| J11 | Yeni PC'ye tek dosyayla taşınmak | Girişler hariç |
-| R2 | Steam Aile paylaşımındaki oyunlar | "Paylaşılan" diye, sahip olunandan ayrı |
+Yeni bir tur için aşağıdan seçilip yıldızlanacak; öneri istersen "yeniden yıldızla" demen yeter.
 
 ## A Kitaplık ve arama
 
 | No | Fikir | Kimde var | Boy | BOHCA'da bugün ve not |
 | --- | --- | --- | :-: | --- |
-| A4 ★ | Listeyi gruplara bölmek: duruma, mağazaya, türe, yıla göre | [Heronite], [Arkor], [SquareDeck] | M | Sıralama var, grup başlığı yok |
 | A7 | Oyunu fareyle koleksiyona sürüklemek | [Kuro] | S | Sağ tık ve toplu düzenleme var |
 | A8 | Koleksiyonlara kapak; en sevilenleri üste sabitlemek | [efxlve], [Arnav Games] | S | |
 | A10 | Akıllı koleksiyonu dosya olarak paylaşmak | [Kanso] | S | Kurallar hazır, yalnız dışa aktarma eksik |
@@ -102,10 +96,8 @@ Hiçbiri ⚠ taşımıyor. Ayrıntılar aşağıda, kendi bölümlerinde.
 
 | No | Fikir | Kimde var | Boy | BOHCA'da bugün ve not |
 | --- | --- | --- | :-: | --- |
-| C4 ★ | Eksik Visual C++, DirectX ve .NET paketlerini bulmak | [VEXA] | M | Söyleyip Microsoft sayfasını açmalı, sessizce kurmamalı |
 | C6 | Öncesinde ve sonrasında betik çalıştırmak | [Heronite], [Vitra], [SquareDeck] | S | Yalnız kişinin kendi yazdığı |
 | C7 | Oyun bitince boşta kalan mağaza programlarını kapatmak | [Hurbex] | S | İndirme ya da kayıt eşitlemesi sürüyorsa dokunmamalı |
-| C8 ★ | Oyuna özel ekran: çözünürlük, yenileme hızı, HDR; sonra eskisine dönmek | [Hex], [SquareDeck] | M | BOHCA çökse de ekran geri dönmeli |
 | C9 | Oyuna özel ses çıkışı (kulaklık, televizyon) | [Hex], [SquareDeck] | M | Windows'un açık bir yolu yok, önce araştırılmalı |
 | C11 | Oyun gerçekten görünene kadar mağaza pencerelerini örten açılış ekranı | [SquareDeck], [Selene], [Hurbex] | M | Hata penceresi altında kalmamalı |
 | C13 | İki mağazadaki aynı oyunda "yalnız bu kez şu kopya" | [Irori], [efxlve] | S | Kopya seçimi var, bir seferlik yok |
@@ -211,19 +203,15 @@ yalnız iki ekran kartlı bilgisayarlarda.
 | No | Fikir | Kimde var | Boy | BOHCA'da bugün ve not |
 | --- | --- | --- | :-: | --- |
 | J3 | Aynı dosyayı iki kez saklamamak | [Hoard] | M | Büyük kayıtlarda çok yer kazandırır |
-| J5 ★ | Geri yüklemeden önce ne değişecek göstermek | [Repressurizer], [efxlve] | S | |
 | J6 | Google Drive, OneDrive, Dropbox ya da WebDAV'a doğrudan | [Cove], [SaveState], [KoiPage], [LunaBox] | L | Bugün seçilen klasörü bulut programı eşitliyor; çoğu kişiye yeter |
 | J7 | Epic ve GOG bulut kayıtları | [Heroic], [Arkor], [Legendary] | L | ⚠ Yanlış yönde eşitleme kayıt siler |
 | J9 | Kısayolu pencereye bırak, kayıt klasörünü bulsun | [SaveState] | S | |
-| J11 ★ | Yeni PC'ye taşınma: her şey tek dosyada, girişler hariç | [OpenPlay], [Vitra], [Hex] | M | Hex girişleri de bir kodla taşıyor; o kısım riskli |
 
 ## K Fiyat, istek listesi ve keşif
 
 | No | Fikir | Kimde var | Boy | BOHCA'da bugün ve not |
 | --- | --- | --- | :-: | --- |
 | K2 | Daha çok resmî mağaza: Humble, Fanatical, GMG | [Irori], [Cove] | M | Aynı kaynakla gelir |
-| K4 ★ | İndirim bitmeden haber vermek | [Kanso] | S | |
-| K5 ★ | Amazon Prime ve GOG'un bedava oyunları | [BAKLOG], [Hex] | S | Epic'inkiler var |
 | K6 | Kitaplığa göre yeni oyun önermek, sebebini söyleyerek | [Cove], [Arnav Games] | M | Kendi PC'nde hesaplanmalı |
 | K7 | Game Pass'e giren ve çıkacak oyunlar | [Arnav Games], [Mantel] | M | Abonelik biliniyor, "yakında gidiyor" yok |
 | K8 | Toplam bütçe ve alışveriş süzgeci | [Irori] | S | Oyun başına hedef fiyat var |
@@ -303,20 +291,17 @@ Nexus Mods kararı sahibini bekliyor; o karar çıkmadan buraya dokunulmaz.
 | Q4 | Nereden olursa olsun küçük arama penceresi | [Raspberry X] | S | Ctrl+K yalnız BOHCA açıkken |
 | Q7 | Yayınlanmış ölçümler: açılış, bellek | [Irori], [SteamInRust], [Playnite Fullscreen GPUI] | S | Yol haritasında var, README'de yok. En güçlü yanımız |
 | Q8 | Örnek kitaplıkla deneme (`--demo`) | [Omakade], [SteamInRust], [Hurbex] | S | Ekran görüntüsü çekmek için de gerek |
-| Q9 ★ | Tanı paketi: adları ve anahtarları silinmiş günlükler, tek dosya | [PS5 Launcher], [SteamInRust], [Repressurizer] | S | Çökme günlüğü var. Göndermeden önce içi görülmeli |
 | Q10 | Güvenli açılış: bozuk ayarla da açılsın | [Heronite] | S | |
 | Q11 | WinGet ve Scoop | [Heronite], [Heroic], [Rare] | S | Yayın kararından sonra |
 | Q12 | ARM64 sürümü | [Heronite], [SimpleLauncher] | M | Deneyecek bir cihaz gerek |
 | Q13 | Kurulumsuz (taşınabilir) sürüm | [Chez Haruo], [PS5 Launcher], [Repressurizer] | S | Yayın kararından sonra |
 | Q14 | Komut satırı: listele, başlat, yedekle | [LunaBox], [Hoard], [Repressurizer] | M | |
 | Q15 | BOHCA çökse de süre sayılsın diye ayrı küçük yardımcı | [Arnav Games] | M | Açık oturum on saniyede bir yazılıyor; kazanç az |
-| Q16 ★ | Bildirimleri türüne göre seçmek, oyun sırasında susturmak | [PS5 Launcher] | S | Bildirim merkezi var, tür seçimi yok |
 
 ## R Yeni kaynaklar
 
 | No | Fikir | Kimde var | Boy | BOHCA'da bugün ve not |
 | --- | --- | --- | :-: | --- |
-| R2 ★ | Steam Aile paylaşımındaki oyunlar | [Irori], [Kanso], [Repressurizer] | M | "Sahip" değil "paylaşılan" diye görünmeli |
 | R3 | Steam'e QR ile giriş; anahtar istemeden tüm oyunlar | [LiftOff], [Mantel] | M | ⚠ Kendi anahtarını istemek bugün en zor kurulum adımımız. Yolun Steam kurallarına uyup uymadığına bakılmalı |
 | R4 | Humble Bundle | [Heroic], [Lutris], [Hex] | M | |
 | R5 | PlayStation'da oynananlar, salt okunur | [Irori], [Heronite], [Playroom], [BAKLOG] | M | ⚠ F9 ile aynı soru |

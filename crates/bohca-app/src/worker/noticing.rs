@@ -28,6 +28,12 @@ pub enum Act {
 }
 
 pub(super) fn act(db: &mut Database, act: &Act, events: &SyncSender<Event>, ctx: &Wakeup) {
+    if let Act::Keep(notice) = act
+        && !notice.kind.is_alarm()
+        && (db.settings()).is_ok_and(|settings| settings.muted.contains(&notice.kind))
+    {
+        return;
+    }
     let done = match act {
         Act::Keep(notice) => db.add_notice(notice),
         Act::Read(id) => db.read_notices(*id),

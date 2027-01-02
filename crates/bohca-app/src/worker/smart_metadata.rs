@@ -372,7 +372,7 @@ pub(super) async fn process(
         }
         if !information_complete(description, &fields) && steam.is_none() && console.is_none() {
             match by_name_at_steam(client, &wanted).await {
-                Ok(Some(id)) => match client.steam_information(&id).await {
+                Ok(Some(id)) => match client.steam_information_by_name(&id).await {
                     Ok(data) => {
                         collect_information(data, &mut description, &mut fields, &mut results)
                     }

@@ -20,11 +20,13 @@ mod emulators;
 mod facts;
 mod friends;
 pub(crate) mod gallery;
+mod groups;
 mod health;
 mod home;
 mod letters;
 mod library;
 mod list;
+mod missing_packages;
 mod modals;
 pub(crate) mod names;
 mod news;
@@ -38,9 +40,11 @@ mod quick_view;
 mod reach;
 mod requests;
 mod resting;
+mod restoring;
 mod review;
 mod rhythm;
 mod running;
+mod screens;
 mod series;
 mod settings;
 mod settings_index;
@@ -50,6 +54,7 @@ mod smart;
 mod sources;
 pub mod state;
 mod stats;
+mod steam_family;
 mod storage;
 mod suggest;
 pub mod theme;
@@ -261,6 +266,7 @@ pub struct BohcaApp {
     // Collections, grid virtual scroll & tagging state
     library_grid_scroll: UniformListScrollHandle,
     library_list_scroll: UniformListScrollHandle,
+    groups: groups::Groups,
     docked_games_scroll: UniformListScrollHandle,
     last_scroll_row: usize,
     scroll_direction_down: bool,
@@ -338,7 +344,7 @@ pub struct BohcaApp {
     identity_confirm: bool,
     identity_keep_left: bool,
     removal_confirm: Option<Source>,
-    restore_confirm: bool,
+    restoring: restoring::Restoring,
     /// The first settings asked for a welcome, once the library is there too.
     welcome_due: bool,
     welcome: Option<welcome::Welcome>,
@@ -370,6 +376,13 @@ pub struct BohcaApp {
     notifications_conn_open: bool,
     details_edit_open: bool,
     edit_tab: usize,
+    /// What the main screen can show and how it is, once the person asked for it.
+    screen: Option<(
+        Vec<bohca_core::game_screen::ScreenMode>,
+        bohca_core::game_screen::GameScreen,
+    )>,
+    missing_packages: Option<Vec<crate::worker::packages::MissingPackage>>,
+    checking_packages: bool,
     asset_kind: ArtworkKind,
     edit_merge_query: String,
     edit_merge_query_input: Entity<TextInput>,
@@ -417,6 +430,7 @@ pub struct BohcaApp {
     saves: Option<(String, SavesView)>,
     achievements: achievements::AchievementState,
     achievement_accounts: Vec<crate::worker::achievements::Account>,
+    steam_family: crate::worker::steam_family::Account,
     sources_scroll: ScrollHandle,
     calendar: calendar::CalendarState,
     gallery: gallery::GalleryState,
@@ -962,6 +976,7 @@ impl BohcaApp {
             settings_initialized: false,
             library_grid_scroll: UniformListScrollHandle::new(),
             library_list_scroll: UniformListScrollHandle::new(),
+            groups: groups::Groups::default(),
             docked_games_scroll: UniformListScrollHandle::new(),
             last_scroll_row: 0,
             scroll_direction_down: true,
@@ -1028,7 +1043,7 @@ impl BohcaApp {
             identity_confirm: false,
             identity_keep_left: true,
             removal_confirm: None,
-            restore_confirm: false,
+            restoring: restoring::Restoring::default(),
             welcome_due: false,
             welcome: None,
             welcome_scroll: ScrollHandle::new(),
@@ -1055,6 +1070,9 @@ impl BohcaApp {
             notifications_conn_open: true,
             details_edit_open: false,
             edit_tab: 0,
+            screen: None,
+            missing_packages: None,
+            checking_packages: false,
             asset_kind: ArtworkKind::Grid,
             edit_merge_query: String::new(),
             edit_merge_query_input,
@@ -1101,6 +1119,7 @@ impl BohcaApp {
             saves: None,
             achievements: achievements::AchievementState::default(),
             achievement_accounts: Vec::new(),
+            steam_family: Default::default(),
             sources_scroll: ScrollHandle::new(),
             calendar: calendar::CalendarState::default(),
             gallery: gallery::GalleryState::default(),
@@ -1335,6 +1354,7 @@ impl BohcaApp {
             },
         );
         self.filtered = result.indices;
+        self.group_games();
         self.hidden_duplicate_ids = result.hidden_duplicate_ids;
         self.close_matches = result.close_only;
         let visible: HashSet<&str> = self
@@ -1464,6 +1484,7 @@ impl BohcaApp {
             self.merge_target.clear();
             self.merge_confirm = false;
             self.details_edit_open = true;
+            self.look_at_the_screen(cx);
             cx.notify();
         }
     }
@@ -1753,6 +1774,8 @@ impl BohcaApp {
             || self.care_dialog.is_some()
             || self.waiting_start.is_some()
             || self.why_not.is_some()
+            || self.restoring.seen.is_some()
+            || self.restoring.report.is_some()
             || self.companion_editor.is_some()
             || self.notifications_open
             || self.details_edit_open
@@ -2052,10 +2075,16 @@ impl BohcaApp {
                 Event::Notice(message) => self.status = message,
                 Event::Happened(notice) => {
                     self.status.clone_from(&notice.text);
-                    self.show_toast(notice.text.clone(), None, cx);
+                    self.tell_of(&notice, cx);
                     self.keep_notice(notice);
                 }
                 Event::Notices(list) => self.bell.list = list,
+                Event::LookedInto(seen) => self.restoring.seen = Some(*seen),
+                Event::MissingPackages(all) => {
+                    self.checking_packages = false;
+                    self.missing_packages = Some(all);
+                }
+                Event::Report(text) => self.show_report(&text),
                 Event::Told(message) => {
                     self.status.clone_from(&message);
                     self.show_toast(message, None, cx);
@@ -2133,6 +2162,7 @@ impl BohcaApp {
                 Event::AchievementOverview(overview) => {
                     self.achievements.overview = Some(overview);
                 }
+                Event::SteamFamily(account) => self.steam_family = account,
                 Event::AchievementAccounts(accounts) => self.achievement_accounts = accounts,
                 Event::Captures(found) => self.on_captures(found),
                 Event::Review(picture) => self.on_review(picture),
@@ -2287,6 +2317,8 @@ impl BohcaApp {
         } else if self.metadata_editor.is_some() {
             self.metadata_editor = None;
             cx.notify();
+        } else if self.restoring.seen.is_some() || self.restoring.report.is_some() {
+            self.close_restoring(cx);
         } else if self.why_not.is_some() {
             self.why_not = None;
         } else if self.companion_editor.is_some() {
@@ -2489,6 +2521,11 @@ impl BohcaApp {
                 if matches!(self.surface, Surface::Home | Surface::Library) && total > 0 {
                     let cols = self.last_grid_cols.max(1);
                     let mut pos = self.gamepad_focus_index.unwrap_or(0);
+                    if self.surface == Surface::Library && self.is_grouped() {
+                        self.gamepad_focus_index = self.step_in_groups(pos, dir);
+                        cx.notify();
+                        return;
+                    }
                     match dir {
                         NavDirection::Left => {
                             pos = pos.saturating_sub(1);
@@ -2536,6 +2573,7 @@ impl BohcaApp {
         self.quick_view = None;
         self.collections_open = false;
         self.settings.grid = true;
+        self.settings.library_group = bohca_core::listing::GroupBy::Nothing;
         self.open_preset(bohca_core::Preset::All, cx);
     }
 
@@ -2834,6 +2872,9 @@ impl Render for BohcaApp {
         let why_el = self
             .render_why_not(&theme, cx)
             .map(IntoElement::into_any_element);
+        let restoring_el = self
+            .render_restoring(&theme, cx)
+            .map(IntoElement::into_any_element);
         let companion_el = self
             .render_companion_editor(&theme, cx)
             .map(IntoElement::into_any_element);
@@ -2896,6 +2937,7 @@ impl Render for BohcaApp {
             care_el,
             before_el,
             why_el,
+            restoring_el,
             companion_el,
             review_el,
             story_el,

@@ -70,6 +70,14 @@ impl Providers {
     }
     /// Identity comes only from the existing Steam source record, never a title guess.
     pub async fn steam_information(&self, app: &str) -> Result<MetadataResult> {
+        self.steam_page(app, false).await
+    }
+    /// Of a game that was found at Steam by its name. One that is not out yet only shares the name
+    /// with the game that the person has.
+    pub async fn steam_information_by_name(&self, app: &str) -> Result<MetadataResult> {
+        self.steam_page(app, true).await
+    }
+    async fn steam_page(&self, app: &str, by_name: bool) -> Result<MetadataResult> {
         let id: u32 = app.parse().context(t!("metadata.invalid_steam_app_id"))?;
         ensure!(id > 0, t!("metadata.invalid_steam_app_id"));
         self.throttle().await;
@@ -84,6 +92,7 @@ impl Providers {
         let item = &value[app];
         if item["success"].as_bool() != Some(true)
             || item["data"]["steam_appid"].as_u64() != Some(u64::from(id))
+            || (by_name && is_to_come(&item["data"]))
         {
             return Err(not_found(t!(
                 "metadata.steam_store_metadata_unavailable_for"
@@ -391,6 +400,10 @@ impl Providers {
 
         Ok(bundle)
     }
+}
+
+fn is_to_come(page: &Value) -> bool {
+    page["release_date"]["coming_soon"].as_bool() == Some(true)
 }
 
 /// As many games as one address can hold.
@@ -750,6 +763,14 @@ mod tests {
             super::plain_description("<p>Hello &amp; <b>world</b></p><br>More"),
             "Hello & world More"
         );
+    }
+
+    #[test]
+    fn a_game_to_come_is_told_from_one_that_is_out() {
+        let page = |soon| json!({"release_date": {"coming_soon": soon, "date": "2028"}});
+        assert!(super::is_to_come(&page(true)));
+        assert!(!super::is_to_come(&page(false)));
+        assert!(!super::is_to_come(&json!({})));
     }
 
     #[test]

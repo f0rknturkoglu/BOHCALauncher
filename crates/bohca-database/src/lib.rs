@@ -5,6 +5,7 @@ use bohca_core::facts::{FACT_FIELDS, LANGUAGES_FIELD, MODES_FIELD, SERIES_FIELD,
 use bohca_core::goal::read_day;
 use bohca_core::t;
 use bohca_core::*;
+use old_copy::OldCopy;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -19,10 +20,12 @@ pub mod achievements;
 mod activity;
 mod downloads;
 mod edits;
+mod family;
 mod frames;
 mod galaxy;
 mod identity;
 mod notices;
+mod old_copy;
 mod pc_sync;
 mod playnite;
 mod sync;
@@ -434,7 +437,7 @@ impl Database {
             None => "TRUE",
         };
         let bound = || rusqlite::params_from_iter(only);
-        let mut statement=self.conn.prepare(&format!("SELECT g.id,COALESCE((SELECT value FROM user_overrides WHERE game_id=g.id AND field='title'),(SELECT value FROM metadata_values WHERE game_id=g.id AND field='title' AND provider='igdb' ORDER BY fetched_at DESC LIMIT 1),g.title),g.favorite,COALESCE((SELECT value FROM user_overrides WHERE game_id=g.id AND field='description'),(SELECT value FROM metadata_values WHERE game_id=g.id AND field='description' AND provider<>'generated' AND trim(value)<>'' ORDER BY fetched_at DESC LIMIT 1),''),COALESCE((SELECT sum(duration_seconds) FROM play_sessions WHERE game_id=g.id AND state='complete'),0),(SELECT max(started_at) FROM play_sessions WHERE game_id=g.id),EXISTS(SELECT 1 FROM user_overrides WHERE game_id=g.id AND field='title'),COALESCE((SELECT sum(idle_seconds) FROM play_sessions WHERE game_id=g.id AND state='complete'),0) FROM games g WHERE {} AND NOT EXISTS(SELECT 1 FROM user_overrides u WHERE u.game_id=g.id AND u.field='hidden') AND EXISTS(SELECT 1 FROM catalog_entries c WHERE c.game_id=g.id AND (c.source<>'emulated' OR EXISTS(SELECT 1 FROM installations i WHERE i.catalog_id=c.id AND i.present=1) OR EXISTS(SELECT 1 FROM play_sessions s WHERE s.game_id=g.id))) ORDER BY g.normalized_title,g.id", one("g.id")))?;
+        let mut statement=self.conn.prepare(&format!("SELECT g.id,COALESCE((SELECT value FROM user_overrides WHERE game_id=g.id AND field='title'),(SELECT value FROM metadata_values WHERE game_id=g.id AND field='title' AND provider='igdb' ORDER BY fetched_at DESC LIMIT 1),g.title),g.favorite,COALESCE((SELECT value FROM user_overrides WHERE game_id=g.id AND field='description'),(SELECT value FROM metadata_values WHERE game_id=g.id AND field='description' AND provider<>'generated' AND trim(value)<>'' ORDER BY fetched_at DESC LIMIT 1),''),COALESCE((SELECT sum(duration_seconds) FROM play_sessions WHERE game_id=g.id AND state='complete'),0),(SELECT max(started_at) FROM play_sessions WHERE game_id=g.id),EXISTS(SELECT 1 FROM user_overrides WHERE game_id=g.id AND field='title'),COALESCE((SELECT sum(idle_seconds) FROM play_sessions WHERE game_id=g.id AND state='complete'),0) FROM games g WHERE {} AND NOT EXISTS(SELECT 1 FROM user_overrides u WHERE u.game_id=g.id AND u.field='hidden') AND EXISTS(SELECT 1 FROM catalog_entries c WHERE c.game_id=g.id AND (c.source<>'emulated' AND (c.source<>'steam' OR NOT EXISTS(SELECT 1 FROM catalog_identity f WHERE f.catalog_id=c.id AND f.field='family_shared' AND f.value='over') OR EXISTS(SELECT 1 FROM entitlements e WHERE e.catalog_id=c.id AND e.active=1)) OR EXISTS(SELECT 1 FROM installations i WHERE i.catalog_id=c.id AND i.present=1) OR EXISTS(SELECT 1 FROM play_sessions s WHERE s.game_id=g.id))) ORDER BY g.normalized_title,g.id", one("g.id")))?;
         let mut games = statement
             .query_map(bound(), |r| {
                 let title: String = r.get(1)?;
@@ -1501,68 +1504,14 @@ impl Database {
     pub fn restore(&mut self, path: &Path, recovery: &Path) -> Result<()> {
         Self::validate_backup(path)?;
         self.backup(recovery)?;
-        let upgraded = tempfile::NamedTempFile::new_in(
-            recovery
-                .parent()
-                .context(t!("database.recovery_directory_missing"))?,
-        )?;
-        let source = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-        source.backup(rusqlite::MAIN_DB, upgraded.path(), None)?;
-        {
-            let mut conn = Connection::open(upgraded.path())?;
-            if conn.pragma_query_value::<i64, _>(None, "user_version", |r| r.get(0))? == 1 {
-                migrate_v2(&mut conn)?;
-            }
-            if conn.pragma_query_value::<i64, _>(None, "user_version", |r| r.get(0))? == 2 {
-                migrate_v3(&mut conn)?;
-            }
-            if conn.pragma_query_value::<i64, _>(None, "user_version", |r| r.get(0))? == 3 {
-                migrate_v4(&mut conn)?;
-            }
-            if conn.pragma_query_value::<i64, _>(None, "user_version", |r| r.get(0))? == 4 {
-                migrate_v5(&mut conn)?;
-            }
-            if conn.pragma_query_value::<i64, _>(None, "user_version", |r| r.get(0))? == 5 {
-                migrate_v6(&mut conn)?;
-            }
-            if conn.pragma_query_value::<i64, _>(None, "user_version", |r| r.get(0))? == 6 {
-                migrate_v7(&mut conn)?;
-            }
-            if conn.pragma_query_value::<i64, _>(None, "user_version", |r| r.get(0))? == 7 {
-                migrate_v8(&mut conn)?;
-            }
-            if conn.pragma_query_value::<i64, _>(None, "user_version", |r| r.get(0))? == 8 {
-                migrate_v9(&mut conn)?;
-            }
-            if conn.pragma_query_value::<i64, _>(None, "user_version", |r| r.get(0))? == 9 {
-                migrate_v10(&mut conn)?;
-            }
-            if conn.pragma_query_value::<i64, _>(None, "user_version", |r| r.get(0))? == 10 {
-                migrate_v11(&mut conn)?;
-            }
-            if conn.pragma_query_value::<i64, _>(None, "user_version", |r| r.get(0))? == 11 {
-                migrate_v12(&mut conn)?;
-            }
-            if conn.pragma_query_value::<i64, _>(None, "user_version", |r| r.get(0))? == 12 {
-                migrate_v13(&mut conn)?;
-            }
-            if conn.pragma_query_value::<i64, _>(None, "user_version", |r| r.get(0))? == 13 {
-                migrate_v14(&mut conn)?;
-            }
-            if conn.pragma_query_value::<i64, _>(None, "user_version", |r| r.get(0))? == 14 {
-                migrate_v15(&mut conn)?;
-            }
-            if conn.pragma_query_value::<i64, _>(None, "user_version", |r| r.get(0))? == 15 {
-                migrate_v16(&mut conn)?;
-            }
-            if conn.pragma_query_value::<i64, _>(None, "user_version", |r| r.get(0))? == 16 {
-                migrate_v17(&mut conn)?;
-            }
-        }
+        let folder = (recovery.parent()).context(t!("database.recovery_directory_missing"))?;
+        let copy = OldCopy::open(path, folder)?;
+        // Closed, so that everything is in the one file.
+        drop(copy.library);
         self.conn
             .restore(
                 rusqlite::MAIN_DB,
-                upgraded.path(),
+                &copy.path,
                 None::<fn(rusqlite::backup::Progress)>,
             )
             .context(t!("database.restore_sqlite_backup"))?;

@@ -7,7 +7,7 @@ use bohca_core::{
     activity::{date, day_of},
     i18n::language,
     t,
-    wishes::{Deal, Gift, Item, Money, Offer, Owned, Past, PricePoint, Shop, Wish},
+    wishes::{Deal, Gift, Giver, Item, Money, Offer, Owned, Past, PricePoint, Shop, Wish},
 };
 use bohca_metadata::{
     past_prices::Wanted,
@@ -105,7 +105,7 @@ pub struct Answers {
     steam: Option<Result<Items>>,
     gog: Option<Result<Prices>>,
     epic: Option<Result<EpicItems>>,
-    gifts: Option<Result<Vec<Gift>>>,
+    gifts: Vec<(Giver, Result<Vec<Gift>>)>,
     /// What was asked for, and the lowest prices that are known.
     past: Option<Result<Lowest>>,
 }
@@ -148,6 +148,8 @@ pub(super) struct Wishes {
     held: bool,
     /// Games that came out since the person was told last.
     out: Vec<String>,
+    /// Discounts that are over soon.
+    ending: Vec<Deal>,
 }
 
 fn is_test() -> bool {
@@ -169,6 +171,7 @@ impl Wishes {
             gifts_at: None,
             moved: false,
             out: Vec::new(),
+            ending: Vec::new(),
             held: cfg!(test)
                 || !is_test() && std::env::args().any(|arg| arg.starts_with("--smoke")),
         };
@@ -207,7 +210,15 @@ impl Wishes {
         let account = |s: &Settings| (s.steam_wishes, s.steam_id.clone());
         let other_list = account(before) != account(settings);
         let place = |s: &Settings| (country(s), s.language);
+        let prime_changed = before.prime_gifts != settings.prime_gifts;
+        if !settings.prime_gifts && prime_changed {
+            self.state.gifts.retain(|gift| gift.giver != Giver::Prime);
+            self.changed = true;
+        }
         if !other_list && place(before) == place(settings) {
+            if settings.prime_gifts && prime_changed && !settings.offline {
+                self.read(settings, true, tasks);
+            }
             return Ok(());
         }
         if other_list && before.steam_wishes {
@@ -446,6 +457,27 @@ impl Wishes {
         }
     }
 
+    /// Wanted prices that are over soon.
+    pub(super) fn tell_ending(&mut self, games: &[Game]) -> Option<String> {
+        let ending = std::mem::take(&mut self.ending);
+        let ending = not_owned(&ending, games);
+        match ending.as_slice() {
+            [] => None,
+            [deal] => Some(t!(
+                "wishes.ends_soon",
+                title = deal.title,
+                price = price_of(deal),
+                shop = deal.offer.shop.name(),
+                percent = deal.offer.percent()
+            )),
+            [first, ..] => Some(t!(
+                "wishes.several_end_soon",
+                count = ending.len(),
+                title = first.title
+            )),
+        }
+    }
+
     /// The next games of a sale.
     fn read_sale(&mut self, shop: Shop, tasks: &mut JoinSet<Task>) {
         let shops = match Shops::new(&self.state.country, language()) {
@@ -573,6 +605,7 @@ impl Wishes {
         let epic: Vec<_> = epic.filter_map(|wish| wish.epic.clone()).collect();
         let money = self.usual_money();
         let past = self.past_wanted();
+        let prime = settings.prime_gifts;
         tasks.spawn(async move {
             let mut answers = Answers::default();
             if let Some((key, wanted)) = past {
@@ -604,7 +637,11 @@ impl Wishes {
                 answers.epic = Some(items.map(|items| (epic, items)));
             }
             if with_gifts {
-                answers.gifts = Some(shops.gifts(now()).await);
+                for giver in Giver::ALL {
+                    if giver != Giver::Prime || prime {
+                        answers.gifts.push((giver, shops.gifts(giver, now()).await));
+                    }
+                }
             }
             Task::WishesRead {
                 round,
@@ -648,10 +685,13 @@ impl Wishes {
             (Shop::Steam, error(&answers.steam)),
             (Shop::Gog, error(&answers.gog)),
             (Shop::Epic, error(&answers.epic)),
-            (Shop::Epic, error(&answers.gifts)),
         ];
+        let gifts =
+            (answers.gifts.iter()).map(|(giver, gifts)| (giver.name(), gifts.as_ref().err()));
         let trouble = (troubles.into_iter())
-            .find_map(|(shop, error)| Some(format!("{}: {:#}", shop.name(), error?)))
+            .map(|(shop, error)| (shop.name(), error))
+            .chain(gifts)
+            .find_map(|(name, error)| Some(format!("{name}: {:#}", error?)))
             .or_else(|| Some(format!("IsThereAnyDeal: {:#}", error(&answers.past)?)));
         if let Some(error) = trouble {
             tracing::warn!(%error, "A shop did not answer");
@@ -675,10 +715,16 @@ impl Wishes {
                 wish.past = new.map(|(_, past)| past.clone());
             }
         }
-        if let Some(Ok(gifts)) = gifts {
-            self.state.gifts = gifts;
+        for (giver, gifts) in gifts {
             self.gifts_at = Some(now());
+            // What one of them does not say now stays as it was.
+            if let Ok(gifts) = gifts {
+                self.state.gifts.retain(|gift| gift.giver != giver);
+                self.state.gifts.extend(gifts);
+            }
         }
+        // Each stays together, in the same order.
+        self.state.gifts.sort_by_key(|gift| gift.giver as u8);
         let (gone, deals) = take_over(
             &mut self.all,
             list.and_then(Result::ok),
@@ -688,9 +734,15 @@ impl Wishes {
             now(),
         );
         self.forget(&gone, db)?;
-        for wish in &mut self.all {
+        for wish in self.all.iter_mut() {
             if wish.came_out() {
                 self.out.push(wish.title.clone());
+            }
+            let is_told = deals.iter().any(|deal| deal.title == wish.title);
+            if !wish.dropped
+                && let Some(deal) = wish.ends_soon(now()).filter(|_| !is_told)
+            {
+                self.ending.push(deal);
             }
         }
         db.save_wishes(&self.all)?;
@@ -887,8 +939,7 @@ fn take_over(
     (gone, deals)
 }
 
-/// One line for all of them. What the person has already is not worth a word.
-pub(super) fn tell(deals: &[Deal], games: &[Game]) -> Option<String> {
+fn not_owned<'a>(deals: &'a [Deal], games: &[Game]) -> Vec<&'a Deal> {
     let owned = Owned::new(games);
     let has = |deal: &Deal| {
         let wish = Wish {
@@ -897,16 +948,25 @@ pub(super) fn tell(deals: &[Deal], games: &[Game]) -> Option<String> {
         };
         owned.find(&wish).is_some()
     };
-    let deals: Vec<_> = deals.iter().filter(|deal| !has(deal)).collect();
+    deals.iter().filter(|deal| !has(deal)).collect()
+}
+
+fn price_of(deal: &Deal) -> String {
+    if deal.offer.is_free() {
+        t!("wishes.free").to_owned()
+    } else {
+        deal.offer.now.show()
+    }
+}
+
+/// One line for all of them. What the person has already is not worth a word.
+pub(super) fn tell(deals: &[Deal], games: &[Game]) -> Option<String> {
+    let deals = not_owned(deals, games);
     match deals.as_slice() {
         [] => None,
         [deal] => {
             let (shop, percent) = (deal.offer.shop.name(), deal.offer.percent());
-            let price = if deal.offer.is_free() {
-                t!("wishes.free").to_owned()
-            } else {
-                deal.offer.now.show()
-            };
+            let price = price_of(deal);
             Some(if percent > 0 {
                 t!(
                     "wishes.is_cheaper",

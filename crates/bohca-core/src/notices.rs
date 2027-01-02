@@ -1,4 +1,5 @@
 //! What the bell keeps: things that happened while nobody may have looked.
+use crate::t;
 use serde::{Deserialize, Serialize};
 
 /// Older ones make room for new ones.
@@ -21,6 +22,27 @@ pub enum NoticeKind {
 }
 
 impl NoticeKind {
+    /// Those that the person can do without.
+    pub const NEWS: [Self; 5] = [
+        Self::Achievement,
+        Self::Deal,
+        Self::Game,
+        Self::Clip,
+        Self::Library,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Achievement => t!("achievements.achievements"),
+            Self::Deal => t!("notices.deals"),
+            Self::Game => t!("notices.games"),
+            Self::Clip => t!("notices.clips"),
+            Self::Library => t!("notices.library"),
+            Self::SignIn => t!("sources.sign_in"),
+            Self::Problem => t!("notices.problems"),
+        }
+    }
+
     pub fn key(self) -> &'static str {
         match self {
             Self::Achievement => "achievement",

@@ -178,7 +178,11 @@ Windows 10 PCs. **Disconnect** clears only what BOHCA keeps; your games stay in 
 browser or launcher is read or signed out.
 
 - **Steam:** the sign-in tells BOHCA who you are. For all games you own it needs your own Web API
-  key too, and game details that are visible in your Steam privacy settings.
+  key too, and game details that are visible in your Steam privacy settings. Games that your **Steam
+  Family** shares with you come with a second sign-in: open Steam's **Details** under **Connections** and
+  sign in at **Steam Family**. They are marked as shared, never as owned, and have a place of their own in
+  the collections panel. If the family no longer shares one, it is not shown any more. An installed
+  game that belongs to another account is recognized without that sign-in.
 - **Epic Games:** your whole library. BOHCA signs in the way Epic's own launcher does, which Epic
   does not officially offer to others, so a change there can break it.
 - **GOG:** all visible and hidden products of your account. Sign-in through Google opens
@@ -235,7 +239,8 @@ collection keeps an order of its own; those you never sorted follow **All games*
 titles, letters stand beside a long library: click one, or draw along them, to go there. In the
 list, a click on a column heading sorts by it, and the button at the end of the headings
 chooses the columns. Drag a heading to move its column, or use the arrows in that
-menu. Select library presets, toggle
+menu. **Group** in the same menu splits the library by status, store, genre or year; a click on the
+heading of a group folds it. Select library presets, toggle
 favorites, and save current queries/presets as named views in Settings. Click a
 game to show it in a side panel, and choose **Open game page** there for the rest.
 When the window is too narrow for the panel, a click opens the game page. Clicking
@@ -346,6 +351,14 @@ missing, and it can be played again as soon as the drive is back.
 **If a game does not open,** BOHCA looks for the reason in what Windows noted and in the files of the
 game: a missing runtime, missing files, a failed graphics driver. It names one only when it found
 one, and offers what helps. An installer runs only after your click.
+
+**Missing packages** on the **Health** page looks through all installed games at once for Visual C++,
+DirectX, .NET and others that they need and this PC lacks. It opens the page of the maker, or the
+installer that came with the game. BOHCA never installs one by itself.
+
+**The screen of a game:** under **Edit → Launch** you choose a resolution, a refresh rate and HDR
+for one game. The main screen changes when you start the game from BOHCA and goes back when the game
+closes, also if BOHCA itself crashes. Games that you start elsewhere leave the screen as it is.
 
 **Close game** in BOHCA and in the in-game panel asks the game to close, as its own cross would. If it
 stays open you can force it, after a warning, since what it has not saved is then lost.
@@ -853,7 +866,10 @@ GOG and Epic Games and shows their prices. **Add to the list** keeps the game th
 - *In your library* marks games that you have already.
 - **On sale** at the top shows what each shop sells for less now, with what many people buy
   first. The plus puts a game on your list. You can leave out games you have, and small discounts.
-- **Free at Epic Games** shows what Epic gives away now or next. Take it in Epic's own shop.
+- **Free games** shows what Epic Games and GOG give away now or next. Take it in the shop itself.
+  Amazon Prime has no public list; if you switch it on below, BOHCA reads one that the project LootScraper
+  keeps (feed.eikowagenknecht.com).
+- You are told once more when such a discount ends within a day and a half.
 - **Show my wish list at Steam here too** brings in the games from Steam. It needs your Steam
   account connected and your game details at Steam set to public. A game you take off here stays
   on the list at Steam. If you buy it or take it off there, it goes away here too.
@@ -896,6 +912,9 @@ them needs you.
 - **Mark all as read** and then **Remove read ones** clear the list; **Unread** shows only what is new.
 - The newest 100 are kept in the library file, on this PC only. The same problem twice is one entry,
   and a sign-in that works again takes its entry away.
+
+**Settings → General → Notifications** chooses which kinds you want to hear of. While a game runs, BOHCA
+keeps them for later and tells you afterwards how many there were; that can be switched off.
 
 **Activity**, the other side of the same window, shows what BOHCA is doing, connections that fail and
 what the library lacks.
@@ -1015,8 +1034,16 @@ not in use. Pictures you chose stay, even above the limit.
 not work, each with a way to repair it. **Settings → Library & storage** shows where the library is.
 
 **Backups:** a SQLite backup holds everything except pictures and sign-ins. Restoring checks the
-file and backs up the current library first. The JSON export is meant for moving games, titles,
+file and shows what would change: how many games, statuses, notes and hours are there now and would be
+then. Nothing happens until you agree, and the current library is backed up first. The JSON export is meant for moving games, titles,
 launch options and tags; importing it only adds. Existing files are never overwritten.
+
+**Moving to a new PC:** **Settings → Library & storage → Move to another PC** writes one file with the
+library, the settings and, if you want, the pictures. On the new PC choose it with **Restore a library**.
+Sign-ins, keys, saves of games and clips are not in it; sign in anew there.
+
+**A file for asking for help:** the same page writes a report about BOHCA and the last messages of its
+log. Names, folders, addresses and keys are taken out. You read it first; BOHCA sends it nowhere.
 
 **Options for the command line:** `--data-dir <absolute path>` uses another library, `--diagnose`
 checks the storage without a window, `--quit` closes the running BOHCA, `--tray` starts it hidden and

@@ -30,10 +30,12 @@ use gpui::{
 };
 use std::collections::BTreeMap;
 
-const GRID_GAP: f32 = 20.0;
-const GRID_BLEED: f32 = 6.0;
+pub(super) const GRID_GAP: f32 = 20.0;
+pub(super) const GRID_BLEED: f32 = 6.0;
 /// Shorter windows keep the space of the "Continue playing" row for covers.
 const RECENT_MIN_HEIGHT: f32 = 660.0;
+/// Where the menu of the view begins when the last played games are shown above it.
+const VIEW_MENU_TOP_BELOW_RECENT: f32 = 270.0;
 
 const SOURCE_ORDER: [Source; 13] = [
     Source::Steam,
@@ -143,10 +145,15 @@ impl BohcaApp {
             .then(|| self.render_recent_row(theme, avail, cx))
             .flatten();
 
-        let header = self.render_library_header(theme, cx);
+        let above_menu = if recent.is_some() {
+            VIEW_MENU_TOP_BELOW_RECENT
+        } else {
+            TITLEBAR_HEIGHT + 54.0
+        };
+        let header = self.render_library_header(theme, viewport_h - above_menu - 12.0, cx);
         let content: AnyElement = if !self.loaded || self.data.games.is_empty() {
             centered(self.render_library_placeholder(theme, cx))
-        } else if self.filtered.is_empty() {
+        } else if self.games_in_view() == 0 {
             centered(self.render_no_matches(theme, cx))
         } else if self.settings.grid {
             let letters = self.letters();
@@ -197,11 +204,17 @@ impl BohcaApp {
     }
 
     /// Collections on the left, everything that changes the view on the right.
-    fn render_library_header(&self, theme: &ThemeTokens, cx: &mut Context<Self>) -> gpui::Div {
+    /// `room` is the height left for the menu of the view.
+    fn render_library_header(
+        &self,
+        theme: &ThemeTokens,
+        room: f32,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
         let filtering = self.filters.is_active();
         let narrowed = filtering || !self.query.is_empty();
         let found = narrowed.then(|| {
-            let count = match self.filtered.len() {
+            let count = match self.games_in_view() {
                 1 if self.close_matches => t!("library.1_similar_name").to_owned(),
                 n if self.close_matches && n > 0 => t!("library.similar_names", n = n),
                 1 => t!("library.1_game").to_owned(),
@@ -260,7 +273,7 @@ impl BohcaApp {
                     cx.notify();
                 })),
             )
-            .child(self.render_view_menu(theme, cx))
+            .child(self.render_view_menu(theme, room, cx))
             .child(
                 btn_icon("lib-sync", theme, Icon::Refresh, 36.0, false)
                     .named(t!("common.sync_stores"))
@@ -283,7 +296,12 @@ impl BohcaApp {
     }
 
     /// Layout, cover size and order in one place.
-    fn render_view_menu(&self, theme: &ThemeTokens, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_view_menu(
+        &self,
+        theme: &ThemeTokens,
+        room: f32,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let hover_bg = theme.glass_hover;
         let grid = self.settings.grid;
         let menu = self.sort_menu_open.then(|| {
@@ -339,7 +357,8 @@ impl BohcaApp {
                     .flex_row()
                     .items_center()
                     .justify_between()
-                    .h(px(34.0))
+                    .flex_shrink_0()
+                    .h(px(30.0))
                     .px(SPACE_3)
                     .rounded(RADIUS_SM)
                     .text_size(TEXT_BASE)
@@ -356,6 +375,9 @@ impl BohcaApp {
                 .top(px(42.0))
                 .right_0()
                 .w(px(280.0))
+                // The lowest window is not high enough for all of it.
+                .max_h(px(room.max(200.0)))
+                .overflow_y_scroll()
                 .p(px(8.0))
                 .gap(px(2.0))
                 .rounded(px(10.0))
@@ -375,6 +397,26 @@ impl BohcaApp {
                         .text_color(theme.text_muted)
                         .child(t!("library.sort_by")),
                 );
+            let mut groups = div().flex().flex_row().flex_wrap().gap(px(6.0)).px(SPACE_2);
+            for option in listing::GroupBy::ALL {
+                let active = self.settings.library_group == option;
+                groups = groups.child(
+                    btn_compact(
+                        ("group-by", option as usize),
+                        theme,
+                        option.label(),
+                        None,
+                        active,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.settings.library_group = option;
+                        this.gamepad_focus_index = None;
+                        this.send(Command::Settings(Box::new(this.settings.clone())));
+                        this.refilter();
+                        cx.notify();
+                    })),
+                );
+            }
             let (sorted, ascending) = self.order();
             for (index, option) in SortBy::ALL.into_iter().enumerate() {
                 let direction = (sorted == option).then_some(if ascending {
@@ -387,6 +429,18 @@ impl BohcaApp {
                         .on_click(cx.listener(move |this, _, _, cx| this.sort_library(option, cx))),
                 );
             }
+            let list = list
+                .child(
+                    div()
+                        .px(SPACE_3)
+                        .pt(px(10.0))
+                        .pb(px(4.0))
+                        .text_size(TEXT_XS)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.text_muted)
+                        .child(super::groups::heading()),
+                )
+                .child(groups.pb(px(6.0)));
             deferred(list).with_priority(1)
         });
 
@@ -1013,7 +1067,7 @@ impl BohcaApp {
         theme: &ThemeTokens,
         avail: f32,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+    ) -> AnyElement {
         let (cols, card_w) = grid_metrics(avail, self.card_density.card_width(), GRID_GAP);
         let row_count = self.filtered.len().div_ceil(cols);
         if self.library_grid_cols != 0 && self.library_grid_cols != cols {
@@ -1036,6 +1090,9 @@ impl BohcaApp {
         self.last_grid_cols = cols;
         let row_h = (card_w * 1.5).round() + COVER_CAPTION_HEIGHT + GRID_GAP;
         self.library_row_height = row_h;
+        if self.is_grouped() {
+            return self.render_grouped_covers(theme, (cols, card_w, avail), row_h, cx);
+        }
 
         let tokens = *theme;
         let source = self.filters.source;
@@ -1080,6 +1137,7 @@ impl BohcaApp {
         .min_h_0()
         .w(px(avail + 2.0 * GRID_BLEED))
         .mx(px(-GRID_BLEED))
+        .into_any_element()
     }
 
     /// Two rows ahead of the scroll direction and one behind.

@@ -214,6 +214,8 @@ pub struct Wish {
     pub past_at: Option<i64>,
     /// The prices that the person was told of last, one for each money.
     pub told: Vec<Money>,
+    /// The end of the discount that the person was told is near.
+    pub told_end: Option<i64>,
     pub read_at: Option<i64>,
     /// When the other shops were last searched for it.
     pub matched_at: Option<i64>,
@@ -236,9 +238,31 @@ pub struct SharedWish {
     pub target: Option<Money>,
 }
 
-/// A game that Epic gives away.
+/// Who gives games away.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Giver {
+    Epic,
+    Gog,
+    /// Only for members of Amazon Prime.
+    Prime,
+}
+
+impl Giver {
+    pub const ALL: [Self; 3] = [Self::Epic, Self::Gog, Self::Prime];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Epic => "Epic Games",
+            Self::Gog => "GOG",
+            Self::Prime => "Amazon Prime",
+        }
+    }
+}
+
+/// A game that is given away.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Gift {
+    pub giver: Giver,
     pub title: String,
     pub picture: Option<String>,
     pub page: String,
@@ -261,6 +285,9 @@ pub enum Order {
     Title,
     Added,
 }
+
+/// Prices are read twice a day, so that the last reading before the end is never too late.
+pub const SOON_OVER: i64 = 36 * 60 * 60;
 
 /// Only letters and digits, so that signs and spaces make no difference.
 pub fn title_key(title: &str) -> String {
@@ -563,6 +590,26 @@ impl Wish {
         })
     }
 
+    /// A wanted price that is over soon, told once for each end. Call it after [`Self::news`].
+    pub fn ends_soon(&mut self, now: i64) -> Option<Deal> {
+        let ending = |offer: &&Offer| {
+            (offer.until).is_some_and(|until| until > now && until - now <= SOON_OVER)
+        };
+        let offer = (self.offers.iter())
+            .filter(|offer| offer.percent() > 0 && self.is_wanted(offer))
+            .filter(ending)
+            .max_by_key(|offer| offer.percent())?
+            .clone();
+        if self.told_end == offer.until {
+            return None;
+        }
+        self.told_end = offer.until;
+        Some(Deal {
+            title: self.title.clone(),
+            offer,
+        })
+    }
+
     /// Whether a shop's game is this one.
     pub fn is_for(&self, item: &Item) -> bool {
         match item.shop {
@@ -656,7 +703,7 @@ impl Owned {
 }
 
 fn is_had(record: &crate::CatalogRecord) -> bool {
-    (record.owned || record.installed) && !record.subscription
+    (record.owned || record.installed) && !record.subscription && !record.is_shared()
 }
 
 /// Safe as a part of an address.
@@ -834,6 +881,27 @@ mod tests {
             wish.lowest.as_ref().map(|l| (l.price.amount, l.at)),
             Some((500, 30))
         );
+    }
+
+    #[test]
+    fn the_end_of_a_sale_is_told_once_and_only_when_it_is_near() {
+        let day = 24 * 60 * 60;
+        let until = |percent_price, until| Offer {
+            until: Some(until),
+            ..offer(Shop::Steam, percent_price, 2_000)
+        };
+        let first = item(Shop::Steam, "Boxes", "Glue", Some(until(1_000, 10 * day)));
+        let mut wish = Wish::new("w".into(), &[first], 10);
+        assert!(wish.ends_soon(day).is_none());
+        assert!(wish.ends_soon(9 * day).is_some());
+        assert!(wish.ends_soon(9 * day + 60).is_none());
+        // Nothing to say once it is over, and the next sale has an end of its own.
+        assert!(wish.ends_soon(11 * day).is_none());
+        wish.price(Shop::Steam, Some(until(1_000, 30 * day)), 20);
+        assert!(wish.ends_soon(29 * day).is_some());
+        // The usual price ends too, which is no news.
+        wish.price(Shop::Steam, Some(until(2_000, 40 * day)), 30);
+        assert!(wish.ends_soon(39 * day + 60).is_none());
     }
 
     #[test]

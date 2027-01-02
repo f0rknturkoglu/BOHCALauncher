@@ -792,6 +792,12 @@ pub(super) fn game_state_line(game: &Game) -> &'static str {
         t!("common.owned_but_not_installed")
     } else if game.records.iter().any(|r| r.subscription) {
         t!("details.subscription_access")
+    } else if game
+        .records
+        .iter()
+        .any(bohca_core::CatalogRecord::is_shared)
+    {
+        t!("family.shared_with_you")
     } else if game.records.iter().any(|r| r.owned) {
         t!("details.historical_ownership_observation_only")
     } else {
@@ -852,7 +858,9 @@ pub(super) fn provenance(game: &Game, source: Source) -> String {
             .iter()
             .any(|o| matches!(o.origin.as_str(), "native" | "provider"))
     });
-    let state = if records.iter().any(|r| r.installed) {
+    let state = if records.iter().any(|r| r.is_shared()) {
+        t!("family.shared")
+    } else if records.iter().any(|r| r.installed) {
         t!("common.installed")
     } else if cached {
         t!("details.cached_historical")

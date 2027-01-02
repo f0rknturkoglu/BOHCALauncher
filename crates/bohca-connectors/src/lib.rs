@@ -22,6 +22,7 @@ pub mod others;
 pub mod pc_folder;
 pub mod playnite;
 mod rockstar;
+pub mod steam_family;
 pub mod ubisoft;
 pub mod vdf;
 mod zipped;
@@ -247,6 +248,9 @@ impl Connector for Steam {
                 }
             }
         }
+        let accounts: HashSet<String> = (self.roots.iter())
+            .flat_map(|root| steam_family::own_accounts(root))
+            .collect();
         let mut seen = HashMap::new();
         for library in libraries {
             check_cancel(cancel)?;
@@ -275,7 +279,7 @@ impl Connector for Steam {
                 {
                     continue;
                 }
-                match steam_manifest(&path, &steamapps) {
+                match steam_manifest(&path, &steamapps, &accounts) {
                     Ok(game) if is_no_steam_game(&game) => {}
                     Ok(game) => {
                         // A library can keep the file of a game that has moved to another one.
@@ -304,7 +308,11 @@ fn is_no_steam_game(game: &DiscoveredGame) -> bool {
     (game.source_id.parse()).is_ok_and(|id: u32| STEAM_NO_GAMES.contains(&id))
         || game.title.ends_with(" Dedicated Server")
 }
-fn steam_manifest(path: &Path, steamapps: &Path) -> Result<DiscoveredGame> {
+fn steam_manifest(
+    path: &Path,
+    steamapps: &Path,
+    accounts: &HashSet<String>,
+) -> Result<DiscoveredGame> {
     let vdf = vdf::parse(&read_bounded(path)?)?;
     let state = vdf
         .get("AppState")
@@ -330,8 +338,13 @@ fn steam_manifest(path: &Path, steamapps: &Path) -> Result<DiscoveredGame> {
         )
     );
     let installed = flags & 4 != 0 && dir.is_dir();
+    let owner = state.get("LastOwner").and_then(vdf::Value::text);
+    let shared = steam_family::is_shared(owner, accounts).filter(|_| installed);
+    let shared = shared.map(|shared| if shared { "yes" } else { "no" });
     Ok(DiscoveredGame {
-        identities: Default::default(),
+        identities: (shared.into_iter())
+            .map(|shared| (bohca_core::family::SHARED.into(), shared.into()))
+            .collect(),
         source_id: app_id.to_string(),
         title,
         install_path: installed.then_some(dir),

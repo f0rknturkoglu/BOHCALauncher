@@ -1174,7 +1174,7 @@ impl BohcaApp {
             }
         }
         let gid_pick = game.id.clone();
-        launch_sec.child(
+        let launch_sec = launch_sec.child(
             div().flex().flex_row().pt(SPACE_1).child(
                 btn_standard(
                     "edit-pick-exe",
@@ -1188,7 +1188,13 @@ impl BohcaApp {
                     cx.notify();
                 })),
             ),
-        )
+        );
+        div()
+            .flex()
+            .flex_col()
+            .gap(SPACE_3)
+            .child(launch_sec)
+            .child(self.render_game_screen(game, theme, cx))
     }
 
     fn render_edit_copies_tab(

@@ -1037,7 +1037,7 @@ impl BohcaApp {
                 .flex_col()
                 .w_full()
                 .gap(SPACE_3)
-                .child(section_title(theme, t!("wishes.free_at_epic")))
+                .child(section_title(theme, t!("wishes.given_away")))
                 .child(tiles),
         )
     }
@@ -1077,7 +1077,7 @@ impl BohcaApp {
             .rounded(RADIUS_MD)
             .cursor_pointer()
             .hover(move |s| s.bg(hover))
-            .tooltip(tip(t!("wishes.open_at", shop = "Epic Games")))
+            .tooltip(tip(t!("wishes.open_at", shop = gift.giver.name())))
             .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&page)))
             .child(picture)
             .child(
@@ -1089,7 +1089,13 @@ impl BohcaApp {
                     .text_color(theme.text)
                     .child(gift.title.clone()),
             )
-            .child(row().px(SPACE_1).child(pill(when, fg, bg)))
+            .child(
+                row()
+                    .px(SPACE_1)
+                    .gap(SPACE_2)
+                    .child(pill(when, fg, bg))
+                    .child(note(theme).child(gift.giver.name())),
+            )
     }
 
     fn render_wish_sources(&mut self, theme: &ThemeTokens, cx: &mut Context<Self>) -> Div {
@@ -1125,6 +1131,20 @@ impl BohcaApp {
                 ),
             )
             .children(told.map(|told| note(theme).px(SPACE_2).child(told)))
+            .child(
+                checkbox(
+                    "wishes-prime",
+                    theme,
+                    t!("wishes.with_prime"),
+                    self.settings.prime_gifts,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.settings.prime_gifts = !this.settings.prime_gifts;
+                    this.send(Command::Settings(Box::new(this.settings.clone())));
+                    cx.notify();
+                })),
+            )
+            .child(note(theme).px(SPACE_2).child(t!("wishes.about_prime")))
             .child(
                 row()
                     .w_full()

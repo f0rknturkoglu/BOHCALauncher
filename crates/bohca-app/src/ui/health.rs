@@ -180,6 +180,7 @@ impl BohcaApp {
             .gap(SPACE_4);
         inner = inner
             .child(self.render_storage_diagnostics(theme, "health", cx))
+            .child(self.render_missing_packages(theme, cx))
             .child(
                 surface_card(theme)
                     .gap(SPACE_2)

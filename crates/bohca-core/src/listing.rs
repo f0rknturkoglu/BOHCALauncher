@@ -221,6 +221,77 @@ impl Game {
     }
 }
 
+/// What the games of a library are put together by.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GroupBy {
+    #[default]
+    Nothing,
+    Status,
+    Store,
+    Genre,
+    Year,
+}
+
+/// Where a game belongs; what has no value comes last.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Place {
+    unknown: bool,
+    rank: i32,
+    name: String,
+}
+
+impl GroupBy {
+    pub const ALL: [Self; 5] = [
+        Self::Nothing,
+        Self::Status,
+        Self::Store,
+        Self::Genre,
+        Self::Year,
+    ];
+
+    pub fn is_on(self) -> bool {
+        self != Self::Nothing
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Nothing => t!("groups.nothing"),
+            Self::Status => t!("common.status"),
+            Self::Store => t!("listing.store"),
+            Self::Genre => t!("groups.genre"),
+            Self::Year => t!("groups.year"),
+        }
+    }
+
+    /// A game with several stores or genres stands at the first one only.
+    pub fn place(self, game: &Game) -> Place {
+        let found = match self {
+            Self::Nothing => None,
+            Self::Status => (game.status).map(|s| (s as i32, s.label().to_owned())),
+            Self::Store => game.first_store().map(|name| (0, name.to_owned())),
+            Self::Genre => game.genres().next().map(|name| (0, name.to_owned())),
+            // The newest first.
+            Self::Year => (game.released()).map(|(year, ..)| (-i32::from(year), year.to_string())),
+        };
+        let unknown = found.is_none();
+        let (rank, name) = found.unwrap_or_default();
+        Place {
+            unknown,
+            rank,
+            name,
+        }
+    }
+
+    pub fn name(self, place: &Place) -> String {
+        match self {
+            _ if !place.unknown => place.name.clone(),
+            Self::Status => t!("groups.no_status").into(),
+            _ => t!("groups.unknown").into(),
+        }
+    }
+}
+
 /// Stores write dates as `2000-11-01`, `1 Nov, 2000`, `Nov 1, 2000` or just a year.
 fn parse_date(text: &str) -> Option<(u16, u8, u8)> {
     const MONTHS: [&str; 12] = [
@@ -252,6 +323,37 @@ fn parse_date(text: &str) -> Option<(u16, u8, u8)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn groups_stand_in_an_order_people_expect() {
+        let game = |status, released: &str, genres: &str| {
+            let mut game = Game {
+                status,
+                ..Default::default()
+            };
+            for (key, value) in [("release_date", released), ("genres", genres)] {
+                game.metadata.insert(key.into(), value.into());
+            }
+            game
+        };
+        let games = [
+            game(None, "2001", "RPG, Action"),
+            game(Some(crate::edits::Status::Dropped), "", ""),
+            game(
+                Some(crate::edits::Status::Playing),
+                "12 Mar, 2020",
+                "Action",
+            ),
+        ];
+        let names = |by: GroupBy| {
+            let mut places: Vec<_> = games.iter().map(|game| by.place(game)).collect();
+            places.sort();
+            (places.iter().map(|place| by.name(place))).collect::<Vec<_>>()
+        };
+        assert_eq!(names(GroupBy::Status), ["Playing", "Dropped", "No status"]);
+        assert_eq!(names(GroupBy::Year), ["2020", "2001", "Not known"]);
+        assert_eq!(names(GroupBy::Genre), ["Action", "RPG", "Not known"]);
+    }
 
     #[test]
     fn a_view_keeps_its_own_order() {

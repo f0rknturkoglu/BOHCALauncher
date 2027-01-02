@@ -1,6 +1,6 @@
 # Roadmap and handover
 
-Brought up to date on 2027-01-01. This file and the [README](README.md) are the documents:
+Brought up to date on 2027-01-02. This file and the [README](README.md) are the documents:
 the README is for people who use BOHCA, this one is for whoever works on it next, person or
 agent. Beside them stands only the owner's list of ideas, [alınabilecekler.md](al%C4%B1nabilecekler.md).
 [AGENTS.md](AGENTS.md) holds the standing orders and comes first.
@@ -15,56 +15,34 @@ the measure.
 
 ## Where we are
 
-- **Version 0.6.3**, library schema 17, about 145,000 lines of Rust. Phases 1 to 6, steps 7.1 to
-  7.6, Phase 9 (9.1 to 9.3), the first Phase 10 items (10.1 to 10.3), Phase 11, steps 12.1 to
-  12.9, Phase 13 (13.1 to 13.8) and steps 14.1 to 14.4 are built. The interface speaks 20 languages (English, Turkish, German, French, Spanish, Brazilian Portuguese, Italian,
-  Russian, Polish, Japanese, Korean, Simplified Chinese, Traditional Chinese, Dutch, Ukrainian,
-  Czech, Swedish, Hungarian, Romanian and Vietnamese).
+- **Version 0.6.3**, library schema 17, about 149,000 lines of Rust. Everything up to Phase 14 is built
+  except Phase 8 (letting people have it), which the owner postponed. What each step brought is under
+  [Finished steps](#finished-steps). The interface speaks 20 languages.
 - **Nobody can download it yet.** There is no release and no version tag; the version number has not
   been raised since 0.6.3, although much has been added.
 - Work happens on the branch `feat/gpui-sahne`. `main` follows it once GitHub's checks pass.
-- The last full run on 2027-01-02: 692 tests passed, 26 left out because they ask real services,
+- The last full run on 2027-01-02: 717 tests passed, 27 left out because they ask real services,
   clippy without a warning.
 - **The owner uses it for real since 2026-12-31:** 1,819 store copies from Steam, Epic, GOG, Amazon and
-  Xbox. The first evening showed a crash when couch mode opened: covers that arrive in numbers asked
-  for the next frame outside of drawing, which GPUI answers with a panic. Repaired; the same could
-  have happened in the tray and under the in-game panel. A crash now leaves its reason in
-  `logs\crash.log`. What else that library showed was Phase 11, now finished. The new
-  version then ran on it for an hour and filled 1,042 of about 1,590 gaps; 27 of 1,770 games have no
-  icon left. The rest is known to none of the providers and is asked for again after a week.
-- **On 2027-01-01:** the number beside "Fill missing" counted every game and now counts the gaps
-  (326 in the owner's library), the bell became a place for notifications that stay, and friends at
-  Xbox came beside those at Steam (12.1 to 12.3). A sign-in at Xbox that ran out now says so; it
-  looked like a server that does not answer.
-- **Then, on the same day:** friends at Epic and GOG (12.4). Each store has a switch of its own.
-- **Then:** games of EA, Ubisoft and Battle.net that are owned but not installed, out of GOG
-  Galaxy's database (12.5), and texts that left their cards (12.6).
-- **Then:** clips of the last half minute of a game (12.7), Playnite's library read without an export
-  (12.8), and a look through the 18 new languages (12.9).
-- **Last:** 37 of the 39 ideas that were marked in [alınabilecekler.md](alınabilecekler.md), from
-  small to large in eight groups (13.1 to 13.8). Two wait: clips on PCs with one graphics card, and
-  being the home app of Windows' Xbox mode; why is under [What comes next](#what-comes-next).
-  Most of Phase 13 has only met stand-ins; see [Not proven yet](#not-proven-yet).
-- **Then:** the ideas were marked again, in groups of five. The first group is built (14.1).
-  Looking at it on screen showed a crash: Enter in a text field ran its action while the field was
-  still busy, and an action that touched the field ended BOHCA. Three older fields had it too (a
-  new collection, a smart collection, a custom field). Every field now waits until it is free.
-- **Then:** the second group, starting and ending a game (14.2). Looked at on screen with made-up
-  games. Found on the way and repaired: the bar at the top of a game's page offered **Play** while the
-  game was running.
-- **Then:** the third group, the panel and the controller (14.3). Looked at on screen with a made-up song
-  that was really paused from the panel. The panel could not be used with the keyboard at all before;
-  Tab and a ring around the button are new, and the controller uses the same way.
-- **Now:** the fourth group, achievements and time (14.4). A new table keeps what the person noted
-  about achievements, apart from the lists of the stores, which are read anew.
+  Xbox. Since 2027-01-02 the copy in use is `%LOCALAPPDATA%\Programs\BOHCA\bohca.exe`, where the
+  shortcuts point; `target\` only holds what is being built. A new version is put there by hand
+  while BOHCA is closed. A crash leaves its reason in `logs\crash.log`.
+- **The marked ideas are done.** The owner's list, [alınabilecekler.md](alınabilecekler.md), was worked
+  through twice: Phase 13 (13.1 to 13.8) and Phase 14 (14.1 to 14.6). Two of them wait: clips on PCs with
+  one graphics card, and being the home app of Windows' Xbox mode; why is under
+  [What comes next](#what-comes-next). Nothing is marked now; the owner chooses what comes next.
+- **Most of Phases 12 to 14 has only met stand-ins** and made-up games; see
+  [Not proven yet](#not-proven-yet). That list is the best place to go on with the owner.
 - **Two partial marks are left outside of Phase 8** in the [comparison](#rivals): friends (no chat,
   and none proven with a real account yet) and mods (no Nexus Mods).
-- **Before that, on 2026-12-31:** a look through everything that was taken over from the time
-  before GPUI. What it found and repaired is under [The look through the old code](#the-look-through-the-old-code).
-- **Earlier:** expanded mod support to all 6 Thunderstore loaders plus local `.zip` installs
-  (10.1), added user-defined custom fields (10.2), and expanded the interface to 20 languages (10.3).
-  Then two repairs: loaders without a switch no longer stay beside the game when it runs without
-  mods, and registry saves can no longer reach into `Windows NT` or a key above a protected one.
+
+What looking at it on screen taught, so that it does not come back:
+
+- Covers that arrive in numbers must not ask for the next frame outside of drawing; GPUI answers with
+  a panic.
+- An action started by Enter in a text field waits until the field is free; touching the busy field
+  ended BOHCA.
+- A game matched only by its name never takes the details of one at Steam that is not out yet.
 
 ## What comes next
 
@@ -145,6 +123,11 @@ Built and tested with stand-ins, made-up games or made-up answers, but not with 
 | Programs beside a game | Real ones: OBS, Discord through its `Update.exe`, one that asks for administrator rights. Tried with a made-up one without a window |
 | Coming to the front after a game | A real game in full screen. The card with the summary was seen after a made-up one |
 | A drive that is not connected | A real one that is pulled out and put back. Tried with a letter that has no drive |
+| Steam Family | A real family: the sign-in, the two answers of `IFamilyGroupsService`, and how long Steam remembers the sign-in. Built from notes of others and made-up answers; the owner's PC has no shared game installed |
+| The screen of a game | A screen that really changes and goes back, HDR, and BOHCA killed meanwhile. Reading the modes and refusing impossible ones was tried; the owner's screen was never changed |
+| Missing packages | A game that really lacks .NET. Tried with made-up notes and with programs of Windows |
+| Free games at GOG and Prime | A giveaway at GOG while it runs |
+| Moving to a new PC | Two real PCs and the whole library with its pictures |
 | Clips | A real game, with its real sound; an AMD card; a screen of 1440p or 4K; Windows 10. Tried with a made-up game on the owner's laptop |
 | Playnite | A library that Playnite itself has written. Tried with one of 271 games written by the same version of LiteDB (4.1.4) with Playnite's settings and field names, not with Playnite |
 | Controller while a game runs, in the panel | A real controller: two buttons at once in front of a game, moving in the panel, and whether the game keeps listening meanwhile |
@@ -559,6 +542,8 @@ a time that is always later than that of the value it replaces, so a wrong clock
 | Steam's wish list | `IWishlistService/GetWishlist`; an empty answer removes nothing | If switched on |
 | GOG | `api.gog.com/products/prices`, `catalog.gog.com/v1/catalog` | As above |
 | Epic | `store.epicgames.com/graphql`, `freeGamesPromotions`; if it refuses, its prices are left out | As above |
+| Free games | Epic: `freeGamesPromotions`. GOG: the giveaway part of its home page at `sections.gog.com`. Amazon Prime: LootScraper's feed `feed.eikowagenknecht.com/lootscraper_amazon_game.xml`. If one does not answer, what it said last stays | As above; Prime only if switched on |
+| Steam Family | A page sign-in of its own (`auth/steam-family`). `pointssummary/ajaxgetasyncconfig` gives a pass for a day, which stays in memory; then `IFamilyGroupsService/GetFamilyGroupForUser` and `GetSharedLibraryApps`. Undocumented | Once a day after the sign-in |
 | Friends at Steam | `GetFriendList` hourly, `GetPlayerSummaries` every two minutes; nothing is saved | If switched on |
 | Friends at Xbox | `peoplehub.xboxlive.com/users/me/people/friends/decoration/presenceDetail`, contract 7, every two minutes with the sign-in of the library; the pass stays in memory for four hours. Undocumented. The game is found by its name, as Xbox tells no number the library knows | If switched on |
 | Friends at Epic | `friends-public-service-prod…/friends/api/v1/<id>/summary` and names from `account/api/public/account` hourly; `presence-public-service-prod…/presence/api/v1/_/<id>/presence?circle=friends` every two minutes. The launcher's `runningApp` names the game, otherwise `EOS_ProductName`. The pass stays in memory for up to four hours. Undocumented | If switched on |
@@ -572,6 +557,14 @@ again after three days. Without a key it is never asked.
 
 ### The rest
 
+- **Shared, not owned:** the identity field `family_shared` is `yes`, `no` or `over`. A manifest whose
+  `LastOwner` is no account of this PC says `yes` without any sign-in. With `over` a game that is neither
+  owned nor installed is not listed, but keeps its status and notes.
+- **The screen of a game:** `screen-before.json` in the data folder says what the screen was like. It is written
+  before anything changes and removed when everything is back. A second BOHCA (`--mind-screen`) waits
+  beside the first and puts the screen back if that one is gone; a note that is left is used at the next start.
+- **Restoring:** `OldCopy` opens a copy of the chosen file through `Database::open`, so its migrations run
+  there, and a new migration needs nothing in `restore`. The comparison reads the same copy.
 - **Discord:** the local pipe `\\.\pipe\discord-ipc-0` to `-9`. Told are the title and the start. It is
   cleared about 20 seconds after the game, when it is certain that no launcher handed over to another.
 - **Playtime:** a session follows every process from the game's folders and ends 20 seconds after the
@@ -913,6 +906,8 @@ idea the owner chooses becomes a step in this file and leaves that one.
 | 14.2 | Starting and ending a game | Programs that open with a game and are asked to close after it; environment variables in launch profiles, which can now be changed and removed; a summary when a game is over, and BOHCA in front again if wanted; pausing the count; a drive that is not connected is named and its games stay |
 | 14.3 | The panel and the controller | The song that plays in any program, with pause, next and previous; what the panel shows is chosen; View and a chosen button open the panel, save a clip or take a screenshot; the panel can be used with the keyboard and a controller; battery, Wi-Fi and the controllers' batteries in couch mode |
 | 14.4 | Achievements and time | Three pinned achievements a game, also in the panel; marking by hand what a store does not tell; a golden frame around rare ones; days of the week and hours of play; a goal of games to finish in a year, with the day each was finished |
+| 14.5 | News and trust | A word before a discount ends; free games of GOG and Amazon Prime beside Epic's; notifications chosen by kind and held back while a game runs; what a backup would change before it is restored; a report without names and keys, to read before it is sent |
+| 14.6 | The larger pieces | The library in groups by status, store, genre or year; missing Visual C++, DirectX and .NET over all installed games; resolution, refresh rate and HDR for one game, put back in every case; one file for a new PC; games that a Steam Family shares |
 
 ## Not planned
 

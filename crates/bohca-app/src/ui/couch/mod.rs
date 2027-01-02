@@ -544,6 +544,7 @@ impl BohcaApp {
         {
             self.after_game = None;
         }
+        self.tell_what_was_held(cx);
         self.sync_overlay_hotkey();
         self.close_overlay_if_ended(cx);
     }

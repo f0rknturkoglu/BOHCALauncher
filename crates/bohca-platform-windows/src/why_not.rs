@@ -17,6 +17,11 @@ pub enum Runtime {
     DirectX,
     OpenAl,
     PhysX,
+    DotNet {
+        major: u32,
+        desktop: bool,
+    },
+    DotNet35,
 }
 
 impl Runtime {
@@ -26,6 +31,12 @@ impl Runtime {
             Self::DirectX => "DirectX 9.0c".into(),
             Self::OpenAl => "OpenAL".into(),
             Self::PhysX => "NVIDIA PhysX".into(),
+            Self::DotNet {
+                major,
+                desktop: true,
+            } => format!(".NET Desktop Runtime {major}"),
+            Self::DotNet { major, .. } => format!(".NET Runtime {major}"),
+            Self::DotNet35 => ".NET Framework 3.5".into(),
         }
     }
 
@@ -38,6 +49,10 @@ impl Runtime {
             Self::DirectX => "https://www.microsoft.com/download/details.aspx?id=8109",
             Self::OpenAl => "https://www.openal.org/downloads/",
             Self::PhysX => "https://www.nvidia.com/drivers/physx/",
+            Self::DotNet { .. } => "https://dotnet.microsoft.com/download/dotnet",
+            Self::DotNet35 => {
+                "https://learn.microsoft.com/dotnet/framework/install/dotnet-35-windows"
+            }
         }
     }
 
@@ -101,6 +116,13 @@ impl Runtime {
             Self::DirectX => file == "dxsetup.exe",
             Self::OpenAl => file == "oalinst.exe",
             Self::PhysX => file.starts_with("physx") && file.ends_with(".exe"),
+            Self::DotNet { major, desktop } => {
+                let name = if desktop { "windowsdesktop" } else { "dotnet" };
+                file.starts_with(&format!("{name}-runtime-{major}."))
+                    && file.contains(if is_64 { "x64" } else { "x86" })
+            }
+            // Windows brings it itself.
+            Self::DotNet35 => false,
             Self::VisualC(years) => {
                 let bits = if is_64 { "x64" } else { "x86" };
                 // Installers of several years lie side by side, in a folder for each.
@@ -139,11 +161,22 @@ pub enum Reason {
 const MOST_PROGRAMS: usize = 12;
 const MOST_LIBRARIES: usize = 60;
 
-/// What is known about a game that did not open. `seconds_ago` is how long ago it was started.
-pub fn look(target: &LaunchTarget, folders: &[PathBuf], seconds_ago: u64) -> Vec<Reason> {
+/// Packages that are not here, each with the installer that came along with the game.
+pub type Missing = Vec<(Runtime, Option<PathBuf>)>;
+
+/// The packages that the programs of an installed game need and that are not on this PC.
+pub fn missing_packages(target: Option<&LaunchTarget>, folders: &[PathBuf]) -> Missing {
+    needs(target, folders).0
+}
+
+/// Missing packages, other missing files, and the folders of the game.
+fn needs(
+    target: Option<&LaunchTarget>,
+    folders: &[PathBuf],
+) -> (Missing, Vec<String>, Vec<PathBuf>) {
     let mut programs = Vec::new();
     let mut sure = false;
-    if let LaunchTarget::Executable { path, .. } = target {
+    if let Some(LaunchTarget::Executable { path, .. }) = target {
         programs.push(path.clone());
         sure = true;
     } else {
@@ -161,7 +194,6 @@ pub fn look(target: &LaunchTarget, folders: &[PathBuf], seconds_ago: u64) -> Vec
             .iter()
             .filter_map(|p| p.parent().map(Path::to_owned)),
     );
-    let mut found = Vec::new();
     let mut runtimes = BTreeSet::new();
     let mut unknown = BTreeSet::new();
     for program in &programs {
@@ -170,22 +202,32 @@ pub fn look(target: &LaunchTarget, folders: &[PathBuf], seconds_ago: u64) -> Vec
                 Some(runtime) => {
                     runtimes.insert((runtime, is_64));
                 }
-                // Not every program in a folder is the one that was started.
                 None if sure => {
                     unknown.insert(dll);
                 }
                 None => {}
             }
         }
+        if let Some((is_64, _)) = needed_by(program)
+            && let Some(runtime) = crate::dotnet::missing(program, is_64)
+        {
+            runtimes.insert((runtime, is_64));
+        }
     }
-    for (runtime, is_64) in runtimes {
-        found.push(Reason::Runtime {
-            installer: installer(runtime, is_64, &places),
-            runtime,
-        });
-    }
+    let runtimes = (runtimes.into_iter())
+        .map(|(runtime, is_64)| (runtime, installer(runtime, is_64, &places)))
+        .collect();
+    (runtimes, unknown.into_iter().collect(), places)
+}
+
+/// What is known about a game that did not open. `seconds_ago` is how long ago it was started.
+pub fn look(target: &LaunchTarget, folders: &[PathBuf], seconds_ago: u64) -> Vec<Reason> {
+    let (runtimes, unknown, places) = needs(Some(target), folders);
+    let mut found: Vec<Reason> = (runtimes.into_iter())
+        .map(|(runtime, installer)| Reason::Runtime { runtime, installer })
+        .collect();
     if !unknown.is_empty() {
-        found.push(Reason::Files(unknown.into_iter().collect()));
+        found.push(Reason::Files(unknown));
     }
     // A missing file explains the crash too.
     if found.is_empty() {

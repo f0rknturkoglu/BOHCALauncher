@@ -1,4 +1,4 @@
-//! What Steam, GOG and Epic ask for games, the wish list at Steam, and what Epic gives away. Only
+//! What Steam, GOG and Epic ask for games, the wish list at Steam, and what is given away. Only
 //! public pages of the shops are read; nothing is sent but the games, the country and a language.
 
 use crate::Told as _;
@@ -8,7 +8,7 @@ use bohca_core::{
     activity::{Day, day},
     i18n::Language,
     t,
-    wishes::{Due, Exact, Gift, Item, Money, Offer, Shop, is_slug, together},
+    wishes::{Due, Exact, Gift, Giver, Item, Money, Offer, Shop, is_slug, together},
 };
 use reqwest::Client;
 use serde_json::{Value, json};
@@ -28,6 +28,12 @@ const API: &str = "https://api.steampowered.com";
 const STEAM: &str = "https://store.steampowered.com";
 const GOG_API: &str = "https://api.gog.com";
 const GOG_LIST: &str = "https://catalog.gog.com";
+const GOG_PARTS: &str = "https://sections.gog.com";
+const GOG_FIRST_PAGE: &str = "/v1/pages/2f";
+const PRIME_LIST: &str = "https://feed.eikowagenknecht.com";
+const PRIME_FEED: &str = "/lootscraper_amazon_game.xml";
+const ATOM: &str = "http://www.w3.org/2005/Atom";
+const MOST_GIFTS: usize = 24;
 const EPIC: &str = "https://store-site-backend-static.ak.epicgames.com";
 /// Answers plain questions. Should it stop doing so, Epic's prices are left out: BOHCA does not
 /// pretend to be a browser.
@@ -463,8 +469,54 @@ impl Shops {
         Ok(found.into_iter().find(|item| item.is_same(title, makers)))
     }
 
-    /// What Epic gives away now or next.
-    pub async fn gifts(&self, now: i64) -> Result<Vec<Gift>> {
+    /// What a shop gives away now or next.
+    pub async fn gifts(&self, giver: Giver, now: i64) -> Result<Vec<Gift>> {
+        match giver {
+            Giver::Epic => self.epic_gifts(now).await,
+            Giver::Gog => self.gog_gift(now).await,
+            Giver::Prime => self.prime_gifts(now).await,
+        }
+    }
+
+    /// GOG shows its gift on its first page, in a part of its own.
+    async fn gog_gift(&self, now: i64) -> Result<Vec<Gift>> {
+        let query = [
+            ("locale", "en-US"),
+            ("countryCode", self.country.as_str()),
+            ("currencyCode", "USD"),
+        ];
+        let page = self.ask(GOG_PARTS, GOG_FIRST_PAGE, &query).await?;
+        let parts = page["sections"].as_array();
+        let parts = parts.context(t!("wishes.unknown_answer"))?;
+        let part = (parts.iter())
+            .find(|part| part["sectionType"].as_str() == Some("GIVEAWAY_SECTION"))
+            .and_then(|part| part["sectionId"].as_str())
+            .filter(|id| is_slug(id));
+        // Most of the time there is none.
+        let Some(part) = part else {
+            return Ok(Vec::new());
+        };
+        let path = format!("{GOG_FIRST_PAGE}/sections/{part}");
+        let part = self.ask(GOG_PARTS, &path, &query).await?;
+        Ok(gog_gift(&part["properties"], now).into_iter().collect())
+    }
+
+    /// Amazon has no list for others; this one is made by the free project LootScraper.
+    async fn prime_gifts(&self, now: i64) -> Result<Vec<Gift>> {
+        let base = self.address(PRIME_LIST);
+        let request = self.client.get(format!("{base}{PRIME_FEED}"));
+        let response = request.send_told().await.map_err(safe_http)?;
+        let status = response.status();
+        ensure!(
+            status.is_success(),
+            t!("wishes.shop_said", status = status.as_u16())
+        );
+        let feed = bounded_response(response, LARGEST).await?;
+        let feed = std::str::from_utf8(&feed).context(t!("wishes.unknown_answer"))?;
+        prime_gifts(feed, now)
+    }
+
+    async fn epic_gifts(&self, now: i64) -> Result<Vec<Gift>> {
         let query = [
             ("locale", self.language.code()),
             ("country", self.country.as_str()),
@@ -699,6 +751,97 @@ fn epic_item(item: &Value) -> Option<Item> {
     })
 }
 
+fn gog_gift(part: &Value, now: i64) -> Option<Gift> {
+    let (until, product) = (part["endDate"].as_str()?, &part["product"]);
+    let until = with_offset(until).filter(|until| *until > now)?;
+    Some(Gift {
+        giver: Giver::Gog,
+        title: text(&product["title"])?,
+        picture: text(&product["coverHorizontal"]),
+        // It is claimed on the first page, not on that of the game.
+        page: "https://www.gog.com/#giveaway".into(),
+        from: 0,
+        until,
+    })
+}
+
+/// A time such as `2027-01-02T16:00:59.000+02:00`.
+fn with_offset(time: &str) -> Option<i64> {
+    let at = seconds_of(time)?;
+    let rest = time.get(19..)?;
+    let Some(sign) = rest.find(['+', '-']) else {
+        return Some(at);
+    };
+    let (hours, minutes) = rest.get(sign + 1..)?.split_once(':')?;
+    let ahead = hours.parse::<i64>().ok()? * 3600 + minutes.parse::<i64>().ok()? * 60;
+    Some(if rest[sign..].starts_with('+') {
+        at - ahead
+    } else {
+        at + ahead
+    })
+}
+
+fn prime_gifts(feed: &str, now: i64) -> Result<Vec<Gift>> {
+    let feed = roxmltree::Document::parse(feed)
+        .ok()
+        .context(t!("wishes.unknown_answer"))?;
+    let entries = (feed.descendants()).filter(|node| node.has_tag_name((ATOM, "entry")));
+    let mut gifts: Vec<_> = (entries.filter_map(|entry| prime_gift(entry, now))).collect();
+    // What is over first is claimed first.
+    gifts.sort_by_key(|gift| gift.until);
+    gifts.truncate(MOST_GIFTS);
+    Ok(gifts)
+}
+
+fn prime_gift(entry: roxmltree::Node, now: i64) -> Option<Gift> {
+    let part = |name| {
+        let mut parts = entry.children();
+        parts.find(|node| node.has_tag_name((ATOM, name)))
+    };
+    // "Amazon Prime (Game, PC) - Boxes"
+    let (_, title) = part("title")?.text()?.split_once(" - ")?;
+    // The days are only in the words: a line for each, such as "Offer valid to: 2027-01-06 00:00".
+    let time = |name: &str| {
+        (entry.descendants())
+            .filter(|node| node.tag_name().name() == "li")
+            .find_map(|line| {
+                let words: String = (line.descendants())
+                    .filter(|node| node.is_text())
+                    .filter_map(|node| node.text())
+                    .collect();
+                seconds_of(&format!("{}:00", words.trim().strip_prefix(name)?.trim()))
+            })
+    };
+    let until = time("Offer valid to:").filter(|until| *until > now)?;
+    let picture = (entry.descendants())
+        .find(|node| node.tag_name().name() == "img")
+        .and_then(|node| node.attribute("src"));
+    let page = part("link").and_then(|link| reqwest::Url::parse(link.attribute("href")?).ok());
+    let page = page.filter(|page| {
+        page.scheme() == "https"
+            && matches!(
+                page.host_str(),
+                Some("luna.amazon.com" | "gaming.amazon.com")
+            )
+    });
+    Some(Gift {
+        giver: Giver::Prime,
+        title: text(&Value::from(title))?,
+        picture: picture.map(str::to_owned),
+        page: page.map_or_else(
+            || "https://luna.amazon.com/claims/home".into(),
+            |mut page| {
+                // Without the marks that tell Amazon where somebody came from.
+                page.set_query(None);
+                page.set_fragment(None);
+                page.into()
+            },
+        ),
+        from: time("Offer valid from:").unwrap_or(0),
+        until,
+    })
+}
+
 fn gift(item: &Value, now: i64) -> Option<Gift> {
     let promotions = &item["promotions"];
     let times = ["promotionalOffers", "upcomingPromotionalOffers"].into_iter();
@@ -715,6 +858,7 @@ fn gift(item: &Value, now: i64) -> Option<Gift> {
         });
     let (from, until) = times.filter(|(_, until)| *until > now).min()?;
     Some(Gift {
+        giver: Giver::Epic,
         title: text(&item["title"])?,
         picture: epic_picture(item),
         // What is still a secret has no page yet.
@@ -1058,7 +1202,7 @@ pub(crate) mod tests {
                 { "title": "Nothing", "promotions": null },
             ]}}}}),
         )])?;
-        let gifts = shops.gifts(60_000).await?;
+        let gifts = shops.gifts(Giver::Epic, 60_000).await?;
         let short: Vec<_> = (gifts.iter())
             .map(|gift| {
                 (
@@ -1125,8 +1269,71 @@ pub(crate) mod tests {
                 );
             }
         }
-        let gifts = shops.gifts(1_798_000_000).await?;
-        println!("{gifts:?}");
+        for giver in Giver::ALL {
+            println!("{:?}", shops.gifts(giver, 1_798_000_000).await?);
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn gog_gives_one_game_away_or_none() -> Result<()> {
+        let page = json!({ "sections": [
+            { "sectionId": "5fc1d634-cb15", "sectionType": "GIVEAWAY_SECTION" }
+        ]});
+        let gift = json!({ "properties": {
+            "endDate": "1970-01-02T02:00:00.000+02:00",
+            "product": { "title": "Boxes",
+                "coverHorizontal": "https://images.gog-statics.com/ab.png" }
+        }});
+        let (shops, _) = serve(vec![("/sections/", gift), ("/v1/pages/2f", page)])?;
+        let gifts = shops.gifts(Giver::Gog, 60).await?;
+        assert_eq!((gifts.len(), gifts[0].until), (1, 86_400));
+        assert_eq!(gifts[0].title, "Boxes");
+        assert!(crate::asset_url(gifts[0].picture.as_deref().unwrap_or_default()).is_ok());
+        assert!(shops.gifts(Giver::Gog, 86_400).await?.is_empty());
+        let (shops, _) = serve(vec![("/v1/pages/2f", json!({ "sections": [] }))])?;
+        assert!(shops.gifts(Giver::Gog, 60).await?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn the_list_for_prime_is_understood() -> Result<()> {
+        let entry = |title: &str, until: &str, link: &str| {
+            format!(
+                r#"<entry><title>Amazon Prime (Game, PC) - {title}</title>
+                <content type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml">
+                <img src="https://m.media-amazon.com/images/I/a.jpg" /><ul>
+                <li><b>Offer valid from:</b> 1970-01-01 18:00</li>
+                <li><b>Offer valid to:</b> {until}</li></ul></div></content>
+                <link href="{link}"/></entry>"#
+            )
+        };
+        let feed = format!(
+            r#"<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom">{}{}{}</feed>"#,
+            entry(
+                "Boxes - Second Part",
+                "1970-01-03 00:00",
+                "https://luna.amazon.com/claims/boxes/dp/a.b?ingress=amzn&amp;ref_=x"
+            ),
+            entry("Bags", "1970-01-02 00:00", "https://example.com/"),
+            entry("Over", "1970-01-01 00:10", "https://luna.amazon.com/"),
+        );
+        let gifts = prime_gifts(&feed, 3600)?;
+        let short: Vec<_> = (gifts.iter())
+            .map(|gift| (gift.title.as_str(), gift.page.as_str(), gift.until))
+            .collect();
+        let expected = [
+            ("Bags", "https://luna.amazon.com/claims/home", 86_400),
+            (
+                "Boxes - Second Part",
+                "https://luna.amazon.com/claims/boxes/dp/a.b",
+                172_800,
+            ),
+        ];
+        assert_eq!(short, expected);
+        assert_eq!(gifts[0].from, 64_800);
+        assert!(crate::asset_url(gifts[0].picture.as_deref().unwrap_or_default()).is_ok());
+        assert!(prime_gifts("no list", 0).is_err());
         Ok(())
     }
 }

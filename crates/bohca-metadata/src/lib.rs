@@ -590,6 +590,7 @@ pub fn asset_url(input: &str) -> Result<Url> {
                     | "images.gog-statics.com"
                     // Games that Epic gives away.
                     | "cdn1.epicgames.com"
+                    | "m.media-amazon.com"
                     // Pictures of achievements.
                     | "media.retroachievements.org"
                     | "shared-static-prod.epicgames.com"

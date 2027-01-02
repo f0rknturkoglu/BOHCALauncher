@@ -44,7 +44,7 @@ fn unlocked_since(sets: &[AchievementSet], started: i64) -> Vec<Achievement> {
     fresh
 }
 
-fn played(seconds: i64) -> String {
+pub(super) fn played(seconds: i64) -> String {
     let (hours, minutes) = (seconds / 3600, seconds % 3600 / 60);
     if hours > 0 {
         t!("after.hours_and_minutes", hours = hours, minutes = minutes)

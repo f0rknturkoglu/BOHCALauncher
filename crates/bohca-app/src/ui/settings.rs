@@ -1706,6 +1706,7 @@ impl BohcaApp {
             .child(moments)
             .child(frames)
             .child(after)
+            .child(self.render_notice_settings(theme, cx))
             .child(self.render_companions_settings(theme, cx))
             .child(custom_fields)
             .child(accessibility)
@@ -2134,41 +2135,10 @@ impl BohcaApp {
             ),
         );
 
-        col = col.child(
-            section_group(
-                theme,
-                t!("settings.restore_a_library"),
-                t!("settings.restoring_replaces_the_current_library"),
-            )
-            .child(
-                checkbox(
-                    "stor-restore-confirm",
-                    theme,
-                    t!("settings.i_want_to_replace_this_library"),
-                    self.restore_confirm,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.restore_confirm = !this.restore_confirm;
-                    cx.notify();
-                })),
-            )
-            .when(self.restore_confirm, |d| {
-                d.child(
-                    div().flex().child(
-                        btn_danger(
-                            "stor-restore-btn",
-                            theme,
-                            t!("settings.choose_backup_to_restore"),
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.send(Command::Restore);
-                            this.restore_confirm = false;
-                            cx.notify();
-                        })),
-                    ),
-                )
-            }),
-        );
+        col = col
+            .child(self.render_restore_settings(theme, cx))
+            .child(self.render_moving_settings(theme, cx))
+            .child(self.render_report_settings(theme, cx));
 
         let mut saved_views_list = div().flex().flex_col().gap(SPACE_1);
         for (idx, saved) in self.settings.saved_filters.iter().enumerate() {

@@ -22,6 +22,8 @@ fn purpose(host: &str) -> &'static str {
         t!("requests.mods")
     } else if is(&["github.com", "githubusercontent.com"]) {
         t!("requests.updates_and_lists")
+    } else if is(&["eikowagenknecht.com"]) {
+        t!("wishes.given_away")
     } else if is(&["dolphin-emu.org", "buildbot.libretro.com"]) {
         t!("core.emulators")
     } else if is(&["retroachievements.org"]) {

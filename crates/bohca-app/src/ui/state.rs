@@ -389,15 +389,16 @@ const fn preset_slot(p: Preset) -> usize {
         Preset::AmazonCached => 18,
         Preset::OwnedUninstalled => 19,
         Preset::Subscription => 20,
-        Preset::DuplicateCandidates => 21,
-        Preset::ReadyToPlay => 22,
-        Preset::QuickBites => 23,
-        Preset::EpicJourneys => 24,
-        Preset::Playing => 25,
-        Preset::Backlog => 26,
-        Preset::Completed => 27,
-        Preset::Dropped => 28,
-        Preset::Extras => 29,
+        Preset::FamilyShared => 21,
+        Preset::DuplicateCandidates => 22,
+        Preset::ReadyToPlay => 23,
+        Preset::QuickBites => 24,
+        Preset::EpicJourneys => 25,
+        Preset::Playing => 26,
+        Preset::Backlog => 27,
+        Preset::Completed => 28,
+        Preset::Dropped => 29,
+        Preset::Extras => 30,
     }
 }
 
@@ -659,6 +660,9 @@ pub fn record_status(record: &CatalogRecord) -> String {
     }
     if record.source == Source::Amazon && record.observations.iter().any(|o| o.origin == "cached") {
         parts.push(t!("state.cached_historical_observation_may_be").to_owned());
+    }
+    if record.is_shared() {
+        parts.push(t!("family.shared_with_you").to_owned());
     }
     if record.subscription {
         parts.push(t!("state.game_pass_access_subscription_not").to_owned());
