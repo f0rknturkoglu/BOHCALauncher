@@ -35,6 +35,7 @@ pub mod before_start;
 mod captures;
 pub mod care;
 mod clips;
+mod companions;
 mod connection_health;
 pub mod discord;
 pub mod downloads;
@@ -87,6 +88,18 @@ pub struct OverlayPrepared {
     pub heat: Option<f32>,
 }
 
+/// How a session went.
+#[derive(Clone, Debug)]
+pub struct GameOver {
+    pub game: String,
+    /// Unix seconds.
+    pub started: i64,
+    pub seconds: i64,
+    /// Of all sessions together.
+    pub total: i64,
+    pub rate: Option<bohca_core::frames::GameRate>,
+}
+
 pub enum Event {
     OverlayPrepared(OverlayPrepared),
     OverlayBlocked {
@@ -118,6 +131,17 @@ pub enum Event {
     PcSync(pc_sync::State),
     /// The games that run now, by their ids.
     Playing(Vec<String>),
+    /// The games whose time is not counted for now.
+    Paused(Vec<String>),
+    /// A game that was started from BOHCA was closed.
+    GameGone(String),
+    /// A game was played and is over.
+    GameOver(GameOver),
+    /// A program to open together with games, and the game it was chosen for.
+    CompanionPicked {
+        game: Option<String>,
+        path: PathBuf,
+    },
     /// What came of closing a game.
     GameClose {
         game: String,
@@ -289,6 +313,12 @@ pub enum Command {
         game: String,
         force: bool,
     },
+    /// Counts the time of a running game no longer, or again.
+    PauseCount {
+        game: String,
+        paused: bool,
+    },
+    PickCompanion(Option<String>),
     Shortcut {
         game: String,
         place: platform::shortcuts::Place,
@@ -480,6 +510,8 @@ pub enum Command {
     Profile {
         game: String,
         target: LaunchTarget,
+        /// An own one that it takes the place of.
+        replaces: Option<String>,
     },
     Launch {
         game: String,
@@ -839,7 +871,7 @@ fn emit(events: &SyncSender<Event>, ctx: &Wakeup, event: Event) {
 }
 /// What downloads bring within this time is shown at once.
 /// Seconds after which a game that closed is taken for one that did not open.
-const SOON_OVER: i64 = 45;
+const SOON_OVER: i64 = if cfg!(test) { 3 } else { 45 };
 const TOGETHER: Duration = Duration::from_secs(2);
 /// Reading a large library again takes longer. It rests this many times as long in between.
 const REST: u32 = 20;
@@ -909,7 +941,10 @@ fn refresh_knowing(
             if let Some(state) = launch_states.get(&profile.id)
                 && !matches!(
                     state,
-                    LaunchAvailability::Ready | LaunchAvailability::NotInstalled
+                    // A drive that is away is told once for all its games.
+                    LaunchAvailability::Ready
+                        | LaunchAvailability::NotInstalled
+                        | LaunchAvailability::DriveAway(_)
                 )
             {
                 findings.push(Finding {
@@ -918,7 +953,7 @@ fn refresh_knowing(
                     source: None,
                     category: "launch".into(),
                     severity: "warning".into(),
-                    reason: state.label().into(),
+                    reason: state.label(),
                     repair: "worker.edit_game_repair_launch_target_then",
                 });
             }
@@ -1161,6 +1196,11 @@ enum Task {
     OverlayScreenshot(Result<PathBuf, String>),
     GameMusic {
         game: String,
+        path: Option<PathBuf>,
+    },
+    Companion(companions::Opened),
+    CompanionPicked {
+        game: Option<String>,
         path: Option<PathBuf>,
     },
     PcSync(pc_sync::Done),
@@ -1512,12 +1552,19 @@ async fn run(
             )),
         );
     }
+    let running = sessions.running().into_iter().map(|(game, _)| game);
+    let mut companions = companions::Companions::new(running);
+    let mut drives = platform::storage::drive_letters();
     let mut interval = tokio::time::interval(Duration::from_millis(500));
     loop {
         if shutdown.load(Ordering::Relaxed) {
             break;
         }
+        for game in sessions.just_gone() {
+            emit(&events, &ctx, Event::GameGone(game));
+        }
         if let Some(playing) = sessions.news() {
+            companions.follow(&settings, &playing, &mut tasks);
             discord.playing(&playing, now());
             tell_discord(&mut discord, &db, &settings);
             clips.follow(&settings, &sessions, &db);
@@ -1572,6 +1619,22 @@ async fn run(
                                         use platform::close_game::{ask_to_close,end_programs};
                                         let closed=if force {end_programs(&programs)} else {ask_to_close(&programs)};
                                         Task::GameClose{game,closed}
+                                    });
+                                    return Ok(false);
+                                },
+                                Command::PauseCount{game,paused}=>{
+                                    sessions.pause(&game,paused);
+                                    sessions.save(&db)?;
+                                    emit(&events,&ctx,Event::Paused(sessions.paused()));
+                                    return Ok(false);
+                                },
+                                Command::PickCompanion(game)=>{
+                                    tasks.spawn_blocking(move||Task::CompanionPicked{
+                                        game,
+                                        path:rfd::FileDialog::new()
+                                            .set_title(t!("companions.choose"))
+                                            .add_filter(t!("worker.windows_executable"),&["exe"])
+                                            .pick_file(),
                                     });
                                     return Ok(false);
                                 },
@@ -2010,10 +2073,18 @@ async fn run(
                                     return Ok(false);
                                 },
                                 Command::RenameTag{old,new}=>db.rename_tag(&old,new.as_deref())?,
-                                Command::Profile{game,target}=>{
+                                Command::Profile{game,target,replaces}=>{
+                                    target.validate()?;
                                     let id=Uuid::new_v4().to_string();
-                                    let profile=UserProfile{id:id.clone(),label:t!("worker.custom_executable").into(),target};
-                                    let changes=[Edit::AddProfile(profile),Edit::Prefer(Some(id))].map(|edit|Change{games:vec![game.clone()],edit}).to_vec();
+                                    let old=match &replaces {
+                                        Some(old)=>find_game(&db,&game)?.profiles.into_iter().find(|p|p.own && p.id==*old),
+                                        None=>None,
+                                    };
+                                    let label=old.as_ref().map_or_else(||t!("worker.custom_executable").into(),|old|old.label.clone());
+                                    let mut edits=vec![Edit::AddProfile(UserProfile{id:id.clone(),label,target})];
+                                    if old.as_ref().is_none_or(|old|old.preferred) {edits.push(Edit::Prefer(Some(id)));}
+                                    edits.extend(old.map(|old|Edit::RemoveProfile(old.id)));
+                                    let changes=edits.into_iter().map(|edit|Change{games:vec![game.clone()],edit}).collect();
                                     make_edits(&mut db,&events,&ctx,changes,EditStep::New)?;
                                     // It may have been hidden or renamed.
                                     if sessions.any() {tell_discord(&mut discord,&db,&settings);}
@@ -2619,6 +2690,11 @@ async fn run(
                                 return Ok(changed);
                             },
                             Task::Power(done)=>{done?;return Ok(false);},
+                            Task::Companion(opened)=>{companions.opened(opened,&settings)?;return Ok(false);},
+                            Task::CompanionPicked{game,path}=>{
+                                if let Some(path)=path {emit(&events,&ctx,Event::CompanionPicked{game,path});}
+                                return Ok(false);
+                            },
                             Task::GameClose{game,closed}=>{
                                 if closed==platform::close_game::Closed::Gone {sessions.closed(&game);}
                                 emit(&events,&ctx,Event::GameClose{game,closed});
@@ -2732,8 +2808,17 @@ async fn run(
                             Task::Session{game,session,outside,result}=>{let copies=db.copies_of(&game)?;achievements.soon(&copies);achievement_accounts.soon(&copies);
                             let soon_over=matches!(&result,Ok(None)) || matches!(&result,Ok(Some(seconds)) if *seconds<SOON_OVER);
                             let started=starts.remove(&session);
-                            if let Some(rate)=frames.finish(&game) {db.save_frame_rate(&session,rate)?;emit(&events,&ctx,Event::FrameRates{rates:db.frame_rates(&game)?,game:game.clone()});}
+                            let rate=frames.finish(&game);
+                            let played=result.as_ref().ok().copied().flatten().filter(|seconds|*seconds>=SOON_OVER);
+                            let since=sessions.since(&game);
+                            if let Some(rate)=rate {db.save_frame_rate(&session,rate)?;emit(&events,&ctx,Event::FrameRates{rates:db.frame_rates(&game)?,game:game.clone()});}
                             let never_seen=sessions.finish(&db,&game,&session,outside,result)?;
+                            if !never_seen && !outside && since.is_some_and(|(_,told)|!told) {
+                                emit(&events,&ctx,Event::GameGone(game.clone()));
+                            }
+                            if let (Some(seconds),Some((started,_)),Some(known))=(played,since,db.game(&game)?) {
+                                emit(&events,&ctx,Event::GameOver(GameOver{game:game.clone(),started,seconds,total:known.playtime_seconds(),rate}));
+                            }
                             if soon_over && let Some((profile,target,folders,at))=started {
                                 let game=game.clone();
                                 tasks.spawn_blocking(move||{
@@ -2916,6 +3001,13 @@ async fn run(
                                 Ok(false)=>{},
                                 Err(error)=>tracing::warn!(error=%error,"Looking for games started outside BOHCA failed"),
                             }
+                        }
+                        // A drive was connected or taken away, and with it what can be played.
+                        let drives_now=platform::storage::drive_letters();
+                        if drives_now!=drives {
+                            drives=drives_now;
+                            platform::clear_launch_cache();
+                            refresh(&db,&events,&ctx,&mut cached_identity)?;
                         }
                         if last_access_refresh.elapsed()>=Duration::from_secs(60) {
                             // Re-evaluate local Game Pass expiry even if the user
@@ -3445,6 +3537,7 @@ mod tests {
                 path: executable,
                 args: ["-n", "4", "127.0.0.1"].map(String::from).to_vec(),
                 working_dir: None,
+                env: vec![],
             },
         )?;
         let profile = db.library()?.remove(0).profiles.remove(0).id;
@@ -3468,6 +3561,89 @@ mod tests {
         assert!((4..=9).contains(&played), "counted {played} s");
         Ok(())
     }
+    /// What is told about a game from its start to its end, and a pause in between.
+    #[test]
+    fn a_paused_game_is_summed_up_without_the_pause() -> Result<()> {
+        let (_dir, paths, mut game) = game_running_elsewhere(16)?;
+        let worker = Worker::start(paths, Arc::new(|| {}))?;
+        let library = library_state_until(&worker, |d| d.games[0].last_played.is_some())?;
+        let id = library.games[0].id.clone();
+        std::thread::sleep(Duration::from_secs(4));
+        let pause = |paused| {
+            let game = id.clone();
+            let command = Command::PauseCount { game, paused };
+            (worker.sender.blocking_send(command)).map_err(anyhow::Error::from)
+        };
+        pause(true)?;
+        std::thread::sleep(Duration::from_secs(5));
+        pause(false)?;
+        let (mut told, until) = (Vec::new(), Instant::now() + Duration::from_secs(60));
+        let over = loop {
+            ensure!(Instant::now() < until, "the end was not told");
+            match worker.events.recv_timeout(Duration::from_millis(500)) {
+                Ok(Event::Paused(paused)) => told.push(paused),
+                Ok(Event::GameGone(_)) => anyhow::bail!("it was not started from BOHCA"),
+                Ok(Event::GameOver(over)) => break over,
+                _ => {}
+            }
+        };
+        game.wait()?;
+        assert_eq!(told, [vec![id.clone()], vec![]]);
+        assert_eq!(
+            (over.game.as_str(), over.total),
+            (id.as_str(), over.seconds)
+        );
+        // 16 s of game, noticed after at most 3 s, of which 5 s were paused.
+        assert!(
+            (6..=12).contains(&over.seconds),
+            "counted {} s",
+            over.seconds
+        );
+        assert!((0..60).contains(&(now() - over.started)));
+        Ok(())
+    }
+
+    #[test]
+    fn a_changed_profile_takes_the_place_of_the_old_one() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let paths = DataPaths::resolve(Some(dir.path().join("data")))?;
+        paths.create()?;
+        let target = |env: &[(&str, &str)]| -> Result<LaunchTarget> {
+            Ok(LaunchTarget::Executable {
+                path: std::env::current_exe()?,
+                args: vec![],
+                working_dir: None,
+                env: (env.iter())
+                    .map(|&(name, value)| (name.to_owned(), value.to_owned()))
+                    .collect(),
+            })
+        };
+        let game = Database::open(&paths.database)?.add_manual("Some Game", target(&[])?)?;
+        let worker = Worker::start(paths, Arc::new(|| {}))?;
+        let change = |target, replaces| {
+            let game = game.clone();
+            let command = Command::Profile {
+                game,
+                target,
+                replaces,
+            };
+            (worker.sender.blocking_send(command)).map_err(anyhow::Error::from)
+        };
+        change(target(&[("A", "1")])?, None)?;
+        let library = library_state_until(&worker, |d| d.games[0].profiles.len() == 2)?;
+        let own = |data: &LibraryData| data.games[0].profiles.iter().find(|p| p.own).cloned();
+        let first = own(&library).context("no profile")?;
+        assert!(first.preferred);
+        change(target(&[("A", "2")])?, Some(first.id.clone()))?;
+        let library = library_state_until(&worker, |d| {
+            own(d).is_some_and(|profile| profile.id != first.id) && d.games[0].profiles.len() == 2
+        })?;
+        let second = own(&library).context("no profile")?;
+        assert!(second.preferred);
+        assert_eq!(second.target, target(&[("A", "2")])?);
+        Ok(())
+    }
+
     /// A game made of the command line of Windows, which writes down how it was started.
     struct ModdedGame {
         dir: tempfile::TempDir,
@@ -3570,6 +3746,7 @@ mod tests {
                 path: program,
                 args: ["/d", "/c", "echo", ">said.txt"].map(str::to_owned).into(),
                 working_dir: None,
+                env: vec![],
             },
         )?;
         drop(db);
@@ -3717,6 +3894,7 @@ mod tests {
                 path: executable.clone(),
                 args: vec![],
                 working_dir: None,
+                env: vec![],
             },
         )?;
         drop(db);
@@ -3752,6 +3930,7 @@ mod tests {
                 path: executable.clone(),
                 args: vec![],
                 working_dir: None,
+                env: vec![],
             },
         )?;
         let game = std::process::Command::new(&executable)
@@ -3811,6 +3990,7 @@ mod tests {
                 path: std::env::current_exe()?,
                 args: vec![],
                 working_dir: None,
+                env: vec![],
             },
         )?;
         let game = db.library()?.remove(0);

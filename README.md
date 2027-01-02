@@ -30,8 +30,8 @@ on your PC and opens without a connection.
   one in your cloud drive, encrypted with your password. No account, no server.
 - **Look back:** screenshots and clips from Steam, the Game Bar and BOHCA's in-game panel, sorted by game and month.
 - **In-game panel:** press Shift+F9 (configurable) over windowed and borderless games for live
-  playtime, achievements, notes, the volume of each program, a screenshot, closing the game and a
-  quick way back to BOHCA.
+  playtime, achievements, notes, the volume of each program, a screenshot, pausing the count, closing
+  the game and a quick way back to BOHCA.
   Nothing is put into the game's process, and it stays off in exclusive full screen and beside
   anti-cheat software.
 - **Clips of the last moments:** off until you want it. While a game runs, BOHCA keeps its last
@@ -39,6 +39,7 @@ on your PC and opens without a connection.
   you can cut them. It can also keep the moment in which you unlock an achievement at Steam.
 - **Know before you play:** whether a game runs on this PC, what stands in its way right now, and why
   it did not open.
+- **Open what belongs to it:** OBS, Discord or a mod manager can open with a game and close after it.
 - **See how it ran:** the frame rate of a session in the panel and on the page of the game, measured
   from outside the game.
 - **Automatic save backups:** after a game closes, BOHCA backs up changed saves automatically (with
@@ -307,7 +308,8 @@ store instead. The tabs below are:
 - **News:** what the makers of the game wrote lately. See [News of your games](#news-of-your-games).
 - **Achievements:** shown when BOHCA found any. See [Achievements](#achievements).
 - **Gallery:** your screenshots and clips of the game, when there are any.
-- **Install & launch:** each store copy with its status, and the launch profiles.
+- **Install & launch:** each store copy with its status, the launch profiles, and the programs that open
+  together with the game.
 - **Saves:** where the saves are, and backups of them. See [Save backups](#save-backups).
 - **Requirements:** shown when the store publishes them. One sentence says whether the game runs on this
   PC. When BOHCA does not know a part well enough, it says that instead of guessing.
@@ -322,6 +324,24 @@ series have their own card and are not repeated there.
 **Before a game starts** BOHCA takes a short look: a drive that is almost full, an update that waits, a
 missing console file, newer saves from another PC, or a controller that is almost empty. You only hear
 of it when something is wrong, and **Play anyway** is always there. Turn it off in Settings → General.
+
+**Launch profiles** say how a game is started. For a program you choose yourself they hold its file, its
+folder, arguments and environment variables, one on each line as `NAME=value`. Only that program sees
+those. Windows does not pass them to a program that asks for administrator rights; BOHCA says so
+instead of starting it without them. The pencil changes a profile, the cross removes one of your own.
+
+**Programs that open with games,** such as OBS, Discord or a mod manager: add them on **Install &
+launch** for one game, or in Settings → General for every game. One that already runs is left alone.
+If you want, BOHCA asks the ones it opened to close when the game is over. It never forces them, so a
+program that only hides beside the clock when it is closed stays there.
+
+**When a game is over,** a small card tells how long you played, how much that is in total, which
+achievements you unlocked and how it ran, if that was measured. Stores report achievements a little
+later, so they can appear after a while. Settings → General → **When a game is over** turns the card
+off, and can also bring BOHCA to the front after games you started from it.
+
+**A game on a drive that is not connected** is not treated as deleted. Its page says which drive is
+missing, and it can be played again as soon as the drive is back.
 
 **If a game does not open,** BOHCA looks for the reason in what Windows noted and in the files of the
 game: a missing runtime, missing files, a failed graphics driver. It names one only when it found
@@ -351,6 +371,10 @@ BOHCA is open or in the tray. They are noticed within about ten seconds, and any
 shorter than 30 seconds is ignored as an updater or settings tool. Turn this off with
 **Settings → General → Count playtime of games started outside BOHCA**. Nothing about
 running programs leaves the PC, and other programs are not recorded.
+
+**Pause the time** beside **Close game**, in the in-game panel, in the menu of a game and in couch mode
+stops the count while the game stays open, for example when you leave it running overnight. Press it
+again to go on. The next session counts as usual.
 
 You can close or restart BOHCA while a game runs. If the game is still open when BOHCA
 comes back, its session goes on and the time in between is added. If it has closed

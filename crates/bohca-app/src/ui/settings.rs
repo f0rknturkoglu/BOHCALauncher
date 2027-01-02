@@ -1074,6 +1074,33 @@ impl BohcaApp {
                     ),
                 )
             });
+        let after = section_group(theme, t!("after.title"), t!("after.note"))
+            .child(
+                checkbox(
+                    "set-sum-up",
+                    theme,
+                    t!("after.sum_up"),
+                    self.settings.sum_up_after_game,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.settings.sum_up_after_game = !this.settings.sum_up_after_game;
+                    this.send(Command::Settings(Box::new(this.settings.clone())));
+                    cx.notify();
+                })),
+            )
+            .child(
+                checkbox(
+                    "set-front-after",
+                    theme,
+                    t!("after.come_to_front"),
+                    self.settings.front_after_game,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.settings.front_after_game = !this.settings.front_after_game;
+                    this.send(Command::Settings(Box::new(this.settings.clone())));
+                    cx.notify();
+                })),
+            );
         let accessibility = section_group(
             theme,
             t!("settings.accessibility"),
@@ -1591,6 +1618,8 @@ impl BohcaApp {
             .child(clips)
             .child(moments)
             .child(frames)
+            .child(after)
+            .child(self.render_companions_settings(theme, cx))
             .child(custom_fields)
             .child(accessibility)
             .child(connectivity)

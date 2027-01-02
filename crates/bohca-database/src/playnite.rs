@@ -322,6 +322,7 @@ impl Database {
                         path: executable.clone(),
                         args: game.arguments.iter().take(128).cloned().collect(),
                         working_dir: game.working_dir.clone(),
+                        env: vec![],
                     };
                     if target.validate().is_ok() {
                         tx.execute("INSERT INTO launch_profiles(id,game_id,catalog_id,label,target_json,preferred,origin) VALUES(?1,?2,?3,'Playnite',?4,1,'user')",params![Uuid::new_v4().to_string(),canonical,catalog,serde_json::to_string(&target)?])?;

@@ -1152,7 +1152,7 @@ impl BohcaApp {
 
         let gid_open = game_id.clone();
         let gid_launch = game_id.clone();
-        let gid_close = game_id.clone();
+        let (gid_close, gid_pause) = (game_id.clone(), game_id.clone());
         let (gid_desktop, gid_start) = (game_id.clone(), game_id.clone());
         let runs = self.playing.contains(&game_id);
         let gid_fav = game_id.clone();
@@ -1217,6 +1217,16 @@ impl BohcaApp {
                                         this.close_running_game(&gid_close, cx);
                                     })),
                             )
+                        })
+                        .when(runs, |d| {
+                            let (label, icon) = self.pause_label(&game_id);
+                            d.child(item("ctx-pause", label, icon).on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    this.context_menu = None;
+                                    this.pause_count(&gid_pause);
+                                    cx.notify();
+                                },
+                            )))
                         })
                         .when(can_launch && !runs, |d| {
                             d.child(

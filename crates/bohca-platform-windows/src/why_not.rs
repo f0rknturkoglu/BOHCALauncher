@@ -510,7 +510,7 @@ impl Fix {
                     path.is_file(),
                     t!("windows.executable_is_missing", path = path.display())
                 );
-                super::start_and_ask(path, &[], path.parent())
+                super::start_and_ask(path, "", path.parent())
             }
             Self::Check {
                 source: Source::Steam,
@@ -561,6 +561,7 @@ mod tests {
             path: game,
             args: vec![],
             working_dir: None,
+            env: vec![],
         };
         assert_eq!(
             look(&target, &[], 1),

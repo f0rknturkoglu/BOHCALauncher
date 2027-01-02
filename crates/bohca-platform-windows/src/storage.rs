@@ -184,18 +184,26 @@ impl Lot {
     }
 }
 
+/// Which letters have a drive now, a bit for each. Costs nothing and wakes no drive up.
+#[cfg(windows)]
+pub fn drive_letters() -> u32 {
+    // SAFETY: takes nothing and returns a number.
+    unsafe { windows::Win32::Storage::FileSystem::GetLogicalDrives() }
+}
+
+#[cfg(not(windows))]
+pub fn drive_letters() -> u32 {
+    0
+}
+
 /// The drives that are built into this computer.
 #[cfg(windows)]
 pub fn fixed_drives() -> Vec<PathBuf> {
     use windows::{
-        Win32::{
-            Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives},
-            System::WindowsProgramming::DRIVE_FIXED,
-        },
+        Win32::{Storage::FileSystem::GetDriveTypeW, System::WindowsProgramming::DRIVE_FIXED},
         core::HSTRING,
     };
-    // SAFETY: takes nothing and returns a number.
-    let letters = unsafe { GetLogicalDrives() };
+    let letters = drive_letters();
     (0..26_u8)
         .filter(|at| letters & (1 << at) != 0)
         .map(|at| PathBuf::from(format!("{}:\\", char::from(b'A' + at))))

@@ -59,6 +59,7 @@ fn noop_title_launch_executable_and_entitlements_have_real_field_diffs() -> Resu
         path: dir.path().join("changed.exe"),
         args: vec!["sensitive-argument-value".into()],
         working_dir: Some(dir.path().into()),
+        env: vec![],
     });
     db.set_override(&id, "title", Some("User title"))?;
     let run = apply(&mut db, &s)?;

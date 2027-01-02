@@ -822,6 +822,8 @@ pub fn compute_filtered_indices(data: &LibraryData, criteria: &FilterCriteria<'_
 #[derive(Clone, Debug)]
 pub struct ManualForm {
     pub editing: Option<String>,
+    /// The launch profile that is changed.
+    pub replaces: Option<String>,
 }
 
 #[derive(Clone, Debug)]

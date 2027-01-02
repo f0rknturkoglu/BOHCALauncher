@@ -81,6 +81,7 @@ impl Connector for Ea {
                         path,
                         args: vec![],
                         working_dir: Some(item.path.clone()),
+                        env: vec![],
                     })
             };
             if let Some(target) = &launch

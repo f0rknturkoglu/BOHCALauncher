@@ -1,5 +1,6 @@
 mod achievement_sources;
 mod achievements;
+mod after_game;
 pub mod ambience;
 pub mod assets;
 mod backdrop;
@@ -8,6 +9,7 @@ pub(crate) mod calendar;
 mod cards;
 mod care;
 mod collections;
+mod companions;
 pub mod components;
 mod couch;
 mod cutting;
@@ -245,6 +247,8 @@ pub struct BohcaApp {
     more_series_open: bool,
     waiting_start: Option<before_start::Waiting>,
     why_not: Option<why_not::WhyNot>,
+    after_game: Option<after_game::AfterGame>,
+    companion_editor: Option<companions::CompanionEditor>,
     fact_rows: facts::FactRows,
     /// The computer whose requests are shown in the settings.
     open_host: Option<String>,
@@ -379,6 +383,7 @@ pub struct BohcaApp {
     manual_path_input: Entity<TextInput>,
     manual_workdir_input: Entity<TextInput>,
     manual_args_input: Entity<TextInput>,
+    manual_env_input: Entity<TextInput>,
     hltb_dialog: Option<HltbDialog>,
     install_dialog: Option<downloads::InstallDialog>,
     care: care::Care,
@@ -453,6 +458,8 @@ pub struct BohcaApp {
     /// Games that run now, by their ids.
     playing: Vec<String>,
     closing: HashMap<String, running::Closing>,
+    /// Running games whose time is not counted for now.
+    paused: Vec<String>,
     /// Those in the menus of the tray and the taskbar; nothing before the first time.
     recent_games: Option<Vec<(String, String)>>,
     play_due: Option<String>,
@@ -650,6 +657,8 @@ impl BohcaApp {
         let manual_path_input = cx.new(|cx| TextInput::new(cx, "app.executable_path"));
         let manual_workdir_input =
             cx.new(|cx| TextInput::new(cx, "app.working_directory_optional"));
+        let manual_env_input =
+            cx.new(|cx| TextInput::new(cx, "app.one_variable_per_line").multiline(true, 3));
         let manual_args_input =
             cx.new(|cx| TextInput::new(cx, "app.one_argument_per_line").multiline(true, 3));
         let hltb_query_input = cx.new(|cx| TextInput::new(cx, "app.search_howlongtobeat_title"));
@@ -934,6 +943,8 @@ impl BohcaApp {
             more_series_open: false,
             waiting_start: None,
             why_not: None,
+            after_game: None,
+            companion_editor: None,
             fact_rows: Default::default(),
             open_host: None,
             selected: None,
@@ -1049,6 +1060,7 @@ impl BohcaApp {
             manual_path_input,
             manual_workdir_input,
             manual_args_input,
+            manual_env_input,
             hltb_dialog: None,
             install_dialog: None,
             care: care::Care::default(),
@@ -1108,6 +1120,7 @@ impl BohcaApp {
             home_button,
             playing: Vec::new(),
             closing: HashMap::new(),
+            paused: Vec::new(),
             recent_games: None,
             play_due: play,
             played_outside: None,
@@ -1719,6 +1732,7 @@ impl BohcaApp {
             || self.care_dialog.is_some()
             || self.waiting_start.is_some()
             || self.why_not.is_some()
+            || self.companion_editor.is_some()
             || self.notifications_open
             || self.details_edit_open
             || self.metadata_editor.is_some()
@@ -1852,6 +1866,10 @@ impl BohcaApp {
                     self.send(Command::Settings(Box::new(self.settings.clone())));
                 }
                 Event::Playing(games) => self.on_playing(games, cx),
+                Event::Paused(games) => self.on_paused(games, cx),
+                Event::GameGone(game) => self.on_game_gone(&game),
+                Event::GameOver(over) => self.on_game_over(over, cx),
+                Event::CompanionPicked { game, path } => self.on_companion_picked(game, path, cx),
                 Event::GameClose { game, closed } => self.on_game_close(game, closed, cx),
                 Event::StartsWithWindows(enabled) => self.starts_with_windows = enabled,
                 Event::Update(state) => self.update = state,
@@ -2040,7 +2058,12 @@ impl BohcaApp {
                         .update(cx, |i, cx| i.set_text(working_dir, cx));
                     self.manual_args_input
                         .update(cx, |i, cx| i.set_text(String::new(), cx));
-                    self.manual = Some(ManualForm { editing });
+                    self.manual_env_input
+                        .update(cx, |i, cx| i.set_text(String::new(), cx));
+                    self.manual = Some(ManualForm {
+                        editing,
+                        replaces: None,
+                    });
                 }
                 Event::Matches {
                     game,
@@ -2083,7 +2106,10 @@ impl BohcaApp {
                     }
                 }
                 Event::SaveLocationsUpdated => self.look_for_saves(),
-                Event::Achievements { game, sets } => self.on_achievements(game, sets),
+                Event::Achievements { game, sets } => {
+                    self.sum_up_achievements(&game, &sets);
+                    self.on_achievements(game, sets);
+                }
                 Event::AchievementOverview(overview) => {
                     self.achievements.overview = Some(overview);
                 }
@@ -2091,7 +2117,10 @@ impl BohcaApp {
                 Event::Captures(found) => self.on_captures(found),
                 Event::Review(picture) => self.on_review(picture),
                 Event::Activity(activity) => self.calendar.activity = Some(activity),
-                Event::AchievementsChanged => self.on_achievements_changed(),
+                Event::AchievementsChanged => {
+                    self.on_achievements_changed();
+                    self.ask_what_was_unlocked();
+                }
                 Event::Thumbnail { path, result } => {
                     self.images.pending.remove(&path);
                     match result {
@@ -2240,6 +2269,9 @@ impl BohcaApp {
             cx.notify();
         } else if self.why_not.is_some() {
             self.why_not = None;
+        } else if self.companion_editor.is_some() {
+            self.companion_editor = None;
+            cx.notify();
         } else if self.waiting_start.is_some() {
             self.waiting_start = None;
             cx.notify();
@@ -2640,7 +2672,11 @@ impl Render for BohcaApp {
             self.couch_replies();
             let theme = cx.try_global::<ThemeTokens>().copied();
             let warning = theme.and_then(|theme| self.render_power_warning(&theme, cx));
-            return self.render_couch(root, window, cx).children(warning);
+            let toast = theme.and_then(|theme| self.render_edit_toast(&theme, cx));
+            return self
+                .render_couch(root, window, cx)
+                .children(toast)
+                .children(warning);
         }
         let was = window.focused(cx);
         if let Some(handle) = self.take_focus_next() {
@@ -2776,6 +2812,13 @@ impl Render for BohcaApp {
         let why_el = self
             .render_why_not(&theme, cx)
             .map(IntoElement::into_any_element);
+        let companion_el = self
+            .render_companion_editor(&theme, cx)
+            .map(IntoElement::into_any_element);
+        // A message has the same corner; the card is there again when it is gone.
+        let after_el = (error_toast_el.is_none() && edit_toast_el.is_none())
+            .then(|| self.render_after_game(&theme, cx))
+            .flatten();
         let before_el = self
             .render_before_start(&theme, cx)
             .map(IntoElement::into_any_element);
@@ -2831,6 +2874,7 @@ impl Render for BohcaApp {
             care_el,
             before_el,
             why_el,
+            companion_el,
             review_el,
             story_el,
             edit_game_el,
@@ -2920,6 +2964,7 @@ impl Render for BohcaApp {
             .children(rail_el)
             .children(titlebar_el)
             .children(dock_el)
+            .children(after_el)
             .children(self.dialog_layer(dialogs))
             .children(error_toast_el)
             .children(edit_toast_el)

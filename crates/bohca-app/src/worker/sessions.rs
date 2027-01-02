@@ -5,12 +5,19 @@ use std::{process::Child, time::Duration};
 
 /// A crash loses at most this much. A normal close saves once more.
 const SAVE_EVERY: Duration = Duration::from_secs(10);
+/// A game that ran this long and has no program for that long was closed. Starters that hand
+/// over to the game do so much earlier, but some games start themselves again.
+const LONG_ENOUGH: i64 = 60;
+const GONE: i64 = 3;
 
 struct Live {
     session: String,
     progress: Arc<PlayProgress>,
     folders: Vec<PathBuf>,
     child: Option<u32>,
+    outside: bool,
+    started: i64,
+    told_gone: bool,
 }
 
 /// Games whose processes are being followed, by game id. Another launch joins that session.
@@ -59,6 +66,41 @@ impl Sessions {
         })
     }
 
+    /// Counts the time of a game no longer, or again.
+    pub fn pause(&self, game: &str, paused: bool) {
+        if let Some(live) = self.live.get(game) {
+            live.progress.pause(paused);
+        }
+    }
+
+    pub fn paused(&self) -> Vec<String> {
+        (self.live.iter())
+            .filter(|(_, live)| live.progress.is_paused())
+            .map(|(game, _)| game.clone())
+            .collect()
+    }
+
+    /// When the session of a game began, in Unix seconds, and whether its end was told already.
+    pub fn since(&self, game: &str) -> Option<(i64, bool)> {
+        self.live
+            .get(game)
+            .map(|live| (live.started, live.told_gone))
+    }
+
+    /// Games from BOHCA that were closed just now. Their sessions go on for a while, in case
+    /// another program of the game takes over.
+    pub fn just_gone(&mut self) -> Vec<String> {
+        let mut gone = Vec::new();
+        for (game, live) in &mut self.live {
+            let away = live.progress.absent() >= GONE && live.progress.played() >= LONG_ENOUGH;
+            if away && !live.told_gone && !live.outside {
+                gone.push(game.clone());
+            }
+            live.told_gone = away;
+        }
+        gone
+    }
+
     /// The person closed it, so its session ends without waiting for a successor.
     pub fn closed(&self, game: &str) {
         if let Some(live) = self.live.get(game) {
@@ -87,10 +129,16 @@ impl Sessions {
     }
 
     pub fn follow(&mut self, start: Start, tasks: &mut JoinSet<Task>) {
-        self.follow_from(start, PlayProgress::default(), tasks);
+        self.follow_from(start, PlayProgress::default(), super::now(), tasks);
     }
 
-    fn follow_from(&mut self, start: Start, progress: PlayProgress, tasks: &mut JoinSet<Task>) {
+    fn follow_from(
+        &mut self,
+        start: Start,
+        progress: PlayProgress,
+        started: i64,
+        tasks: &mut JoinSet<Task>,
+    ) {
         let Start {
             game,
             session,
@@ -107,6 +155,9 @@ impl Sessions {
                 progress: progress.clone(),
                 folders: folders.clone(),
                 child: child.as_ref().map(Child::id),
+                outside,
+                started,
+                told_gone: false,
             },
         );
         tasks.spawn(async move {
@@ -141,7 +192,7 @@ impl Sessions {
                     child: None,
                     folders,
                 };
-                self.follow_from(start, progress, tasks);
+                self.follow_from(start, progress, session.started_at, tasks);
             } else if session.outside && !outside_play::is_play(Some(session.played)) {
                 db.discard_session(&session.id)?;
             } else {
@@ -163,6 +214,8 @@ impl Sessions {
         let awake = platform::awake_ms();
         for live in self.live.values() {
             let (played, idle) = (live.progress.played(), live.progress.idle());
+            // After a restart the time in between is added, but not if it was not to be counted.
+            let awake = awake.filter(|_| !live.progress.is_paused());
             db.save_session(&live.session, played, idle, awake)?;
         }
         Ok(())

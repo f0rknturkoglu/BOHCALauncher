@@ -131,6 +131,7 @@ struct SearchScreen {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum GameButton {
     Close,
+    Pause,
     Play,
     Install { source: Source, source_id: String },
     OpenStore(Source),
@@ -530,6 +531,12 @@ impl BohcaApp {
         }
         self.playing = playing;
         self.closing.retain(|id, _| self.playing.contains(id));
+        self.paused.retain(|id| self.playing.contains(id));
+        if (self.after_game.as_ref())
+            .is_some_and(|after| self.playing.iter().any(|g| after.is_of(g)))
+        {
+            self.after_game = None;
+        }
         self.sync_overlay_hotkey();
         self.close_overlay_if_ended(cx);
     }
@@ -551,6 +558,7 @@ impl BohcaApp {
         let mut buttons = Vec::new();
         if self.playing.contains(&game.id) {
             buttons.push(GameButton::Close);
+            buttons.push(GameButton::Pause);
         } else if self.preferred_ready(game) {
             buttons.push(GameButton::Play);
         } else if !game.installed() {
@@ -895,6 +903,7 @@ impl BohcaApp {
                 match buttons.get(screen.button) {
                     Some(GameButton::Play) => self.couch_launch(&game.id, cx),
                     Some(GameButton::Close) => self.close_running_game(&game.id, cx),
+                    Some(GameButton::Pause) => self.pause_count(&game.id),
                     Some(GameButton::Install { source, source_id }) => {
                         self.couch_install(&game.id, *source, source_id.clone());
                         self.couch_cue(Cue::Select);

@@ -1,5 +1,5 @@
 //! Games that run, and the ways to start one without opening BOHCA first.
-use super::{BohcaApp, edits::Offer};
+use super::{BohcaApp, assets::Icon, edits::Offer};
 use crate::worker::Command;
 use bohca_core::{OnController, t};
 use bohca_platform_windows::{close_game::Closed, shortcuts::Place};
@@ -69,6 +69,31 @@ impl BohcaApp {
             Some(Closing::Asked) => t!("running.closing"),
             Some(Closing::Refused) => t!("running.force"),
         }
+    }
+
+    pub(super) fn pause_label(&self, game: &str) -> (&'static str, Icon) {
+        if self.paused.iter().any(|id| id == game) {
+            (t!("running.count_again"), Icon::Play)
+        } else {
+            (t!("running.pause_count"), Icon::Pause)
+        }
+    }
+
+    /// Stops counting the time of a running game, or counts it again.
+    pub(super) fn pause_count(&mut self, game: &str) {
+        self.send(Command::PauseCount {
+            game: game.to_owned(),
+            paused: !self.paused.iter().any(|id| id == game),
+        });
+    }
+
+    pub(super) fn on_paused(&mut self, paused: Vec<String>, cx: &mut Context<Self>) {
+        self.paused = paused;
+        let on = (self.overlay_game_id.as_ref()).is_some_and(|game| self.paused.contains(game));
+        if let Some(panel) = self.overlay_window {
+            let _ = panel.update(cx, |panel, _, cx| panel.set_paused(on, cx));
+        }
+        cx.notify();
     }
 
     /// One step further in closing a game.

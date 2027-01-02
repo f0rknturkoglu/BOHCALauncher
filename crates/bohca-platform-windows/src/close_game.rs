@@ -69,6 +69,11 @@ pub fn end_programs(programs: &Programs) -> Closed {
     programs.wait(Duration::from_secs(3))
 }
 
+/// Does what a click on the X of each window would. Returns whether there was one to ask.
+pub(crate) fn close_windows(programs: &[u32]) -> bool {
+    system::close_windows(programs)
+}
+
 #[cfg(windows)]
 mod system {
     use windows::{

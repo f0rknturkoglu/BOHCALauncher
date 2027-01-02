@@ -106,6 +106,17 @@ impl BohcaApp {
             }))
             .into_any_element();
         }
+        let state = (self.preferred_profile(game))
+            .and_then(|profile| self.data.launch_states.get(&profile.id));
+        if let Some(LaunchAvailability::DriveAway(_)) = state {
+            return btn_hero(id, theme, t!("drives.look_again"), Some(Icon::Refresh))
+                .h(height)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.send(Command::Reload);
+                    cx.notify();
+                }))
+                .into_any_element();
+        }
         if game.installed() {
             return btn_hero(id, theme, t!("hero.repair_launch"), Some(Icon::Repair))
                 .h(height)
@@ -410,6 +421,15 @@ impl BohcaApp {
             .items_center()
             .gap(SPACE_2)
             .child(self.primary_cta("hero-cta", game, 44.0, theme, cx))
+            .when(self.playing.contains(&game.id), |d| {
+                let (label, icon) = self.pause_label(&game.id);
+                let id = game.id.clone();
+                d.child(
+                    btn_on_art("hero-pause", label, icon, light)
+                        .h(px(40.0))
+                        .on_click(cx.listener(move |this, _, _, _| this.pause_count(&id))),
+                )
+            })
             .children(self.render_newer_version(game, theme, cx))
             .child(
                 round(
@@ -431,17 +451,20 @@ impl BohcaApp {
                     cx.notify();
                 })),
             )
-            .child(
-                round(
-                    "hero-launch",
-                    Icon::Filter,
-                    light,
-                    t!("common.install_launch_options"),
+            // Leaves its place to the pause while the game runs; its tab is right below.
+            .when(!self.playing.contains(&game.id), |d| {
+                d.child(
+                    round(
+                        "hero-launch",
+                        Icon::Filter,
+                        light,
+                        t!("common.install_launch_options"),
+                    )
+                    .on_click(
+                        cx.listener(|this, _, _, cx| this.show_detail_tab(DetailTab::Launch, cx)),
+                    ),
                 )
-                .on_click(
-                    cx.listener(|this, _, _, cx| this.show_detail_tab(DetailTab::Launch, cx)),
-                ),
-            )
+            })
             .child(
                 round("hero-saves", Icon::Save, light, t!("common.save_backups")).on_click(
                     cx.listener(|this, _, _, cx| this.show_detail_tab(DetailTab::Saves, cx)),

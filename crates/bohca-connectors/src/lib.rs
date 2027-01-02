@@ -585,6 +585,7 @@ impl Connector for Gog {
                     path: path.clone(),
                     args: game.arguments.clone(),
                     working_dir: (game.working_dir.clone()).or_else(|| Some(game.path.clone())),
+                    env: vec![],
                 });
             if let Some(target) = &launch
                 && let Err(e) = target.validate()

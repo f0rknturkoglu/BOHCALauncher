@@ -579,6 +579,7 @@ impl Connector for BattleNet {
                         path: exe.clone(),
                         args: vec![],
                         working_dir: Some(install_path.clone()),
+                        env: vec![],
                     })
                 });
             if let Some(target) = &launch

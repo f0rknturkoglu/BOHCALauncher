@@ -49,6 +49,7 @@ fn exported_formats_reconcile_installs_preserve_ids_and_never_create_launchers()
                 path: dir.path().join("fixture.exe"),
                 args: vec![],
                 working_dir: None,
+                env: vec![],
             }
         });
         let run = db.begin_sync(source, local.scope)?;

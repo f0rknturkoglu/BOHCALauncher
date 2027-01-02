@@ -861,6 +861,7 @@ impl Connector for Itch {
                     path: exe_path.clone(),
                     args,
                     working_dir: Some(path.clone()),
+                    env: vec![],
                 };
                 if launch.validate().is_err() {
                     continue;
@@ -899,6 +900,7 @@ pub(crate) fn add_placed(snapshot: &mut Snapshot, placed: &[downloads::Placed]) 
             path: game.program.clone(),
             args: game.arguments.clone(),
             working_dir: game.program.parent().map(Path::to_path_buf),
+            env: vec![],
         };
         if known || !game.program.is_file() || launch.validate().is_err() {
             continue;
@@ -1038,6 +1040,7 @@ fn discover_from_butler_db(
             path: exe_path.clone(),
             args,
             working_dir: Some(install_dir.clone()),
+            env: vec![],
         };
         if let Err(e) = launch.validate() {
             complete = false;
@@ -1603,6 +1606,7 @@ mod tests {
                 path: exe_path,
                 args: vec!["--fullscreen".into()],
                 working_dir: Some(game_dir),
+                env: vec![]
             })
         );
         Ok(())

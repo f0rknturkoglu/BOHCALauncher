@@ -9,7 +9,7 @@ use crate::{
             btn_compact, btn_danger, btn_primary_md, btn_standard, checkbox, modal_backdrop, pill,
             provider_mark, surface_elevated,
         },
-        state::unix_now,
+        state::{ManualForm, unix_now},
         theme::{RADIUS_MD, RADIUS_SM, SPACE_1, SPACE_2, SPACE_3, ThemeTokens},
     },
     worker::Command,
@@ -18,7 +18,7 @@ use bohca_core::edits::Edit;
 use bohca_core::t;
 use bohca_core::{
     ArtworkCandidate, ArtworkKind, CompletionStyle, CompletionTime, Game, LaunchTarget,
-    METADATA_FIELDS,
+    METADATA_FIELDS, variables_of,
 };
 use gpui::{
     ClipboardItem, Context, FontWeight, MouseButton, ObjectFit, RenderImage, Role, SharedString,
@@ -32,6 +32,7 @@ fn format_launch_target(target: &LaunchTarget) -> String {
             path,
             working_dir,
             args,
+            env,
         } => {
             let mut parts = vec![t!("modals.executable", path = path.display())];
             if let Some(dir) = working_dir {
@@ -39,6 +40,10 @@ fn format_launch_target(target: &LaunchTarget) -> String {
             }
             if !args.is_empty() {
                 parts.push(t!("modals.launch_arguments", arguments = args.join(" ")));
+            }
+            if !env.is_empty() {
+                let env: Vec<_> = (env.iter()).map(|(n, v)| format!("{n}={v}")).collect();
+                parts.push(t!("modals.variables", variables = env.join(" ")));
             }
             parts.join(" · ")
         }
@@ -1785,6 +1790,7 @@ impl BohcaApp {
             t!("common.add_a_game")
         };
         let editing_id = form.editing.clone();
+        let replaces = form.replaces.clone();
 
         let card = surface_elevated(theme)
             .w(px(500.0))
@@ -1844,7 +1850,14 @@ impl BohcaApp {
                             .text_color(theme.text_muted)
                             .child(t!("modals.arguments_one_argument_per_line_no")),
                     )
-                    .child(self.manual_args_input.clone()),
+                    .child(self.manual_args_input.clone())
+                    .child(
+                        div()
+                            .text_size(px(12.0))
+                            .text_color(theme.text_muted)
+                            .child(t!("modals.variables_one_per_line")),
+                    )
+                    .child(self.manual_env_input.clone()),
             )
             .child(div().flex().flex_row().justify_end().child(
                 btn_primary_md("manual-save", theme, t!("modals.save"), None).on_click(
@@ -1860,14 +1873,27 @@ impl BohcaApp {
                             .lines()
                             .map(str::to_owned)
                             .collect();
+                        let env = match variables_of(this.manual_env_input.read(cx).text()) {
+                            Ok(env) => env,
+                            Err(line) => {
+                                this.error = Some(t!("modals.not_a_variable", line = line));
+                                cx.notify();
+                                return;
+                            }
+                        };
                         let target = LaunchTarget::Executable {
                             path: path.into(),
                             args,
                             working_dir: (!working_dir.is_empty())
                                 .then(|| PathBuf::from(working_dir)),
+                            env,
                         };
                         if let Some(game) = editing_id.clone() {
-                            this.send(Command::Profile { game, target });
+                            this.send(Command::Profile {
+                                game,
+                                target,
+                                replaces: replaces.clone(),
+                            });
                         } else {
                             this.send(Command::AddManual { title, target });
                         }
@@ -1888,6 +1914,39 @@ impl BohcaApp {
                 )
                 .child(card),
         )
+    }
+
+    /// Opens the dialog with what a profile has now. One of a store is not changed: an own one
+    /// is added beside it.
+    pub(super) fn edit_profile(&mut self, game: &Game, profile: &str, cx: &mut Context<Self>) {
+        let Some(profile) = game.profiles.iter().find(|known| known.id == profile) else {
+            return;
+        };
+        let LaunchTarget::Executable {
+            path,
+            args,
+            working_dir,
+            env,
+        } = &profile.target
+        else {
+            return;
+        };
+        let env: Vec<_> = (env.iter()).map(|(n, v)| format!("{n}={v}")).collect();
+        let folder = (working_dir.as_ref()).map_or_else(String::new, |f| f.display().to_string());
+        for (input, text) in [
+            (&self.manual_title_input, game.title.clone()),
+            (&self.manual_path_input, path.display().to_string()),
+            (&self.manual_workdir_input, folder),
+            (&self.manual_args_input, args.join("\n")),
+            (&self.manual_env_input, env.join("\n")),
+        ] {
+            input.update(cx, |input, cx| input.set_text(text, cx));
+        }
+        self.manual = Some(ManualForm {
+            editing: Some(game.id.clone()),
+            replaces: profile.own.then(|| profile.id.clone()),
+        });
+        cx.notify();
     }
 
     pub(super) fn render_matches_modal(

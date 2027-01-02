@@ -12,6 +12,7 @@ fn manual_game_reopens_and_launches_explicit_system_test_process() -> Result<()>
         path: cmd,
         args: vec!["/q".into(), "cmd.exe".into()],
         working_dir: None,
+        env: vec![],
     };
     let id = db.add_manual("BOHCA isolated process test", target)?;
     drop(db);

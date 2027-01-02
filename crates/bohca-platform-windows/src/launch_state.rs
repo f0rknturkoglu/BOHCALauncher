@@ -1,4 +1,5 @@
 //! Filesystem/registry checks are worker-only; rendering consumes immutable statuses.
+use bohca_core::drives::away;
 use bohca_core::{Game, LaunchAvailability as State, LaunchProfile, LaunchTarget};
 use std::{
     collections::HashMap,
@@ -77,6 +78,10 @@ pub fn cached_launch_availability(
     }
     state
 }
+/// A place that is not there: gone for good, or only its drive is away.
+fn missing(path: &Path, gone: State) -> State {
+    away(path).map_or(gone, State::DriveAway)
+}
 pub fn launch_availability(game: &Game, profile: &LaunchProfile) -> State {
     if profile.target.validate().is_err() {
         return State::Invalid;
@@ -98,10 +103,10 @@ pub fn launch_availability(game: &Game, profile: &LaunchProfile) -> State {
             path, working_dir, ..
         } => {
             if !path.is_file() {
-                return State::MissingExecutable;
+                return missing(path, State::MissingExecutable);
             }
-            if working_dir.as_ref().is_some_and(|p| !p.is_dir()) {
-                return State::MissingWorkingDirectory;
+            if let Some(folder) = working_dir.as_ref().filter(|p| !p.is_dir()) {
+                return missing(folder, State::MissingWorkingDirectory);
             }
         }
         LaunchTarget::Emulated {
@@ -110,11 +115,14 @@ pub fn launch_availability(game: &Game, profile: &LaunchProfile) -> State {
             file,
             ..
         } => {
-            if !program.is_file() || core.as_ref().is_some_and(|core| !core.is_file()) {
+            if !program.is_file() {
+                return missing(program, State::MissingEmulator);
+            }
+            if core.as_ref().is_some_and(|core| !core.is_file()) {
                 return State::MissingEmulator;
             }
             if !file.is_file() {
-                return State::MissingGameFile;
+                return missing(file, State::MissingGameFile);
             }
         }
         target => {
@@ -135,8 +143,10 @@ pub fn launch_availability(game: &Game, profile: &LaunchProfile) -> State {
                     .filter(|r| r.source == source && r.installed && target.matches_record(r))
                     .flat_map(|r| &r.installations)
                     .collect();
-                if !paths.is_empty() && !paths.iter().any(|p| p.is_dir()) {
-                    return State::MissingInstallation;
+                if !paths.iter().any(|p| p.is_dir())
+                    && let Some(path) = paths.first()
+                {
+                    return missing(path, State::MissingInstallation);
                 }
             }
             let scheme = match target {
@@ -245,10 +255,12 @@ mod tests {
             id: "p".into(),
             label: "Manual".into(),
             preferred: true,
+            own: true,
             target: LaunchTarget::Executable {
                 path: exe.clone(),
                 args: vec![],
                 working_dir: None,
+                env: vec![],
             },
         };
         assert_eq!(launch_availability(&game, &p), State::Ready);
@@ -271,6 +283,14 @@ mod tests {
             launch_availability(&game, &p),
             State::MissingWorkingDirectory
         );
+        #[cfg(windows)]
+        if let Some(letter) = bohca_core::drives::free_letter()
+            && let LaunchTarget::Executable { path, .. } = &mut p.target
+        {
+            *path = format!("{letter}:\\Games\\game.exe").into();
+            let away = bohca_core::drives::Away::Drive(letter);
+            assert_eq!(launch_availability(&game, &p), State::DriveAway(away));
+        }
         Ok(())
     }
     #[test]
@@ -291,6 +311,7 @@ mod tests {
             id: "p".into(),
             label: "Emulators".into(),
             preferred: true,
+            own: true,
             target: LaunchTarget::Emulated {
                 emulator: bohca_core::emulation::Emulator::Ppsspp,
                 program: program.clone(),

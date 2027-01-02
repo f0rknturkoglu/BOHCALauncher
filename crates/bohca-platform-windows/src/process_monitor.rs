@@ -28,6 +28,8 @@ pub struct PlayProgress {
     played: AtomicU64,
     idle: AtomicU64,
     closed: AtomicBool,
+    paused: AtomicBool,
+    absent: AtomicU64,
 }
 
 impl PlayProgress {
@@ -36,12 +38,23 @@ impl PlayProgress {
         Self {
             played: AtomicU64::new(played.max(0) as u64),
             idle: AtomicU64::new(idle.max(0) as u64),
-            closed: AtomicBool::new(false),
+            ..Self::default()
         }
     }
     /// The person closed the game, so nothing of it is going to follow.
     pub fn close(&self) {
         self.closed.store(true, Ordering::Relaxed);
+    }
+    /// The person does not want the time counted for now.
+    pub fn pause(&self, paused: bool) {
+        self.paused.store(paused, Ordering::Relaxed);
+    }
+    pub fn is_paused(&self) -> bool {
+        self.paused.load(Ordering::Relaxed)
+    }
+    /// For how many seconds no program of the game has been running, after there was one.
+    pub fn absent(&self) -> i64 {
+        self.absent.load(Ordering::Relaxed) as i64
     }
     pub fn played(&self) -> i64 {
         self.played.load(Ordering::Relaxed) as i64
@@ -69,6 +82,7 @@ struct PlayClock {
     absent: Duration,
     seen: bool,
     running: bool,
+    paused: bool,
 }
 
 impl PlayClock {
@@ -86,7 +100,7 @@ impl PlayClock {
         let step = elapsed.min(MAX_STEP);
         if running {
             // The interval counts when it began with the game already running.
-            if self.running {
+            if self.running && !self.paused {
                 self.played += step;
                 self.untouched += step;
             }
@@ -122,6 +136,12 @@ impl PlayClock {
         progress
             .idle
             .store(self.idle_so_far().as_secs(), Ordering::Relaxed);
+        let absent = if self.seen {
+            self.absent
+        } else {
+            Duration::ZERO
+        };
+        progress.absent.store(absent.as_secs(), Ordering::Relaxed);
     }
 }
 
@@ -161,6 +181,7 @@ pub async fn observe_game(
         };
         let now = std::time::Instant::now();
         let elapsed = now.duration_since(last);
+        clock.paused = progress.is_paused();
         let step = clock.observe(elapsed, running, input.touched_within(elapsed));
         clock.report(progress);
         last = now;
@@ -423,6 +444,32 @@ mod tests {
         run(&mut clock, 11, true);
         clock.observe(Duration::from_secs(8 * 3600), true, true);
         assert_eq!(clock.played, Duration::from_secs(10) + MAX_STEP);
+    }
+
+    #[test]
+    fn nothing_is_counted_while_the_person_paused_it() {
+        let progress = PlayProgress::default();
+        let mut clock = PlayClock::default();
+        run(&mut clock, 11, true);
+        clock.paused = true;
+        for _ in 0..700 {
+            assert_eq!(clock.observe(TICK, true, false), Step::Continue);
+        }
+        clock.paused = false;
+        run(&mut clock, 5, true);
+        assert_eq!(clock.played, Duration::from_secs(15));
+        assert_eq!(clock.idle_so_far(), Duration::ZERO);
+        clock.report(&progress);
+        assert_eq!(progress.absent(), 0);
+        // A paused game that closes is over like any other.
+        clock.paused = true;
+        run(&mut clock, 4, false);
+        clock.report(&progress);
+        assert_eq!(progress.absent(), 4);
+        assert_eq!(
+            run(&mut clock, 60, false),
+            Step::Finished(Duration::from_secs(15))
+        );
     }
 
     #[test]

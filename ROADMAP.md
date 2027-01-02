@@ -15,15 +15,15 @@ the measure.
 
 ## Where we are
 
-- **Version 0.6.3**, library schema 16, about 139,000 lines of Rust. Phases 1 to 6, steps 7.1 to
+- **Version 0.6.3**, library schema 16, about 143,000 lines of Rust. Phases 1 to 6, steps 7.1 to
   7.6, Phase 9 (9.1 to 9.3), the first Phase 10 items (10.1 to 10.3), Phase 11, steps 12.1 to
-  12.9, Phase 13 (13.1 to 13.8) and step 14.1 are built. The interface speaks 20 languages (English, Turkish, German, French, Spanish, Brazilian Portuguese, Italian,
+  12.9, Phase 13 (13.1 to 13.8) and steps 14.1 and 14.2 are built. The interface speaks 20 languages (English, Turkish, German, French, Spanish, Brazilian Portuguese, Italian,
   Russian, Polish, Japanese, Korean, Simplified Chinese, Traditional Chinese, Dutch, Ukrainian,
   Czech, Swedish, Hungarian, Romanian and Vietnamese).
 - **Nobody can download it yet.** There is no release and no version tag; the version number has not
   been raised since 0.6.3, although much has been added.
 - Work happens on the branch `feat/gpui-sahne`. `main` follows it once GitHub's checks pass.
-- The last full run on 2027-01-02: 664 tests passed, 24 left out because they ask real services,
+- The last full run on 2027-01-02: 677 tests passed, 24 left out because they ask real services,
   clippy without a warning.
 - **The owner uses it for real since 2026-12-31:** 1,819 store copies from Steam, Epic, GOG, Amazon and
   Xbox. The first evening showed a crash when couch mode opened: covers that arrive in numbers asked
@@ -45,10 +45,13 @@ the measure.
   small to large in eight groups (13.1 to 13.8). Two wait: clips on PCs with one graphics card, and
   being the home app of Windows' Xbox mode; why is under [What comes next](#what-comes-next).
   Most of Phase 13 has only met stand-ins; see [Not proven yet](#not-proven-yet).
-- **Now:** the ideas were marked again, in groups of five. The first group is built (14.1).
+- **Then:** the ideas were marked again, in groups of five. The first group is built (14.1).
   Looking at it on screen showed a crash: Enter in a text field ran its action while the field was
   still busy, and an action that touched the field ended BOHCA. Three older fields had it too (a
   new collection, a smart collection, a custom field). Every field now waits until it is free.
+- **Now:** the second group, starting and ending a game (14.2). Looked at on screen with made-up
+  games. Found on the way and repaired: the bar at the top of a game's page offered **Play** while the
+  game was running.
 - **Two partial marks are left outside of Phase 8** in the [comparison](#rivals): friends (no chat,
   and none proven with a real account yet) and mods (no Nexus Mods).
 - **Before that, on 2026-12-31:** a look through everything that was taken over from the time
@@ -134,6 +137,9 @@ Built and tested with stand-ins, made-up games or made-up answers, but not with 
 | Achievements | One that is really unlocked at Epic, GOG, Xbox, EA, Ubisoft and RetroAchievements. The owner knows of none at Epic (319 games read) and GOG (95, where Galaxy and the profile agree). Steam was compared for one game |
 | Library sync | A library at itch.io. Epic and GOG through Google: both now reach Google's own page, but nobody has signed in there yet. Confirmed with the owner's accounts on 2026-12-31: Steam (1,017), Epic (345), GOG (190), Amazon (220), Xbox (47, one product without a name) |
 | Couch mode | Any real controller, Xbox and PlayStation |
+| Programs beside a game | Real ones: OBS, Discord through its `Update.exe`, one that asks for administrator rights. Tried with a made-up one without a window |
+| Coming to the front after a game | A real game in full screen. The card with the summary was seen after a made-up one |
+| A drive that is not connected | A real one that is pulled out and put back. Tried with a letter that has no drive |
 | Clips | A real game, with its real sound; an AMD card; a screen of 1440p or 4K; Windows 10. Tried with a made-up game on the owner's laptop |
 | Playnite | A library that Playnite itself has written. Tried with one of 271 games written by the same version of LiteDB (4.1.4) with Playnite's settings and field names, not with Playnite |
 | In-game panel | Real borderless and exclusive full-screen games, and beside anti-cheat software |
@@ -154,7 +160,7 @@ Built and tested with stand-ins, made-up games or made-up answers, but not with 
 | Volume of each program, closing a game, menus of the icons, shortcuts | Tried by hand with a real game |
 | Games both have, missing BIOS files, weak controllers | A real friends list, real files, a real controller |
 | Resting behind a game | That it frees memory of the graphics card. Windows counted the same 46 MB with and without it, in a window that lay behind others; nothing was drawn and no processor time was used. To be measured with a real game in front |
-| New parts that were not looked at on the screen | The tiles for frame rate and heat in the panel, the sentence on the requirements, the add-ons to leave out, the check before the start |
+| New parts that were not looked at on the screen | The tiles for frame rate and heat in the panel, the sentence on the requirements, the add-ons to leave out, the check before the start, the button in the panel that pauses the count |
 | Uninstalling through Steam or Windows | The buttons were never pressed |
 | Installer | A clean Windows 10 and 11, and an update from a real release |
 | Accessibility | A whole session with Narrator or NVDA |
@@ -896,6 +902,7 @@ idea the owner chooses becomes a step in this file and leaves that one.
 | 13.7 | Saves and prices, further | Saves and memory cards of five emulators; newer saves of another PC offered before the start; past prices from IsThereAnyDeal; BOHCA rests while a game covers it |
 | 13.8 | While the game runs | Frame rate, slowest hundredth and heat of the card in the panel, twelve sessions on the page of the game; a picture or a clip when an achievement is unlocked at Steam |
 | 14.1 | Finding one's way in the library | Each tab and collection keeps its order; letters beside a long library; games of the own library that resemble the one that is open; a search for single settings, also in Ctrl+K; several games moved or uninstalled one after the other |
+| 14.2 | Starting and ending a game | Programs that open with a game and are asked to close after it; environment variables in launch profiles, which can now be changed and removed; a summary when a game is over, and BOHCA in front again if wanted; pausing the count; a drive that is not connected is named and its games stay |
 
 ## Not planned
 

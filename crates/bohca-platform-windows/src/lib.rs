@@ -15,6 +15,7 @@ use std::{
 };
 pub mod activity;
 pub mod autostart;
+pub mod beside;
 pub mod butler;
 pub mod captures;
 pub mod close_game;
@@ -182,13 +183,14 @@ pub fn launch(target: &LaunchTarget, records: &[CatalogRecord]) -> Result<Option
             path,
             args,
             working_dir,
+            env,
         } => {
             ensure!(
                 path.is_file(),
                 t!("windows.executable_is_missing", path = path.display())
             );
             let mut command = Command::new(path);
-            command.args(args);
+            command.args(args).envs(env.iter().cloned());
             if let Some(dir) = working_dir.as_deref().or_else(|| path.parent()) {
                 ensure!(
                     dir.is_dir(),
@@ -200,7 +202,14 @@ pub fn launch(target: &LaunchTarget, records: &[CatalogRecord]) -> Result<Option
                 // It wants more rights than BOHCA has, so Windows asks the person for them.
                 #[cfg(windows)]
                 Err(error) if error.raw_os_error() == Some(NEEDS_MORE_RIGHTS) => {
-                    start_and_ask(path, args, working_dir.as_deref().or_else(|| path.parent()))?;
+                    // What Windows starts that way does not get them.
+                    ensure!(env.is_empty(), t!("windows.no_variables_with_more_rights"));
+                    let args = args.iter().map(|arg| quoted(arg)).collect::<Vec<_>>();
+                    start_and_ask(
+                        path,
+                        &args.join(" "),
+                        working_dir.as_deref().or_else(|| path.parent()),
+                    )?;
                     Ok(None)
                 }
                 started => Ok(Some(
@@ -274,11 +283,13 @@ pub fn launch_with(
             path,
             args,
             working_dir,
+            env,
         } => {
             let target = LaunchTarget::Executable {
                 path: path.clone(),
                 args: args.iter().chain(more).cloned().collect(),
                 working_dir: working_dir.clone(),
+                env: env.clone(),
             };
             launch(&target, records)
         }
@@ -388,15 +399,11 @@ const NEEDS_MORE_RIGHTS: i32 = 740;
 
 /// Starts a program the way the desktop does, where Windows asks for the rights it needs.
 #[cfg(windows)]
-fn start_and_ask(path: &Path, args: &[String], folder: Option<&Path>) -> Result<()> {
+fn start_and_ask(path: &Path, args: &str, folder: Option<&Path>) -> Result<()> {
     use windows::{
         Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
         core::{HSTRING, PCWSTR},
     };
-    let args = (args.iter())
-        .map(|arg| quoted(arg))
-        .collect::<Vec<_>>()
-        .join(" ");
     let (path, args) = (HSTRING::from(path), HSTRING::from(args));
     let folder = folder.map(HSTRING::from);
     // SAFETY: every text is ended by a zero and lives until the call is over.
@@ -1609,6 +1616,27 @@ pub fn rockstar_installs() -> Result<Vec<RockstarInstall>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn a_program_sees_the_variables_of_its_profile() -> Result<()> {
+        let folder = tempfile::tempdir()?;
+        let windows = PathBuf::from(std::env::var("SystemRoot")?);
+        let target = LaunchTarget::Executable {
+            path: windows.join("System32").join("cmd.exe"),
+            args: ["/d", "/c", "echo %BOHCA_TEST%>said.txt"]
+                .map(String::from)
+                .to_vec(),
+            working_dir: Some(folder.path().to_owned()),
+            env: vec![("BOHCA_TEST".into(), "it is here".into())],
+        };
+        let mut child = launch(&target, &[])?.context("It was not started")?;
+        child.wait()?;
+        let said = std::fs::read_to_string(folder.path().join("said.txt"))?;
+        assert_eq!(said.trim(), "it is here");
+        assert!(std::env::var("BOHCA_TEST").is_err());
+        Ok(())
+    }
 
     #[test]
     fn arguments_reach_the_program_as_they_were() {

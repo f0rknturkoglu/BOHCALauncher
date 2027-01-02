@@ -22,7 +22,7 @@ use crate::{
         saves::{SavesView, Work},
     },
 };
-use bohca_core::{Game, LaunchAvailability, edits::Edit};
+use bohca_core::{Game, LaunchAvailability, LaunchTarget, edits::Edit};
 use bohca_core::{
     fits::{Fits, Part},
     frames::{GameRate, Ran},
@@ -664,6 +664,9 @@ impl BohcaApp {
             let pid_pref = profile.id.clone();
             let gid_launch = game.id.clone();
             let pid_launch = profile.id.clone();
+            let (changed, removed) = (profile.id.clone(), profile.id.clone());
+            let (gid_change, gid_remove) = (game.id.clone(), game.id.clone());
+            let is_program = matches!(profile.target, LaunchTarget::Executable { .. });
             let ready = self.can_launch(game, profile);
             let state = self.data.launch_states.get(&profile.id).copied();
 
@@ -699,6 +702,46 @@ impl BohcaApp {
                                     },
                                 )),
                             )
+                            .child(div().flex_1())
+                            .when(is_program, |d| {
+                                d.child(
+                                    btn_icon(
+                                        SharedString::from(format!("change-prof-{}", profile.id)),
+                                        theme,
+                                        Icon::Edit,
+                                        28.0,
+                                        false,
+                                    )
+                                    .named(t!("tabs.change_profile"))
+                                    .on_click(cx.listener(
+                                        move |this, _, _, cx| {
+                                            let games = &this.data.games;
+                                            let game = games.iter().find(|g| g.id == gid_change);
+                                            if let Some(game) = game.cloned() {
+                                                this.edit_profile(&game, &changed, cx);
+                                            }
+                                        },
+                                    )),
+                                )
+                            })
+                            .when(profile.own, |d| {
+                                d.child(
+                                    btn_icon(
+                                        SharedString::from(format!("remove-prof-{}", profile.id)),
+                                        theme,
+                                        Icon::Close,
+                                        28.0,
+                                        false,
+                                    )
+                                    .named(t!("tabs.remove_profile"))
+                                    .on_click(cx.listener(
+                                        move |this, _, _, cx| {
+                                            let remove = Edit::RemoveProfile(removed.clone());
+                                            this.edit_game(&gid_remove, remove, cx);
+                                        },
+                                    )),
+                                )
+                            })
                             .when(ready, |d| {
                                 d.child(
                                     btn_icon(

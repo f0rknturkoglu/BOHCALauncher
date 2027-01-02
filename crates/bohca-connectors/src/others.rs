@@ -34,6 +34,7 @@ impl Connector for Others {
                     working_dir: path.parent().map(Into::into),
                     path,
                     args,
+                    env: vec![],
                 },
                 Start::App(aumid) => LaunchTarget::WindowsApp { aumid },
             }),

@@ -70,6 +70,7 @@ pub struct OpenSession {
     pub game: String,
     /// Not started from BOHCA.
     pub outside: bool,
+    pub started_at: i64,
     pub played: i64,
     pub idle: i64,
     /// Unix seconds of the last save.
@@ -335,6 +336,10 @@ impl Database {
                     .all(|b| b.is_ascii_uppercase()),
             t!("database.microsoft_store_region_must_be_a")
         );
+        ensure!(
+            (settings.companions.iter()).all(|companion| companion.program.is_absolute()),
+            t!("core.executable_path_must_be_absolute")
+        );
         ensure!(settings.setup_step <= 10, t!("database.invalid_setup_step"));
         ensure!(
             (64..=16384).contains(&settings.cache_limit_mib),
@@ -585,7 +590,7 @@ impl Database {
                         .is_none_or(|key| key == &o.account_key)
             });
         }
-        let mut q=self.conn.prepare(&format!("SELECT game_id,id,label,target_json,preferred FROM launch_profiles WHERE source_available=1 AND {} ORDER BY preferred DESC,label", one("game_id")))?;
+        let mut q=self.conn.prepare(&format!("SELECT game_id,id,label,target_json,preferred,origin='user' FROM launch_profiles WHERE source_available=1 AND {} ORDER BY preferred DESC,label", one("game_id")))?;
         for row in q.query_map(bound(), |r| {
             Ok((
                 r.get::<_, String>(0)?,
@@ -593,15 +598,17 @@ impl Database {
                 r.get::<_, String>(2)?,
                 r.get::<_, String>(3)?,
                 r.get::<_, bool>(4)?,
+                r.get::<_, bool>(5)?,
             ))
         })? {
-            let (gid, id, label, target, preferred) = row?;
+            let (gid, id, label, target, preferred, own) = row?;
             if let Some(&i) = indices.get(&gid) {
                 games[i].profiles.push(LaunchProfile {
                     id,
                     label,
                     target: serde_json::from_str(&target)?,
                     preferred,
+                    own,
                 });
             }
         }
@@ -969,7 +976,7 @@ impl Database {
     /// Sessions that were still running when BOHCA last saved them.
     pub fn open_sessions(&self) -> Result<Vec<OpenSession>> {
         let mut q = self.conn.prepare(
-            "SELECT id,game_id,profile_id IS NULL,COALESCE(duration_seconds,0),idle_seconds,seen_at,awake_ms FROM play_sessions WHERE state='running' AND seen_at IS NOT NULL ORDER BY started_at,id",
+            "SELECT id,game_id,profile_id IS NULL,COALESCE(duration_seconds,0),idle_seconds,seen_at,awake_ms,started_at FROM play_sessions WHERE state='running' AND seen_at IS NOT NULL ORDER BY started_at,id",
         )?;
         let open = q
             .query_map([], |r| {
@@ -981,6 +988,7 @@ impl Database {
                     idle: r.get(4)?,
                     seen_at: r.get(5)?,
                     awake_ms: r.get(6)?,
+                    started_at: r.get(7)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
@@ -2012,6 +2020,7 @@ pub fn health(games: &[Game], sources: &[SourceState], jobs: &[Job]) -> Vec<Find
             }
             if let LaunchTarget::Executable { path, .. } = &profile.target
                 && !path.is_file()
+                && bohca_core::drives::away(path).is_none()
             {
                 add(
                     "launch_path",

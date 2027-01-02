@@ -89,6 +89,7 @@ fn connected_inventory_retains_identity_edits_profiles_and_history_without_revoc
             path: dir.path().join("fixture.exe"),
             args: vec![],
             working_dir: None,
+            env: vec![],
         });
         let run = db.begin_sync(source, SnapshotScope::Local)?;
         db.apply_snapshot(run, &local)?;

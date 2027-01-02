@@ -133,6 +133,7 @@ fn game_locations_follow_installations_and_added_programs() -> Result<()> {
             path: path.clone(),
             args: vec![],
             working_dir: None,
+            env: vec![],
         },
     )?;
     let places = db.game_locations()?;
@@ -361,6 +362,76 @@ fn failed_and_partial_scans_preserve_installations_and_overrides() -> Result<()>
     let current = db.library()?.remove(0);
     assert!(!current.installed());
     assert_eq!(current.title, "My title");
+    Ok(())
+}
+#[test]
+#[cfg(windows)]
+fn games_on_a_drive_that_is_away_are_not_gone() -> Result<()> {
+    let Some(letter) = drives::free_letter() else {
+        return Ok(());
+    };
+    let dir = tempfile::tempdir()?;
+    let mut db = Database::open(&dir.path().join("library.db"))?;
+    let here = dir.path().join("Here");
+    std::fs::create_dir(&here)?;
+    let mut both = snapshot(Source::Gog, "1", "Away", true);
+    both.games[0].install_path = Some(format!("{letter}:\\Games\\Away").into());
+    both.games
+        .extend(snapshot(Source::Gog, "2", "Here", true).games);
+    both.games[1].install_path = Some(here.clone());
+    apply(&mut db, &both)?;
+    let installed = |db: &Database, title: &str| -> Result<bool> {
+        let games = db.library()?;
+        let game = games.iter().find(|g| g.title == title).context("no game")?;
+        Ok(game.installed())
+    };
+
+    // The store no longer finds it, and nobody can have uninstalled it.
+    let mut one = both.clone();
+    one.games.remove(0);
+    apply(&mut db, &one)?;
+    assert!(installed(&db, "Away")? && installed(&db, "Here")?);
+    let findings = db.installation_findings(&db.source_states()?, std::path::Path::exists)?;
+    assert_eq!(findings.len(), 1);
+    assert!(findings[0].id.starts_with("drive:"), "{}", findings[0].id);
+    assert!(findings[0].reason.contains(&format!("{letter}:")));
+
+    // It was moved to a drive that is there.
+    let moved = dir.path().join("Moved");
+    std::fs::create_dir(&moved)?;
+    both.games[0].install_path = Some(moved);
+    apply(&mut db, &both)?;
+    let findings = db.installation_findings(&db.source_states()?, std::path::Path::exists)?;
+    assert!(findings.is_empty() && installed(&db, "Away")?);
+    Ok(())
+}
+#[test]
+fn a_profile_keeps_its_variables_and_tells_whose_it_is() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut db = Database::open(&dir.path().join("library.db"))?;
+    apply(&mut db, &snapshot(Source::Steam, "10", "Game", true))?;
+    let game = db.library()?.remove(0);
+    assert!(!game.profiles[0].own);
+    let target = LaunchTarget::Executable {
+        path: std::env::current_exe()?,
+        args: vec![],
+        working_dir: None,
+        env: vec![("LANG".into(), "tr_TR".into())],
+    };
+    let own = UserProfile {
+        id: "own".into(),
+        label: "Mine".into(),
+        target: target.clone(),
+    };
+    db.edit_games(&[Change {
+        games: vec![game.id.clone()],
+        edit: Edit::AddProfile(own),
+    }])?;
+    let game = db.library()?.remove(0);
+    let own = (game.profiles.iter())
+        .find(|p| p.own)
+        .context("no profile")?;
+    assert_eq!((own.label.as_str(), &own.target), ("Mine", &target));
     Ok(())
 }
 #[test]

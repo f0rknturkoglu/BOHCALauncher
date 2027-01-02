@@ -1,5 +1,8 @@
 use super::*;
-use bohca_core::t;
+use bohca_core::{
+    drives::{Away, away},
+    t,
+};
 
 fn field(
     tx: &Connection,
@@ -21,6 +24,7 @@ fn safe_target(value: Option<&LaunchTarget>) -> Option<String> {
             path,
             args,
             working_dir,
+            ..
         } => t!(
             "database.exe_arguments_values_omitted_working",
             path = path.display(),
@@ -59,10 +63,16 @@ impl Database {
             .map(|s| s.source.as_str())
             .collect();
         let mut missing: HashMap<String, (usize, Vec<String>)> = HashMap::new();
+        let mut waiting: BTreeMap<Away, usize> = BTreeMap::new();
         let mut q=self.conn.prepare("SELECT c.source,i.path FROM installations i JOIN catalog_entries c ON c.id=i.catalog_id WHERE i.present=1 LIMIT 100000")?;
         for row in q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
             let (source, path) = row?;
-            if !outages.contains(source.as_str()) && !exists(Path::new(&path)) {
+            if exists(Path::new(&path)) {
+                continue;
+            }
+            if let Some(away) = away(Path::new(&path)) {
+                *waiting.entry(away).or_default() += 1;
+            } else if !outages.contains(source.as_str()) {
                 let value = missing.entry(source).or_default();
                 value.0 += 1;
                 if value.1.len() < 3 {
@@ -86,6 +96,15 @@ impl Database {
                 repair: "database.rescan_source",
             })
             .collect();
+        findings.extend(waiting.into_iter().map(|(away, count)| Finding {
+            id: format!("drive:{away:?}"),
+            game_id: None,
+            source: None,
+            category: "launch".into(),
+            severity: "info".into(),
+            reason: t!("drives.games_there", drive = away.label(), count = count),
+            repair: "drives.look_again",
+        }));
         findings.sort_by(|a, b| a.id.cmp(&b.id));
         Ok(findings)
     }
@@ -687,6 +706,16 @@ impl Database {
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?
             };
+            // Nobody can uninstall a game from a drive that is not connected. It may have been
+            // moved to another one, though.
+            let elsewhere: HashSet<_> = seen.iter().map(|(catalog, _)| catalog).collect();
+            let existing: Vec<_> = (existing.into_iter())
+                .filter(|(_, catalog, path)| {
+                    allow_large_removals
+                        || elsewhere.contains(catalog)
+                        || away(Path::new(path)).is_none()
+                })
+                .collect();
             let proposals = existing
                 .iter()
                 .filter(|(_, catalog, path)| !seen.contains(&(catalog.clone(), path.clone())))

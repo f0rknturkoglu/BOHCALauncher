@@ -146,9 +146,10 @@ impl BohcaApp {
                             | LaunchAvailability::MissingWorkingDirectory
                             | LaunchAvailability::ClientUnavailable
                             | LaunchAvailability::MissingEmulator
+                            | LaunchAvailability::DriveAway(_)
                     )
                 {
-                    return state.label().into();
+                    return state.label();
                 }
             } else {
                 return t!("details.checking_launch_target").into();
@@ -468,6 +469,8 @@ impl BohcaApp {
                 let copies = self.render_copies_card(&game, theme, cx);
                 let profiles = (!game.profiles.is_empty())
                     .then(|| self.render_profiles_card(&game, theme, cx));
+                let beside = self.render_companions_card(&game, theme, cx);
+                let profiles = column().children(profiles).child(beside);
                 if content_w >= 760.0 {
                     div()
                         .flex()
@@ -475,9 +478,9 @@ impl BohcaApp {
                         .items_start()
                         .gap(px(COLUMN_GAP))
                         .child(copies.flex_1().min_w_0())
-                        .children(profiles.map(|p| p.flex_1().min_w_0()))
+                        .child(profiles.flex_1().min_w_0())
                 } else {
-                    column().child(copies).children(profiles)
+                    column().child(copies).child(profiles)
                 }
             }
             DetailTab::Saves => div().child(self.render_saves_card(&game, theme, cx)),
@@ -694,6 +697,7 @@ impl BohcaApp {
             .and_then(|p| self.images.get_cached(p));
         let play_id = game.id.clone();
         let ready = self.preferred_ready(game);
+        let runs = self.playing.contains(&game.id);
         div()
             .absolute()
             .top(px(60.0))
@@ -745,18 +749,23 @@ impl BohcaApp {
                         cx.notify();
                     })),
             )
-            .when(ready, |d| {
+            .when(ready || runs, |d| {
+                let (label, icon) = if runs {
+                    (self.close_label(&game.id), Icon::Close)
+                } else {
+                    (self.play_label(game), Icon::Play)
+                };
                 d.child(
-                    btn_primary(
-                        "sticky-play",
-                        theme,
-                        self.play_label(game),
-                        Some(Icon::Play),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.launch_game(&play_id);
-                        cx.notify();
-                    })),
+                    btn_primary("sticky-play", theme, label, Some(icon)).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            if runs {
+                                this.close_running_game(&play_id, cx);
+                            } else {
+                                this.launch_game(&play_id);
+                            }
+                            cx.notify();
+                        },
+                    )),
                 )
             })
     }

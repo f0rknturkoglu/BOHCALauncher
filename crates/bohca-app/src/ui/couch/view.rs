@@ -973,6 +973,10 @@ impl BohcaApp {
             let (label, icon): (SharedString, Icon) = match &button {
                 GameButton::Play => (t!("common.play").into(), Icon::Play),
                 GameButton::Close => (self.close_label(&game.id).into(), Icon::Close),
+                GameButton::Pause => {
+                    let (label, icon) = self.pause_label(&game.id);
+                    (label.into(), icon)
+                }
                 GameButton::Install { source, .. } => (
                     match self.download_of(&game.id) {
                         Some(download) => self.download_label(download).into(),
@@ -989,7 +993,7 @@ impl BohcaApp {
                 }
                 GameButton::Favorite => (t!("couch.add_favorite").into(), Icon::Heart),
             };
-            let main = button != GameButton::Favorite;
+            let main = !matches!(button, GameButton::Favorite | GameButton::Pause);
             let (back, ink) = match (chosen, main) {
                 (true, _) => (white(), gpui::black()),
                 (false, true) => (theme.accent, theme.accent_contrast),

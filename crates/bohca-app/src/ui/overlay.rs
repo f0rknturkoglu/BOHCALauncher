@@ -63,6 +63,8 @@ pub(super) struct OverlayInit {
     pub preview: bool,
     pub total_before_session: i64,
     pub session_base: i64,
+    /// The time is not counted for now.
+    pub paused: bool,
     pub idle_seconds: i64,
     pub sets: Vec<AchievementSet>,
     pub notes: String,
@@ -91,6 +93,7 @@ pub(super) struct GameOverlay {
     rate: Option<GameRate>,
     heat: Option<f32>,
     session_base: i64,
+    paused: bool,
     idle_seconds: i64,
     opened_at: Instant,
     clock: (u16, u16),
@@ -215,6 +218,7 @@ impl GameOverlay {
             rate: init.rate,
             heat: init.heat,
             session_base: init.session_base,
+            paused: init.paused,
             idle_seconds: init.idle_seconds,
             opened_at: Instant::now(),
             clock: local_time(),
@@ -264,7 +268,7 @@ impl GameOverlay {
     }
 
     fn live_session_seconds(&self) -> i64 {
-        if self.preview {
+        if self.preview || self.paused {
             self.session_base
         } else {
             self.session_base + self.opened_at.elapsed().as_secs() as i64
@@ -329,6 +333,15 @@ impl GameOverlay {
             console.ask(Request::SetProgram(path.to_owned(), volume));
         }
         cx.notify();
+    }
+
+    pub(super) fn set_paused(&mut self, paused: bool, cx: &mut Context<Self>) {
+        if self.paused != paused {
+            self.session_base = self.live_session_seconds();
+            self.opened_at = Instant::now();
+            self.paused = paused;
+            cx.notify();
+        }
     }
 
     fn close_the_game(&mut self, cx: &mut Context<Self>) {
@@ -817,7 +830,24 @@ impl GameOverlay {
                     ),
             )
             .when_some(self.close_game_label(cx), |d, label| {
+                let (pause, icon) = if self.paused {
+                    (t!("running.count_again"), Icon::Play)
+                } else {
+                    (t!("running.pause_count"), Icon::Pause)
+                };
                 d.child(
+                    btn_standard("overlay-pause", theme, pause, Some(icon), self.paused).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            let game = this.game_id.clone();
+                            // The answer comes back to this panel, which is in use until then.
+                            let main = this.main.clone();
+                            cx.defer(move |cx| {
+                                let _ = main.update(cx, |app, _| app.pause_count(&game));
+                            });
+                        }),
+                    ),
+                )
+                .child(
                     btn_danger("overlay-close-game", theme, label)
                         .on_click(cx.listener(|this, _, _, cx| this.close_the_game(cx))),
                 )
@@ -1310,6 +1340,7 @@ impl BohcaApp {
             preview: prepared.preview,
             total_before_session,
             session_base: prepared.session_seconds,
+            paused: self.paused.contains(&game.id),
             idle_seconds: prepared.idle_seconds,
             sets: prepared.achievements,
             notes: game.notes.clone(),

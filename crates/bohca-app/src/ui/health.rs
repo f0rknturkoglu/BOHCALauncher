@@ -514,7 +514,9 @@ impl BohcaApp {
             cx.notify();
             return;
         }
-        if let Some(id) = finding.game_id.clone() {
+        if finding.repair == "drives.look_again" {
+            self.send(Command::Reload);
+        } else if let Some(id) = finding.game_id.clone() {
             match finding.category.as_str() {
                 "artwork" | "metadata" => self.fill_missing(vec![id], true),
                 _ => {

@@ -12,8 +12,10 @@ pub mod activity;
 pub mod ask;
 pub mod captures;
 pub mod collections;
+pub mod companions;
 pub mod display;
 pub mod downloads;
+pub mod drives;
 pub mod edits;
 pub mod emulation;
 pub mod extras;
@@ -136,6 +138,9 @@ pub enum LaunchTarget {
         path: PathBuf,
         args: Vec<String>,
         working_dir: Option<PathBuf>,
+        /// Variables that only this program sees.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        env: Vec<(String, String)>,
     },
     Steam {
         app_id: u32,
@@ -265,6 +270,7 @@ impl LaunchTarget {
                 path,
                 args,
                 working_dir,
+                env,
             } => {
                 ensure!(
                     path.is_absolute(),
@@ -278,6 +284,10 @@ impl LaunchTarget {
                 ensure!(
                     args.len() <= 128 && args.iter().all(|a| a.len() <= 8192 && !a.contains('\0')),
                     t!("core.invalid_launch_arguments")
+                );
+                ensure!(
+                    env.len() <= 128 && env.iter().all(|(name, value)| is_variable(name, value)),
+                    t!("core.invalid_variable")
                 );
                 ensure!(
                     working_dir.as_ref().is_none_or(|p| p.is_absolute()),
@@ -355,6 +365,29 @@ impl LaunchTarget {
     }
 }
 
+/// What Windows takes as a variable for a program.
+fn is_variable(name: &str, value: &str) -> bool {
+    !name.trim().is_empty()
+        && name.len() <= 256
+        && value.len() <= 8192
+        && !name.contains(['=', '\0', '\n'])
+        && !value.contains(['\0', '\n'])
+}
+
+/// Reads variables that were typed as `NAME=value`, one on each line. The error is the line
+/// that is none.
+pub fn variables_of(text: &str) -> std::result::Result<Vec<(String, String)>, String> {
+    (text.lines().map(str::trim))
+        .filter(|line| !line.is_empty())
+        .map(|line| match line.split_once('=') {
+            Some((name, value)) if is_variable(name, value) => {
+                Ok((name.trim().to_owned(), value.trim().to_owned()))
+            }
+            _ => Err(line.to_owned()),
+        })
+        .collect()
+}
+
 /// Transient, worker-validated usability. Never persisted as ownership evidence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LaunchAvailability {
@@ -365,12 +398,15 @@ pub enum LaunchAvailability {
     MissingWorkingDirectory,
     MissingEmulator,
     MissingGameFile,
+    /// Nothing is wrong with the game, its drive is only not connected.
+    DriveAway(drives::Away),
     ClientUnavailable,
     Invalid,
 }
 impl LaunchAvailability {
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
+            Self::DriveAway(away) => return away.label(),
             Self::Ready => t!("common.installed_and_launchable"),
             Self::NotInstalled => t!("core.selected_store_copy_is_not_installed"),
             Self::MissingInstallation => t!("core.installation_folder_missing_repair"),
@@ -381,6 +417,7 @@ impl LaunchAvailability {
             Self::ClientUnavailable => t!("core.provider_client_unavailable"),
             Self::Invalid => t!("core.launch_target_needs_repair"),
         }
+        .into()
     }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -389,6 +426,9 @@ pub struct LaunchProfile {
     pub label: String,
     pub target: LaunchTarget,
     pub preferred: bool,
+    /// The person added it, so it can be changed and removed.
+    #[serde(default)]
+    pub own: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1423,6 +1463,12 @@ pub struct Settings {
     pub check_game_updates: bool,
     /// A short look at the drive, updates and the controller before a game starts.
     pub look_before_start: bool,
+    /// Programs that are opened together with games.
+    pub companions: Vec<companions::Companion>,
+    /// Tell how long it was and what was unlocked once a game is over.
+    pub sum_up_after_game: bool,
+    /// Come to the front when a game that was started here is closed.
+    pub front_after_game: bool,
     /// Back up a game's saves automatically after playing.
     pub auto_save_backups: bool,
     /// Also while a game runs, after so many minutes; 0 is never.
@@ -1511,6 +1557,9 @@ impl Default for Settings {
             check_for_updates: true,
             check_game_updates: true,
             look_before_start: true,
+            companions: vec![],
+            sum_up_after_game: true,
+            front_after_game: false,
             auto_save_backups: true,
             save_backup_minutes: 0,
             max_auto_save_backups: 5,
@@ -1695,6 +1744,28 @@ pub const METADATA_FIELDS: [&str; 8] = [
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn variables_are_read_from_lines_and_old_profiles_have_none() -> Result<()> {
+        assert_eq!(
+            variables_of(" A=1\n\nPATH_TO = C:\\x=y \r\nEMPTY="),
+            Ok(vec![
+                ("A".into(), "1".into()),
+                ("PATH_TO".into(), "C:\\x=y".into()),
+                ("EMPTY".into(), String::new()),
+            ])
+        );
+        assert_eq!(variables_of("A=1\nnothing"), Err("nothing".into()));
+        assert_eq!(variables_of("=1"), Err("=1".into()));
+        let old = r#"{"kind":"executable","path":"C:\\a.exe","args":[],"working_dir":null}"#;
+        let mut target: LaunchTarget = serde_json::from_str(old)?;
+        assert_eq!(serde_json::to_string(&target)?, old);
+        target.validate()?;
+        if let LaunchTarget::Executable { env, .. } = &mut target {
+            env.push(("A=B".into(), "1".into()));
+        }
+        assert!(target.validate().is_err());
+        Ok(())
+    }
     #[test]
     fn untrusted_protocol_ids_are_rejected() {
         assert!(

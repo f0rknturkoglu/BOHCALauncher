@@ -130,7 +130,7 @@ impl BohcaApp {
         }
     }
 
-    fn achievement_icon(
+    pub(super) fn achievement_icon(
         &mut self,
         achievement: &Achievement,
         theme: &ThemeTokens,

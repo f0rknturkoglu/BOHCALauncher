@@ -293,6 +293,7 @@ impl BohcaApp {
         // Somebody with a controller in the hand needs a moment for the mouse.
         let time = match offer {
             Some(Offer::CouchMode) => TOAST_TIME * 2,
+            _ if self.couch.is_some() => TOAST_TIME * 2,
             _ => TOAST_TIME,
         };
         cx.spawn(async move |this, cx| {
@@ -351,12 +352,15 @@ impl BohcaApp {
             18.0
         };
         let toast = self.toast_box(theme, cx)?;
+        // In couch mode the keys are at the bottom and the eyes are far away.
+        let couch = self.couch.is_some();
         Some(
             div()
                 .absolute()
                 .left_0()
                 .right_0()
-                .bottom(px(bottom))
+                .when(couch, |d| d.top(px(88.0)))
+                .when(!couch, |d| d.bottom(px(bottom)))
                 .flex()
                 .justify_center()
                 .child(toast)
@@ -366,6 +370,7 @@ impl BohcaApp {
 
     fn toast_box(&self, theme: &ThemeTokens, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let toast = self.edits.toast.as_ref()?;
+        let couch = self.couch.is_some();
         let act = toast.offer.map(|offer| {
             let (label, keys) = match offer {
                 Offer::Undo => (t!("edits.undo"), "Ctrl+Z"),
@@ -391,15 +396,15 @@ impl BohcaApp {
                 .flex_row()
                 .items_center()
                 .gap(SPACE_3)
-                .max_w(px(560.0))
+                .max_w(px(if couch { 860.0 } else { 560.0 }))
                 .min_h(px(46.0))
-                .py(px(8.0))
+                .py(px(if couch { 14.0 } else { 8.0 }))
                 .pl(px(16.0))
                 .pr(px(if act.is_some() { 8.0 } else { 16.0 }))
                 .child(
                     div()
                         .min_w_0()
-                        .text_size(TEXT_BASE)
+                        .text_size(if couch { px(21.0) } else { TEXT_BASE })
                         .text_color(theme.text)
                         .child(toast.text.clone()),
                 )

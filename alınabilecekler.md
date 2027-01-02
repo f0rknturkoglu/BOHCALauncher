@@ -8,7 +8,7 @@ Buradakilerin hiçbiri kararlaştırılmış iş değil; neyin yapılacağını 
 
 **Nasıl okunur**
 
-- **No** fikri kısaca söylemek içindir: "C5'i yap" ya da "1. grubu yap" yeter.
+- **No** fikri kısaca söylemek içindir: "D2'yi yap" ya da "1. grubu yap" yeter.
 - **★** benim önerim: işe yarar, riski az. Hepsi [Önce bunlar](#önce-bunlar) bölümünde gruplu.
 - **⚠** hukuk, hesap ya da oyunun bozulması yönünden önce karar ister.
 - **Boy:** S küçük, M orta, L büyük iş. Tahmindir.
@@ -42,20 +42,10 @@ denenmedi. Bir fikrin yanında adı geçen proje onu yaptığını söylüyor; i
 
 ## Önce bunlar
 
-25 yıldızlı fikir, beşerli beş grupta. Küçük işler önde, büyükler sonda; her grup kendi başına bitebilir.
+20 yıldızlı fikir, beşerli dört grupta. Küçük işler önde, büyükler sonda; her grup kendi başına bitebilir.
 Hiçbiri ⚠ taşımıyor. Ayrıntılar aşağıda, kendi bölümlerinde.
 
-**1. Oyuna girerken ve çıkarken** (hepsi S)
-
-| No | Fikir | Neden şimdi |
-| --- | --- | --- |
-| C5 | Oyunla birlikte program açmak | Discord, OBS ya da mod yöneticisi; N5 de bununla çözülür |
-| C10 | Profillere ortam değişkeni | Başlatma profillerinde eksik kalan parça |
-| C12 | Oyun kapanınca kısa özet | Süre, açılan başarımlar ve kare hızı artık elimizde |
-| G7 | Sayımı elle duraklatmak | Süre, en çok güvenilen sayımız |
-| I14 | "Disk takılı değil" demek | Oyun silinmiş sanılmasın |
-
-**2. Panel ve kumanda** (hepsi S)
+**1. Panel ve kumanda** (hepsi S)
 
 | No | Fikir | Neden şimdi |
 | --- | --- | --- |
@@ -65,7 +55,7 @@ Hiçbiri ⚠ taşımıyor. Ayrıntılar aşağıda, kendi bölümlerinde.
 | E13 | Kumandayla klip ve ekran görüntüsü | D10 ile aynı altyapı |
 | H4 | Pil, Wi-Fi ve kumandanın pili | Koltukta saatten başka bir şey görünmüyor |
 
-**3. Başarım ve süre** (hepsi S)
+**2. Başarım ve süre** (hepsi S)
 
 | No | Fikir | Neden şimdi |
 | --- | --- | --- |
@@ -75,7 +65,7 @@ Hiçbiri ⚠ taşımıyor. Ayrıntılar aşağıda, kendi bölümlerinde.
 | G3 | Haftanın günü, günün saati | Oturumlar kayıtlı, yalnız çizilecek |
 | G5 | Yıllık hedef | Durumların üstüne kurulur |
 
-**4. Haber ve güven** (hepsi S)
+**3. Haber ve güven** (hepsi S)
 
 | No | Fikir | Neden şimdi |
 | --- | --- | --- |
@@ -85,7 +75,7 @@ Hiçbiri ⚠ taşımıyor. Ayrıntılar aşağıda, kendi bölümlerinde.
 | J5 | Geri yüklemeden önce ne değişecek | Yanlış yedeği geri yüklemeyi önler |
 | Q9 | Tanı paketi | Bir şey bozulunca tek dosya göndermek yeter |
 
-**5. Daha büyük işler** (hepsi M)
+**4. Daha büyük işler** (hepsi M)
 
 | No | Fikir | Neden şimdi |
 | --- | --- | --- |
@@ -133,14 +123,11 @@ Hiçbiri ⚠ taşımıyor. Ayrıntılar aşağıda, kendi bölümlerinde.
 | No | Fikir | Kimde var | Boy | BOHCA'da bugün ve not |
 | --- | --- | --- | :-: | --- |
 | C4 ★ | Eksik Visual C++, DirectX ve .NET paketlerini bulmak | [VEXA] | M | Söyleyip Microsoft sayfasını açmalı, sessizce kurmamalı |
-| C5 ★ | Oyunla birlikte program açmak, bitince kapatmak (OBS, Discord, mod yöneticisi) | [Vitra], [Heronite], [Raspberry X] | S | |
 | C6 | Öncesinde ve sonrasında betik çalıştırmak | [Heronite], [Vitra], [SquareDeck] | S | Yalnız kişinin kendi yazdığı |
 | C7 | Oyun bitince boşta kalan mağaza programlarını kapatmak | [Hurbex] | S | İndirme ya da kayıt eşitlemesi sürüyorsa dokunmamalı |
 | C8 ★ | Oyuna özel ekran: çözünürlük, yenileme hızı, HDR; sonra eskisine dönmek | [Hex], [SquareDeck] | M | BOHCA çökse de ekran geri dönmeli |
 | C9 | Oyuna özel ses çıkışı (kulaklık, televizyon) | [Hex], [SquareDeck] | M | Windows'un açık bir yolu yok, önce araştırılmalı |
-| C10 ★ | Başlatma profillerine ortam değişkeni | [Kanso] | S | Parametre ve klasör var |
 | C11 | Oyun gerçekten görünene kadar mağaza pencerelerini örten açılış ekranı | [SquareDeck], [Selene], [Hurbex] | M | Hata penceresi altında kalmamalı |
-| C12 ★ | Oyun kapanınca öne dönmek ve kısa bir özet göstermek | [Hurbex], [SquareDeck], [Kanso] | S | |
 | C13 | İki mağazadaki aynı oyunda "yalnız bu kez şu kopya" | [Irori], [efxlve] | S | Kopya seçimi var, bir seferlik yok |
 | C14 | Oyun için hazır ayar kümeleri: bir kez hazırla, çok oyuna uygula | [Heronite], [Arkor] | M | |
 
@@ -205,7 +192,6 @@ yalnız iki ekran kartlı bilgisayarlarda.
 | G4 | Geçen yılla karşılaştırma | [Kanso] | S | |
 | G5 ★ | Yıllık hedef: "bu yıl 12 oyun bitir" | [Heronite], [Arkor] | S | Durumlar ve bitiş tarihi üstüne kurulur |
 | G6 | Oynadığın günlere günlük notu | [Heronite], [Arkor], [SquareDeck] | M | Oyuna not var, güne yok |
-| G7 ★ | Sayımı elle duraklatmak | [Hearth] | S | |
 | G8 | Oyun başına "boşta geçeni de say" | [Hearth] | S | Boşta geçen süre ayrı gösteriliyor |
 | G9 | Saat başı maliyet: ödediğin para bölü süre | | S | Özel alana fiyat yazılabiliyor; kimsede görmedim, benim fikrim |
 | G11 | Süreyi Epic'e geri yazmak | [Heroic] | S | ⚠ Hesaba yazmak demek; varsayılan kapalı |
@@ -249,7 +235,6 @@ yalnız iki ekran kartlı bilgisayarlarda.
 | I11 | Game Pass oyununu BOHCA'dan kurmak | [LiftOff], [Mantel] | M | Windows'un kendi kurucusuyla; hangi yolla olduğu araştırılmalı |
 | I12 | Epic oyununu BOHCA'dan kurmak | [Heroic], [Rare], [Hydra], [Taiga] | L | ⚠ Hepsi Legendary kullanıyor; bilinen bir yol ama Epic'in izniyle değil |
 | I13 | Amazon oyununu BOHCA'dan kurmak | [Heroic] | L | ⚠ Aynı durum |
-| I14 ★ | Takılı olmayan diskteki oyunu "disk takılı değil" diye göstermek | [Arnav Games] | S | Silinmiş sanılmasın; bugün ne yaptığı denenmeli |
 
 ## J Kayıtlar ve eşitleme
 
@@ -310,7 +295,6 @@ Bugün: RetroArch, Dolphin, PCSX2, DuckStation, PPSSPP; kurma, güncelleme, geri
 | N2 | Sürücü güncellemesinden önce ve sonra karşılaştırmak | [Arnav Games] | M | Oturum başına ölçüm artık var |
 | N3 | Oyundaki DLSS sürümünü göstermek ve yenilemek | [Kanso], [Irori], [Arkor] | M | ⚠ Oyunun dosyası değişir. Yalnız NVIDIA imzalı dosya, eskisi saklanarak; hile koruması varsa asla |
 | N4 | Oyun başına kare sınırı | [Irori], [SquareDeck], [ButterCap] | M | Oyunun içine girmeden zor; RTSS varsa ona yazılabilir |
-| N5 | Lossless Scaling'i oyunla açmak | [VEXA], [Vitra] | S | Ayrı, ücretli program; C5 bunu da karşılar |
 | N6 | Ekran kartı sürücüsü eski mi? | [VEXA] | S | Yalnız haber vermeli |
 | N7 | Özel tema rengini oyunun kapağından almak | [Arnav Games], [Irori] | S | Oyun sayfasında var, bütün arayüzde yok |
 | N8 | Küçük kapakları yapay zekâyla büyütmek | [Hex] | L | Daha iyi kapak bulmak çoğu kez yeter |
