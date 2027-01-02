@@ -10,9 +10,10 @@ use crate::ui::{
 };
 use bohca_core::Source;
 use gpui::{
-    Animation, AnimationExt, AnyElement, AnyView, App, Context, Div, ElementId, FontWeight, Hsla,
-    ObjectFit, Render, Role, ScrollAnchor, SharedString, Stateful, Svg, Toggled, Transformation,
-    Window, div, img, percentage, prelude::*, px, relative, svg,
+    Animation, AnimationExt, AnyElement, AnyView, App, BoxShadow, Context, Div, ElementId,
+    FontWeight, Hsla, ObjectFit, Render, Role, ScrollAnchor, SharedString, Stateful, Svg, Toggled,
+    Transformation, Window, div, img, linear_color_stop, linear_gradient, percentage, prelude::*,
+    px, relative, svg,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -600,6 +601,26 @@ pub fn accordion_header(
             16.0,
             theme.text_muted,
         ))
+}
+
+/// The frame around the picture of a rare achievement. What goes inside is 5 px smaller.
+pub fn gilded(theme: &ThemeTokens, size: f32) -> Div {
+    let glow = rgba_u8(232, 184, 75, if theme.dark { 90 } else { 120 });
+    div()
+        .flex()
+        .items_center()
+        .justify_center()
+        .flex_shrink_0()
+        .size(px(size))
+        .rounded(px(8.0))
+        .bg(linear_gradient(
+            145.0,
+            linear_color_stop(rgba_u8(255, 226, 138, 255), 0.0),
+            linear_color_stop(rgba_u8(178, 118, 28, 255), 1.0),
+        ))
+        .shadow(vec![
+            BoxShadow::new(px(0.0), px(0.0), glow).blur_radius(px(8.0)),
+        ])
 }
 
 pub fn progress_bar(theme: &ThemeTokens, fraction: f32, height_px: f32) -> Div {

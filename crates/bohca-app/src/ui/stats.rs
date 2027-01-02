@@ -24,6 +24,7 @@ impl BohcaApp {
         let viewport_w: f32 = window.viewport_size().width.into();
         let content_w = (viewport_w - self.rail_width()).min(1280.0) - 2.0 * GUTTER;
         let calendar = self.render_calendar(content_w, theme, cx);
+        let goal = self.render_year_goal(theme, cx);
         let stats = &self.summary.stats;
         let wide = viewport_w - self.rail_width() >= 1000.0;
 
@@ -47,6 +48,7 @@ impl BohcaApp {
                 .w_full()
                 .gap(px(52.0))
                 .child(headline(theme, stats))
+                .children(goal)
                 .child(calendar)
                 .child(columns)
                 .child(self.coverage_section(theme, stats, cx))

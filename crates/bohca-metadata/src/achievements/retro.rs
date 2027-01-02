@@ -131,6 +131,7 @@ fn items(progress: Progress) -> Vec<Achievement> {
                 name: entry.title,
                 description: entry.description,
                 hidden: false,
+                mark: None,
             }
         })
         .collect()

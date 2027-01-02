@@ -126,6 +126,7 @@ fn joined(schema: Schema, player: Player) -> Vec<Achievement> {
                 unlocked: time.is_some(),
                 unlocked_at: time.filter(|time| *time > 0),
                 rarity: None,
+                mark: None,
             }
         })
         .collect()

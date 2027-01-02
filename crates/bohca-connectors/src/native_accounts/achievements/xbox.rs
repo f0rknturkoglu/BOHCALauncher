@@ -125,6 +125,7 @@ fn achievements(answer: &Value) -> Vec<Achievement> {
                 unlocked_at: moment(&words(entry.pointer("/progression/timeUnlocked")))
                     .filter(|_| unlocked),
                 rarity: None,
+                mark: None,
             })
         })
         .collect()

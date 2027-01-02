@@ -15,15 +15,15 @@ the measure.
 
 ## Where we are
 
-- **Version 0.6.3**, library schema 16, about 144,000 lines of Rust. Phases 1 to 6, steps 7.1 to
+- **Version 0.6.3**, library schema 17, about 145,000 lines of Rust. Phases 1 to 6, steps 7.1 to
   7.6, Phase 9 (9.1 to 9.3), the first Phase 10 items (10.1 to 10.3), Phase 11, steps 12.1 to
-  12.9, Phase 13 (13.1 to 13.8) and steps 14.1 to 14.3 are built. The interface speaks 20 languages (English, Turkish, German, French, Spanish, Brazilian Portuguese, Italian,
+  12.9, Phase 13 (13.1 to 13.8) and steps 14.1 to 14.4 are built. The interface speaks 20 languages (English, Turkish, German, French, Spanish, Brazilian Portuguese, Italian,
   Russian, Polish, Japanese, Korean, Simplified Chinese, Traditional Chinese, Dutch, Ukrainian,
   Czech, Swedish, Hungarian, Romanian and Vietnamese).
 - **Nobody can download it yet.** There is no release and no version tag; the version number has not
   been raised since 0.6.3, although much has been added.
 - Work happens on the branch `feat/gpui-sahne`. `main` follows it once GitHub's checks pass.
-- The last full run on 2027-01-02: 684 tests passed, 26 left out because they ask real services,
+- The last full run on 2027-01-02: 692 tests passed, 26 left out because they ask real services,
   clippy without a warning.
 - **The owner uses it for real since 2026-12-31:** 1,819 store copies from Steam, Epic, GOG, Amazon and
   Xbox. The first evening showed a crash when couch mode opened: covers that arrive in numbers asked
@@ -52,9 +52,11 @@ the measure.
 - **Then:** the second group, starting and ending a game (14.2). Looked at on screen with made-up
   games. Found on the way and repaired: the bar at the top of a game's page offered **Play** while the
   game was running.
-- **Now:** the third group, the panel and the controller (14.3). Looked at on screen with a made-up song
+- **Then:** the third group, the panel and the controller (14.3). Looked at on screen with a made-up song
   that was really paused from the panel. The panel could not be used with the keyboard at all before;
   Tab and a ring around the button are new, and the controller uses the same way.
+- **Now:** the fourth group, achievements and time (14.4). A new table keeps what the person noted
+  about achievements, apart from the lists of the stores, which are read anew.
 - **Two partial marks are left outside of Phase 8** in the [comparison](#rivals): friends (no chat,
   and none proven with a real account yet) and mods (no Nexus Mods).
 - **Before that, on 2026-12-31:** a look through everything that was taken over from the time
@@ -910,6 +912,7 @@ idea the owner chooses becomes a step in this file and leaves that one.
 | 14.1 | Finding one's way in the library | Each tab and collection keeps its order; letters beside a long library; games of the own library that resemble the one that is open; a search for single settings, also in Ctrl+K; several games moved or uninstalled one after the other |
 | 14.2 | Starting and ending a game | Programs that open with a game and are asked to close after it; environment variables in launch profiles, which can now be changed and removed; a summary when a game is over, and BOHCA in front again if wanted; pausing the count; a drive that is not connected is named and its games stay |
 | 14.3 | The panel and the controller | The song that plays in any program, with pause, next and previous; what the panel shows is chosen; View and a chosen button open the panel, save a clip or take a screenshot; the panel can be used with the keyboard and a controller; battery, Wi-Fi and the controllers' batteries in couch mode |
+| 14.4 | Achievements and time | Three pinned achievements a game, also in the panel; marking by hand what a store does not tell; a golden frame around rare ones; days of the week and hours of play; a goal of games to finish in a year, with the day each was finished |
 
 ## Not planned
 

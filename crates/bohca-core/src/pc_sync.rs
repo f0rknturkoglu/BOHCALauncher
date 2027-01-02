@@ -16,8 +16,9 @@ const LAST_STAMP: i64 = 100_000_000_000_000;
 const NOTES: &str = "notes";
 
 /// The fields of a game that belong to the person and not to the PC or a store.
-pub const OVERRIDES: [&str; 13] = [
+pub const OVERRIDES: [&str; 14] = [
     "status",
+    crate::edits::FINISHED_ON,
     NOTES,
     "hidden",
     "title",

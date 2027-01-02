@@ -1,5 +1,6 @@
 //! One database owner, bounded UI channels, cancellable scans and at most two metadata jobs.
 use anyhow::{Context, Result, ensure};
+use bohca_core::achievements::Mark;
 use bohca_core::downloads::Why;
 use bohca_core::edits::{Change, Edit, Picture, UserProfile};
 use bohca_core::emulation::{Emulator, Installed, RomFolder};
@@ -335,6 +336,13 @@ pub enum Command {
     },
     /// The lists of one game, or what the whole library has.
     Achievements(Option<String>),
+    /// What the person notes about an achievement of a store copy.
+    MarkAchievement {
+        source: Source,
+        source_id: String,
+        key: String,
+        mark: Option<Mark>,
+    },
     /// How the last sessions of this game ran.
     FrameRates(String),
     /// Looks for screenshots and clips.
@@ -1595,6 +1603,10 @@ async fn run(
                                         Some(game)=>Event::Achievements{sets:db.achievements(&game)?,game},
                                         None=>Event::AchievementOverview(db.achievement_overview()?),
                                     });
+                                    return Ok(false);
+                                },
+                                Command::MarkAchievement{source,source_id,key,mark}=>{
+                                    if db.mark_achievement((source,&source_id),&key,mark)? {emit(&events,&ctx,Event::AchievementsChanged);}
                                     return Ok(false);
                                 },
                                 Command::Notices(act)=>{noticing::act(&mut db,&act,&events,&ctx);return Ok(false);},

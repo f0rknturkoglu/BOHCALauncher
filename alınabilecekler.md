@@ -42,20 +42,10 @@ denenmedi. Bir fikrin yanında adı geçen proje onu yaptığını söylüyor; i
 
 ## Önce bunlar
 
-15 yıldızlı fikir, beşerli üç grupta. Küçük işler önde, büyükler sonda; her grup kendi başına bitebilir.
+10 yıldızlı fikir, beşerli iki grupta. Küçük işler önde, büyükler sonda; her grup kendi başına bitebilir.
 Hiçbiri ⚠ taşımıyor. Ayrıntılar aşağıda, kendi bölümlerinde.
 
-**1. Başarım ve süre** (hepsi S)
-
-| No | Fikir | Neden şimdi |
-| --- | --- | --- |
-| F4 | Üç başarımı sabitlemek | Panelde de görünür |
-| F8 | Başarımı elle işaretlemek | Epic ve GOG'da gelmeyenlere çare |
-| F12 | Nadir başarıma yaldızlı çerçeve | Nadirlik oranı zaten var |
-| G3 | Haftanın günü, günün saati | Oturumlar kayıtlı, yalnız çizilecek |
-| G5 | Yıllık hedef | Durumların üstüne kurulur |
-
-**2. Haber ve güven** (hepsi S)
+**1. Haber ve güven** (hepsi S)
 
 | No | Fikir | Neden şimdi |
 | --- | --- | --- |
@@ -65,7 +55,7 @@ Hiçbiri ⚠ taşımıyor. Ayrıntılar aşağıda, kendi bölümlerinde.
 | J5 | Geri yüklemeden önce ne değişecek | Yanlış yedeği geri yüklemeyi önler |
 | Q9 | Tanı paketi | Bir şey bozulunca tek dosya göndermek yeter |
 
-**3. Daha büyük işler** (hepsi M)
+**2. Daha büyük işler** (hepsi M)
 
 | No | Fikir | Neden şimdi |
 | --- | --- | --- |
@@ -159,24 +149,19 @@ yalnız iki ekran kartlı bilgisayarlarda.
 | No | Fikir | Kimde var | Boy | BOHCA'da bugün ve not |
 | --- | --- | --- | :-: | --- |
 | F3 | Başarım başına not ve rehber bağlantısı | [efxlve], [SquareDeck] | S | Oyun başına not var |
-| F4 ★ | Peşinde olduğun üç başarımı sabitlemek; panelde de görünsün | [efxlve] | S | "Bitmesine az kalanlar" var |
 | F5 | Açma serisi ve aylık sayı | [efxlve] | S | |
 | F6 | %100 bitince küçük tören ve paylaşmalık kart | [Arnav Games], [SquareDeck] | S | Az hareket ayarına uymalı |
 | F7 | Arkadaşınla başarım karşılaştırmak | [Playnite Achievements], [Hydra] | M | Arkadaşlar var, başarımları yok |
-| F8 ★ | Başarımları elle işaretlemek | [Playnite Achievements], [efxlve] | S | Epic'te açık olduğu hâlde gelmeyenler için çare; "elle" diye görünmeli |
 | F9 | PlayStation kupaları | [Playnite Achievements], [Playroom], [Heronite] | M | ⚠ Resmî yolu yok; Sony'nin koşullarına bakılmalı |
 | F10 | RPCS3, shadPS4, Vita3K ve Xenia kupaları | [Taiga], [Hydra], [Irori], [Playnite Achievements] | M | Yerel dosyadan okunur, hesap istemez |
 | F11 | Battle.net, Riot ve tek oyunlar (FFXIV, Guild Wars 2) | [Playnite Achievements] | M | Battle.net'in başarımları BOHCA'da yok |
-| F12 ★ | Nadir başarımı yaldızlı çerçeveyle göstermek | [Playnite Achievements] | S | En nadirler ayrı listeleniyor |
 | F13 | Kupa puanı ve seviye | [Playnite Achievements], [PS5 Launcher] | S | Oyunlaştırma; herkes sevmez, kapatılabilmeli |
 
 ## G Süre ve istatistik
 
 | No | Fikir | Kimde var | Boy | BOHCA'da bugün ve not |
 | --- | --- | --- | :-: | --- |
-| G3 ★ | Haftanın hangi günü, günün hangi saati | [Kuro], [Cove], [VEXA] | S | |
 | G4 | Geçen yılla karşılaştırma | [Kanso] | S | |
-| G5 ★ | Yıllık hedef: "bu yıl 12 oyun bitir" | [Heronite], [Arkor] | S | Durumlar ve bitiş tarihi üstüne kurulur |
 | G6 | Oynadığın günlere günlük notu | [Heronite], [Arkor], [SquareDeck] | M | Oyuna not var, güne yok |
 | G8 | Oyun başına "boşta geçeni de say" | [Hearth] | S | Boşta geçen süre ayrı gösteriliyor |
 | G9 | Saat başı maliyet: ödediğin para bölü süre | | S | Özel alana fiyat yazılabiliyor; kimsede görmedim, benim fikrim |

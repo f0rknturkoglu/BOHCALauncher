@@ -24,6 +24,7 @@ pub mod firmware;
 pub mod fits;
 pub mod frames;
 pub mod friends;
+pub mod goal;
 pub mod i18n;
 pub mod identity;
 pub mod listing;
@@ -494,6 +495,9 @@ pub struct Game {
     pub title_locked: bool,
     #[serde(default)]
     pub status: Option<edits::Status>,
+    /// The day the person finished it.
+    #[serde(default)]
+    pub finished_on: Option<activity::Day>,
     #[serde(default)]
     pub notes: String,
     #[serde(default)]
@@ -1426,6 +1430,8 @@ pub struct Settings {
     pub panel_hides: Vec<panel::PanelPart>,
     /// What a controller does while a game runs.
     pub pad_keys: panel::PadKeys,
+    /// How many games the person wants to finish every year; 0 for no goal.
+    pub games_a_year: u32,
     /// Keep the newest moments of a running game for clips.
     pub game_clips: bool,
     /// How long a clip is.
@@ -1539,6 +1545,7 @@ impl Default for Settings {
             overlay_hotkey: OverlayHotkey::default(),
             panel_hides: vec![],
             pad_keys: panel::PadKeys::default(),
+            games_a_year: 0,
             game_clips: false,
             clip_seconds: 30,
             achievement_moment: Moment::Nothing,

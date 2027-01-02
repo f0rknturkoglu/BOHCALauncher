@@ -277,6 +277,7 @@ mod tests {
             metadata: Default::default(),
             metadata_locked: vec![],
             status: None,
+            finished_on: None,
             notes: String::new(),
             completion_times: vec![],
             achievements: None,

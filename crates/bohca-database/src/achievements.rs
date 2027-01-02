@@ -1,13 +1,15 @@
 use crate::{Database, now};
-use anyhow::Result;
+use anyhow::{Result, ensure};
 use bohca_core::{
     Source,
     achievements::{
-        Achievement, AchievementSet, Origin, Overview, Progress, RARE, Unlocked, replaces,
+        Achievement, AchievementSet, MOST_PINNED, Mark, Origin, Overview, Progress, RARE, Unlocked,
+        replaces,
     },
     emulation::Platform,
+    t,
 };
-use rusqlite::{OptionalExtension, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 use std::{collections::HashMap, path::PathBuf};
 
 const LONGEST_TEXT: usize = 2048;
@@ -17,8 +19,9 @@ const RAREST: i64 = 12;
 /// The game of the copy `c` was not hidden.
 const VISIBLE: &str =
     "NOT EXISTS(SELECT 1 FROM user_overrides h WHERE h.game_id=c.game_id AND h.field='hidden')";
-const COLUMNS: &str =
-    "a.key,a.name,a.description,a.hidden,a.icon,a.icon_locked,a.unlocked,a.unlocked_at,a.rarity";
+const COLUMNS: &str = "a.key,a.name,a.description,a.hidden,a.icon,a.icon_locked,a.unlocked,a.unlocked_at,a.rarity,(SELECT m.mark FROM achievement_marks m WHERE m.catalog_id=a.catalog_id AND m.key=a.key)";
+/// How many of the set `s` the person marked as unlocked. The store does not tell of them.
+const BY_HAND: &str = "(SELECT count(*) FROM achievement_marks m JOIN achievements a USING(catalog_id,key) WHERE m.catalog_id=s.catalog_id AND m.mark='by_hand')";
 
 /// What is known about the stored list of one store copy.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -149,6 +152,66 @@ impl Database {
             ])?;
         }
         drop(insert);
+        // What the store tells by now needs no mark any more.
+        tx.prepare_cached("DELETE FROM achievement_marks WHERE catalog_id=?1 AND key IN(SELECT key FROM achievements WHERE catalog_id=?1 AND unlocked=1)")?
+            .execute([catalog])?;
+        tx.prepare_cached("UPDATE achievements SET unlocked=1 WHERE catalog_id=?1 AND key IN(SELECT key FROM achievement_marks WHERE catalog_id=?1 AND mark='by_hand')")?
+            .execute([catalog])?;
+        count_again(&tx, catalog)?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// Notes something about an achievement, or takes the note away. Returns whether anything
+    /// changed: what the store tells is unlocked needs no note.
+    pub fn mark_achievement(
+        &mut self,
+        (source, source_id): (Source, &str),
+        key: &str,
+        mark: Option<Mark>,
+    ) -> Result<bool> {
+        let tx = self.conn.transaction()?;
+        let known: Option<(String, bool, Option<String>)> = tx
+            .query_row(
+                "SELECT a.catalog_id,a.unlocked,(SELECT m.mark FROM achievement_marks m WHERE m.catalog_id=a.catalog_id AND m.key=a.key) FROM achievements a JOIN catalog_entries c ON c.id=a.catalog_id WHERE c.source=?1 AND c.source_id=?2 AND a.key=?3",
+                params![source.key(), source_id, key],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        let Some((catalog, unlocked, before)) = known else {
+            return Ok(false);
+        };
+        let before = before.as_deref().and_then(Mark::parse);
+        if before == mark || (unlocked && before != Some(Mark::ByHand)) {
+            return Ok(false);
+        }
+        if mark == Some(Mark::Pinned) {
+            let pinned: i64 = tx.query_row(
+                "SELECT count(*) FROM achievement_marks m JOIN achievements a USING(catalog_id,key) WHERE m.catalog_id=?1 AND m.mark='pinned'",
+                [&catalog],
+                |r| r.get(0),
+            )?;
+            ensure!(
+                pinned < MOST_PINNED as i64,
+                t!("achievements.three_at_most")
+            );
+        }
+        match mark {
+            Some(mark) => tx.execute(
+                "INSERT OR REPLACE INTO achievement_marks VALUES(?1,?2,?3)",
+                params![catalog, key, mark.key()],
+            )?,
+            None => tx.execute(
+                "DELETE FROM achievement_marks WHERE catalog_id=?1 AND key=?2",
+                params![catalog, key],
+            )?,
+        };
+        // Without a time: nobody knows when it was, and no day should claim it.
+        tx.execute(
+            "UPDATE achievements SET unlocked=?3 WHERE catalog_id=?1 AND key=?2",
+            params![catalog, key, mark == Some(Mark::ByHand)],
+        )?;
+        count_again(&tx, &catalog)?;
         tx.commit()?;
         Ok(true)
     }
@@ -172,10 +235,10 @@ impl Database {
         Ok(())
     }
 
-    /// By store copy; all of them or one.
+    /// By store copy; all of them or one. Only what the stores tell is counted.
     pub fn known_achievements(&self, catalog: Option<&str>) -> Result<HashMap<String, KnownSet>> {
         let mut known = HashMap::new();
-        let mut query = self.conn.prepare_cached("SELECT catalog_id,origin,language,stamp,read_at,rarity_at,unlocked,total FROM achievement_sets WHERE ?1 IS NULL OR catalog_id=?1")?;
+        let mut query = self.conn.prepare_cached(&format!("SELECT catalog_id,origin,language,stamp,read_at,rarity_at,unlocked-{BY_HAND},total FROM achievement_sets s WHERE ?1 IS NULL OR catalog_id=?1"))?;
         let mut rows = query.query([catalog])?;
         while let Some(r) = rows.next()? {
             // A newer BOHCA may know more sources.
@@ -233,10 +296,10 @@ impl Database {
     }
 
     pub fn achievement_overview(&self) -> Result<Overview> {
-        let list = |order: &str, limit: i64| -> Result<Vec<Unlocked>> {
+        let list = |which: &str, limit: i64| -> Result<Vec<Unlocked>> {
             let found = self
                 .conn
-                .prepare_cached(&format!("SELECT c.game_id,{COLUMNS} FROM achievements a JOIN catalog_entries c ON c.id=a.catalog_id WHERE a.unlocked=1 AND {order_of} LIMIT ?1", order_of = order.replace("{visible}", VISIBLE)))?
+                .prepare_cached(&format!("SELECT c.game_id,{COLUMNS} FROM achievements a JOIN catalog_entries c ON c.id=a.catalog_id WHERE {VISIBLE} AND {which} LIMIT ?1"))?
                 .query_map([limit], |r| {
                     Ok(Unlocked {
                         game: r.get(0)?,
@@ -258,8 +321,9 @@ impl Database {
                 [RARE],
                 |r| r.get(0),
             )?,
-            recent: list("a.unlocked_at>0 AND {visible} ORDER BY a.unlocked_at DESC", RECENT)?,
-            rarest: list("a.rarity>0 AND {visible} ORDER BY a.rarity,a.unlocked_at DESC", RAREST)?,
+            recent: list("a.unlocked=1 AND a.unlocked_at>0 ORDER BY a.unlocked_at DESC", RECENT)?,
+            pinned: list("a.unlocked=0 AND EXISTS(SELECT 1 FROM achievement_marks m WHERE m.catalog_id=a.catalog_id AND m.key=a.key AND m.mark='pinned') ORDER BY c.title,a.position", RECENT)?,
+            rarest: list("a.unlocked=1 AND a.rarity>0 ORDER BY a.rarity,a.unlocked_at DESC", RAREST)?,
             games: started,
         })
     }
@@ -329,7 +393,14 @@ fn achievement(r: &Row<'_>, at: usize) -> rusqlite::Result<Achievement> {
         unlocked: r.get(at + 6)?,
         unlocked_at: r.get(at + 7)?,
         rarity: r.get(at + 8)?,
+        mark: (r.get::<_, Option<String>>(at + 9)?).and_then(|mark| Mark::parse(&mark)),
     })
+}
+
+fn count_again(conn: &Connection, catalog: &str) -> Result<()> {
+    conn.prepare_cached("UPDATE achievement_sets SET unlocked=(SELECT count(*) FROM achievements WHERE catalog_id=?1 AND unlocked=1) WHERE catalog_id=?1")?
+        .execute([catalog])?;
+    Ok(())
 }
 
 fn short(text: &str) -> &str {

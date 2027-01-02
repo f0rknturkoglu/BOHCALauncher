@@ -2,7 +2,8 @@ use crate::{Database, normalize, now, store_completion_time};
 use anyhow::{Context, Result, ensure};
 use bohca_core::{
     ArtworkKind, CompletionTime, METADATA_FIELDS,
-    edits::{Change, Edit, LONGEST_NOTES, Merged, Picture, Status, UserProfile},
+    edits::{Change, Edit, FINISHED_ON, LONGEST_NOTES, Merged, Picture, Status, UserProfile},
+    goal::read_day,
     is_custom_field, t,
 };
 use rusqlite::{Connection, OptionalExtension, params};
@@ -19,11 +20,16 @@ impl Database {
         let mut back: Vec<Change> = Vec::new();
         for change in changes {
             check(&change.edit)?;
+            let mut days = Vec::new();
             let first = back.len();
             for game in &change.games {
                 let Some(before) = edit(&tx, game, &change.edit)? else {
                     continue;
                 };
+                if let Edit::Status(status) = change.edit {
+                    let alone = change.games.len() == 1;
+                    days.extend(follow_status(&tx, game, status, alone)?);
+                }
                 match back[first..].iter_mut().find(|c| c.edit == before) {
                     Some(same) => same.games.push(game.clone()),
                     None => back.push(Change {
@@ -32,11 +38,59 @@ impl Database {
                     }),
                 }
             }
+            // The list is turned around, so the days are put back after the status.
+            back.splice(first..first, days);
         }
         tx.commit()?;
         back.reverse();
         Ok(back)
     }
+}
+
+/// Notes the day a game was finished when its status changes, and returns what takes that back.
+///
+/// It is the last day the game was played, or today if nobody knows; not if many games are
+/// sorted at once. The day goes when the game is not completed after all, and stays when it was
+/// played again since.
+fn follow_status(
+    conn: &Connection,
+    game: &str,
+    status: Option<Status>,
+    alone: bool,
+) -> Result<Option<Change>> {
+    let before: Option<String> = conn
+        .prepare_cached("SELECT value FROM user_overrides WHERE game_id=?1 AND field=?2")?
+        .query_row([game, FINISHED_ON], |r| r.get(0))
+        .optional()?;
+    let day = |at: &str| format!("SELECT date({at},'unixepoch','localtime')");
+    let played: Option<String> = conn
+        .prepare_cached(&format!(
+            "{} FROM play_sessions WHERE game_id=?1",
+            day("max(started_at+duration_seconds)")
+        ))?
+        .query_row([game], |r| r.get(0))?;
+    let after = if status == Some(Status::Completed) {
+        match played {
+            Some(played) => Some(played),
+            None if alone => conn
+                .prepare_cached(&day("?1"))?
+                .query_row([now()], |r| r.get(0))?,
+            None => before.clone(),
+        }
+    } else {
+        // Written with the year first, so the later day is the greater text.
+        before.clone().filter(|day| played > Some(day.clone()))
+    };
+    if before != after {
+        replace(conn, game, FINISHED_ON, after.as_deref())?;
+    }
+    Ok((before.is_some() || after.is_some()).then(|| Change {
+        games: vec![game.to_owned()],
+        edit: Edit::Field {
+            field: FINISHED_ON.into(),
+            value: before,
+        },
+    }))
 }
 
 pub(super) fn check(edit: &Edit) -> Result<()> {
@@ -46,6 +100,10 @@ pub(super) fn check(edit: &Edit) -> Result<()> {
             ensure!(tags.len() <= 32, t!("database.use_up_to_32_tags_each"));
             tags.iter().try_for_each(|tag| check_tag(tag))?;
         }
+        Edit::Field { field, value } if field == FINISHED_ON => ensure!(
+            (value.as_ref()).is_none_or(|value| read_day(value).is_some()),
+            t!("goal.not_a_date")
+        ),
         Edit::Field { field, value } => {
             let custom = is_custom_field(field);
             let known = ["title", "description"].contains(&field.as_str())

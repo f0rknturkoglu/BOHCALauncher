@@ -254,6 +254,7 @@ mod tests {
             unlocked,
             unlocked_at: at,
             rarity: None,
+            mark: None,
         }
     }
 

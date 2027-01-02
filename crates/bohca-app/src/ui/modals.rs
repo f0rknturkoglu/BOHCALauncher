@@ -14,7 +14,8 @@ use crate::{
     },
     worker::Command,
 };
-use bohca_core::edits::Edit;
+use bohca_core::edits::{Edit, FINISHED_ON};
+use bohca_core::goal::{read_day, write_day};
 use bohca_core::t;
 use bohca_core::{
     ArtworkCandidate, ArtworkKind, CompletionStyle, CompletionTime, Game, LaunchTarget,
@@ -73,6 +74,20 @@ fn metadata_edits(value: impl Fn(&str) -> Option<String>) -> Vec<Edit> {
 }
 
 impl BohcaApp {
+    /// The day that was typed in the edit dialog, or nothing if it is none. Says so then.
+    fn typed_finished_on(&mut self, cx: &mut Context<Self>) -> Option<Edit> {
+        let typed = self.edit_finished_input.read(cx).text().trim().to_owned();
+        let day = read_day(&typed).map(write_day);
+        if day.is_none() && !typed.is_empty() {
+            self.show_toast(t!("goal.not_a_date").to_owned(), None, cx);
+            return None;
+        }
+        Some(Edit::Field {
+            field: FINISHED_ON.into(),
+            value: day,
+        })
+    }
+
     fn preview_image(&mut self, choice: &ArtworkCandidate) -> Option<Arc<RenderImage>> {
         let key = PathBuf::from(format!("sgdb-preview-{}", choice.id));
         if let Some(image) = self.images.get_cached(&key) {
@@ -278,6 +293,7 @@ impl BohcaApp {
 
         let gid_unlock_title = game.id.clone();
         let gid_save_tags = game.id.clone();
+        let gid_save_finished = game.id.clone();
         let gid_save_all = game.id.clone();
 
         div()
@@ -380,6 +396,36 @@ impl BohcaApp {
                     )
                     .child(self.edit_description_input.clone())
                     .child(
+                        div()
+                            .text_size(px(12.0))
+                            .text_color(theme.text_muted)
+                            .child(t!("goal.finished_on")),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(SPACE_2)
+                            .child(div().w(px(260.0)).child(self.edit_finished_input.clone()))
+                            .child(
+                                btn_compact(
+                                    "edit-save-finished",
+                                    theme,
+                                    t!("goal.save_day"),
+                                    None,
+                                    false,
+                                )
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| {
+                                        if let Some(edit) = this.typed_finished_on(cx) {
+                                            this.edit_game(&gid_save_finished, edit, cx);
+                                        }
+                                    },
+                                )),
+                            ),
+                    )
+                    .child(
                         div().flex().flex_row().pt(SPACE_1).child(
                             btn_primary_md(
                                 "edit-save-all",
@@ -405,10 +451,14 @@ impl BohcaApp {
                                         field: field.into(),
                                         value: Some(value),
                                     };
+                                    let Some(finished) = this.typed_finished_on(cx) else {
+                                        return;
+                                    };
                                     let edits = vec![
                                         field("title", title),
                                         field("description", description),
                                         Edit::Tags(tags),
+                                        finished,
                                     ];
                                     this.edit_together(&gid_save_all, edits, cx);
                                 },

@@ -9,4 +9,4 @@ controls are BOHCA's own. `trophy*`, `lock-simple*`, `image*` and
 `download-simple-fill` follow the same icons but
 were drawn again by hand, so they may differ from the originals in small details. `pad-*`,
 `speaker*`, `moon*`, `power*`, `television*`, `hard-drives*`, `joystick*`, `puzzle*`, `tag*`,
-`skip-*`, `music-note*`, `wifi-*` and `bolt-fill` are BOHCA's own, drawn to match.
+`skip-*`, `push-pin*`, `music-note*`, `wifi-*` and `bolt-fill` are BOHCA's own, drawn to match.

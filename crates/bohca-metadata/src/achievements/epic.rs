@@ -120,6 +120,7 @@ fn joined(entries: Vec<Entry>, mut unlocks: HashMap<String, Option<i64>>) -> Vec
                 rarity: (entry.rarity)
                     .and_then(|rarity| rarity.percent)
                     .filter(|share| (0.0..=100.0).contains(share)),
+                mark: None,
             }
         })
         .collect()

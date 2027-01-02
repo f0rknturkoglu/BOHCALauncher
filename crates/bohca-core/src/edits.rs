@@ -5,6 +5,8 @@ use crate::{ArtworkKind, CompletionStyle, CompletionTime, LaunchTarget, i18n};
 use serde::{Deserialize, Serialize};
 
 pub const LONGEST_NOTES: usize = 65_536;
+/// The field with the day a game was finished, as `goal::write_day` writes it.
+pub const FINISHED_ON: &str = "finished_on";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -64,7 +66,7 @@ pub enum Edit {
     /// Exactly these tags.
     Tags(Vec<String>),
     Hidden(bool),
-    /// Title, description or a metadata field. Nothing leaves it to the stores again.
+    /// Title, description, the day it was finished or a metadata field. Nothing leaves it to the stores again.
     Field {
         field: String,
         value: Option<String>,

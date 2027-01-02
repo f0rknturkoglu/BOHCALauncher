@@ -3,8 +3,8 @@ use super::{
     BohcaApp,
     assets::Icon,
     components::{
-        btn_compact, icon_svg, page_header, progress_bar, provider_mark, section_title, segment,
-        segmented,
+        btn_compact, btn_icon, gilded, icon_svg, page_header, progress_bar, provider_mark,
+        section_title, segment, segmented,
     },
     details::{DetailTab, page_card},
     reach::Reach,
@@ -18,7 +18,7 @@ use super::{
 use crate::worker::Command;
 use bohca_core::{
     Game,
-    achievements::{Achievement, AchievementSet, Overview, Progress, Unlocked},
+    achievements::{Achievement, AchievementSet, MOST_PINNED, Mark, Overview, Progress, Unlocked},
     i18n::{decimal, text},
     t,
 };
@@ -31,6 +31,8 @@ const ICON: f32 = 52.0;
 /// How far a game has to be to count as nearly complete.
 const NEARLY: f32 = 0.5;
 const MOST_GAMES: usize = 12;
+/// Buttons on a row that is not pointed at.
+const FAINT: f32 = 0.35;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum Shown {
@@ -84,7 +86,10 @@ fn share_of_players(share: f32) -> String {
     )
 }
 
-fn when(achievement: &Achievement) -> SharedString {
+pub(super) fn when(achievement: &Achievement) -> SharedString {
+    if achievement.is_by_hand() {
+        return t!("achievements.by_hand").into();
+    }
     match (achievement.unlocked, achievement.unlocked_at) {
         (true, Some(at)) => format_relative_time(at).into(),
         (true, None) => t!("achievements.unlocked").into(),
@@ -110,6 +115,15 @@ impl BohcaApp {
     }
 
     pub(super) fn on_achievements(&mut self, game: String, sets: Vec<AchievementSet>) {
+        // The number beside the game counts what was marked by hand too.
+        let furthest = (sets.iter().map(AchievementSet::progress))
+            .max_by(|a, b| a.share().total_cmp(&b.share()));
+        if let Some(known) = self.data.games.iter_mut().find(|g| g.id == game)
+            && known.achievements != furthest
+        {
+            known.achievements = furthest;
+            self.refresh_summary();
+        }
         if self.selected.as_ref() == Some(&game) {
             self.achievements.start(&game);
             self.achievements.game = Some((game, sets));
@@ -145,6 +159,9 @@ impl BohcaApp {
             a => (a.icon_locked.as_str(), false),
         };
         let picture = self.remote_image("achievement-", url, 64, 64);
+        let golden = achievement.unlocked && achievement.is_rare();
+        let full = size;
+        let size = if golden { full - 5.0 } else { full };
         let frame = div()
             .flex()
             .items_center()
@@ -153,8 +170,12 @@ impl BohcaApp {
             .size(px(size))
             .rounded(RADIUS_SM)
             .overflow_hidden()
-            .bg(theme.glass);
-        match picture {
+            .bg(if golden {
+                theme.panel_fill
+            } else {
+                theme.glass
+            });
+        let frame = match picture {
             Some(picture) => frame
                 .when(faded, |d| d.opacity(0.45))
                 .child(img(picture).size_full().rounded(RADIUS_SM)),
@@ -166,8 +187,11 @@ impl BohcaApp {
                 };
                 frame.child(icon_svg(icon, size * 0.46, color))
             }
+        };
+        if golden {
+            return gilded(theme, full).child(frame).into_any_element();
         }
-        .into_any_element()
+        frame.into_any_element()
     }
 
     pub(super) fn render_achievements_card(
@@ -279,7 +303,7 @@ impl BohcaApp {
             .gap_x(px(36.0))
             .gap_y(px(4.0));
         for (place, achievement) in chosen.iter().take(limit).enumerate() {
-            grid = grid.child(self.achievement_row(place, achievement, theme, cx));
+            grid = grid.child(self.achievement_row(place, achievement, set, theme, cx));
         }
         page_card(theme)
             .gap(SPACE_4)
@@ -325,9 +349,12 @@ impl BohcaApp {
         &mut self,
         place: usize,
         achievement: &Achievement,
+        set: &AchievementSet,
         theme: &ThemeTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let group = SharedString::from(format!("achievement-{place}"));
+        let marks = self.mark_buttons(place, achievement, set, &group, theme, cx);
         let secret =
             achievement.is_secret() && !self.achievements.revealed.contains(&achievement.key);
         let (name, description): (SharedString, SharedString) = if secret {
@@ -352,6 +379,7 @@ impl BohcaApp {
                 .child(share_of_players(share))
         });
         let row = div()
+            .group(group)
             .flex()
             .flex_row()
             .items_center()
@@ -389,6 +417,7 @@ impl BohcaApp {
                         )
                     }),
             )
+            .child(marks)
             .child(
                 div()
                     .flex()
@@ -423,6 +452,61 @@ impl BohcaApp {
             .into_any_element()
     }
 
+    /// To go after a locked one, and to note what a store does not tell.
+    fn mark_buttons(
+        &self,
+        place: usize,
+        achievement: &Achievement,
+        set: &AchievementSet,
+        group: &SharedString,
+        theme: &ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let row = div().flex().flex_row().flex_shrink_0().gap(px(4.0));
+        let full = set.items.iter().filter(|a| a.is_pinned()).count() >= MOST_PINNED;
+        let button = |id: &'static str, icon, label: &'static str, to: Option<Mark>, seen: f32| {
+            let (source, source_id) = (set.source, set.source_id.clone());
+            let key = achievement.key.clone();
+            btn_icon((id, place), theme, icon, 28.0, seen == 1.0)
+                .named(label)
+                .opacity(seen)
+                .group_hover(group.clone(), |s| s.opacity(1.0))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    // A click on the row would show what a secret one is.
+                    cx.stop_propagation();
+                    if full && to == Some(Mark::Pinned) {
+                        let why = t!("achievements.three_at_most").to_owned();
+                        return this.show_toast(why, None, cx);
+                    }
+                    this.send(Command::MarkAchievement {
+                        source,
+                        source_id: source_id.clone(),
+                        key: key.clone(),
+                        mark: to,
+                    });
+                    cx.notify();
+                }))
+        };
+        if achievement.is_by_hand() {
+            let label = t!("achievements.take_mark_back");
+            return row.child(button("unmark", Icon::Close, label, None, FAINT));
+        }
+        if achievement.unlocked {
+            return row;
+        }
+        let pin = if achievement.is_pinned() {
+            let label = t!("achievements.unpin");
+            button("pin", Icon::PinFilled, label, None, 1.0)
+        } else {
+            let label = t!("achievements.pin");
+            button("pin", Icon::Pin, label, Some(Mark::Pinned), FAINT)
+        };
+        let label = t!("achievements.mark_by_hand");
+        let by_hand = Some(Mark::ByHand);
+        row.child(pin)
+            .child(button("mark", Icon::Check, label, by_hand, FAINT))
+    }
+
     pub(super) fn render_achievement_hub(
         &mut self,
         theme: &ThemeTokens,
@@ -446,6 +530,14 @@ impl BohcaApp {
                 .w_full()
                 .gap(px(48.0))
                 .child(headline(theme, overview))
+                .children(self.unlocked_section(
+                    t!("achievements.after_these"),
+                    &overview.pinned,
+                    usize::MAX,
+                    columns,
+                    theme,
+                    cx,
+                ))
                 .children(self.unlocked_section(
                     t!("achievements.recently_unlocked"),
                     &overview.recent,
@@ -545,6 +637,12 @@ impl BohcaApp {
             any = true;
             let title = game.title.clone();
             let a = &item.achievement;
+            let secret = a.is_secret() && !self.achievements.revealed.contains(&a.key);
+            let name = if secret {
+                t!("achievements.secret").to_owned()
+            } else {
+                a.name.clone()
+            };
             let note = match a.rarity {
                 Some(share) => format!("{} · {}", when(a), share_of_players(share)),
                 None => when(a).to_string(),
@@ -552,15 +650,9 @@ impl BohcaApp {
             let icon = self.achievement_icon(a, theme, ICON);
             let id = SharedString::from(format!("unlocked-{}-{}", item.game, a.key));
             grid = grid.child(
-                self.hub_tile(
-                    id,
-                    format!("{}, {title}", a.name).into(),
-                    &item.game,
-                    theme,
-                    cx,
-                )
-                .child(icon)
-                .child(three_lines(theme, a.name.clone(), title, note)),
+                self.hub_tile(id, format!("{name}, {title}").into(), &item.game, theme, cx)
+                    .child(icon)
+                    .child(three_lines(theme, name, title, note)),
             );
         }
         any.then(|| hub_section(theme, title).child(grid))

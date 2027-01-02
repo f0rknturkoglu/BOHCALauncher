@@ -459,6 +459,15 @@ are complete or nearly so. On the page of a game, the tab lists all of them. Hid
 achievements keep their secret until you click them. After you close a game, new ones appear
 within seconds from Steam and within a few minutes from other stores.
 
+**Three you are after:** point at a locked achievement and click the pin. Up to three of a game then
+stand at the top of its list, in the in-game panel and on the Achievements page, until you have them.
+
+**If a store does not tell:** the tick beside a locked achievement marks it as unlocked by hand. It
+says so there, counts for the game, and has no date, so your calendar stays true. Once the store tells
+it itself, the mark goes. Marks stay on this PC.
+
+Unlocked achievements that fewer than one in ten players have wear a golden frame.
+
 **Console games:** your emulator unlocks the achievements, so sign in to RetroAchievements
 there too; BOHCA shows them. It finds out on this PC which game a file is, in the same way as
 the emulator, and sends no file names. A changed or unusual copy of a game may not be known, and
@@ -474,6 +483,13 @@ Offline mode, paused downloads or turning off automatic metadata stops all onlin
 
 **Statistics** shows every day of the past year: the more you played, the brighter. Click a
 day to see its sessions. Only playtime that BOHCA counted itself has a day.
+
+Below it you see on which days of the week and at which hours you play. Point at a bar for the time.
+
+**A goal for the year:** choose how many games you want to finish. Statistics then shows how many are
+done, whether you are ahead or behind, and their covers. A game counts once you set it to Completed.
+Its day is the last one you played it, or today if BOHCA never saw it played. When you sort several
+games at once, only those with a known day get one. Change the day under **Edit** on the page of the game.
 
 **Look back on your year** makes a picture of your most played games, playtime, longest
 streak and achievements. Save it or copy it to share it; BOHCA does not upload it. **Watch as a
@@ -608,7 +624,7 @@ to your cloud drive or network.
 recover it. If it is lost, your libraries are still there: turn syncing off and start again
 with another folder.
 
-Synced are favorites, status, ratings, notes, tags, your own titles and details, times you
+Synced are favorites, status and the day you finished a game, ratings, notes, tags, your own titles and details, times you
 entered yourself, hidden games, smart collections, saved filters, your wish list and the
 playtime BOHCA counted. BOHCA looks for changes of the others every minute, and every ten minutes while you
 play. If you change the same thing on two PCs, the later change counts. Notes that were on both

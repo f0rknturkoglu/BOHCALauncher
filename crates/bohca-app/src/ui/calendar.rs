@@ -4,6 +4,7 @@ use super::{
     assets::Icon,
     components::{btn_compact, section_title, segment, segmented, tip},
     reach::Reach,
+    rhythm::render_rhythm,
     state::format_relative_time,
     stats::{Figure, figures},
     theme::{
@@ -229,6 +230,10 @@ impl BohcaApp {
                 .child(title)
                 .child(figures(theme, 28.0, summary(&activity)))
                 .child(self.render_days(&activity, width, theme, cx))
+                .when(!activity.sessions.is_empty(), |d| {
+                    let wide = width >= 860.0;
+                    d.child(render_rhythm(&activity.rhythm(), wide, theme).py(px(16.0)))
+                })
                 .child(self.render_sessions(&activity, theme, cx))
         };
         self.calendar.activity = Some(activity);

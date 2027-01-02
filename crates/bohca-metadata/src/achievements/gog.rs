@@ -92,6 +92,7 @@ fn items(list: Value, person: &str) -> Result<Vec<Achievement>> {
             rarity: (item.rarity.as_ref().and_then(number))
                 .map(|share| share as f32)
                 .filter(|share| (0.0..=100.0).contains(share)),
+            mark: None,
         }
     });
     Ok(found.collect())

@@ -4,6 +4,9 @@ use crate::t;
 use std::collections::BTreeMap;
 
 const DAY: i64 = 86_400;
+const HOUR: i64 = 3_600;
+/// What claims to be longer was written by something else than a clock.
+const LONGEST_SITTING: i64 = 7 * DAY;
 
 /// A day of the local calendar, counted from 1970-01-01.
 pub type Day = i32;
@@ -72,6 +75,14 @@ pub struct Recap {
     pub unlocked: usize,
     /// The most played first, with the seconds.
     pub games: Vec<(String, i64)>,
+}
+
+/// When the person plays, in seconds.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Rhythm {
+    /// From Monday on.
+    pub weekdays: [i64; 7],
+    pub hours: [i64; 24],
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -155,6 +166,23 @@ impl Activity {
             seconds,
             unlocked,
         })
+    }
+
+    /// On which days of the week and at which hours the sessions were.
+    pub fn rhythm(&self) -> Rhythm {
+        let mut rhythm = Rhythm::default();
+        for played in &self.sessions {
+            let mut at = played.started_local;
+            let end = at.saturating_add(played.seconds.clamp(0, LONGEST_SITTING));
+            while at < end {
+                let until = end.min((at.div_euclid(HOUR) + 1) * HOUR);
+                let hour = at.rem_euclid(DAY) / HOUR;
+                rhythm.hours[hour as usize] += until - at;
+                rhythm.weekdays[weekday(day_of(at)) as usize] += until - at;
+                at = until;
+            }
+        }
+        rhythm
     }
 
     pub fn recap(&self, span: Span) -> Recap {
@@ -382,6 +410,25 @@ mod tests {
         };
         assert_eq!(last, Some(expected));
         assert_eq!(activity.last_time("c"), None);
+    }
+
+    #[test]
+    fn playing_is_spread_over_the_hours_it_took() {
+        // From half past eleven on a Sunday evening until one o'clock.
+        let sunday = i64::from(day(2027, 1, 3)) * DAY;
+        let activity = Activity {
+            sessions: vec![Played {
+                game: "a".into(),
+                started_at: 0,
+                started_local: sunday + 23 * HOUR + 1_800,
+                seconds: 5_400,
+            }],
+            ..Activity::default()
+        };
+        let rhythm = activity.rhythm();
+        assert_eq!((rhythm.hours[23], rhythm.hours[0]), (1_800, 3_600));
+        assert_eq!((rhythm.weekdays[6], rhythm.weekdays[0]), (1_800, 3_600));
+        assert_eq!(rhythm.hours.iter().sum::<i64>(), 5_400);
     }
 
     #[test]

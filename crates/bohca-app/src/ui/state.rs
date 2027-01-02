@@ -964,6 +964,7 @@ mod tests {
             metadata: BTreeMap::new(),
             metadata_locked: vec![],
             status: None,
+            finished_on: None,
             notes: String::new(),
             completion_times: vec![],
             achievements: None,

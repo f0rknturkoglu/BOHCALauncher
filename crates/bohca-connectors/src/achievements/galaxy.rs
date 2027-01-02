@@ -117,6 +117,7 @@ impl Galaxy {
                         unlocked,
                         unlocked_at: r.get::<_, Option<i64>>(7)?.filter(|t| unlocked && *t > 0),
                         rarity: r.get(8)?,
+                        mark: None,
                     })
                 })?
                 .take(MOST_PER_GAME)

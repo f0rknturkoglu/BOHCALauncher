@@ -108,6 +108,8 @@ const EMBEDDED: &[(&str, &[u8])] = embedded![
     "icons/lock-simple.svg",
     "icons/magnifying-glass-bold.svg",
     "icons/magnifying-glass.svg",
+    "icons/minus-bold.svg",
+    "icons/minus.svg",
     "icons/moon-bold.svg",
     "icons/moon.svg",
     "icons/music-note-bold.svg",
@@ -129,6 +131,8 @@ const EMBEDDED: &[(&str, &[u8])] = embedded![
     "icons/plus.svg",
     "icons/power-bold.svg",
     "icons/power.svg",
+    "icons/push-pin-fill.svg",
+    "icons/push-pin.svg",
     "icons/puzzle-bold.svg",
     "icons/puzzle.svg",
     "icons/sidebar-simple-bold.svg",
@@ -249,6 +253,7 @@ icons! {
     ArrowUp => "arrow-up", "arrow-up-bold";
     ArrowDown => "arrow-down", "arrow-down-bold";
     Plus => "plus", "plus-bold";
+    Minus => "minus", "minus-bold";
     Dice => "dice-five", "dice-five-bold";
     Bookmark => "bookmark-simple", "bookmark-simple-bold";
     Close => "x", "x-bold";
@@ -289,6 +294,8 @@ icons! {
     Mods => "puzzle", "puzzle-bold";
     Wishes => "tag", "tag-bold";
     Trophy => "trophy", "trophy-bold";
+    Pin => "push-pin", "push-pin";
+    PinFilled => "push-pin-fill", "push-pin-fill";
     Lock => "lock-simple", "lock-simple-bold";
     Picture => "image", "image-bold";
     PadCross => "pad-cross", "pad-cross";

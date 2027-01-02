@@ -1,8 +1,9 @@
 use anyhow::{Context, Result};
 use bohca_core::{
     DiscoveredGame, Snapshot, SnapshotScope, Source,
-    achievements::{Achievement, AchievementSet, Origin, Progress},
-    edits::{Change, Edit},
+    achievements::{Achievement, AchievementSet, Mark, Origin, Progress},
+    edits::{Change, Edit, Status},
+    goal::{read_day, write_day},
 };
 use bohca_database::Database;
 use std::{collections::HashMap, path::Path};
@@ -250,5 +251,121 @@ fn a_console_game_comes_with_its_console_and_file() -> Result<()> {
     assert_eq!(platform, bohca_core::emulation::Platform::Snes);
     assert!(file.ends_with("Example.sfc"));
     assert!((copies.iter()).all(|c| c.console.is_none() || c.source == Source::Emulated));
+    Ok(())
+}
+
+#[test]
+fn marks_by_hand_outlive_new_lists_until_the_store_tells_itself() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let (mut db, [(game, copy), _]) = library(&dir.path().join("a.db"))?;
+    let steam = (Source::Steam, "10");
+    let list = |open: &[&str]| {
+        let keys = ["a", "b", "c", "d", "e"];
+        let item = |key: &&str| one(key, open.contains(key).then_some(50), Some(4.0));
+        set(Origin::SteamWeb, keys.iter().map(item).collect())
+    };
+    db.save_achievements(&copy, &list(&["a"]), "en", "1")?;
+    assert!(db.mark_achievement(steam, "b", Some(Mark::ByHand))?);
+    assert!(!db.mark_achievement(steam, "b", Some(Mark::ByHand))?);
+    // The store knows better about this one, and nothing about that one.
+    assert!(!db.mark_achievement(steam, "a", Some(Mark::ByHand))?);
+    assert!(!db.mark_achievement(steam, "z", Some(Mark::ByHand))?);
+
+    db.save_achievements(&copy, &list(&["a"]), "en", "2")?;
+    let sets = db.achievements(&game)?;
+    let b = (sets[0].items.iter()).find(|a| a.key == "b").context("b")?;
+    assert!(b.unlocked && b.is_by_hand() && b.unlocked_at.is_none());
+    assert_eq!(sets[0].progress().unlocked, 2);
+    let progress = db.library()?[0].achievements.context("progress")?;
+    assert_eq!(progress.unlocked, 2);
+    let told = &db.known_achievements(None)?[&copy];
+    assert_eq!(told.progress.unlocked, 1, "what the store tells");
+    let overview = db.achievement_overview()?;
+    assert_eq!((overview.unlocked, overview.recent.len()), (2, 1));
+
+    // Taking it back locks it again.
+    assert!(db.mark_achievement(steam, "b", None)?);
+    assert_eq!(db.achievements(&game)?[0].progress().unlocked, 1);
+
+    assert!(db.mark_achievement(steam, "b", Some(Mark::ByHand))?);
+    db.save_achievements(&copy, &list(&["a", "b"]), "en", "3")?;
+    let sets = db.achievements(&game)?;
+    assert!(sets[0].items.iter().all(|a| a.mark.is_none()));
+    assert_eq!(sets[0].progress().unlocked, 2);
+    Ok(())
+}
+
+#[test]
+fn three_achievements_of_a_game_can_be_pinned() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let (mut db, [(game, copy), _]) = library(&dir.path().join("a.db"))?;
+    let steam = (Source::Steam, "10");
+    let keys = ["a", "b", "c", "d"];
+    let list = |open: &str| {
+        let items = keys.map(|key| one(key, (key == open).then_some(50), None));
+        set(Origin::SteamWeb, items.into())
+    };
+    db.save_achievements(&copy, &list(""), "en", "1")?;
+    for key in ["d", "c", "b"] {
+        assert!(db.mark_achievement(steam, key, Some(Mark::Pinned))?);
+    }
+    assert!(db.mark_achievement(steam, "a", Some(Mark::Pinned)).is_err());
+    assert_eq!(db.achievements(&game)?[0].items[3].key, "a");
+    assert_eq!(db.achievement_overview()?.pinned.len(), 3);
+    // What is unlocked makes room.
+    db.save_achievements(&copy, &list("d"), "en", "2")?;
+    assert!(db.mark_achievement(steam, "a", Some(Mark::Pinned))?);
+    let pinned = db.achievement_overview()?.pinned;
+    let pinned: Vec<_> = pinned.iter().map(|p| p.achievement.key.as_str()).collect();
+    assert_eq!(pinned, ["a", "b", "c"]);
+    Ok(())
+}
+
+#[test]
+fn a_completed_game_remembers_its_day() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let (mut db, [(game, _), (other, _)]) = library(&dir.path().join("a.db"))?;
+    let day = |db: &Database, id: &str| -> Result<Option<i32>> {
+        let games = db.library()?;
+        Ok(games
+            .iter()
+            .find(|g| g.id == id)
+            .context("game")?
+            .finished_on)
+    };
+    let status = |games: &[&String], status| Change {
+        games: games.iter().map(|id| (*id).clone()).collect(),
+        edit: Edit::Status(status),
+    };
+    let today = db.today()?;
+    let done = Some(Status::Completed);
+    let back = db.edit_games(&[status(&[&game], done)])?;
+    assert_eq!(day(&db, &game)?, Some(today));
+    db.edit_games(&back)?;
+    assert_eq!(day(&db, &game)?, None);
+
+    // Sorting many games at once says nothing about when they were finished.
+    db.edit_games(&[status(&[&game, &other], done)])?;
+    assert_eq!((day(&db, &game)?, day(&db, &other)?), (None, None));
+
+    let finished = |value: &str| Change {
+        games: vec![game.clone()],
+        edit: Edit::Field {
+            field: "finished_on".into(),
+            value: Some(value.into()),
+        },
+    };
+    db.edit_games(&[finished("2025-03-04")])?;
+    assert!(db.edit_games(&[finished("2025-02-30")]).is_err());
+    let march = read_day("2025-03-04");
+    assert_eq!(day(&db, &game)?, march);
+    // It was not completed after all; taking that back brings the day too.
+    let back = db.edit_games(&[status(&[&game], None)])?;
+    assert_eq!(day(&db, &game)?, None);
+    let again = db.edit_games(&back)?;
+    assert_eq!(day(&db, &game)?, march);
+    db.edit_games(&again)?;
+    assert_eq!(day(&db, &game)?, None);
+    assert_eq!(march.map(write_day).as_deref(), Some("2025-03-04"));
     Ok(())
 }

@@ -1,7 +1,8 @@
 //! SQLite repository, accessed exclusively from a background worker.
 use anyhow::{Context, Result, ensure};
-use bohca_core::edits::{Change, Edit, Status, UserProfile};
+use bohca_core::edits::{Change, Edit, FINISHED_ON, Status, UserProfile};
 use bohca_core::facts::{FACT_FIELDS, LANGUAGES_FIELD, MODES_FIELD, SERIES_FIELD, SIZE_FIELD};
+use bohca_core::goal::read_day;
 use bohca_core::t;
 use bohca_core::*;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -26,7 +27,7 @@ mod pc_sync;
 mod playnite;
 mod sync;
 mod wishes;
-const VERSION: i64 = 16;
+const VERSION: i64 = 17;
 /// Closes sessions whose game cannot be followed any more, keeping the time saved so far.
 const CLOSE_SESSIONS: &str = "UPDATE play_sessions SET state=CASE WHEN duration_seconds>0 THEN 'complete' ELSE 'interrupted' END,ended_at=seen_at WHERE state='running'";
 const APP_ID: i64 = 0x424F4843;
@@ -52,6 +53,7 @@ const EXPORT_TABLES: &[&str] = &[
     "completion_times",
     "achievement_sets",
     "achievements",
+    "achievement_marks",
     "wishes",
     "settings",
 ];
@@ -172,6 +174,7 @@ impl Database {
             tx.execute_batch(include_str!("migrate_v14.sql"))?;
             tx.execute_batch(include_str!("migrate_v15.sql"))?;
             tx.execute_batch(include_str!("migrate_v16.sql"))?;
+            tx.execute_batch(include_str!("migrate_v17.sql"))?;
             tx.pragma_update(None, "user_version", VERSION)?;
             tx.pragma_update(None, "application_id", APP_ID)?;
             tx.commit()?;
@@ -267,6 +270,12 @@ impl Database {
                 path.with_file_name(format!("before-schema-16-{}.sqlite3", Uuid::new_v4()));
             conn.backup(rusqlite::MAIN_DB, &recovery, None)?;
             migrate_v16(&mut conn)?;
+        }
+        if (1..17).contains(&version) {
+            let recovery =
+                path.with_file_name(format!("before-schema-17-{}.sqlite3", Uuid::new_v4()));
+            conn.backup(rusqlite::MAIN_DB, &recovery, None)?;
+            migrate_v17(&mut conn)?;
         }
         conn.execute("UPDATE store_accounts SET state='NeedsUserAction' WHERE connection_mode IN('legendary','gog_web','epic_native','amazon_native','xbox_store','itch_api') AND state IN('Connected','Connecting','Refreshing')",[])?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
@@ -440,6 +449,7 @@ impl Database {
                     last_played: r.get(5)?,
                     title_locked: r.get(6)?,
                     status: None,
+                    finished_on: None,
                     notes: String::new(),
                     tags: vec![],
                     records: vec![],
@@ -703,6 +713,8 @@ impl Database {
                     games[i].metadata_locked.push(field);
                 } else if field == "status" {
                     games[i].status = Status::parse(&value);
+                } else if field == FINISHED_ON {
+                    games[i].finished_on = read_day(&value);
                 } else if field == "notes" {
                     games[i].notes = value;
                 }
@@ -1543,6 +1555,9 @@ impl Database {
             if conn.pragma_query_value::<i64, _>(None, "user_version", |r| r.get(0))? == 15 {
                 migrate_v16(&mut conn)?;
             }
+            if conn.pragma_query_value::<i64, _>(None, "user_version", |r| r.get(0))? == 16 {
+                migrate_v17(&mut conn)?;
+            }
         }
         self.conn
             .restore(
@@ -2101,6 +2116,12 @@ fn migrate_v8(conn: &mut Connection) -> Result<()> {
 fn migrate_v9(conn: &mut Connection) -> Result<()> {
     let tx = conn.transaction()?;
     tx.execute_batch(include_str!("migrate_v9.sql"))?;
+    tx.commit()?;
+    Ok(())
+}
+fn migrate_v17(conn: &mut Connection) -> Result<()> {
+    let tx = conn.transaction()?;
+    tx.execute_batch(include_str!("migrate_v17.sql"))?;
     tx.commit()?;
     Ok(())
 }

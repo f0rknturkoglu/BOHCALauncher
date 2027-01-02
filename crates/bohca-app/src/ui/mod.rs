@@ -39,6 +39,7 @@ mod reach;
 mod requests;
 mod resting;
 mod review;
+mod rhythm;
 mod running;
 mod series;
 mod settings;
@@ -56,6 +57,7 @@ mod updates;
 mod welcome;
 mod why_not;
 mod wishes;
+mod year_goal;
 mod year_story;
 
 pub use assets::BohcaAssets;
@@ -80,6 +82,7 @@ use crate::{
         updates::State as UpdateState,
     },
 };
+use bohca_core::goal::write_day;
 use bohca_core::t;
 use bohca_core::{
     AccountProgress, ArtworkKind, ConnectionHealth, FrameRate, Preset, Settings, Source,
@@ -374,6 +377,7 @@ pub struct BohcaApp {
     merge_confirm: bool,
     edit_title_input: Entity<TextInput>,
     edit_tags_input: Entity<TextInput>,
+    edit_finished_input: Entity<TextInput>,
     edit_description_input: Entity<TextInput>,
     copy_info: Option<String>,
     source_details: Option<Source>,
@@ -650,6 +654,7 @@ impl BohcaApp {
         });
         let edit_title_input = cx.new(|cx| TextInput::new(cx, "app.game_title"));
         let edit_tags_input = cx.new(|cx| TextInput::new(cx, "common.tags_comma_separated"));
+        let edit_finished_input = cx.new(|cx| TextInput::new(cx, "goal.date_example"));
         let edit_description_input =
             cx.new(|cx| TextInput::new(cx, "app.game_description").multiline(true, 4));
         let manual_title_input = cx.new(|cx| TextInput::new(cx, "app.game_title"));
@@ -1057,6 +1062,7 @@ impl BohcaApp {
             merge_confirm: false,
             edit_title_input,
             edit_tags_input,
+            edit_finished_input,
             edit_description_input,
             copy_info: None,
             source_details: None,
@@ -1436,6 +1442,10 @@ impl BohcaApp {
             (&self.edit_title_input, game.title.clone()),
             (&self.edit_description_input, game.description.clone()),
             (&self.edit_tags_input, game.tags.join(", ")),
+            (
+                &self.edit_finished_input,
+                game.finished_on.map(write_day).unwrap_or_default(),
+            ),
         ];
         for (input, text) in texts {
             input.update(cx, |i, cx| i.set_text(text, cx));

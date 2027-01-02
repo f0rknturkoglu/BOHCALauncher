@@ -244,6 +244,7 @@ fn achievements(schema: &Value, person: &Value, app: &str, language: Language) -
                 unlocked: is_set || time.is_some(),
                 unlocked_at: time,
                 rarity: None,
+                mark: None,
             });
         }
     }

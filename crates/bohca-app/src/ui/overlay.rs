@@ -4,14 +4,14 @@
 use crate::{
     ui::{
         BohcaApp, DismissOverlay, FocusNext, FocusPrev,
+        achievements::when,
         assets::Icon,
         cards::format_playtime,
         components::{
-            btn_compact, btn_danger, btn_icon, btn_primary_md, btn_standard, icon_svg, pill,
-            progress_bar, segment, segmented, surface_elevated, text_input::TextInput,
+            btn_compact, btn_danger, btn_icon, btn_primary_md, btn_standard, gilded, icon_svg,
+            pill, progress_bar, segment, segmented, surface_elevated, text_input::TextInput,
         },
         reach::{Reach, ring_around},
-        state::format_relative_time,
         theme::{
             RADIUS_CONTROL, RADIUS_MD, RADIUS_SM, RADIUS_SURFACE, SPACE_1, SPACE_2, SPACE_3,
             SPACE_4, TEXT_BASE, TEXT_MD, TEXT_SM, TEXT_XS, ThemeTokens, font_family,
@@ -35,9 +35,9 @@ use bohca_platform_windows::{
 };
 use gpui::{
     AnyElement, App, Bounds, Context, Entity, FocusHandle, Focusable, FontWeight, KeyDownEvent,
-    KeyUpEvent, Keystroke, MouseButton, PlatformInput, Role, ScrollHandle, SharedString, Task,
-    WeakEntity, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div,
-    prelude::*, px, size,
+    KeyUpEvent, Keystroke, MouseButton, PlatformInput, Role, ScrollHandle, Task, WeakEntity,
+    Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div, prelude::*,
+    px, size,
 };
 use std::{
     collections::HashSet,
@@ -159,14 +159,6 @@ fn format_session(seconds: i64) -> String {
         format!("{hours}:{minutes:02}:{secs:02}")
     } else {
         format!("{minutes}:{secs:02}")
-    }
-}
-
-fn achievement_when(achievement: &Achievement) -> SharedString {
-    match (achievement.unlocked, achievement.unlocked_at) {
-        (true, Some(at)) => format_relative_time(at).into(),
-        (true, None) => t!("achievements.unlocked").into(),
-        (false, _) => t!("achievements.locked").into(),
     }
 }
 
@@ -1203,6 +1195,38 @@ impl GameOverlay {
                 )
             });
             let key = item.key.clone();
+            let golden = item.unlocked && item.is_rare();
+            let size = if golden { 27.0 } else { 32.0 };
+            let sign = div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .flex_shrink_0()
+                .size(px(size))
+                .rounded(RADIUS_SM)
+                .bg(if golden {
+                    theme.panel_fill
+                } else {
+                    theme.glass
+                })
+                .child(icon_svg(
+                    match item {
+                        item if item.unlocked => Icon::Trophy,
+                        item if item.is_pinned() => Icon::PinFilled,
+                        _ => Icon::Lock,
+                    },
+                    15.0,
+                    if item.unlocked || item.is_pinned() {
+                        theme.accent_text
+                    } else {
+                        theme.text_muted
+                    },
+                ));
+            let sign = if golden {
+                gilded(theme, 32.0).child(sign)
+            } else {
+                sign
+            };
             let row = div()
                 .id(("overlay-ach-row", idx))
                 .flex()
@@ -1226,29 +1250,7 @@ impl GameOverlay {
                             cx.notify();
                         }))
                 })
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .flex_shrink_0()
-                        .size(px(32.0))
-                        .rounded(RADIUS_SM)
-                        .bg(theme.glass)
-                        .child(icon_svg(
-                            if item.unlocked {
-                                Icon::Trophy
-                            } else {
-                                Icon::Lock
-                            },
-                            15.0,
-                            if item.unlocked {
-                                theme.accent_text
-                            } else {
-                                theme.text_muted
-                            },
-                        )),
-                )
+                .child(sign)
                 .child(
                     div()
                         .flex()
@@ -1283,7 +1285,7 @@ impl GameOverlay {
                                 .gap(SPACE_2)
                                 .text_size(TEXT_XS)
                                 .text_color(theme.text_muted)
-                                .child(achievement_when(item))
+                                .child(when(item))
                                 .when_some(rarity, |d, r| d.child(r)),
                         ),
                 );
